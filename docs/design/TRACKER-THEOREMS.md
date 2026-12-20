@@ -677,70 +677,42 @@ The negative fixtures for these are otherwise valid drafts.
   `FACT` in both.
 - The list is the `ast` modules' programs in order, and `W` is the
   `world` module's `world` (or `{}` with no `world`).
-- `FACT` is one of the accepted forms, chosen by `W.start`: the `Says`
-  forms for a hosted start, `Leaves` for `.call`. A `.call` row whose fact
-  is a `Says` (a group-D draft saying `x` is printed, nothing about the
-  digest) is a negative fixture. The start kind is also checked against
-  the row in programs.toml, independently of `W`: a `run = true` row
-  needs a hosted start, since its measured run starts at `main` (C17
-  5.1.2.2.1p1), and a compile-only library row needs `.call`. So
-  bcon-md5 with a `.call` world for `md5_init` and a matching `Leaves`
-  fact, consistent with each other, is refused (a negative fixture).
+- `FACT` is one of three forms, chosen by `W.start`, and the start
+  kind agrees with the row in programs.toml independently of `W` (a
+  `run = true` row needs a hosted start, since its measured run starts
+  at `main`, C17 5.1.2.2.1p1; a compile-only library row needs `.call`):
   - `Common.Says W (Common.Piece sep k s)`, with literal arguments, a
-    non-empty `s` and the statement's `W`;
-  - the conjunction, `fun b => Common.Says W … b ∧ Common.Exits W n b`,
-    only for a hosted start (`.main` or `.argv`): a library function's
-    return is not the process's exit (C17 5.1.2.2.3p1), and a `.call` row
-    with this form is a negative case;
-  - `Common.Leaves W c Q`, where `W.start = .call sym c`, with `Q` a conjunction of
-    `Common.BufIs` and `Common.RetIs` over literals (section 8.2). Each
-    `BufIs` has a non-empty byte list. The descriptor declares its output
-    extents (`CallIn.outs`, section 8.1), and `c.outs` must be non-empty,
-    unless `Q` has a `RetIs` of a value (`RetIs (some v)`; a `void`
-    function's `RetIs none` does not count, and is a negative row). A
-    `RetIs` is checked against the entry's return type and its ABI shape,
-    and a buffer-relative result against the descriptor's buffers, so a
-    fabricated `RetIs (some (.mk 32 0))` for the `void` `Md5Calculate` is
-    refused (a negative row; C17 6.8.6.4p1). Each extent must lie in bytes the descriptor
-    leaves uninitialised (`none`), so an input buffer cannot be declared
-    an output: `outs = [(0, 0, 3)]` over `Md5Calculate`'s `abc` is refused,
-    together with its `BufIs 0 0 "abc"`. `Q`'s `BufIs` and the extents
-    correspond one to one: each extent has a `BufIs` covering exactly
-    it, and each `BufIs` covers exactly a declared extent, so a fact over
-    input bytes is refused (RC4 with `outs = []` and
-    `RetIs 0 ∧ BufIs input 0 "Plaintext"`, and a digest fact with an
-    extra input `BufIs`, are negative rows; a return-only fact with no
-    `BufIs` and no extents stays legal, with a positive row). The descriptor is otherwise
-    hand-written, and which buffer is the featured result is part of what
-    the reader of the row reviews.
+    non-empty `s` and the statement's `W`, for a hosted start;
+  - `fun b => Common.Says W … b ∧ Common.Exits W n b`, for a hosted start
+    only (a library function's return is not the process's exit, C17
+    5.1.2.2.3p1);
+  - `Common.Leaves W c Q`, where `W.start = .call sym c`, with `Q` a
+    conjunction of `Common.BufIs` and `Common.RetIs` over literals
+    (section 8.2). The rules: each `BufIs` has a non-empty byte list;
+    `Q`'s `BufIs` and the descriptor's output extents (`CallIn.outs`,
+    section 8.1) correspond one to one, each covering exactly the
+    other; each extent lies in bytes the descriptor leaves
+    uninitialised (`none`), so an input cannot be declared an output;
+    `c.outs` may be empty only if `Q` has a `RetIs (some v)` (the
+    return-only exception; a `void` function's `RetIs none` does not
+    count); and a `RetIs` agrees with the entry's return type, its ABI
+    shape and, for a buffer-relative result, the descriptor's buffers
+    (C17 6.8.6.4p1). The descriptor is otherwise hand-written, and which
+    buffer is the featured result is part of what the reader of the row
+    reviews.
 
   So no fact is trivial, and a library row's fact names its own world's
-  call.
+  call. Sketch: PR 2 fixes the exact checks and their positive and
+  negative rows; the rules are those above.
 - The proofs compose the math theorem (section 10.1).
 
 **Negative cases.** The existing negative-row generator in tests/run.sh
 collects the rows' `ast` values into a set, which fails on a list. It
 also reuses seven shared modules to make wrong-AST rows. The row-schema
-PR rewrites it to generate independent negative rows:
-
-- a trivial fact, an empty `BufIs`, a `BufIs` over the whole input buffer
-  in place of the digest's, the same with `outs = []`, and a consistently
-  misindexed pair (`outs` over the input and `BufIs` on it);
-- a fact over another call;
-- the units in the wrong order;
-- the wrong world, a world naming a missing symbol, and a descriptor
-  whose argument width differs from the entry's parameter, and one with
-  the right width and no value of the type (a `_Bool` argument of 2,
-  `OfAbi.bool`);
-- a math theorem that is not used;
-- today's `otherstmt` case, which reverses both `statements` and
-  `proofs` so each proof keeps its statement's type and only the check
-  that the C template comes first catches it, kept beside `swapped`;
-- the C and machine proof names rotated within a row (as today's fixture
-  does), which only the theorem-proofs.py verdict catches. Swapping names
-  between fib's and hanoi's rows would leave the TOML unchanged, since
-  both name `["c_spec", "machine_spec"]` in their own namespace;
-- a row without `summary`.
+PR rewrites it to generate independent negative rows, one per rule of
+the checker above and per existing case (today's `otherstmt` and
+`swapped` included), and a row without `summary`. Sketch: PR 2 fixes
+the exact negative rows.
 
 **Generation, replay and attachment: requirements only.** This part is a
 labelled sketch. It states what PR 2 must establish, not how: the
@@ -1793,16 +1765,13 @@ incoming parameter list `CallInShape` uses (`body.params`, each
 parameter's `incoming.ty`), not the declared function type or the
 parameters' local types: `int f(x) char x; { return x; }` receives a
 promoted `int` (C17 6.5.2.2p6), so a 32-bit scalar fits it (a positive
-fixture). The number of arguments equals the number of parameters; each
-argument's ABI shape is the one `CallInShape` demands for its parameter (an object or `void` pointer parameter gets
-a buffer argument, an `int` parameter a 32-bit scalar); each scalar's
-value decodes at its parameter's type (`OfAbiList`: a `_Bool` takes 0 or
-1 only); each buffer index, offset and output extent is inside its
-buffer; the sizes are positive; and each alignment is a power of two
-(zero is refused, and tested; C17 6.2.8p4). A function-pointer
-parameter is refused in this descriptor format (it decodes through
-`OfAbi.funPtr`, not as a buffer; C17 6.3.2.3), tested with `int f(void
-(*cb)(void))`. `Realizable` (section 3.3) then shows that the call is in fact
+fixture). The rules: the arguments match the parameters in number and
+in the ABI shape `CallInShape` demands, each scalar decodes at its
+parameter's type (`OfAbiList`), each buffer index, offset and output
+extent is inside its buffer, the sizes are positive, each alignment is
+a power of two (C17 6.2.8p4), and a function-pointer parameter is
+refused in this format (C17 6.3.2.3). Sketch: PR 2 fixes the exact
+checks and their fixtures. `Realizable` (section 3.3) then shows that the call is in fact
 made and returns.
 
 `callTop fa c`'s first response is a `callIn` at exactly `fa`. Its
@@ -1850,17 +1819,15 @@ def ReturnedWith (c : CallIn) (Q : …) (tr : List Event) : Prop
 
 `Q` may be built only from two forms:
 
-- `BufIs i off bytes`: bytes `off`, … of buffer `i` are `bytes`. The
-  checker requires `i < c.buffers.length`, the bytes inside the buffer,
-  `bytes` non-empty, and the `BufIs` and `c.outs` in one-to-one
-  correspondence, each covering exactly its extent (section 3.6);
+- `BufIs i off bytes`: bytes `off`, … of buffer `i` are `bytes`, under
+  section 3.6's rules (inside buffer `i`, non-empty, and in one-to-one
+  correspondence with `c.outs`);
 - `RetIs v`: the result is `v`, where `v` may be a buffer's address plus
   an offset.
 
 For example, `Md5Calculate(Buffer, BufferSize, Digest)` has two buffers,
 the input `abc` and the 16-byte digest. Its `outs` is `[(1, 0, 16)]`, so
-its fact is `BufIs 1 0 digest`. `BufIs 0 0 "abc"` would cover no output
-extent, and is refused.
+its fact is `BufIs 1 0 digest`. Sketch: PR 2 fixes the exact checks.
 
 **A later breach keeps the return's guarantee.** An `envBad` behaviour
 whose trace passes the return has `Q` of that return. A second call in by
