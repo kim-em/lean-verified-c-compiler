@@ -1747,6 +1747,10 @@ with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 -- typed off the floats slice too, and its element with it.
 #guard typedAt "int f(double *p) { return 0; }" = some (true, true)
 #guard typedAt "double f(double *p, int i) { return p[i] + *p; }" = some (false, true)
+-- An element's value alone, with no other floating value in the function
+-- (an integer result, the load discarded), against an address alone.
+#guard typedAt "int f(double *p, int i) { (void)p[i]; return 0; }" = some (false, true)
+#guard typedAt "double *f(double *p) { return p + 1; }" = some (true, true)
 /-- `double`, and the constant `1.0`. -/
 def dblTy : Ast.QualType := .mk (.float .double) {} none
 def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0

@@ -92,9 +92,9 @@ theorem slice_ne_flt {q : QualType} {k : FloatKind} (h : Slice.QualType.slice? q
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
-/-- A pointer of the slice: to a structure or union, to `void`, or to a
-slice type or an array of a fixed, positive length of them
-(`Slice.QualType.elem?`). -/
+/-- A pointer of the slice: to a structure or union, to `void`, to a
+slice type, to an unqualified `float` or `double` (#869), or to an array
+of a fixed, positive length of them (`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨

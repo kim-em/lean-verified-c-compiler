@@ -2284,10 +2284,10 @@ private def idsPerm? (src : String) : Option (List String) :=
 the floats slice (`checkAt true`, since #692's S3b); `checkAt false` is
 the integer slice. `checkAt true` admits floating scalars: `float` and `double` objects, parameters and results, their
 arithmetic, comparisons, conversions, truth values, compound assignments
-and increments. Arrays of them as objects, element accesses of them,
-pointers to them, qualified ones and the floating builtins stay outside
-it even with the flag; a structure's or a union's floating array member
-is admitted as storage. -/
+and increments, and since #869 arrays of them, their element accesses
+and pointers to them, a structure's or a union's floating array member
+included. Qualified ones and the floating builtins stay outside it even
+with the flag. -/
 
 /-- Refused by `checkAt false`, accepted by `checkAt true` (`check`). -/
 private def floatsOnly (src : String) : Bool :=
@@ -2329,13 +2329,31 @@ private def floatsOnly (src : String) : Bool :=
 #guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
--- Off the floats slice, an element's value is refused.
+-- Each format on its own: a qualified `float` pointee or element, and a
+-- zero-length innermost dimension (GNU C), of either.
+#guard (idsAt? true "float f(const float *p) { return *p; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "float a[0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Off the floats slice, an element's value is refused, even discarded
+-- in a function with no other floating value; an address formed by
+-- arithmetic or decay is not, but a floating element's designator is
+-- refused even under `&` (`checkExpr` checks it with `checkObjTy`).
 #guard (idsAt? false "double f(double *p) { return *p; }").map (· != []) == some true
+#guard idsAt? false "int f(double *p) { (void)*p; return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { (void)*p; return 0; }" == some []
+#guard idsAt? false "double *f(void) { static double a[2]; return a + 1; }" == some []
+#guard idsAt? false "double *f(void) { static double a[2]; return &a[1]; }" == some ["slice.type"]
+#guard idsAt? false "double *f(double *p) { return &*p; }" == some ["slice.type"]
+#guard idsAt? true "double *f(void) { static double a[2]; return &a[1]; }" == some []
 -- A structure's or a union's floating array member: defined, initialised,
 -- and since #869 its elements read and written through `double *`.
 #guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
 #guard ids? "union U { double a[2]; int i; }; union U u = {{1.0, 2.0}}; int f(void) { return sizeof u.a; }" == some []
 #guard ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }" == some []
+#guard ids? "union U { double a[2]; int i; }; union U u; double f(int i) { u.a[i] = 1.5; return u.a[1 - i]; }" == some []
 -- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:
 -- admitted, the rounding left the default.
 #guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []

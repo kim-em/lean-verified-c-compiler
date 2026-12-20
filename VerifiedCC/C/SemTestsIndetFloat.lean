@@ -29,8 +29,10 @@ gives the read of `a[0]` an unspecified value (6.2.6.1p5, 3.19.2,
 .f64`), with byte 0 still `.undef`, gives a `mixed` value, and the
 comparison has no step.
 
-Block 0 is `a` (16 bytes: byte 0 `.undef`, the others holding their
-index, in place of the program's zeros).
+Block 0 is `a` (16 bytes, 16-aligned as `C.localAlign` makes an
+automatic array of 16 bytes: byte 0 `.undef`, the others holding their
+index, in place of the program's zeros). The designation of `a[0]` is
+taken as evaluated: the tests start at the load.
 
 * `a0_read_mixed`: the lvalue conversion of `a[0]` gives `mixed` of its
   eight bytes, and nothing else;
@@ -54,7 +56,7 @@ def dQT : QualType := .mk (.float .double) {} none
 
 /-- `a`, a `double [2]` whose byte 0 was never written. -/
 def aBlk : Block :=
-  { size := 16, align := 8, contents := fun j => if j = 0 then .undef else .int (BitVec.ofNat 8 j),
+  { size := 16, align := 16, contents := fun j => if j = 0 then .undef else .int (BitVec.ofNat 8 j),
     alive := true, addr := none, exposed := false, born := 0, died := none, kind := .object true, volatile := [] }
 
 /-- The memory before the read. -/
@@ -68,8 +70,11 @@ def a0Bytes : List AByte := [.undef, .int 1, .int 2, .int 3, .int 4, .int 5, .in
 /-- The value the read of `a[0]` gives. -/
 def a0Val : Val := .mixed a0Bytes
 
-/-- `a[0]` as an lvalue (a designator of the element; the load is by its
-type, `double`). -/
+/-- A stand-in for `a[0]` as an lvalue: a synthetic designator, named
+`a0`, of type `double`, whose evaluation is taken as done (its location,
+block 0 at offset 0, is the operand of `loadA0`). The tests pin the load
+after the designation and the comparison, not the subscript's
+evaluation. -/
 def a0L : Ast.Expr := .mk (.var (.local "a0")) dQT .lvalue default
 
 /-- The lvalue conversion of `a[0]`, its designator evaluated. -/

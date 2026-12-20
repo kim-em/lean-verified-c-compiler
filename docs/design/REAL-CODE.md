@@ -606,7 +606,7 @@ reference counts, `_Atomic` and `__atomic_fetch_sub`), as the tracker's
 `lean-*` rows show. PLAN.md, *Testing* item 4, lists the rest:
 milestone 14's prerequisites for `lean.h` and Lean's emitted C, and
 floating-point pointers (`lean_float_array_uget` and `uset` dereference
-`double *`). Ordinary string literals in expressions, which item 4 also
+`double *`), which are in the intake since #869. Ordinary string literals in expressions, which item 4 also
 names, are in the intake now (`docs/C-SEMANTICS.md`, *String
 literals*). The bootstrap is last.
 
@@ -702,8 +702,8 @@ objects, `va_copy` and `va_arg` (of a `double` too), and a flexible
 the slice since #869), which the VLA hides: with the VLA replaced by a fixed array, the
 `va_list` declarations get `slice.type` and `slice.init`. So the
 milestone 5 Autoconf project needs the VLA slice and those (RC-13 with
-its automatic `va_list` objects and floating part, RC-10, and floating
-pointers), or Expat regenerated with an Autoconf whose C99 test avoids
+its automatic `va_list` objects and floating part, and RC-10; the
+floating pointers are in since #869), or Expat regenerated with an Autoconf whose C99 test avoids
 the VLA, a change to the pinned record whose whole replacement test
 would need its own check. The toy Autoconf project
 (`tests/build-systems/autoconf`) calls `AC_PROG_CC`, whose C99 test
@@ -867,8 +867,8 @@ the table's last two rows are the option-only lanes (`-g`,
   assembly, not a `_Thread_local` object; TLS for CPython; VLAs and
   complex for musl and CPython, and VLAs for Expat's
   configure (whose C99 test also needs varargs definitions with automatic
-  `va_list` objects, flexible array members and floating pointers,
-  4.3).
+  `va_list` objects and flexible array members, the floating pointers
+  being in since #869, 4.3).
   TLS needs milestone 10 as well: a `_Thread_local` object is admitted
   only by the concurrent entry, even in a one-thread run
   (`docs/design/CONCURRENCY.md`, 6.1).

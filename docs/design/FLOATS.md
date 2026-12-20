@@ -2682,15 +2682,15 @@ it to be closed.
    INTEGER and 8 SSE, counted apart, `Slice.intCount`, `Slice.sseCount`)
    for a function, a used declaration and a call of a non-variadic type,
    and from `Typed.callArity` for a variadic call
-   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused: `long double`
+   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused at S3b (since
+   #869 the arrays of floating types, their element accesses and the
+   pointers to them are admitted, section 17): `long double`
    values and standalone objects (a member that only occupies storage
    stays in),
    arrays of floating types as objects and any floating element access
    (a structure's or a union's floating array member is admitted as
    storage, defined and initialised, as `struct S { double a[2]; } s =
-   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; since
-   #869 the arrays, their element accesses and the pointers are
-   admitted, section 17; an
+   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; an
    automatic initialisation whose path meets an array of arrays is
    refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
@@ -2723,9 +2723,11 @@ questions (at the end of this section).
 - the C semantics is by `CType`: `chunkOf` gives `.flt f`, `Decode.flt`
   reads it, and `Red.deref`, the loads and stores, `ptrAdd`, `ptrDiff`
   and `memcpy` are type-generic;
-- `Typed` reads only `isPtr` for `deref`, `ptrAdd`, `addrOf` and
-  `ptrDiff`. `nodeF`'s lvalue conversion and assignment read the
-  lvalue's `flt?`;
+- `Typed`'s `deref`, `ptrAdd`, `addrOf` and `ptrDiff` check the
+  pointer by `isPtr` and the pointee by its size (`ptrAdd` the index and
+  a positive scale, `ptrDiff` its result and the scale's bound), so a
+  new pointee kind needs no operator branch of its own. `nodeF`'s
+  lvalue conversion and assignment read the lvalue's `flt?`;
 - `lower` is by `CType` too (`styOf?`, `lvalue`, `readKind`);
 - selection and emission are generic over `Sty`: the load and store
   tables cover `Sty.all`, `.flt` included, and S2a emits `movss` and
@@ -2740,7 +2742,9 @@ need nothing.
   `CType.slice?` and `QualType.slice?` never give it, so floating
   scalars stay `flt?`'s, and every reader of `slice?` is unchanged
   (`accessSize`, `toBoolConv`, the integer typing);
-- `Ty.size (.flt k)` is `floatLayout k`'s size, 4 or 8. Its reader is
+- `Ty.size (.flt k)` is `floatLayout k`'s size: 4 or 8 for the two
+  kinds `elem?` and `object?` give (`Ty.flt` carries any `FloatKind`,
+  and `long double`'s 16 is never reached). Its reader is
   `checkAlign`, for `object?`'s element;
 - `QualType.elem?` gives `.flt k` for an unqualified `float` or
   `double` (`plainQuals`, as `flt?`). Through `CType.slice?`'s generic
@@ -2763,7 +2767,9 @@ No other trusted definition changes:
 - the C semantics and the target;
 - `Correctness.lean`.
 
-The statement-deps goldens move, since `Ty` is in every closure.
+The statement-deps goldens of the three statements whose closures
+hold the intake's `Ty` move (`TotalIntakeStatement`, `TotalWTStatement`
+and `NoStuckStatement`).
 Qualified pointees stay refused (`const double *`, `const double
 a[2]`): their lvalue conversion needs `flt?` of a qualified type, which
 is #870's.
@@ -2771,9 +2777,16 @@ is #870's.
 **The flag-off intake.** `checkAt false` is the integer slice that
 docs/design/AARCH64.md's floating row cites. Without a gate it would
 admit floating arrays, and pointers to floating types, as storage and as
-addresses. It would still admit no floating value, since every floating
-load, store, constant, parameter and operation still needs `flt?`,
-which only `nodeF` reads, and only with the flag. The alternative is a
+addresses. It would still admit no floating value: a floating scalar
+object type, parameter or result is refused by `checkObjTy` and
+`checkTy` with the flag off, and every floating load, store, constant
+and operation by `Typed`'s floating branches (`nodeF`), which need the
+flag. Not every address passes, though: `checkExpr` checks the type of
+every designator (`var`, `deref`, `member`) with `checkObjTy`, even
+under `&`, so `&a[1]` and `&*p` of a floating element are refused
+(`slice.type`) with the flag off, while
+`a + 1` and `p` are admitted. That is a refusal, so it is allowed; it
+is pinned in `IntakeTests`. The alternative is a
 refusal at `false`, in `checkTy` and `checkObjTy`, of a `Ty` that
 contains `.flt`. That costs more trusted text, for a flag no statement
 reads (Q1).
@@ -2789,48 +2802,74 @@ reads (Q1).
   `Ty.size (.flt k)`.
 
 **Decision-72 audit.**
-1. *Character-written bytes read as a float.* `Decode.flt` of integer
-   bytes is defined, as 6.5p7 (a character lvalue) and 6.2.6.1p4 have
-   it.
+1. *Character-written bytes read as a float.* Bytes written through a
+   character lvalue into a declared `float` or `double`, then read as
+   that object: `Decode.flt` of integer bytes is defined, as 6.5p7 (a
+   character lvalue) and 6.2.6.1p4 have it. The other direction is not
+   C17's: reading the bytes of a character array as a `double`
+   (`*(double *)buf`, `_Alignas(double) unsigned char buf[8]`) is
+   undefined by 6.5p6-7, the bytes' effective type being
+   `unsigned char`. The model defines it too (`c17-3`: no effective-type rule,
+   more defined than C17, a restriction on the compiler only).
 2. *Indeterminate bytes.* A floating load of bytes any of which is
-   `.undef` gives `mixed` (`Decode.indet`), and a use of it is
-   undefined.
+   `.undef` gives `mixed` (`Decode.indet`). A use that needs a
+   determinate value (arithmetic, a comparison, a branch, a conversion,
+   passing or returning it) is then undefined; a copy into a
+   non-volatile object of the same type (`Mem.encode` writes the bytes
+   back), or discarding it, is not.
    - binary32 and binary64 have no non-value representation (F1). An
-     array is never `register`-like, since an element access decays it,
-     so 6.3.2.1p2 does not apply, and C17 gives an unspecified value.
+     array not declared `register` is never `register`-like, since an
+     element access decays it (a `register` array's decay is
+     `c17-19`'s), so 6.3.2.1p2 does not apply, and C17 gives an
+     unspecified value.
      The semantics is therefore less defined than C17.
    - `double a[2]; return a[0] > 0;` reaches this case.
-   - It is `c17-147`'s class (#574), but that row names only integer
-     loads. Since S3b the case is already reachable through a floating
-     member of an addressed structure with no initialiser (Q2).
+   - It is `c17-147`'s class (#574), but that row named only integer
+     loads. Since S3b the case is already reachable through an
+     addressed floating scalar and through a floating member of an
+     addressed structure with no initialiser (Q2).
 3. *NaN payloads.* Memory does no canonicalisation (F9, `Decode.flt`),
    and neither do `movss` and `movsd`.
-4. *Aliasing through `char *`.* A character read of a float's bytes is a
-   `LoadChar` of integer bytes. The representation classifiers judge by
-   syntax and do not depend on the type. Type-based alias analysis is
-   excluded by `c17-3`.
+4. *Aliasing through `char *`.* A character read of a float's
+   determinate bytes is a `LoadChar` of integer bytes. The
+   representation classifiers (`ptrConvQualOnly`) follow conversion
+   chains by syntax, but `qualOnlyPtrConv` judges the chain's start by
+   type, and recognises integer and composite pointees only: so a round
+   trip `(double *)(void *)&d` counts as changing the type, as
+   `(int **)(void *)&p` already does (their documented conservative
+   case), where `(int *)(void *)&i` does not. Type-based alias analysis
+   is excluded by `c17-3`.
 5. *`memcpy` of float arrays.* `Red.memcpy` copies bytes.
-   - The `.undef` markers are `c17-149`'s, whose row already names
-     floating loads.
+   - Copying the `.undef` markers is `c17-149`'s; a floating load of
+     the copied bytes afterwards is `c17-147`'s (item 2).
    - Dead pointer fragments are `c17-143`'s. Its row says that
      pointers to floating types are refused (#869), so its text changes:
      the class becomes reachable directly.
 6. *Misaligned pointers.* `(double *)buf`, for an unrevealed
-   `unsigned char buf[16]`, is `c17-129`'s class with a floating
+   `unsigned char buf[8]` whose recorded alignment is 1 (a 16-byte
+   array is 16-aligned, `C.localAlign`, so no placement misaligns it), is `c17-129`'s class with a floating
    destination: alignment that depends on placement (blocking, #925).
    The row's text needs updating, and no refusal is added (Q3).
 
-**Tests.** Each test is checked to fail without the change.
+**Tests.** The admissions are checked to flip: on the base they are
+refused (a scratch build with the `elem?` and `object?` floating cases
+removed refuses `float-arrays.c` and `dsum.c`, and the mutation blocks
+are killed by their named tests). The exclusions (`const double *`,
+`const float *`, qualified floating arrays, `long double`, zero-length
+floating arrays) passed on the base too and are expected to keep
+passing. `SemTestsIndetFloat` pins the C semantics, unchanged by #869:
+it is expected to flip when #574 lands.
 - `IntakeTests`: the floating-array and floating-pointer guards above
   flip, and their positive neighbours are added.
 - An accept fixture, `tests/intake/accept/float-arrays.c`, with an
   `accept-env` component built by gcc, compared with gcc by the
-  intake area. It covers:
-  - a `double *` passed to and from foreign code;
+  intake area, at the default level and at `-O1`. It covers:
+  - `double *` and `float *` passed to and returned from foreign code;
   - a NaN payload's round trip through an array and through
     `memcpy`, and `-0.0`;
   - a float's bytes read through `unsigned char *`;
-  - a two-dimensional `double` array;
+  - a two-dimensional `float` array, through a pointer to a row (a
+    two-dimensional `double` array is an `IntakeTests` guard);
   - `s.a[i]` of a floating array member;
   - pointer arithmetic and subtraction.
 - An ABI test passing `double *` and `float *` arguments and results in
@@ -2860,9 +2899,11 @@ test.
   and run as gcc's at `-O0` and `-O1`.
 - The ABI coverage is in the accept fixture
   (`tests/intake/accept/float-arrays.c`, with its gcc-built component in
-  `accept-env`): pointers to `double` and `float` passed and returned in
-  both directions, with a callback. There is no separate `abi.py`
-  subcommand.
+  `accept-env`), with no separate `abi.py` subcommand. Arguments of both
+  pointer types go both ways. Results: gcc's `env_pick` returns a
+  `float *` and `env_last` a `double *` to the unit, and the unit's
+  `unit_mid` returns a `double *` and `unit_at` a `float *` to gcc's
+  `env_cb`, a callback; each result is dereferenced and printed.
 - The tracker's `floats` demo is now `dnorm.c`, refused for a pointer
   to `const double` (#870). `dsum.c` compiles, and is in `LEAN_OK`.
 

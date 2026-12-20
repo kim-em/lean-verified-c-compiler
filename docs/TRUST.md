@@ -755,7 +755,10 @@ and subscripted (`struct S { double a[2]; } s = {{1.0, 2.0}};`, then
 arrays is refused, `slice.init`, as for any element type,
 `Slice.rowsOnPath`). These types are flag-independent, so the integer
 slice (`checkAt false`) admits them too, as storage and addresses
-only: every floating value needs the flag (`Typed.nodeF`). And, when
+only: every floating value needs the flag (`Typed.nodeF`), and so does
+every floating element's designator, even under `&` (`Slice.checkExpr`
+checks it with `checkObjTy`): `&a[1]` and `&*p` are refused there, `a + 1`
+and `p` admitted. And, when
 the frontend elaborates it,
 a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
 `FE_DYNAMIC`, both leaving the default rounding. The frontend itself

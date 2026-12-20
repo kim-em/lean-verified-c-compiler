@@ -1285,7 +1285,8 @@ and aggregate trailing arguments, and variadic definitions
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
 The intake accepts objects whose type is an array of arrays of an
-integer or pointer type of the slice, to any depth (`int m[2][3]`,
+integer or pointer type of the slice (and since #869 of an unqualified
+`float` or `double`, docs/design/FLOATS.md section 17), to any depth (`int m[2][3]`,
 `unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
 (`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
 state_t[4][4]`), with what C17 does with them: the decay of an array of

@@ -3,21 +3,27 @@
    writes, pointer arithmetic, subtraction and comparison, a pointer to a
    row of a two-dimensional array, a structure's floating array member,
    pointers passed to and returned from foreign code (float-arrays.c in
-   accept-env) in both directions, a float's bytes through unsigned char *, bytes written
-   as characters read back as a double, and the bits of a signalling NaN
-   with a payload and of -0.0 kept through element copies and through
-   __builtin_memcpy (C17 6.2.6.1p4; docs/design/FLOATS.md, F9). Prints
-   with putchar only, so that it also links freestanding. */
+   accept-env) in both directions, for both pointer types, a float's
+   bytes through unsigned char *, and bytes written as characters into a
+   declared double and read back as that double (C17 6.2.6.1p4, 6.5p7).
+   The bits of a signalling NaN with a payload and of -0.0 are kept
+   through typed element copies (docs/design/FLOATS.md, F9) and through
+   __builtin_memcpy (C17 6.2.6.1p4). Every pointer stays within the
+   array it was formed from. Prints with putchar only, so that it also
+   links freestanding. */
 int putchar(int c);
 void env_fill(double *p, int n);
 double env_sum(double *p, int n);
 float *env_pick(float *a, int i);
+double *env_last(double *p, int n);
 double env_cb(double *p, int n);
 
-/* Called back from the foreign component with a pointer to a double
-   array, returning a pointer into it and reading a float element. */
+/* Called back from the foreign component with pointers to a double and
+   a float array, returning pointers into them and reading a float
+   element. */
 double *unit_mid(double *p, int n) { return p + n / 2; }
 float unit_get(float *p, int i) { return p[i]; }
+float *unit_at(float *p, int i) { return p + i; }
 
 static double g[4] = {0.5, 1.25, -2.0};
 static float m[2][3] = {{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}};
@@ -52,8 +58,8 @@ int main(void) {
 
   float (*row)[3] = m;
   row[1][2] *= 2.0f;
-  float *pm = &m[0][0];
-  num((int)(pm[5] + row[0][1])); putchar('\n');
+  float *pm = m[1];
+  num((int)(pm[2] + row[0][1])); putchar('\n');
 
   struct S s = {7, {1.5, 2.5, 3.5}};
   double *sa = s.a;
@@ -63,7 +69,8 @@ int main(void) {
   double e[3];
   env_fill(e, 3);
   num((int)(env_sum(e, 3) * 4.0)); putchar('\n');
-  float *pk = env_pick(&m[0][0], 4);
+  num((int)(*env_last(e, 3) * 4.0)); putchar('\n');
+  float *pk = env_pick(m[1], 1);
   *pk = -1.5f;
   num((int)(m[1][1] * 2.0f)); putchar('\n');
   num((int)(env_cb(a, 5) * 10.0)); putchar('\n');
@@ -84,8 +91,8 @@ int main(void) {
   hex((const unsigned char *)cp, 8);
   hex((const unsigned char *)&cp[1], 8);
   double mc[2];
-  __builtin_memcpy(mc, nz, sizeof nz);
-  hex((const unsigned char *)mc, 16);
+  __builtin_memcpy(&mc, &nz, sizeof nz);
+  hex((const unsigned char *)&mc, sizeof mc);
   num(mc[0] != mc[0]); putchar('\n');
   num(mc[1] == 0.0); putchar('\n');
   return 0;

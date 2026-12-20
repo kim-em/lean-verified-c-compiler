@@ -195,13 +195,13 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   arithmetic, comparisons, negation, truth values and conversions (to and
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
-  floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins, a file-scope `#pragma STDC
-  FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
-  may be of a floating type: its elements are initialised by stores at
-  their offsets (an automatic initialisation through an array of arrays
-  is refused for every element type, `rowsOnPath`), but no expression
-  reaches them (that takes a pointer to a floating type). `check`, the intake of the
+  floating computation type. Since #869 also arrays of them and pointers
+  to them, with their element accesses (`Ty.flt`), and a structure's or
+  a union's floating array member, initialised by stores at its
+  elements' offsets (an automatic initialisation through an array of
+  arrays is refused for every element type, `rowsOnPath`) and
+  subscripted. Not: qualified ones, the floating builtins, a file-scope
+  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 
@@ -412,10 +412,11 @@ end
 
 The floating types are checked with `floats := true` only
 (docs/design/FLOATS.md, *Status (floats PR 3b-1)*): `float` and `double`
-(binary32 and binary64, `C.fltFmt`), unqualified. They are not `Ty`s:
-`QualType.slice?` has none, so the checks with `floats := false`, the
-language the compiler accepts (`check`, `InSlice`), are those of the
-integer slice, unchanged.
+(binary32 and binary64, `C.fltFmt`), unqualified. They are not values'
+`Ty`s: `QualType.slice?` has none, so the checks with `floats := false`
+are those of the integer slice for every value. The language the
+compiler accepts (`check`, `InSlice`) is `floats := true` since #692's
+S3b.
 
 Since #869 the slice also has arrays of unqualified `float` and `double`
 (`QualType.object?`) and pointers to them (`QualType.elem?`), through
@@ -423,7 +424,11 @@ Since #869 the slice also has arrays of unqualified `float` and `double`
 that `QualType.slice?` still gives no floating type. The floating values
 an element access reads or writes are checked with `floats` only, as a
 scalar's (`Typed.nodeF`); without it these types are storage and
-addresses alone. -/
+addresses alone. Not every address: `checkExpr` checks the type of
+every designator (`var`, `deref`, `member`) with `checkObjTy`, which
+refuses a floating scalar without the flag, so a floating element's
+designator is refused there even under `&` (`&a[1]`, `&*p`), while
+`a + 1` and `p` are not. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
@@ -485,9 +490,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, the float and double pointed to unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, the float and double pointed to unqualified)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -498,9 +503,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, the float and double elements and pointees unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, the float and double elements and pointees unqualified)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be
@@ -3186,7 +3191,9 @@ While a byte still holds `.undef`:
   a by-value entry (`deepAll` fails too; completeness is
   `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
-  a character, `_Bool` or enumerated type) of a member any of whose
+  a character, `_Bool` or enumerated type), or a floating read
+  (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
+  of an element of its floating array member), of a member any of whose
   bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
   (arithmetic, a comparison, a branch, passing or returning it) is
   undefined where C17 gives an unspecified value (a copy into an object of
