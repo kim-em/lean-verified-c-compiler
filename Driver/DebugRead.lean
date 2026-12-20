@@ -426,8 +426,15 @@ def read (b : ByteArray) : Except String Debug := do
   let secs ← sections b
   let isDebug (s : Section) := debugFamilies.any (bytesStartWith s.raw)
   -- GNU `as` 2.41 also writes the zlib-gnu envelope (`ZLIB` and the
-  -- 8-byte size) into link-once and LTO debug sections it does not rename.
-  let compressed := secs.any fun s => (isDebug s && (s.flags &&& shfCompressed != 0 || bytesStartWith s.data "ZLIB")) ||
+  -- 8-byte size) into link-once and LTO debug sections it does not
+  -- rename. Only those families are tested for it: they are refused
+  -- below in any case, so the test changes only which refusal is given,
+  -- and an ordinary `.debug_str` beginning with the name `ZLIB.c` is
+  -- not taken for compressed.
+  let envelope (s : Section) :=
+    (bytesStartWith s.raw ".gnu.linkonce.w" || bytesStartWith s.raw ".gnu.debuglto_") &&
+      s.data.size ≥ 12 && bytesStartWith s.data "ZLIB"
+  let compressed := secs.any fun s => (isDebug s && s.flags &&& shfCompressed != 0) || envelope s ||
     bytesStartWith s.raw ".zdebug_"
   let present := secs.any fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name
   if compressed then return { present, compressed, units := [] }
@@ -526,7 +533,7 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
     | some u =>
       if input then
         throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no .debug_info or .debug_line section (they were not assembled, or were removed, as lean-cc leaves them)"
-      return some s!"lean-cc: {file}: no debug information: no .debug_info or .debug_line section, though the unit {u.what} was compiled with DWARF {u.version} debug information (removed after the compile), so no version is checked"
+      return some s!"lean-cc: {file}: no .debug_info or .debug_line section, though the unit {u.what} records DWARF {u.version} debug information, so no DWARF version is checked"
   if exclusive && want.isEmpty then
     throw s!"lean-cc: {file}: it has a .debug_info or .debug_line section, but its one unit {", ".intercalate (us.map (·.what))} records no debug information (debug level 0, or no code)"
   for u in us do
@@ -540,7 +547,7 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
         throw s!"lean-cc: {file}: {grp.length} of its units, {u.what} among them, record DWARF {u.version} debug information, but {file} has {ms.length} compilation units named {repr u.name} in {repr u.dir}{hint}"
       for c in ms do
         unless c.version == u.version && c.lineVersion == some u.version do
-          throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but {file} has a compilation unit named {repr u.name} in {repr u.dir} of version {c.version}, with a line table of version {(c.lineVersion.map toString).getD "none"}"
+          throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but {file} has a compilation unit named {repr u.name} in {repr u.dir} of version {c.version}, {match c.lineVersion with | some l => s!"with a line table of version {l}" | none => "with no DW_AT_stmt_list (no line table)"}"
     else if !ms.isEmpty then
       throw s!"lean-cc: {file}: the unit {u.what} records no debug information (debug level 0, or no code), but {file} has a compilation unit named {repr u.name} in {repr u.dir}"
   if exclusive then

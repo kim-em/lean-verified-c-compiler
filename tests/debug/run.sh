@@ -677,7 +677,7 @@ ctl() {
   local what=$1; shift
   rm -f rb-app
   if "$cc" -fvcc-require-image-check "$@" -o rb-app > rb.std 2> rb.err && ./rb-app && "$cc" --check-image=rb-app >> rb.std 2>> rb.err \
-     && ! grep -q "debug information" rb.err; then echo "PASS readback: $what: links checked, runs and passes --check-image"
+     && ! grep -qE "debug information|no \.debug_info or \.debug_line section" rb.err; then echo "PASS readback: $what: links checked, runs and passes --check-image"
   else echo "FAIL readback: $what: $(head -2 rb.err)"; fi
 }
 # The controls: the driver's own object, the -S output assembled as
@@ -685,8 +685,9 @@ ctl() {
 # member, a data-only unit (no file table, so no compilation unit), a
 # unit under a map ending in '/' (GNU as keeps DW_AT_comp_dir's spelling,
 # as with GCC), the two ld -r objects with gcc's units, and a
-# --gc-sections link that discards a -g unit (whose compilation unit the
-# image then lacks: only kept units are checked).
+# --gc-sections link that discards a -g unit's code (the test checks the
+# discarded-unit listing: only kept units are checked), and a unit named
+# ZLIB.c, whose .debug_str begins with the bytes "ZLIB" (not compressed).
 ctl "own" c4.o m4.o
 ctl "-S then as --gdwarf-4" c4as.o m4.o
 ctl "ld -r" r4.o
@@ -699,6 +700,7 @@ ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
 grep -q "^lean-cc: rb-app: discarded unit u.c " rb.std rb.err \
   && echo "PASS readback: the --gc-sections control's u.c is listed as discarded" \
   || echo "FAIL readback: the --gc-sections control did not discard u.c"
+cp calls.c ZLIB.c && ctl "a unit named ZLIB.c (its .debug_str begins \"ZLIB\")" -gdwarf-4 ZLIB.c main.c
 # A foreign unit whose name is not UTF-8 (GNU as writes the bytes as
 # given): no lean-cc unit's name, so not a match, and not a reason to
 # refuse, beside the units or in an ld -r object of two records.
@@ -769,8 +771,8 @@ rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 
 rm -f rb-st
 if "$cc" -fvcc-require-image-check -Wl,--strip-debug c4.o m4.o -o rb-st 2> rb.err && ./rb-st \
    && grep -qF "the image has no .debug_info or .debug_line section" rb.err \
-   && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no debug information" rb.err; then
-  pass "readback: a link under -Wl,--strip-debug links checked with a note, and --check-image reports no debug information"
+   && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no .debug_info or .debug_line section, though the unit" rb.err; then
+  pass "readback: a link under -Wl,--strip-debug links checked with a note, and --check-image notes that no DWARF version is checked"
 else fail "readback: -Wl,--strip-debug: $(head -2 rb.err)"; fi
 # A link that compresses them (allowed, inputs uncompressed): the link
 # passes; --check-image refuses with the compressed verdict, in each zlib

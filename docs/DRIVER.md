@@ -1541,10 +1541,15 @@ per occurrence):
   there, under another pair, therefore escapes only if enough other
   compilation units still satisfy its group; an input of its own
   refuses it.
-- An image without them, though a unit expected them, gets the note
-  "no debug information" and no version verdict. So does the output of
-  a link under `-Wl,--strip-debug`, whose inputs were checked.
-- A compressed debug section (`SHF_COMPRESSED`, or a `.zdebug_` name)
+- An image without them, though a unit expected them, gets no version
+  verdict: `--check-image` notes "no .debug_info or .debug_line
+  section", so no DWARF version is checked. The checked link of a link
+  under `-Wl,--strip-debug` notes that the image has neither section and
+  that its units were checked in the link's inputs, where the version
+  verdict already ran.
+- A compressed debug section (`SHF_COMPRESSED`, a `.zdebug_` name, or
+  the zlib-gnu `ZLIB` envelope in a GNU link-once or LTO debug section,
+  which GNU `as` does not rename)
   gets its own refusal, "its debug sections are compressed", whenever a
   file with source units is checked. Such sections are not decompressed
   (docs/COMPLETENESS.md, #990). A checked link under
