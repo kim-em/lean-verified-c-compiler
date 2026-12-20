@@ -1530,10 +1530,11 @@ theorem bool_init_ptrs : True := by
   trivial
 
 /-- The names `src`'s defined globals' typed static initialisers refer
-to (`C.staticInitRefs`) that `C.usedSyms` does not take from the program:
-such a name, when the unit only declares it (a definition, a tentative
-one included, C17 6.9.2p2, gets a block anyway), gets no startup block,
-so `InitExprsOK` holds vacuously for it (issue #922). `none` if the
+to (`C.staticInitRefs`) that `C.usedSyms` does not take from `src`'s one
+elaborated unit. Such a name gets no startup block when no linked unit
+defines it (a definition, a tentative one included, C17 6.9.2p2, gives
+one) or uses it otherwise (`Linked.resolve`), and then `InitExprsOK`
+holds vacuously for it (issue #922). `none` if the
 frontend rejects `src`. -/
 def typedOnlyRefs (src : String) : Option (List String) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
@@ -1543,18 +1544,21 @@ def typedOnlyRefs (src : String) : Option (List String) :=
       | none => [])
   | .error _ => none
 
-/-- Issue #922: `BoolInit` is the source path's only guard against a
-static initialiser that names a symbol only its typed form keeps. A
-`_Bool`'s `a + 100`, whose flat form is the byte 1, is such a unit and is
-refused (here `a` is a tentative definition, which gets a block anyway as
-the unit defines it, but `usedSyms` still misses it; `ri-922` in
-tests/run.sh is #922's declaration-only form). The units RC-1b's structure and
-union scan admits keep no such name: a pointer member's address is in
-the flat form (`{ a + 100 }`); a pointer member's or pointer object's
-pointer condition is folded out of the typed initialiser too
-(`foldPtrConds`, c17-87's erasure); an overridden member is dropped from
-it (6.7.9p19, c17-156), and in an object holding only integers it is
-scanned and refused anyway. -/
+/-- Issue #922: `BoolInit` is one of the source path's guards against a
+static initialiser that names a symbol only its typed form keeps (the
+slice check is another: `__builtin_add_overflow_p(0, 0, x)` in a pointer
+member keeps `x` only there and is refused as `slice.builtin`, `ri-922-slice`
+in tests/run.sh; Codex round 10 on PR #848). A `_Bool`'s `a + 100`, whose
+flat form is the byte 1, is such a unit and is refused by `BoolInit` (here
+`a` is a tentative definition, which gets a block anyway as the unit
+defines it, but `usedSyms` still misses it; `ri-922` in tests/run.sh is
+#922's declaration-only form). These shapes, which RC-1b's structure and
+union scan admits or refuses, keep no such name: a pointer member's
+address is in the flat form (`{ a + 100 }`); a pointer member's or
+pointer object's pointer condition is folded out of the typed
+initialiser too (`foldPtrConds`, c17-87's erasure); an overridden member
+is dropped from it (6.7.9p19, c17-156), and in an object holding only
+integers it is scanned and refused anyway. -/
 theorem bool_init_typed_only_refs : True := by
   run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
@@ -1567,6 +1571,9 @@ theorem bool_init_typed_only_refs : True := by
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [(2, 33)])
+  -- A pointer member's operand the slice refuses, not `BoolInit`.
+  run_tac expectEq (typedOnlyRefs "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some ["x"])
+  run_tac expectEq (boolInitCols "int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };") (some [])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
@@ -1936,6 +1943,11 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ enum E { K = sizeof(_Bool) } typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
   run_tac expectEq (boolInitCols "struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };") (some [(2, 37), (2, 64)])
   run_tac expectEq (boolInitCols "int plain; typedef __typeof__(plain) T;\nstruct { int plain; } s = { .plain = 1 };") (some [(2, 30)])
+  -- A typedef nested in a later declarator sees the names of the earlier
+  -- ones (C17 6.2.1p7; Codex round 10 on PR #848: `C` was not marked):
+  -- as a member designator, and as a pointer member's cast.
+  run_tac expectEq (boolInitCols "int f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; 0; }))];\n  static struct { int C; } s = { .C = 1 };\n  return s.C;\n}") (some [(3, 35)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  typedef _Bool B, A[sizeof(({ typedef B C; static struct { int *p; } s = { (C)(a + 100) ? a : 0 }; 0; }))];\n  return 0;\n}") (some [(3, 78)])
   run_tac expectEq (boolInitCols "enum { E = 1 }; struct { _Bool b; } s = { .b = E, .b = 1 };") (some [])
   -- Its rejecting companion: the overridden element is scanned, not
   -- skipped as a non-integer's (Codex round 9 on PR #848).
@@ -1944,7 +1956,7 @@ theorem bool_init_comp : True := by
   -- (a non-integer leaf, not only a pointer); a wide string initialises
   -- an `int` array (6.7.9p15).
   run_tac expectEq (boolInitCols "int v; struct { int n; double f; } s = { .n = 0 && &v, .n = 1 };") (some [])
-  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { L\"a\" };") (some [])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { (L\"a\") };") (some [])
   run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
   run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
   -- The pinned frontend's folds the c17-156 entries describe, directly: an

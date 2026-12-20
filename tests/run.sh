@@ -4843,9 +4843,10 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # InitExprsOK would hold vacuously; the scan refuses the name.
 # ri-agg-922 is the same name in an overridden member of an object
 # holding only integers (dropped from the typed initialiser too, c17-156),
-# refused as every element of such an object is scanned. DriverTests'
-# bool_init_typed_only_refs checks that the units RC-1b admits keep no
-# such name.
+# refused as every element of such an object is scanned (but a string
+# literal, strElem, where no typed scalar is placed). DriverTests'
+# bool_init_typed_only_refs checks example shapes RC-1b admits, which
+# keep no such name; ri-922-slice (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
@@ -4882,6 +4883,14 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
   else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
 done
+# Issue #922's form behind the slice, not BoolInit: a pointer member's
+# overflow predicate keeps `x` only in the typed initialiser (the flat
+# form is a null pointer), and the full intake refuses it (slice.builtin;
+# Codex round 10 on PR #848).
+printf 'extern int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };\nint main(void) { return 0; }\n' > "$out/ri-922-slice.c"
+if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake: ri-922-slice.c must be refused (slice.builtin)"
+else grep -q "^$out/ri-922-slice.c:2:50: error: the overflow predicates .* \\[slice\\.builtin\\]$" "$out/s1.err" \
+  && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper

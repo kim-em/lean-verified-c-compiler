@@ -37,9 +37,10 @@ refuses its type) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
 `;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
 in a few passes over the unit's tokens (PR #53, review 3: an index by
-position, the typedef and hazard scans (each constant work per token,
-Codex round 9 on PR #848: the typedef scan keeps its nesting depth as a
-count), then each initialiser, linear
+position, the typedef and hazard scans (each amortised constant work
+per token, Codex round 9 on PR #848: the typedef scan keeps its nesting
+depth as a count, and records each name it collects once, at a `,` or
+`;` after it), then each initialiser, linear
 in the sum of the initialisers' spans: that is linear for disjoint
 initialisers, but a block-scope static object declared in a statement
 expression inside another's initialiser has its own initialiser too,
@@ -50,7 +51,8 @@ declarators of static objects nested in its array bounds, Codex round 6),
 plus the array depths of the objects' types (`boolInitPtrs`), and
 the refusals put in source order by bucketing on their token index;
 and for a structure or union a pass over its typed initialiser as the
-frontend expands it, `scalars`), with the pragmas
+frontend expands it, `scalars`, and when some aggregate has a non-zero
+initialiser the composite worklist, `nonIntComps`), with the pragmas
 the parser lifts out taken out first. A definition with no explicit
 initialiser (zero-initialised, C17 6.7.9p10, a tentative definition
 included, 6.9.2p2) passes, as does a declaration that defines nothing. The
@@ -604,13 +606,18 @@ structure TdFrame where
   compound statement or initialiser list, which ends the specifiers
   before it (Codex round 5 on PR #848: `int f(int a[sizeof(_Bool)]) {
   ... } typedef int T;` and `if (sizeof(_Bool)) {} typedef int T;` mark
-  no `T`). -/
+  no `T`). The scan does not tell an initialiser list opened here from
+  a compound statement: both open a level with `stmt` and without
+  `prop`, and so do the lists nested in it (`struct { int a[1]; } s = {
+  { 1 } };`, Codex round 10 on PR #848); no `typedef` keyword can follow
+  an initialiser in its own declaration (C17 6.7p1: the specifiers come
+  first), so the declaration's `,` or `;` comes before any that matters. -/
   stmt : Bool := true
   /-- When this group closes, `any` reports to the enclosing level's
   `pre`: a parenthesis or bracket group, any brace group inside one (a
   statement expression, a compound literal's list) or opened at a level
-  that does not hold statements (a list inside a tag's list or an
-  initialiser, `enum E { K = sizeof (int){(_Bool)0} }`), and a tag's list (`enum E { K = sizeof(_Bool) }
+  that does not hold statements (inside a tag's list, `enum E { K =
+  sizeof (int){(_Bool)0} }`, or a group under one of these), and a tag's list (`enum E { K = sizeof(_Bool) }
   typedef T;`); not a function body or compound statement, whose
   declarations end before the next one starts (its `any` still reaches
   the enclosing level's `any`, for a statement expression around it). -/
@@ -655,7 +662,10 @@ typedef int T; ... })` does not record `T`). Every identifier from a
 declaration's keyword to its `;` is one of its names (a referenced one
 too, `plain` in `typedef __typeof__(plain) T;`), but those of a
 declaration nested in it, which are that one's; a `_Bool` or `typeof`
-keyword or name of `bool` there marks it, and the levels it is in. -/
+keyword or name of `bool` there marks it, and the levels it is in. A
+marked declaration's names so far are recorded at each `,` at its own
+level too (the end of a declarator, whose name is in scope from there,
+C17 6.2.1p7), so a `typedef` nested in a later declarator sees them. -/
 def typedefStep (a : TdSt) (t : Token) : TdSt :=
   let f := a.top
   let close (a : TdSt) : TdSt := match a.outer with
@@ -690,6 +700,20 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
         | [] => { a with tds := [] }
       else { a with top := { f with pre := false, tag := 0 } }
     | [] => { a with top := { f with pre := false, tag := 0 } }
+  | .punct .comma =>
+    -- The end of a declarator of a declaration already marked: its names
+    -- are in scope from here (C17 6.2.1p7), for a `typedef` nested in a
+    -- later declarator (`typedef _Bool B, A[sizeof(({ typedef B C; 0;
+    -- }))];` marks `C`, Codex round 10 on PR #848). Each name is
+    -- published once: the list starts again.
+    match a.tds with
+    | (l, ns, b, blk) :: r =>
+      if l == lvl && b then
+        { a with bool := ns.foldl (·.insert ·) a.bool,
+                 block := if blk then ns.foldl (·.insert ·) a.block else a.block,
+                 tds := (l, [], b, blk) :: r, top := { f with tag := 0 } }
+      else { a with top := { f with tag := 0 } }
+    | [] => { a with top := { f with tag := 0 } }
   | .punct .lparen | .punct .lbracket =>
     -- A tag is kept only through an attribute's arguments (`struct
     -- __attribute__((packed)) S`): a parenthesised declarator ends it
@@ -1095,9 +1119,12 @@ literal's own `(`, refused whatever the member's type. The frontend
 takes two paths: `compoundAsList?` expands a literal in parentheses
 (`((struct T){7})`, it unwraps them) as the list initialising a
 structure or union member, a GNU extension; one after `__extension__`
-it elaborates as an expression (`elabRaw` peels the keyword), its static
-object's value (an ISO C17 one, `{ (__extension__ (int *[1]){0}) }`, or
-`init.not-constant` for a structure's), and this function refuses both
+it elaborates as an expression (`elabRaw` peels the keyword): an ISO
+C17 one, whose static object's address the element is by array-to-pointer
+conversion (`{ (__extension__ (int *[1]){0}) }`, C17 6.3.2.1p3), or, for
+a structure's value, the frontend's own `init.not-constant`, given
+before this scan runs. This function refuses both, when elaboration
+succeeds
 (Codex rounds 7 and 8 on PR #848) (Codex round 3 on PR #848: a pointer first in it hid
 an integer member). The literal must be the whole element, its list's
 `}` its last token: one inside another expression (`(int *[1]){0}[0]`,
@@ -1153,10 +1180,11 @@ that fails its check, the earliest in source order of:
   the typed initialiser `si` places in it (`scalars`, by the position
   the frontend gives it, `idx`) is not of an integer type: a pointer
   member is not scanned, as a pointer object's initialiser is not
-  (issue #807). An element that is a string literal, parenthesised or
-  not (`strElem`: it initialises a character or wide array, C17
-  6.7.9p14 and p15), is
-  not scanned. Any other element no scalar is placed in, one a later
+  (issue #807). An element no typed scalar is placed in that is a
+  string literal, parenthesised or not (`strElem`: it initialises a
+  character or wide array, C17 6.7.9p14 and p15), is not scanned; one
+  the typed initialiser places as a scalar (a `_Bool` member's `"x"`)
+  gets its member's scan. Any other element no scalar is placed in, one a later
   designator overrode (C17 6.7.9p19), is scanned as an integer's when
   the object's type holds only integers (`ni` false), and not scanned
   otherwise: its member is not known, and may be a pointer (`.buf =
