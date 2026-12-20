@@ -5399,6 +5399,18 @@ done
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
   || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
+# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
+# issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
+# scripts/intake-lean-h.py regenerates with vcc-frozen-fixture now. SKIP
+# (printed with its reason) on a host whose toolchain or system headers are
+# not those the module lists; a changed source fails on every host.
+if (cd "$root" && lake build vcc-frozen-fixture > "$out/intake-lean-h-build.log" 2>&1) \
+    && [ -x "$root/.lake/build/bin/vcc-frozen-fixture" ]; then
+  python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ] && grep -q '^PASS' "$out/intake-lean-h.log"; then pass "intake: $(grep -m1 '^PASS' "$out/intake-lean-h.log" | cut -c6-)"
+  elif [ "$r" -eq 0 ] && grep -q '^SKIP' "$out/intake-lean-h.log"; then grep -m1 '^SKIP' "$out/intake-lean-h.log"
+  else fail "intake: scripts/intake-lean-h.py --check (exit $r): $(tail -3 "$out/intake-lean-h.log")"; fi
+else fail "intake: lake build vcc-frozen-fixture failed: $(tail -3 "$out/intake-lean-h-build.log")"; fi
 fi # intake
 
 if area scripts; then

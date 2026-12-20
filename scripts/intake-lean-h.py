@@ -18,16 +18,24 @@ classification the frozen intake prunes by), with the SHA-256 of each
 system file, since the program depends on the host's headers and the
 toolchain's.
 
-  intake-lean-h.py [--fixture-tool PATH]
+  intake-lean-h.py [--fixture-tool PATH] [--check]
 
 The fixture tool defaults to .lake/build/bin/vcc-frozen-fixture
-(`lake build vcc-frozen-fixture`). Exit status 1 if a step fails.
+(`lake build vcc-frozen-fixture`). With --check, nothing is written: the
+module is regenerated and compared with the committed one, and the result
+is one line, PASS, FAIL (it differs, or a step fails: regenerate it) or
+SKIP (a header the committed module lists, by its SHA-256, is missing or
+other on this host, so its program cannot be reproduced here; the reason
+is printed). A module whose source line is not the source's SHA-256 now
+fails, before any SKIP: a change of the source fails on every host. Exit
+status 1 on FAIL or if a step fails.
 """
 import argparse
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,9 +69,39 @@ def run(cmd, **kw):
     return r.stdout
 
 
+HEADER = re.compile(r"^    ([0-9a-f]{64})  ((?:lean|clang|usr)/\S+)$")
+
+
+def host_mismatch(dirs):
+    """Why the committed module's listed headers are not this host's (a
+    SKIP), or None if the comparison is to run: each is here with its
+    listed SHA-256, or the module is unreadable or not of the source now,
+    which the comparison fails."""
+    try:
+        with open(OUT) as f:
+            committed = f.read()
+    except OSError:
+        return None
+    src = f"Source: {sha256(os.path.join(PKG, 'src', SRC))}  tests/intake/lean-h/src/{SRC}"
+    if src not in committed.splitlines():
+        return None  # a changed source fails on every host
+    listed = [m.groups() for m in map(HEADER.match, committed.splitlines()) if m]
+    if not listed:
+        return None  # the comparison fails on the module itself
+    for sha, p in listed:
+        root, _, rest = p.partition("/")
+        disk = os.path.join(dirs[root], rest)
+        if not os.path.isfile(disk):
+            return f"{p} ({disk}) is not on this host"
+        if sha256(disk) != sha:
+            return f"{p} ({disk}) is not the header the module was generated from"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fixture-tool", default=os.path.join(REPO, ".lake", "build", "bin", "vcc-frozen-fixture"))
+    ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     lean_string = theorem_ast().lean_string
     prefix = run(["lean", "--print-prefix"], cwd=REPO).strip()
@@ -71,6 +109,11 @@ def main():
         toolchain = f.read().strip()
     dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
             "usr": "/usr/include"}
+    if a.check:
+        why = host_mismatch(dirs)
+        if why is not None:
+            print(f"SKIP intake-lean-h: {why}")
+            return
     with tempfile.TemporaryDirectory() as tmp:
         pkg = os.path.join(tmp, "pkg")
         shutil.copytree(PKG, pkg)
@@ -131,6 +174,18 @@ def systemFiles : List String :=
 
 end IntakeLeanH
 """
+    if a.check:
+        try:
+            with open(OUT) as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if same:
+            print(f"PASS intake-lean-h: {os.path.relpath(OUT, REPO)} is what the fixture gives on this host")
+            return
+        print(f"FAIL intake-lean-h: {os.path.relpath(OUT, REPO)} is not what the fixture gives on this host "
+              "(regenerate it with scripts/intake-lean-h.py)")
+        sys.exit(1)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
         f.write(text)
