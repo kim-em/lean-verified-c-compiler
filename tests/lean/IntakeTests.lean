@@ -2641,3 +2641,55 @@ theorem variadic_definition_refused :
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
   decide +kernel
+
+/-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
+
+private def uintQ : QualType := .mk (.int .uint) {} none
+private def chQ' : QualType := .mk (.int .char) {} none
+private def unprotoTy : FunType := .mk intQ [] false false
+
+/-- A parameter declared with type `q`, passed as `q`. -/
+private def knrParam (n : String) (q : QualType) : Param :=
+  { var := { name := n, type := q, align := 4, loc := at_ "t.c" }, incoming := q }
+
+/-- `static int g(a) T a; { return 0; }` for each `T` of `ps`, a K&R
+definition without a prototype (`knr`), or `T g() { ... }` (`ps` empty). -/
+private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage := .internal) : FunctionDecl :=
+  { mkFn "g" "t.c" linkage [] #[] ret0 with
+    type := unprotoTy,
+    body := some { params := (ps.zipIdx.map fun (q, i) => knrParam s!"a{i}" q).toArray, locals := #[], knr, body := ret0 } }
+
+/-- **A direct call without a prototype** (`Slice.unprotoCallOk`): of a
+unit's definition `g`, with as many arguments as parameters of
+compatible types, is accepted (an `int`, a `long`, none); with another
+number of arguments, an `int` for an `unsigned int` (an exception of
+C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
+not; nor is a call through a prototype `int (char)` of a `char`
+definition without one (`C.funCompat` of the declared types: `char`
+changes under the promotions), or through a type without a prototype
+that has a parameter list (the frontend gives it none). -/
+theorem unproto_call_checked :
+    [unprotoCallOk #[knrFn [intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [lQ]] vaFn unprotoTy #[l0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[],
+      unprotoCallOk #[knrFn [intQ, intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [uintQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with body := none }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
+      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0]] =
+    [true, true, true, false, false, false, false, false, false, false] := by
+  decide +kernel
+
+/-- **A function without a prototype is in the slice only as a static
+definition** (`Slice.checkFunction`): an external K&R definition and a
+static declaration are refused; and a K&R definition with a prototype
+is refused, without one admitted. -/
+theorem unproto_function_checked :
+    (idsOf (checkFunction (knrFn [intQ])).rejections,
+      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
