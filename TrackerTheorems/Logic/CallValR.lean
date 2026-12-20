@@ -19,6 +19,14 @@ variable assigned is the cell `b` (`AsgVar`): every execution makes the
 call, then stores the value `v` in the cell of the memory `M` it
 returns in (`storeMem M b n v`, C17 6.5.16p3), `P M` holding
 (`exec_asgCallVR`, `exec_asgCallVRStmt` as a statement).
+
+When the callee's return establishes more than `P` (such as the
+contents of an array it filled), the caller names a stronger invariant
+`P'` of the memories from the call's return on (`exec_asgCallVRP`,
+`exec_asgCallVRPStmt` as a statement): the steps after the return are
+the assignment's own, whose node has its right operand done
+(`asgPost`, `red_assign_rdone`), and the value is stored in a memory
+with `P'`.
 -/
 
 namespace VerifiedCC.Logic

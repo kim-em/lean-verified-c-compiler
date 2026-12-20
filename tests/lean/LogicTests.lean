@@ -1996,6 +1996,28 @@ example [E.PreTrue] {I P : Mem → Prop} {R : Mem → Mem → Prop} {lhs : Expr}
       (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) K a stk m) :=
   exec_asgCallVRStmt hs hP₀ hPR hI hok hlv hbg hpv h
 
+/-- `x = g(e₁, …, eₙ);` with an invariant after the call: the callee's
+return establishes `P'`, stronger than `P`, and the store is into a
+memory with `P'`. -/
+example [E.PreTrue] {I P P' : Mem → Prop} {R : Mem → Mem → Prop} {lhs : Expr} {rg : VarRef}
+    {tg pTg tyg ty : QualType} {lvg lfg lg loc : SrcPos} {es : Array Expr} {ftyg : FunType} {geng : Bool}
+    {catg cat : ValueCat} {bg : BlockId} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
+    (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P' M₂) (hP' : ∀ M, P' M → P M)
+    (hI : ∀ M, P M → MemOK M → I M) (hok : MemOK m)
+    (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs)
+    (h : ∀ M, P' M → MemOK M → Exec L E log Q (.stmt .null K a stk (storeMem M b n v))) :
+    Exec L E log Q
+      (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) K a stk m) :=
+  exec_asgCallVRPStmt hs hP₀ hPR hP' hI hok hlv hbg hpv h
+
+/-- An assignment's node does not step while its right operand is
+unevaluated: each rule for the node takes it done. -/
+example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' : RExpr} {m m' : Mem} :
+    ¬ Red X (.op (.assign l r) ty [.loc p fp, .src e]) m r' m' := fun hred => by
+  simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
+
 end RomanRules
 
 end VerifiedCC.LogicTests
