@@ -73,44 +73,71 @@ write, and says nothing of the stream.
 *Premises on `stdout` and the process.* The precondition is `True`:
 every `int` argument is valid, with `stdout` open and of byte or no
 orientation, as at program startup (7.21.3p7, 7.21.2p4), and its buffer
-the library's own storage, not memory the program shares with the
-environment (as a buffer the startup announced would be, were the
-library to use it after `setvbuf` supplied it, which 7.21.5.6p2 allows
-but does not require: the call's writes to it would be operations on
-that memory, which the contract does not allow). And the call returns: a
+the library's own storage, not memory the operations model. A buffer
+`setvbuf` supplied is excluded: with a non-null `buf`, `setvbuf(stdout,
+buf, mode, size)` lets the library use the array `buf` points to
+instead of a buffer it allocates (7.21.5.6p2, defined C17), and when
+that array is the program's (a unit's object) or one the environment
+announced, `putchar` writes it, so the call's writes would be
+operations on modeled memory, which the contract does not allow: such a
+program is outside the contract, and the guarantee ends at that call.
+And the call returns: a
 signal that ends the process during the call (`SIGPIPE`, at its default
 action, writing to a pipe whose reader has closed; 7.14) is outside the
-contract, and the guarantee ends there. A program that closes `stdout`
-or makes it wide-oriented first (`fclose`, `fwide`, through calls to the
-environment this contract does not cover) is outside it; the programs
-it is used with call no other function of the library.
+contract, and the guarantee ends there. A program that closes `stdout`,
+makes it wide-oriented or gives it a buffer first (`fclose`, `fwide`,
+`setvbuf`, through calls to the environment this contract does not
+cover) is outside it; the programs it is used with call no other
+function of the library.
 
-*No foreign code in the library's callbacks.* The process is the C
-library's own hosted startup, `stdout` and `exit`, with no code of
-anyone else's run inside them: no constructor or `atexit` handler that
-ends the process otherwise (`_Exit(7)` from a handler, 7.22.4.5p2), or
-writes, or reads modeled memory; no signal handler that runs during a
-call (a POSIX `SIGPIPE` handler writing to descriptor 2, then
-returning); no `stdout` replaced by a stream with user callbacks
-(glibc's `fopencookie`). Their effects are not in the contract, which
-lists none, so the guarantee ends where such code runs. The toolchain's
-own startup and exit hooks count as the library's: the C runtime objects
-an ordinary link brings in (GCC's `crtbegin.o` `frame_dummy` in
-`.init_array`, `__do_global_dtors_aux` in `.fini_array`), which call no
-function of the units, return control, and have only private effects.
-This premise stands beside the others, which are independent of it: the
-stream's orientation and buffer (a unit could call `fwide` or `setvbuf`
-before the call, 7.21.2p4, 7.21.5.6p2) and the signals (the kernel ends
-the process on `SIGPIPE` at its default action with no callback run).
-Likewise all the state of the library that
-`putchar` reads or writes is its own, outside the memory the operations
-model: the stream's control object (glibc's `_IO_2_1_stdout_`, which a
-unit could declare and read), its buffer and its error indicator (C17
-7.21.1p2, 7.21.7.3p3); a unit that defines or uses that state (references a
-declaration of it, so that it is one of the unit's symbols, `C.unitSyms`)
-makes it modeled memory, and is outside the contract. An unused
-declaration does not (C17 6.9p5): fib's unit declares glibc's `stdout`,
-through `<stdio.h>`, and never refers to it.
+*Foreign code inside the library's startup, `putchar` and `exit`.*
+Code that is not the library's may run inside the hosted startup and
+`exit` (a constructor, an `atexit` handler, a signal handler), and the
+contracts hold, provided it
+1. reads no modeled memory (lists no `EnvOp.read`: `NoReads`, which
+   `hostedTop` asks of the operations of both its responses);
+2. enters no unit (calls no function of the units: `hostedTop` allows
+   one call in, with the empty trace, and no other after it);
+3. changes neither the exit value nor how the process ends
+   (`hostedTop`'s `.exit` response carries `main`'s value, and it
+   allows no `.abort` and no `exit` before `main` returns: an `atexit`
+   handler's `_Exit(7)`, 7.22.4.5p2, or `abort()`, 7.22.4.1p2, is
+   outside the contract, and the guarantee ends there).
+An `atexit` handler that, say, writes a line to a file or frees storage
+of its own keeps these; its operations need only be ones the
+environment may make (`Mem.EnvOps`: they start no thread, among
+others). The toolchain's own startup and exit hooks keep them too: the
+C runtime objects an ordinary link brings in (GCC's `crtbegin.o`
+`frame_dummy` in `.init_array`, `__do_global_dtors_aux` in
+`.fini_array`), which call no function of the units, return control,
+and have only private effects.
+Inside a call of `putchar` the premise is stricter, because the
+contract lists the call's response exactly: code that runs during the
+call (a signal handler, or the callbacks of a stream that replaced
+`stdout`, glibc's `fopencookie`) makes no operation the model lists (no
+read or write of modeled memory, no allocation or free, no input or
+output: a POSIX `SIGPIPE` handler writing to descriptor 2, then
+returning, is outside it), enters no unit, does not end the process,
+and does not change the call's return value. This is the requirement
+the buffer premise above states for the library's own code: its writes
+to a buffer `setvbuf` supplied would be such operations. These premises
+stand beside the signal premise, which is independent of them (the
+kernel ends the process on `SIGPIPE` at its default action with no
+handler run).
+The rest of the library's state that `putchar` reads or writes is its
+own, outside the memory the operations model: the stream's control
+object (glibc's `_IO_2_1_stdout_`, which a unit could declare and read)
+and its error indicator (C17 7.21.1p2, 7.21.7.3p3), and its buffer when
+no `setvbuf` supplied one (above). A unit reaches that state only
+through the library: by a name of it (`stdout`, or a reserved
+identifier, 7.1.3p1), or by a call this contract does not cover. A
+unit that defines or uses it (references a declaration of it, so that
+it is one of the unit's symbols, `C.unitSyms`) makes it modeled memory,
+and is outside the contract. An unused declaration does not (C17
+6.9p5): fib's unit declares glibc's `stdout`, through `<stdio.h>`, and
+never refers to it. That argument is about names only: it does not
+cover a buffer the program hands to `setvbuf`, which the library then
+uses with no name of its own, so that exclusion is the buffer premise's.
 
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
@@ -160,11 +187,11 @@ environment announced (an `atexit` handler reading one, C17 7.22.4.2p2,
 7.22.4.4p2, is outside the contract, so the guarantee ends there). The
 library's private state, which no operation lists (its own counters and
 buffers, say), is not modeled, and its exit processing may read it. What
-startup and `exit` write to files is not said. And, as for `putchar`, no
-foreign code runs inside them (`putchar`'s contract, *No foreign code*:
-no constructor, no `atexit` handler but the library's own, so the
-hosted runtime calls `exit` with `main`'s value, which the `.exit`
-response records), and no signal ends the process
+startup and `exit` write to files is not said. Foreign code may run
+inside them only as `putchar`'s contract, *Foreign code*, says: it
+reads no modeled memory, enters no unit, and changes neither the exit
+value nor how the process ends (so the `.exit` response records
+`main`'s value), and no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
 outside the contract. The `.exit` event is the environment's response,
