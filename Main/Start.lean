@@ -232,7 +232,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
   have hI := iface_lower units lcs objs hp hwf
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
-      (vols_in hp L objs st))
+      (vols_in hp hb hbs hf hl hwf hld))
   exact Bridge.init hWF (startMem_pin hp hWF (h2 prof units lcs objs bases foreign envRet L st s₀ m hP hm₀ hsh))
     (h3 prof units lcs objs bases foreign envRet L st s₀ m hP hm₀ hsh hok.1) (stack_of_loaded hld)
 

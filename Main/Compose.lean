@@ -382,12 +382,12 @@ formed for the units after the passes (`middles`), under `Proof.Emit.LayoutGaps`
 (`Proof.Emit.layout_wf_of_gaps`). -/
 theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
+    {F : Open.Iface} {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
-    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st (ifaceOf .x86_64_linux units)) :
-    (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).WF (middles (units.map (·.1)) lcs) :=
+    (hld : Open.LinkLoaded L st F s₀ prof)
+    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st F) :
+    (X64.Emit.layout L objs st F).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
 
@@ -596,28 +596,50 @@ theorem volRanges_lower {units : List (Opts × Ast.Program)} {lcs objs} (hp : Pi
     Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] := by
   simp [Open.volRangesOf, ifaceOf_vols hp]
 
+set_option linter.unusedVariables false in
 /-- **The layout's volatile bytes lie in the units' objects**
-(`Proof.Emit.LayoutGaps.vols`, `Bridge.FlatLayout.WF.vols`): each byte of
-a volatile range lies in the extent of a symbol of the units after the
-passes. -/
-theorem vols_in {units : List (Opts × Ast.Program)} {lcs objs} (hp : Pipeline units lcs objs)
-    (L : Link.Linked) (objs' : List X64.Obj) (st : Link.Linked.Stack) :
-    ∀ x, (X64.Emit.layout L objs' st (ifaceOf .x86_64_linux units)).volB x = true →
+(`Proof.Emit.LayoutGaps.vols`, `Bridge.FlatLayout.WF.vols`): for the
+pipeline's emitted units, linked and loaded with the units' interface,
+each byte of a volatile range lies in the extent of a symbol of the
+units after the passes. The premises are those of its call sites (the
+pipeline, the link of its objects, the loader), which a proof for
+admitted volatile globals needs: the ranges are the interface's objects
+at their labels' linked addresses, and the units' symbols are at those
+labels (`Emit.symName` through the emitted objects). -/
+theorem vols_in {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof) :
+    ∀ x, (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB x = true →
       ∃ s n a, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
-        (X64.Emit.layout L objs' st (ifaceOf .x86_64_linux units)).symAddr s = some a ∧ a ≤ x ∧ x < a + n :=
+        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a ∧ a ≤ x ∧ x < a + n :=
   fun x h => absurd h (by rw [Bridge.FlatLayout.volB_nil (volRanges_lower hp L st)]; decide)
 
+set_option linter.unusedVariables false in
 /-- **The layout's volatile bytes are the startup blocks' volatile bytes**
-(`Bridge.StartBlock`'s `vol`, so `Bridge.VolAt` at startup): a byte of a
-volatile range inside the block of a static object, at the address the
-layout gives its symbol, is a volatile byte of the block
-(`C.VolHit`). -/
-theorem vols_correspond {units : List (Opts × Ast.Program)} {lcs objs} (hp : Pipeline units lcs objs)
-    (L : Link.Linked) (objs' : List X64.Obj) (st : Link.Linked.Stack) {m₀ : C.Mem}
-    (_hm : C.InitMem (srcOf .x86_64_linux units) m₀) :
+(`Bridge.StartBlock`'s `vol`, so `Bridge.VolAt` at startup): for the
+pipeline's emitted units, linked and loaded with the units' interface,
+a byte of a volatile range inside the block of a static object of a
+startup memory, at the address the layout gives the object's symbol, is
+a volatile byte of the block (`C.VolHit`). The premises are those of its
+call sites: a proof for admitted volatile globals needs the link's
+placement (distinct symbols at disjoint extents, `FlatLayout.WF`) to
+tie the range to the object whose label it is the extent of, and the
+startup memory (`C.InitMem`) for that object's volatile bytes. -/
+theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {s₀ : MachineState} (hp : Pipeline units lcs objs) (hb : bases.length = objs.length)
+    (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
+    (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+    {m₀ : C.Mem} (hm : C.InitMem (srcOf .x86_64_linux units) m₀) :
     ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcOf .x86_64_linux units).statics[b]? = some s →
-      m₀.blocks b = some blk → (X64.Emit.layout L objs' st (ifaceOf .x86_64_linux units)).symAddr s = some a →
-      i < blk.size → (X64.Emit.layout L objs' st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
+      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a →
+      i < blk.size → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).volB (a + i) = true →
       C.VolHit blk.volatile i 1 :=
   fun _ _ _ _ _ _ _ _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil (volRanges_lower hp L st)]; decide)
 
@@ -659,7 +681,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
         (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
-      (vols_in hp L objs st))
+      (vols_in hp hb hbs hf hl hwf hld))
     have hsel : ∀ g ∈ middles (units.map (·.1)) lcs, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨(pre_middles hp g hg).ok, shapeExtra_of_pipeline hp g hg⟩
     have hms : ∀ m ∈ X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs), m.Ok :=

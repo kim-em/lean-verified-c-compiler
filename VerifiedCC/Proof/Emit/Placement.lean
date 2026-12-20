@@ -244,8 +244,10 @@ theorem instrAt_vload (c : SCtx) (l : IR.Label) (j : Nat) (w : Bits) (d : Mx.VRe
     c.instrAt l j (.vload w d a) = callPre c l j (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
   simp [SCtx.instrAt, callPre, callRet]
 
-/-- **A placement of the emitted code** in the open image. -/
-structure Placed (E : ECtx) : Prop where
+/-- **The emitted code's placement**: the part of `Placed` about the code
+itself (where each function's code is, and that it runs), which
+needs nothing of the layout or the boundary relation. -/
+structure CodePlaced (E : ECtx) : Prop where
   good : ExeGood E.I.base
   /-- Each function's code at its entry index. -/
   func : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
@@ -263,6 +265,9 @@ structure Placed (E : ECtx) : Prop where
   kinds : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
     ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[m]? = some c →
       (∃ i, c.directive = .instr i) ∨ c.size = 0
+
+/-- **A placement of the emitted code** in the open image. -/
+structure Placed (E : ECtx) : Prop extends CodePlaced E where
   /-- The body positions are the offsets of `instrOff`. -/
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
@@ -318,8 +323,6 @@ one, and lets the source go wrong where only the stronger one does. -/
 
 /-- `r'` is `.wrong` or `r`. -/
 def WrongOr {α : Type} (r' r : Mx.Res α) : Prop := r' = .wrong ∨ r' = r
-
-theorem WrongOr.rfl' {α : Type} (r : Mx.Res α) : WrongOr r r := .inr rfl
 
 theorem WrongOr.bind {α β : Type} {x' x : Mx.Res α} {f' f : α → Mx.Res β} (hx : WrongOr x' x)
     (hf : ∀ a, WrongOr (f' a) (f a)) : WrongOr (x' >>= f') (x >>= f) := by

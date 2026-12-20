@@ -115,7 +115,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI
-  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp L objs st))
+  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
@@ -146,7 +146,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
   have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
-    (vols_correspond hp L objs st hm)
+    (vols_correspond hp hb hbs hf hl hwf hld hm)
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from

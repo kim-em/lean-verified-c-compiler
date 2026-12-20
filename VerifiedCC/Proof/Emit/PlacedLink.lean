@@ -1097,15 +1097,14 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 
 /-! ## `Placed` -/
 
-/-- **`Placed`** for the link's placement. -/
-theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+/-- **`CodePlaced`** for the link's placement. -/
+theorem codePlaced_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
-    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
-    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) (hqv : Open.volRangesOf L st F = []) :
-    Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
+    CodePlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   good := exeGood hld.link hS
   func u un fi f hu hf :=
     placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu hf)) hu hf
@@ -1116,6 +1115,17 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     rcases ilCode_emitFunc _ _ fi f _ d (List.mem_of_getElem? hd) with ⟨i, rfl⟩ | ⟨l, rfl⟩
     · exact .inl ⟨i, rfl⟩
     · exact .inr rfl
+
+/-- **`Placed`** for the link's placement. -/
+theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {F : Open.Iface} {s₀ : MachineState}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) (hqv : Open.volRangesOf L st F = []) :
+    Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
+  toCodePlaced := codePlaced_link he hl hb hL hld hg hcov hS
   body u un fi f l b k hu hf hb' := placed_body k hu hf hb'
   cont u un fi f l b k i hu hf hb' hi := placed_cont hu hf hb' hi
   stackRW := stackRW_of hld.link
@@ -1219,7 +1229,7 @@ theorem emitFunc_tramp (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (
       by simp only [List.append_assoc, List.cons_append]; rfl⟩
 
 /-- **Code inside a placed function is placed and runnable.** -/
-theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
+theorem placed_sub {E : ECtx} (hP : CodePlaced E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) {A C B : Code}
     (hsplit : emitFunc (E.opts u) (E.fns u) fi f (E.al f) = A ++ C ++ B) :
     PlacedAt E.I.base (E.pl.entry u fi + A.length) (sized C) ∧
@@ -1247,11 +1257,10 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
-    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
-    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) (hqv : Open.volRangesOf L st F = []) :
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     TrampPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
-  have hP := placed_link he hl hb hL hld hg hcov hS hal hqv
+  have hP := codePlaced_link he hl hb hL hld hg hcov hS
   have hu' : ms[u]? = some un := hu
   obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) (fnsOf ms u) fi f (al f) hbl ht hie hne
   have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu' hf)
@@ -1286,7 +1295,7 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
       TrampPlaced (ctxOf os ms al objs L st F pl) ∧ FramesPlaced (ctxOf os ms al objs L st F pl) ∧
       FuncLabels (ctxOf os ms al objs L st F pl) ∧ EnvAgree (ctxOf os ms al objs L st F pl) :=
   ⟨placementOf L os ms al, placed_link he hl hb hL hld hg hcov hS hal hqv, labelsPlaced he hl hb hL hld.link.wf hcov,
-    trampPlaced he hl hb hL hld hg hcov hS hal hqv, framesPlaced he hl hD,
+    trampPlaced he hl hb hL hld hg hcov hS, framesPlaced he hl hD,
     funcLabels he hl hb hL hld.link.wf hcov, envAgree_link hg (guard16_of hld)⟩
 
 end VerifiedCC.Proof.Emit
