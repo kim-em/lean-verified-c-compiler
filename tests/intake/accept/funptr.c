@@ -88,6 +88,11 @@ int main(void) {
   if (!n1 || n1(4) != 8 || n2 || n2 != 0 || n3(1) != 2) return 16;
   int (*n4)(int) = fp == twice ? (void *)0 : fp;
   if (n4 || n4 != 0) return 18;
+  /* (void *)0 compared with a function pointer, either way round, and
+     cast to one: a null pointer constant (6.3.2.3p3, 6.5.9p2, 6.5.4), as
+     the frontend converts it since the pin of #887. */
+  int (*n5)(int) = (int (*)(int))(void *)0;
+  if (fp == (void *)0 || (void *)0 == fp || n5 != (void *)0 || !((void *)0 == n5)) return 19;
   void (*vf)(int) = bump;
   vf(3);
   vf(4);

@@ -771,7 +771,8 @@ gets it wrong, not because the plan prescribes an answer.
     executable with the one obtained inside the DSO, or asserts the
     checked-link refusal. The intake admits function pointers since
     fn-ptr F3a (x86-64), but an imported function's
-    address is refused under each code model (by the driver, or in a PIE
+    address is refused under each code model in a checked build (by the
+    driver, or in a PIE
     by the link) until #859 (CODE-MODELS §2, §10), so
     in S4 this is a hand-assembled object or a link-model fixture. The
     C17 6.5.9p6 equality test runs through the compiler once the AArch64

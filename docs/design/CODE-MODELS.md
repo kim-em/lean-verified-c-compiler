@@ -117,9 +117,11 @@ reference to a shared library's function cannot be linked into a PIE.
 Measured: `ld` refuses `lea labs(%rip)` with "relocation R_X86_64_PC32
 against symbol `labs' can not be used when making a PIE object". The
 GOT slot then holds the function's address inside the shared library,
-outside the image, where the boundary does not intercept (today a call
-through a pointer to a foreign function is stuck,
-docs/TARGET-SEMANTICS.md, *Known gaps*). The PIE slice adds **no GOT
+outside the image, where the boundary does not intercept (a call
+through a pointer to such a shared-library body address, with no
+modelled entry, is stuck, docs/TARGET-SEMANTICS.md, *Known gaps*; one
+that lands at a modelled foreign entry, as of a regular object linked
+into the image, takes `Step.callOut`, `Open.lean`). The PIE slice adds **no GOT
 access to our code**. Since fn-ptr F3a the intake has function pointer
 values (since F3b-i also as parameters, results and members), so units
 take such addresses, and four cases arise:
@@ -144,7 +146,10 @@ take such addresses, and four cases arise:
   accepted the image. So a `-fno-pie` compile refuses the address of a
   function with external linkage the unit only declares, in a body or an
   address word alike, and a dynamically linked `ET_EXEC` is refused by
-  the delivery link's check and by `--check-image` when one of its C
+  the delivery link's check (of a checked link: one outside the check's
+  scope, `-static` or `-z lazy`, runs no check and so no guard; it gets
+  the unchecked note, and `-fvcc-require-image-check` refuses it) and
+  by `--check-image` when one of its C
   units takes the address of a function no kept lean-cc C unit of the
   link defines with external linkage (a `-fPIE` unit linked `-no-pie`; a
   definition in another compiler's object does not count). The address

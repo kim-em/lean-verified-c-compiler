@@ -5618,7 +5618,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The refusal codes (9, used at 15 sites): where each code is used, and how
+# The refusal codes (10, used at 16 sites): where each code is used, and how
 # often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
@@ -5629,7 +5629,8 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
          (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
-         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2,
+         (os.path.join("Driver", "Frontend.lean"), "asmSharedFold"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
@@ -5637,7 +5638,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "fnAddrPic": "fn-addr-pic",
-                                        "fnAddrNoPie": "fn-addr-nopie"}
+                                        "fnAddrNoPie": "fn-addr-nopie", "asmSharedFold": "asm-shared-fold"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5648,7 +5649,7 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.fn-addr-pic": "pic",
-             "driver.fn-addr-nopie": "pic"}
+             "driver.fn-addr-nopie": "pic", "driver.asm-shared-fold": "asm"}
 
 
 def dcode_rule_ok_(c_):

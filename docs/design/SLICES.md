@@ -1405,12 +1405,16 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
   pointer as a condition (`toBool`) and as an operand of `?:`;
-* a function-pointer member reached through a pointer to the structure
-  or union converted to a pointer to the member's type (C17 6.7.2.1p15,
-  p16: `F *p = (F *)s; (*p)(41)`, for `struct S { F cb; }` or a union
-  holding an `F`): no `.member` node, so the load is an ordinary F3a
-  object load at `C.Chunk.fnPtr`, which the proofs cover
-  (tests/intake/accept/fnptr-member-cast.c).
+* a function-pointer member reached through an object pointer, with no
+  `.member` node: a pointer to the structure or union converted to a
+  pointer to the member's type (C17 6.7.2.1p15, p16: `F *p = (F *)s;
+  (*p)(41)`, for `struct S { F cb; }` or a union holding an `F`), or a
+  character pointer to it advanced by the member's offset and converted
+  (6.3.2.3p7, 7.19p3: `(F *)((unsigned char *)s + offsetof(struct S,
+  cb))`). Loads and stores through it alike are ordinary F3a object
+  accesses at `C.Chunk.fnPtr`, which the proofs cover
+  (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
+  its foreign component).
 * since F3b-i: a function-pointer parameter or result of a function
   (`Slice.checkFunType`, `Typed.sigTyOk`; qsort's comparator, `void
   (*signal(int, void (*)(int)))(int)`), passed and returned across the
@@ -1461,7 +1465,9 @@ object pointer or `void *`, whatever the value (`slice.conv`: C17
 defines a cast of a null pointer value alone, 6.3.2.3p4, 6.5.4, as of
 `F p = 0; (void *)p`, an implicit one, `void *v = fp;` or `return p;`
 from a function returning `void *`, violating 6.5.16.1p1 whatever the
-value, a null one included; and of any other value it is no C17
+value, a null one included, which reaches the check under `-std=gnu17`
+only, the frontend rejecting it first under `-std=c17`,
+`[conv.incompatible-pointer]`; and of any other value it is no C17
 conversion, 6.3.2.3p1, p8, but J.5.7's common extension, which GCC gives, and POSIX
 guarantees for `void *`, as `dlsym` needs; the tracker
 routes it to gnu-ext, and PLAN.md's milestone 14 needs `(void *)fn` for
@@ -1475,13 +1481,14 @@ the cast again, to `const void *`, and the inner cast gets its own J.5.7
 message, without the suggestion).
 The null pointer constant `(void *)0` compared with a function pointer,
 in either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
-`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) waits
-for the frontend, which converts by `pointerToPointer` rather than as a
-null pointer constant (`nullToPointer`): the constant, to the function
-pointer type, in `p == (void *)0` and the cast, and the function pointer
-`p`, to `void *`, in `(void *)0 == p` (lean-c-frontend#327, `slice.conv`;
-tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
-fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
+`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) is
+admitted since the lean-c-frontend pin of #887, which converts it as a
+null pointer constant (`nullToPointer`; tests/intake/accept/funptr.c). An
+earlier frontend gave it as `pointerToPointer` between `void *` and the
+function pointer type, which F3a refused with its own message
+(`checkConv`'s `nullSrc`, `checkCmpR`); F3b-i removes those, and such a
+frontend's output is refused as every conversion between a function
+pointer and `void *` is. `F q = (void *)0;`, `q = 0` and `q == 0` are
 admitted. A known gap: the frontend folds a static initialiser's
 constant condition and keeps only the selected arm, so a refused form
 in the condition, such as a conversion above, reaches no check
@@ -1519,7 +1526,10 @@ dynamically linked non-PIE executable's check (the delivery link's and
 `--check-image`'s) refuses, in its kept C units, the address of a
 function no kept lean-cc unit of the link defines with external linkage
 (`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
-`-no-pie`.
+`-no-pie` at a checked link. A link outside the check's scope (`-static`,
+`-z lazy`: `Build.uncheckedReason`) runs no check and so not this guard.
+It gets the driver's unchecked note, and `-fvcc-require-image-check`
+refuses it.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is

@@ -70,8 +70,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   or scalar objects (without the flag),
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
   non-variadic, with integer, pointer and function-pointer signatures, as
-  parameters, results and members since fn-ptr F3b-i, a member reached
-  by a first-member cast, C17 6.7.2.1p15, since F3a, not with a pointer
+  parameters, results and members since fn-ptr F3b-i (a member reached
+  through an object pointer, as by a first-member cast, C17 6.7.2.1p15, or
+  a byte offset, is an F3a object load or store), not with a pointer
   to a structure or union, F3b-ii's), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
@@ -1158,11 +1159,11 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, one of them a function type outside the slice{why}, is outside the slice"
     | true, _ | _, true =>
-      -- The frontend converts a null pointer constant `(void *)0` compared
-      -- with a function pointer, or cast to one, by `pointerToPointer`, not
-      -- by `nullToPointer` (C17 6.3.2.3p3): until lean-c-frontend#327, with the
-      -- frontend's fix (its pin bump; `(void *)0 == p`, where it converts `p`, is
-      -- `checkCmpR`'s). Any other conversion between a pointer to a
+      -- A frontend before the pin of #887 converts a null pointer constant
+      -- `(void *)0` compared with a function pointer, or cast to one, by
+      -- `pointerToPointer`, not by `nullToPointer` (C17 6.3.2.3p3): refused
+      -- naming fn-ptr F3b (`(void *)0 == p`, where it converts `p`, is
+      -- `checkCmpR`'s). The pinned frontend gives `nullToPointer`. Any other conversion between a pointer to a
       -- function and one to an object or `void`, by a cast or implicitly
       -- (a constraint violation then, 6.5.16.1p1, 6.5.9p2, 6.5.15p3), is
       -- no C17 conversion of a non-null value (6.3.2.3p1, p8; a null
@@ -1433,6 +1434,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage the frontend's model keeps until the function
+  -- returns (GCC documents the aligned forms' storage as possibly
+  -- released at the end of the enclosing block). The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")

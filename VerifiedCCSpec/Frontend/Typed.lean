@@ -110,7 +110,9 @@ structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
 the two apart): pointer arithmetic, relational
 comparisons and the conversions to object pointers and integers are of
 object pointers only (fn-ptr F3a; a conversion between two function
-pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). -/
+pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). A null pointer constant
+converted to a function pointer, and a function pointer converted to
+`_Bool`, have their own rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
 def isPtr (e : Expr) : Bool :=
   match tyOf e with
   | some (.ptr (.fn _ _)) => false

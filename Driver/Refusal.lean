@@ -48,9 +48,18 @@ inductive RefusalCode where
   /-- The address of a function the unit only declares, with external
   linkage, in a non-PIE compile, or, in a dynamically linked non-PIE
   executable, of a function no kept lean-cc C unit of the link defines,
-  at its link or `--check-image` (`Driver.FnAddr`;
+  at its checked link (not one outside the check's scope,
+  `Build.uncheckedReason`) or `--check-image` (`Driver.FnAddr`;
   docs/design/CODE-MODELS.md §2). -/
   | fnAddrNoPie
+  /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
+  labels give one symbol several C names (`Program.sharedGlobals`,
+  `Program.sharedFunctions`): the pinned frontend
+  can fold `__builtin_constant_p` of an expression comparing their
+  addresses to 1
+  (lean-c-frontend#382). A temporary guard, broader than the defect, until
+  the frontend fix lands. -/
+  | asmSharedFold
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -64,6 +73,7 @@ def RefusalCode.name : RefusalCode → String
   | .hiddenSysdef => "hidden-sysdef"
   | .fnAddrPic => "fn-addr-pic"
   | .fnAddrNoPie => "fn-addr-nopie"
+  | .asmSharedFold => "asm-shared-fold"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

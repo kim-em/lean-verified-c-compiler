@@ -149,7 +149,7 @@ list="$work/list"
 # The excluded trees are pruned at their roots: find never enters them.
 # NUL-separated, so that no name is split; a name with a tab, a carriage
 # return or a new line, which would corrupt the TSV, is refused.
-(cd "$corpus" && find tests \( -path tests/out -o -path tests/intake/reject -o -path tests/build-systems \) -prune \
+(cd "$corpus" && find tests \( -path tests/out -o -path tests/intake/reject -o -path tests/intake/driver-reject -o -path tests/build-systems \) -prune \
   -o -type f -name '*.c' -print0) > "$work/list0"   # regular files only, symlinks not followed
 python3 -I -c '
 import sys
@@ -353,7 +353,7 @@ diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$
 # choose, so a path containing rejection wording cannot make another
 # failure a rejection.
 # Known gap (#842): matched line by line, so a refusal split by a newline in a #line name is missed.
-rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows| \[driver\.(overflow|overflow-check|folded-rem|bool-init|visibility|hidden-library|hidden-sysdef|fn-addr-pic|fn-addr-nopie)\])$'
+rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows| \[driver\.(overflow|overflow-check|folded-rem|bool-init|visibility|hidden-library|hidden-sysdef|fn-addr-pic|fn-addr-nopie|asm-shared-fold)\])$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in

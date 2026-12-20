@@ -330,8 +330,8 @@ entry, has none. Both are refused. So under `-fno-pie` (or a
 non-PIE host default), a unit that forms the address of a function with
 external linkage it only declares is refused, in a body or an address
 word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
-linked `-no-pie` is refused at the link, by the delivery link's check
-and by `--check-image` of a dynamically linked `ET_EXEC`, for the
+linked `-no-pie` is refused at a checked link, by the delivery link's
+check, and by `--check-image` of a dynamically linked `ET_EXEC` (a checked link: one outside the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs no check and so no guard, gets the driver's note that it is unchecked, and is refused under `-fvcc-require-image-check`), for the
 address of a function no kept lean-cc C unit of the link defines with
 external linkage (a definition in an object another compiler made does
 not count: the check reads the lean-cc units' sources). The address of a
@@ -626,6 +626,27 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
+**Temporarily refused: `__builtin_constant_p` with several C names of one
+symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
+symbol several C names (`Program.sharedGlobals` or
+`Program.sharedFunctions` non-empty, system headers' declarations
+included) and whose preprocessed tokens include `__builtin_constant_p`
+(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
+frontend takes such names for different objects, and can fold
+`__builtin_constant_p` of an expression comparing their addresses to 1,
+discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
+bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
+(lean-c-frontend#382), and the fold drops the references that
+`slice.asm-shared` refuses. In the static initialisers of
+`tests/intake/driver-accept` it folds the comparison itself to unequal,
+GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
+array sizes, enumerators and bit-field widths refuse it. A static
+initialiser that applies a GNU bit or overflow builtin to such a
+comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
+`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
+constant: a difference of acceptance, not of value. TODO: lifted with
+the pin of the frontend's fix.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
@@ -643,17 +664,15 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
-**Refused until lean-c-frontend#327: `(void *)0` against a function pointer**
-(fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 == p` (so `p == NULL`
-with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`, each
-message naming lean-c-frontend#327, the tracker's fn-ptr): the frontend
-converts the null pointer constant,
-or in the second the function pointer, by `pointerToPointer` between
-`void *` and the function pointer type, where C17 6.3.2.3p3 makes it a
-null pointer constant's conversion (`nullToPointer`). `F q = (void *)0;`
-and comparisons with `0` are admitted. Lifted by the frontend's fix and
-its pin bump (tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
-fnptr-null-cast.c).
+**Admitted since the frontend pin of #887: `(void *)0` against a
+function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
+p` (so `p == NULL` with glibc's `NULL`) and `(F)(void *)0` are admitted:
+the pinned frontend converts the null pointer constant by
+`nullToPointer`, as C17 6.3.2.3p3 makes it (tests/intake/accept/funptr.c).
+Before that pin it gave a `pointerToPointer` between `void *` and the
+function pointer type, which the slice refused with its own message; since
+fn-ptr F3b-i such a conversion is refused as every conversion between a
+function pointer and `void *` is (`slice.conv`, J.5.7).
 
 **Still refused, with an explicit guard: a function pointer as a
 `__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a it was
