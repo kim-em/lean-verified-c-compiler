@@ -5462,6 +5462,16 @@ else:
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
                   + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
+            # The general refusal of a call without a prototype, as lean-cc
+            # prints it (knr-arity.c), is classified functions: a change of
+            # its text cannot move such refusals to unclassified unseen.
+            kr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-arity.c")],
+                                 capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+            kd_ = [d_ for d_ in collect.parse_diagnostics(kr_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
+            check("demos through lean-cc: knr-arity.c's slice.call refusal, as lean-cc prints it, is classified functions"
+                  + ("" if kd_ else f": {kr_.stderr[-300:]!r}"),
+                  kr_.returncode == 1 and bool(kd_)
+                  and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

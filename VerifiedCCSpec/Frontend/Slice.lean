@@ -3060,7 +3060,9 @@ apply to such a destination (subobject provenance). -/
 mutual
 /-- The composite-layout checks of an expression: its member accesses
 (`checkMember`) and its pointer arithmetic on structures and unions
-(`checkPtrComp`). -/
+(`checkPtrComp`); and, with the unit's functions `fs`, its calls without
+a prototype (`checkUnprotoCall`, `slice.call`, as for `knr-long-arg.c`,
+which has no structure). -/
 def compExpr (cs : Array Composite) (fs : Array FunctionDecl) : Expr → Result
   | .mk node _ _ loc => compNode cs fs loc node
 
@@ -3189,7 +3191,8 @@ def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos)
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
-whose objects are `vars`. -/
+whose objects are `vars`, and its calls without a prototype
+(`checkUnprotoCall`, through `compExpr`). -/
 def compStmt (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, _ => compExpr cs fs e
   | .init x steps, fl =>
@@ -3321,7 +3324,8 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
 
 /-- The structures and unions of a function definition: its objects'
 types, its structures and unions' initialisers (`checkCompInit`), and its body's
-member accesses and initialisations. -/
+member accesses and initialisations; and its body's calls without a
+prototype (`checkUnprotoCall`, through `compStmt`). -/
 def compFunction (cs : Array Composite) (fs : Array FunctionDecl) (f : FunctionDecl) (floats : Bool := false) : Result :=
   match f.body with
   | none => ok
@@ -4035,11 +4039,15 @@ environment's violation (`C.Event.callInUncovered`), whatever the
 compiled code does, so the compiler keeps such a definition out. The
 rest of the slice already rejects most of what `DefCovered` excludes,
 by its own conditions on the result and the parameters (among them
-enumerated parameters and results, an atomic K&R parameter the
-promotions change, and variadic definitions); this rejects the rest, a
-`va_list` parameter (`C.isVaListParam`). The slice also refuses much
-that `DefCovered` covers (structures and unions as values, floating
-types without the flag, atomics). An external K&R definition is
+enumerated parameters, structures and unions as parameters or results
+by value, which `C.abiScalar` excludes, so that such a definition gets
+this refusal as well as `slice.type`, a K&R parameter whose recorded
+incoming type, `Param.incoming`, is an atomic type the promotions
+change, and variadic definitions); this rejects the rest, a `va_list`
+parameter (`C.isVaListParam`). The slice also refuses much that
+`DefCovered` covers (complete enumerated results, as their compatible
+integer type, C17 6.7.2.2p4; floating types without the flag;
+atomics). An external K&R definition is
 refused by `checkFunction`, an intake restriction independent of this
 check, whatever `DefCovered` says of it (with a structure parameter it
 gets both refusals). -/

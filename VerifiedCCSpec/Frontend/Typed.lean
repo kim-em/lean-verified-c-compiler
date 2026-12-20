@@ -203,8 +203,14 @@ definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
 refuses floating trailing arguments whatever the flag and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
-variadic definitions with their own message. Since the call's type is
-prototyped, C's check of an external call against the environment's
+variadic definitions with their own message. `Slice.callType` always
+has a prototype, even for a call through a type without one (whose
+`callType` lists the arguments' promoted types), so the lowered call's
+signature is always a prototype's; a call through a source type without
+a prototype is a direct call of a definition of the unit, never an
+external call (`Slice.unprotoCallOk`; the proofs' `CallTarget`, so that
+an external call's source type `fty` is prototyped, `call_reach`). For
+an external call, with its source type prototyped, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's

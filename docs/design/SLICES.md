@@ -1301,8 +1301,10 @@ definition's parameters must have types the promotions leave unchanged
 `short`, `float`), so the declared type is the promoted one 6.5.2.2p6
 compares with, and the call is one 6.5.2.2p6 defines without its
 exceptions. The call is typed at the arguments' types (`Typed.node'`,
-`Typed.calleeCompat`) and lowered at the definition's signature
-(`Lower.func`, `Lower.sigOf?`). `scripts/tracker/classics/gcdkr.c`
+`Typed.calleeCompat`) and lowered at their signature (the call branch of
+`Lower`, `Lower.sigOf?` of `Slice.callType`), which is the signature the
+definition is lowered at (`Lower.func`, `Lower.sigOf?` of
+`Slice.defType`), the two types being compatible. `scripts/tracker/classics/gcdkr.c`
 compiles.
 
 Refused, with their C17 status:
@@ -1327,7 +1329,11 @@ Refused, with their C17 status:
   f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
   declarator gives no prototype; the two types are compatible by
   6.7.6.3p15 and the function has their composite type, 6.2.7p3–p4), a
-  slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`);
+  slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`:
+  with the prototype after the definition, 6.2.7p4 gives the later
+  declaration the composite type; the frontend records that merged
+  prototype in the function's entry, so the intake refuses the K&R body
+  whichever declaration comes first);
 * a call with another number of arguments, including one with arguments
   of a function defined with `()`: undefined (6.5.2.2p6;
   `knr-arity.c`, `knr-empty-args.c`);

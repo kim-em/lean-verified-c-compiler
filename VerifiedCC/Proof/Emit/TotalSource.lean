@@ -155,9 +155,10 @@ end
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
-through a type `fty` compatible with `d`'s (`Slice.CallDefOK`: both
-prototyped, or `d` a definition entered at a type compatible with the
-call's), with the widths of the signature of its call type
+through a type `fty` compatible with `d`'s declared type
+(`C.funCompat d.type fty`) and with `Slice.CallDefOK` (both prototyped,
+or `d` a definition whose entry type, `Slice.defType`, is compatible
+with the call's, `Slice.callType`), two separate conditions, with the widths of the signature of its call type
 (`Slice.callType fty args`: `fty`'s for a prototyped non-variadic `fty`,
 else its parameters followed by the trailing arguments' types, all of
 them for a type without a prototype), with at most `Slice.maxCallArgs` arguments if
@@ -198,7 +199,9 @@ in a lowered unit: as `CallGood`, without the destination, which is no
 reference (selection takes the result's width from the signature,
 `selDst`, so a pass may drop a dead result's destination): a direct call
 of a function `d` the unit declares, through a function type `fty`
-compatible with `d`'s type (`Slice.CallDefOK`), at the signature of
+compatible with `d`'s declared type (`C.funCompat d.type fty`) and with
+`Slice.CallDefOK` (both prototyped, or `d` a definition whose entry type
+is compatible with the call's), two separate conditions, at the signature of
 `Slice.callType fty args` (for a variadic `fty` or one without a
 prototype, its parameters followed by the trailing arguments' types),
 with `Typed.callArity`. -/

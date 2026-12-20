@@ -20,7 +20,9 @@ slice (`func_of`), and so `Typed` of the unit (`typed_of`):
   compatible with the prototype's and the declared type (`ParamsOK`;
   `param_slice`); for a static K&R definition, which the slice keeps
   only when the promotions leave each parameter's type unchanged, the
-  passed type is the declared one;
+  passed type is the declared one up to top-level qualifiers and
+  typedef names (the slice compares their erased types:
+  `static int f(x) const int x;` is passed an `int`, C17 6.7.6.3p15);
 * the body's facts are `stmt_of`'s, `scoped_of`'s, `jumps_of`'s,
   `labelsOk_of`'s and `names_nodup`'s.
 

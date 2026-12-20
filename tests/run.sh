@@ -4228,7 +4228,9 @@ else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(h
 # the definition in prototype form (declaring the prototype alone would
 # leave slice.function).
 printf 'static int f();\nint main(void) { return f(1) != 1; }\nstatic int f(x) int x; { return x; }\nstatic int f(int);\n' > "$out/knr-merged.c"
-if "$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; then fail "intake: knr-merged.c must be refused"
+"$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-merged.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
 elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too .*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
@@ -4302,12 +4304,23 @@ rm -f "$out/knr-params22"
 if "$cc" "$out/knr-params22.c" -o "$out/knr-params22" 2>"$out/s1.err" && "$out/knr-params22"; then
   pass "intake: a direct call of a static K&R definition with 22 int parameters compiles and passes its seventh and 22nd"
 else fail "intake: knr-params22.c: $(head -3 "$out/s1.err")"; fi
-if "$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; then fail "intake: knr-params23.c must be refused"
+"$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-params23.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-params23.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
 elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ] \
      && [ "$(grep -cE 'knr-params23\.c:1:12: error: the function .f. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
      && [ "$(grep -cE 'knr-params23\.c:2:[0-9]+: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a static K&R definition with 23 int parameters gets bounds.params at the definition and at its call"
 else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
+# Two units each with a static K&R 'f' (C17 6.2.2p3: separate functions):
+# unit A calls f and unit B's exported cb, which calls B's f; distinct
+# results, so a mix-up of the two targets fails the run.
+printf 'static int f(x) int x; { return x + 1; }\nint cb(int);\nint main(void) { return !(f(1) == 2 && cb(f(2)) == 300); }\n' > "$out/knr-two-a.c"
+printf 'static int f(x) int x; { return x * 100; }\nint cb(int v) { return f(v); }\n' > "$out/knr-two-b.c"
+rm -f "$out/knr-two"
+if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
+  pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
+else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
 # A K&R parameter's refusal names its cause: a volatile int, passed as an
 # int, is a type outside the slice (slice.type, 'volatile int'), not a
 # parameter passed with another type; without the floats flag a float

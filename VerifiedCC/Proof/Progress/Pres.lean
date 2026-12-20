@@ -77,8 +77,9 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
     exact fun q hq => h.1.1.1.1.1.1.1.1.2 q hq
 
-/-- The function type of a function `Typed.func` accepts passes
-`funTypeOk` at the same flag. -/
+/-- The type a definition `Typed.func` accepts is entered at
+(`Slice.defType`: its own type, or, without a prototype, its result and
+declared parameter types) passes `funTypeOk` at the same flag. -/
 theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl = true) : Typed.funTypeOk (Slice.defType d b) fl = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.1.1.2

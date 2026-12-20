@@ -114,8 +114,10 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 
 /-- A call is a direct call of a function `d` the unit declares (the first
 of that symbol), used by the unit's definitions (`S`), through a type
-`fty` compatible with `d`'s (`Slice.CallDefOK`: both prototyped, or `d`
-a definition entered at a type compatible with the call's), at the signature of the type
+`fty` compatible with `d`'s declared type (`C.funCompat d.type fty`) and
+with `Slice.CallDefOK` (both prototyped, or `d` a definition whose entry
+type, `Slice.defType`, is compatible with the call's), two separate
+conditions, at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
 variadic `fty` or one without a prototype, extended by the trailing
 arguments, all of them without a prototype). -/
