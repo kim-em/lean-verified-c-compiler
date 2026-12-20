@@ -2171,7 +2171,10 @@ format has no rule). -/
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
-  same one), as `Mem.vaLive` is by location, not by activation. -/
+  same one), as `Mem.vaLive` is by location, not by activation, for a
+  list either premise covers: an environment's list with no mark whose
+  `gp_offset` it left unwritten, or neither of whose pointers has
+  provenance, has no step. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → blk.isWritable →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →

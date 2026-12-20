@@ -6835,7 +6835,12 @@ the case as unreachable, and some forbid more, as said:
   matches (7.16.1p1 asks the same function; undefined otherwise) is
   defined: the record of initialised lists (`Mem.vaLive`) is by the
   structure's location, not by activation, so a helper given `ap` may
-  end it, as with GCC, whose `va_end` does nothing. <a id="c17-50"></a>*More defined than C17 (7.16.1p1): forbids* treating a `va_end` in another function as unreachable;
+  end it, as with GCC, whose `va_end` does nothing. Only what `Red.vaEnd`
+  accepts: a list the units' `va_start` or `va_copy` initialised and no
+  `va_end` ended since (`Mem.vaLive`), or one whose bytes read as a
+  `va_list` (`VaListGet`, `VaStarted`); an environment's list without
+  the mark whose `gp_offset` it left unwritten, or neither of whose pointers has
+  provenance, has no step (C17 makes it undefined anyway). <a id="c17-50"></a>*More defined than C17 (7.16.1p1): forbids* treating as unreachable a `va_end` in another function, on a list with the units' `Mem.vaLive` mark or whose bytes read as a started `va_list` (`Red.vaEnd`'s premises);
 * a second `va_start` on `ap` without a `va_end` in between (undefined,
   7.16.1.4p3), and reinitialising `dest` with `va_copy` without one
   (7.16.1.2p2), are defined: the structure is set again. <a id="c17-51"></a>*More defined than C17 (7.16.1.4p3, 7.16.1.2p2): forbids* treating a repeated `va_start` or `va_copy` as unreachable;
@@ -12797,7 +12802,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-165) | 7.16.1.1p2 | treating as unreachable a `va_arg` of one class, from the registers or the overflow area, past unread arguments of the other class, when the premises of the selected rule hold (the slot's record matches the list's own bank offset and `overflow_arg_area`, the type check `VaArgOK` holds and, for an INTEGER read, `VaShape`'s saved bounds agree); the order alone does not make such a read undefined, and a translation must give each source order of such reads, in an expression with no other undefined behaviour (such as `RedUB.volVa`'s), its defined result |
 | [Variadic functions](#c17-166) | 7.16p3, 7.16.1.1p2 | for a list the units' `va_start` initialised and the areas their calls laid out, giving the `va_list` members, or the variadic arguments' bytes in the areas, wherever the program or the environment can observe them, values or places other than the psABI §3.5.7 layout's, until a permitted write changes them (the areas' other bytes are indeterminate and promise nothing), and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold and which has no other undefined behaviour (such as `RedUB.volVa`'s) |
 | [Variadic functions](#c17-49) | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
-| [Variadic functions](#c17-50) | 7.16.1p1 | treating a `va_end` in another function as unreachable |
+| [Variadic functions](#c17-50) | 7.16.1p1 | treating as unreachable a `va_end` in another function, on a list with the units' `Mem.vaLive` mark or whose bytes read as a started `va_list` (`Red.vaEnd`'s premises) |
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
