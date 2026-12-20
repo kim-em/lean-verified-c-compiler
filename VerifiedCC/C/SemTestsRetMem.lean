@@ -58,7 +58,9 @@ def tComp : Composite :=
     complete := true, hasFlexibleArray := false, packed := false }
 /-- `struct p { long a, b; }`: 16 bytes. -/
 def pComp : Composite := { tComp with tag := some "p", members := #[mLong "a" 0, mLong "b" 8], size := 16 }
-/-- A union of 24 bytes. -/
+/-- A synthetic composite of 24 bytes with the union flag set (its members
+keep `tComp`'s offsets, so it is no C union layout; only the flag
+matters to `retInMem`). -/
 def uComp : Composite := { tComp with tag := some "u", isUnion := true }
 /-- An incomplete structure, with a recorded size of 24 bytes that
 `retInMem` must not read. -/

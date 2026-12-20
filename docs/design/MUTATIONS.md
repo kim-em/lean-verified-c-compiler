@@ -6215,9 +6215,11 @@ a size), which no table `compOk` admits can tell apart.
 
 (Sketch; the definitions are normative: `C.retInMem`, `C.InArgs`,
 `C.InArgsDecode`, `C.EnvRespOK` and the `C.Step.retOutMem*` rules.)
-A covered definition (`DefCovered`: its parameters scalars of the
-slice) whose result is a complete structure of more than 16 bytes, on
-x86-64, returns it through an object of the environment's
+A covered definition (`DefCovered`, whose result check `retInMem`
+satisfies; its parameter and variadicity checks still apply) whose
+result is a complete structure of more than 16 bytes, on x86-64, returns
+it through storage the caller provides (the environment's, or a units'
+object it can reach)
 (`C.retInMem`, psABI §3.2.3): a call in reads the object's address
 first (`InArgs.mem`, `inShapes`), the activation keeps it
 (`Act.resDest`), and a return with a value stores it there
@@ -6244,8 +6246,9 @@ shapes or `DefCovered`'s result clause (`c-r2-callin-ub-event`,
 `cv-callinub-before`, `atom-callin-nonatomic` and the eight
 `cs-admits-*`), to `InArgs` and `Act.startIn`, with unchanged tests.
 The three reads of a call in's arguments as the parameters' non-atomic
-types (`Step.callIn`, `Step.callInVol`, `EnvViolation.callIn`) are now
-one, `InArgs.scalar`'s, so `atom-callin-nonatomic` mutates it for all
+types (`Step.callIn`, `Step.callInVol`, `EnvViolation.callIn`) are now,
+for a result not returned in memory, one, `InArgs.scalar`'s (`InArgs.mem`
+reads them too, after the address), so `atom-callin-nonatomic` mutates it for all
 three and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic`, which
 mutated the other two, are withdrawn.
 

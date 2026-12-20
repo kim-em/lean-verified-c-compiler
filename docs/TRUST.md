@@ -1486,8 +1486,8 @@ assumes of the other code in the process:
   (`ArgsInAt`).
 - **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** (Sketch; the definitions are normative: `C.retInMem` in `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs` (`mem`), `C.InArgsDecode`, `C.inShapes`, `C.CallInShape`, `C.EnvRespOK`, `C.Step.retOutMem`, `retOutMemMissing`, `retOutMemShareUB` and `retOutMemGone` in `VerifiedCCSpec/C/Step.lean`.) A
   call in to a covered definition (`C.DefCovered`, whose result part
-  `C.retInMem` satisfies; its parameters must still be scalars of the
-  slice) whose result is a complete structure of more
+  `C.retInMem` satisfies; its parameter and variadicity checks still
+  apply) whose result is a complete structure of more
   than 16 bytes (`C.retInMem`: the part of the psABI's MEMORY class the
   semantics supports; a union of that class, or a structure of at most
   16 bytes the psABI puts there, one with an unaligned member, say, is
@@ -1553,7 +1553,9 @@ assumes of the other code in the process:
   defined, `c17-143` for a fragment whose pointee died). The store of a
   return with a value needs the result type's padding layout
   (`PadStore`, `LaidOut`): with a member of no layout there (an
-  enumeration, say), such a return has no step, which PR C1b must close before the slice admits
+  enumeration, say), such a return has no step unless a fallback applies
+  (`Step.retOutMemGone` for a gone object, `Step.retNoreturnUB`), which
+  PR C1b must close before the slice admits
   structure results (#972 records the stuck store). The relation is
   unchanged: such a call is one with one more INTEGER argument and an
   INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice admits no such

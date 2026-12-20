@@ -763,8 +763,9 @@ value of its parameter's type), an obligation of the environment
 placement and have no outcome at all (no `Mem.EnvOps`), `EnvRespOK`
 judges the call in the memory before them and skips only the lookup of
 the result object (`InArgsDecode`): the address and the parameters'
-arguments must still decode, so there even a null or misaligned address
-takes that rule. -/
+arguments must still decode, so a null or misaligned address passes
+that part (the rule still needs its other premises: the target,
+coverage, shapes and contract in the memory before the operations). -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →

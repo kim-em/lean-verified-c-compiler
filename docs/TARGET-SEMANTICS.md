@@ -1057,8 +1057,9 @@ guards. Whether the two source types are compatible is C's question,
 separately (C17 6.2.7p2, 6.5.2.2p9). Aggregates, `_Complex`, `long
 double` and a result of class MEMORY have no case, so no event with one
 matches: such calls are outside the domain (`C.SigCovered`,
-`C.DefCovered`), but for a call in to a covered definition (`C.DefCovered`:
-its parameters scalars of the slice; only the result's coverage changes)
+`C.DefCovered`), but for a call in to a covered definition (`C.DefCovered`,
+whose result check `C.retInMem` satisfies; its parameter and variadicity
+checks still apply)
 whose result is a structure of more than 16 bytes (`C.retInMem`, since
 Quake Q5 PR C1a-i; sketch, the definitions are normative: `C.DefCovered`,
 `C.InArgs`, `C.Step.retOutMem`, `C.Step.retOutMemMissing`):

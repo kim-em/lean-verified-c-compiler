@@ -202,8 +202,9 @@ inductive Event where
   /-- **The environment calls, at address `fa`, a definition outside the
   ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
   section 4), after `ops`: a definition the environment may call
-  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
-  result, a `long double`, a `va_list` parameter, ...). It carries no
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter, an
+  aggregate result other than one returned in memory, `retInMem`, a
+  `long double`, a `va_list` parameter, ...). It carries no
   arguments: the semantics does not read them, as the call is the
   environment's violation at once (`EnvViolation`), and the theorems give
   such a call no guarantee. A call in to a covered definition is a
