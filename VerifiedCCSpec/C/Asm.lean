@@ -108,7 +108,8 @@ namespace Mem
 /-- Every block of `m`, live or dead, has an address: the placement of
 an execution, fixed (by `RevealMore`) as far as the semantics needs it
 (`Step.asmEnter`, `Step.asmUB`, `Step.asmS0`, `Step.asmS0UB`). An `asm`
-block's contract sees the whole memory (`Mem.envView`), and its
+block's contract sees every block, private and dead ones included,
+through `Mem.envView`, and its
 operands' reads may resolve dead blocks' fragments, so the entry fixes
 every address, a dead block's included (`Mem.RevealDead`): one
 placement then gives one memory, and every operand read and the

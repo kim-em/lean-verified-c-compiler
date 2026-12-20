@@ -1509,8 +1509,8 @@ theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       · exact ih (by simp [Mem.update, hbb, hb])
     | _ => exact ih hb
 
-/-- **An `asm` entry fixes a dead block's address too** (Codex rounds 3
-and 4 of C2a): an entry needs every block placed (`Mem.AllPlaced`), a
+/-- **An operand-free `asm` entry fixes a dead block's address too**
+(Codex rounds 3 and 4 of C2a): an entry needs every block placed (`Mem.AllPlaced`), a
 dead one included, so a contract that sees the whole memory sees one
 memory per placement, and an operand's read of a dead fragment reads the
 address that placement gives. Here `z` died with no address, and the

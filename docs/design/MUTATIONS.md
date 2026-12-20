@@ -8022,7 +8022,9 @@ byte's fragments reveals an address for a dead block that died with none
 (`Mem.RevealDead.fresh`), one some placement of the memory gives it
 (`Mem.DeadAddr`). The mutations drop the dead case of `fragAddr`, let
 `DeadAddr` take an address over an object alive with the dead block,
-drop the revealed address from the memory, and skip the reveal.
+drop the revealed address from the memory, and skip the reveal; a
+fifth lets `Mem.AllPlaced` ask only the live blocks, so an operand-free
+`asm` block can start with a dead block unplaced.
 Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |

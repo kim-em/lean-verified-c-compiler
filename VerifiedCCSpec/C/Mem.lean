@@ -751,10 +751,14 @@ def setBytes (blk : Block) (off : Nat) (bs : List AByte) : Block :=
   { blk with contents := fun j =>
       if off ≤ j ∧ j < off + bs.length then bs.getD (j - off) .undef else blk.contents j }
 
-/-- Expose the block of every live pointer fragment in `bs` (reading a
-pointer's representation as integers exposes it, TS 6010), and reveal,
-without exposing, the block of every dead one (`RevealDead`), so that the
-byte keeps the value it had while the block lived (`intByte`). -/
+/-- For each pointer fragment in `bs`, by its normalised pointer: expose
+the block of a live one (`fragLive`; reading a pointer's representation
+as integers exposes it, TS 6010), and otherwise take a `RevealDead` step
+(`fragDead`): an existing dead block that died with no address is given
+one, without exposure, so that the byte keeps the value it had while the
+block lived (`intByte`); a recorded dead block, a missing block (which
+stays unresolved) and a bare address (whose byte is direct) change
+nothing. -/
 inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | nil {m} : ExposeFrags m [] m
   | fragLive {m m₁ m₂ p i bs v} : LivePtr m (m.norm p) → PtrToInt m (m.norm p) m₁ v → ExposeFrags m₁ bs m₂ →
@@ -790,9 +794,11 @@ inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
   | addr {a} : RevealPtr m (.addr a) m
   | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'
 
-/-- Reveal, without exposing, the block of every pointer fragment, live
-(`RevealPtr`) or dead (`RevealDead`), in `bs` (a pointer-typed load of bytes that are not one pointer's
-fragments in order; the spike's twentieth review). -/
+/-- For each pointer fragment in `bs`, by its normalised pointer, reveal
+without exposing: a live one's block (`RevealPtr`), and otherwise take a
+`RevealDead` step, as `ExposeFrags` does (a pointer-typed load of bytes
+that are not one pointer's fragments in order; the spike's twentieth
+review). -/
 inductive RevealFrags : Mem → List AByte → Mem → Prop
   | nil {m} : RevealFrags m [] m
   | fragLive {m m₁ m₂ p i bs} : LivePtr m (m.norm p) → RevealPtr m (m.norm p) m₁ → RevealFrags m₁ bs m₂ →

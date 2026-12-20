@@ -944,7 +944,11 @@ completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s
-  `intByte = none` branch (VerifiedCCSpec/C/Mem.lean; its callers in Env.lean),
+  agreement check after `ExposeFrags` (VerifiedCCSpec/C/Mem.lean; its
+  callers in Env.lean), whose `intByte = some` disjunct constrains a
+  resolved dead fragment's byte (`bnd_read_only`) and whose
+  `intByte = none` disjunct admits any byte for one that stays
+  unresolved, such as `.undef`,
   `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (VerifiedCCSpec/C/Asm.lean;
   the latter before `Step.asmBad` classifies a response),
   `EnvPlaceFail.readClosure` (Env.lean), and `Mem.SnapOK` at a return
@@ -983,9 +987,10 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 > 3's C17 column already permits the kept bytes: for `padding.member`,
 > "or keep theirs, fragments included", and for
 > `padding.memberEnclosing`, a member store "may" change the padding,
-> so it may also leave it. A kept `.undef` byte is an `unsigned char`
-> byte, which has no trap representation (6.2.6.1p3, p5), so an
-> indeterminate byte there is an unspecified value at byte level, and
+> so it may also leave it. A kept `.undef` padding byte, observed
+> through an `unsigned char` view of the representation (6.2.6.1p4),
+> has no trap representation (6.2.6.1p3, p5), so it is an unspecified
+> value at byte level, and
 > σ_gcc's "unchanged" outcome lies within `C17.padding.member` and
 > `C17.padding.memberEnclosing` by definition: the sound half follows
 > from the definitions. What stays less defined than C17 is not the
