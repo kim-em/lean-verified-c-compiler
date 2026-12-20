@@ -60,10 +60,12 @@ would be the entry).
   a visibility other than the default only on a symbol a unit defines.
 * A common symbol (`GlobalVar.common`: GCC's `common` attribute, or
   `-fcommon`): no rewriting here. It is a definition as strong as any
-  other (it makes a weak definition be dropped, `defsExt`, and an
-  environment's that prevails is refused, `envStrong`), and the common
-  definitions of a name in several units are one object of the linked
-  units themselves (`Linked.objDefs`, C17 J.5.11).
+  other (it makes a weak definition be dropped, `defsExt`, and the
+  environment's storage for it is refused, `LinkEnv.overrides`,
+  `envStrong`), and the common definitions of a name in several units
+  are one object of the linked units themselves (`Linked.objDefs`, C17
+  J.5.11). A link with one and a non-empty assembler template is
+  refused (`Linked.plain`, `asmPlain`).
 * An inline-only definition (C99: every file-scope declaration of the
   function in its unit is `inline` and none has the storage class for
   external linkage; or GNU's `inline` with that storage class and
@@ -100,7 +102,14 @@ symbol resolution sees it:
   it is then null.
 * `overrides s`: an object file of the environment linked into the
   executable has a strong definition of `s`, which prevails over a weak
-  definition in the units (a shared library's never does).
+  definition in the units (a shared library's prevails over no other),
+  or a component of the environment gives storage to a common symbol `s`
+  of the units: a common symbol of its own of that name, which the
+  linker merges with theirs (and may make larger or more aligned), or a
+  shared library's definition, which prevails over a common one (GNU ld
+  makes the executable's `s` a copy of it, `R_X86_64_COPY`, with its
+  initial bytes). A unit's common definition is strong (`defsExt`), so
+  `ResolveOK.envStrong` refuses each of these.
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
 
@@ -123,7 +132,8 @@ structure LinkEnv where
   bounds : String → Bool
 
 /-- The environment that defines every symbol the units do not, and
-overrides none of theirs: the one the semantics without attributes
+overrides none of theirs (nor gives storage to a common one of theirs,
+`overrides`): the one the semantics without attributes
 assumes. -/
 def LinkEnv.plain : LinkEnv := ⟨fun _ => false, fun _ => false, fun _ => false⟩
 
@@ -813,23 +823,6 @@ def Linked.inertFun (L : Linked) (u : Nat) (P : Program) (f : FunctionDecl) : Bo
   decide (f.definition = .none) && (!(typedRefs P).contains f.symbol &&
     !L.syms.contains (symOf u f.symbol f.linkage))
 
-/-- No unit has a symbol attribute (other than on a declaration of no
-symbol of the link, `Linked.inertObj`, `Linked.inertFun`, and not an
-alias) or an inline-only definition: there is nothing to resolve (a
-common symbol needs no resolution, `Linked.objDefs`). -/
-def Linked.plain (L : Linked) : Bool :=
-  L.units.zipIdx.all fun (P, u) =>
-    -- Every object: a dead static comes with an inline-only definition, so its unit is not plain anyway.
-    P.globals.toList.all (fun g =>
-      decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) &&
-    P.functions.toList.all (fun f =>
-      (decide (f.attrs = {}) || (L.inertFun u P f && f.attrs.aliasOf.isNone)) && decide (f.definition ≠ .inlineOnly))
-
-/-- The units resolved with the choice `ch`: those without anything to
-resolve unchanged. -/
-def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
-  if L.plain then L else { L with units := L.units.zipIdx.map fun (P, u) => L.resolveUnit LE ch u P }
-
 /-! ### What resolution requires -/
 
 /-- A section name that has no effect on the C semantics (an allowlist):
@@ -994,6 +987,29 @@ def asmTemplates (P : Program) : List String :=
       | some b => stmtAsms b.body
       | none => []
 
+/-- No unit has a symbol attribute (other than on a declaration of no
+symbol of the link, `Linked.inertObj`, `Linked.inertFun`, and not an
+alias) or an inline-only definition, and the units do not have both a
+non-empty assembler template (`asmTemplates`) and a common symbol: there
+is nothing to resolve. A common symbol needs no resolution
+(`Linked.objDefs`), but an assembler template may add to it (with
+`.comm c,8,32`, GNU ld makes `c` 8 bytes, aligned to 32) or define it,
+which the AST does not show: such a link is resolved, and so refused
+(`ResolveOK.asmPlain`). -/
+def Linked.plain (L : Linked) : Bool :=
+  (L.units.zipIdx.all fun (P, u) =>
+    -- Every object: a dead static comes with an inline-only definition, so its unit is not plain anyway.
+    P.globals.toList.all (fun g =>
+      decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) &&
+    P.functions.toList.all (fun f =>
+      (decide (f.attrs = {}) || (L.inertFun u P f && f.attrs.aliasOf.isNone)) && decide (f.definition ≠ .inlineOnly))) &&
+  !((L.units.any fun P => (asmTemplates P).any (· != "")) && L.units.any fun P => P.globals.toList.any (·.common))
+
+/-- The units resolved with the choice `ch`: those without anything to
+resolve unchanged. -/
+def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
+  if L.plain then L else { L with units := L.units.zipIdx.map fun (P, u) => L.resolveUnit LE ch u P }
+
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2); the
 bodies no call may use do not count (`liveUsedSyms`). -/
@@ -1054,7 +1070,11 @@ def Linked.aliasSeen (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
     !(refs.any fun s' => s' != s && (L.aliasOf? LE s').getD s' == (L.aliasOf? LE s).getD s)
 
 /-- Unit `P` (index `u`) defines the external symbol `t`, other than by
-an alias and not as a dropped weak definition: an alias may target it. -/
+an alias and not as a dropped weak definition: an alias may target it.
+A common definition counts, though GNU as refuses an alias of a common
+symbol: the frontend refuses such a unit (`decl.alias-common`,
+lean-c-frontend `docs/AST.md`), which units given to resolution are
+assumed to have passed. -/
 def Linked.aliasable (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (t : String) : Prop :=
   -- Every object: external ones only.
   (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.symbol = t ∧ g.status ≠ .declaration ∧
@@ -1308,7 +1328,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (`__start_S`), neither of which the AST shows. The text cannot be
   searched (an assembler macro forms names from pieces, `.include` reads
   another file), so every such link is refused (**model
-  restriction**). -/
+  restriction**), and so is one that also has a common symbol, which the
+  text may enlarge or define (`Linked.plain`). -/
   asmPlain : (L.units.any fun P => (asmTemplates P).any (· != "")) = true → L.plain = true
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
@@ -1615,6 +1636,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, ite_true]
   simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true,
     decide_eq_true_eq] at h
+  replace h := h.1
   have h' : ∀ (u : Nat) P, L.units[u]? = some P →
       (∀ g ∈ P.globals.toList, g.attrs = {} ∨ (L.inertObj u P g = true ∧ g.attrs.aliasOf.isNone = true)) ∧
       (∀ f ∈ P.functions.toList, (f.attrs = {} ∨ (L.inertFun u P f = true ∧ f.attrs.aliasOf.isNone = true)) ∧

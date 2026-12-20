@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.C.ObjDefs
 
 /-!
 # The facts of the first slice

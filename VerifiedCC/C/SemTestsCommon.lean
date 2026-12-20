@@ -8,21 +8,31 @@ import VerifiedCC.C.SemTestsLinkAttrs
 # Common symbols (GCC's `-fcommon`, C17 J.5.11)
 
 Tests of `Linked.objDefs`'s treatment of common definitions
-(`GlobalVar.common`, docs/C-SEMANTICS.md, *Tentative definitions*):
+(`GlobalVar.common`, docs/C-SEMANTICS.md, *Common symbols*):
 
 * `int c;` made common in two units is one object: the first in link
-  order is its definition (`common_one_def`), both stay its declarations
-  (`common_decls`), the link is well formed (`common_wf`), needs no
-  resolution (`common_plain`, `common_resolves`), and keeping the other
-  would give the same block (`common_choice_irrelevant`, from
-  `Linked.commonDefs_agree`; `common_one_def_swapped`);
+  order is its definition (`common_one_def`, and in either order of two
+  that differ only in their source position, `common_one_def_order`),
+  both stay its declarations (`common_decls`), the link is well formed
+  (`common_wf`), needs no resolution (`common_plain`,
+  `common_resolves`), and its startup block is the kept definition's,
+  zero-filled (`common_block`, here of `_Alignas(16) long c[3];`);
+  keeping the other would give the same block
+  (VerifiedCC/C/SemTestsCommonAgree.lean);
 * without `common`, the same two tentative definitions do not link
   (`tentative_twice_refused`, GCC's `-fno-common`);
 * refused: a common definition with another, strong, definition of the
   name (`common_strong_refused`), common definitions of different
-  alignments (`common_align_refused`), a common definition with an
-  initialiser (`common_init_refused`);
-* a common definition prevails over a weak one (`common_drops_weak`).
+  alignments (`common_align_refused`) or volatile bytes
+  (`common_vol_refused`), a common definition with an initialiser
+  (`common_init_refused`), an environment's storage for a common symbol
+  (`common_env_refused`), and a common symbol with an assembler template
+  (`common_asm_refused`);
+* a common definition prevails over a weak one, whose initialiser
+  resolution discards (`common_drops_weak`).
+
+This file does not import VerifiedCC/C/ObjDefs.lean, so that a mutation
+of `keepFirstCommon` or `Linked.WF.commons` reaches the tests here.
 -/
 
 namespace VerifiedCC.C.SemTestsCommon
@@ -44,8 +54,9 @@ theorem common_one_def : LC2.objDefs ⟨none, "c"⟩ = [(0, gc)] := rfl
 
 theorem common_syms : LC2.syms = [⟨none, "c"⟩] := by decide
 
-/-- The two units link (`Linked.WF`): C17 J.5.11's merge, where 6.9p5
-alone would make the second definition undefined. -/
+/-- The two units link (`Linked.WF`): the program has two external
+definitions of `c`, which 6.9p5 does not allow, and links under the
+extension J.5.11 describes. -/
 theorem common_wf : LC2.WF := by
   have ho := common_decls
   have hod := common_one_def
@@ -77,30 +88,26 @@ theorem common_plain : LC2.plain = true := by decide
 /-- Their only resolution, in the plain environment, is themselves. -/
 theorem common_resolves : LC2.Resolves LinkEnv.plain LC2 := (resolves_plain common_plain).2 rfl
 
-/-- **The kept definition does not matter**: the two common definitions
-have one alignment and give the same initial bytes, zeros, so the block
-`objDefs`'s choice makes is the one the other would. -/
-theorem common_choice_irrelevant :
-    (0, gc).2.align = (1, gc).2.align ∧
-      ∀ n, initBytes LC2 0 gc n = some (List.replicate n (.int 0)) ∧
-        initBytes LC2 1 gc n = some (List.replicate n (.int 0)) := by
-  obtain ⟨-, -, hal, -, hb⟩ := Linked.commonDefs_agree common_wf (by rw [common_syms]; exact List.mem_singleton_self _)
-    (d := (0, gc)) (d' := (1, gc)) (by rw [common_decls]; simp) (by rw [common_decls]; simp) rfl rfl
-  exact ⟨hal, hb⟩
-
 /-- `int c;` with `_Alignas(16)`, common. -/
 def gc16 : GlobalVar := { gc with align := 16 }
 
-/-- With the units in the other order, the first is again the one kept. -/
-theorem common_one_def_swapped :
-    (LOf [unitOf #[gc16] #[], unitOf #[gc] #[]]).objDefs ⟨none, "c"⟩ = [(0, gc16)] := rfl
+def pos7 : SrcPos := { (default : SrcPos) with line := 7 }
+
+/-- `gc` declared at another line: the same object, told apart only by
+its position. -/
+def gcAt : GlobalVar := { gc with loc := pos7 }
+
+/-- In either order of the two, the first is the one kept. -/
+theorem common_one_def_order :
+    (LOf [unitOf #[gc] #[], unitOf #[gcAt] #[]]).objDefs ⟨none, "c"⟩ = [(0, gc)] ∧
+      (LOf [unitOf #[gcAt] #[], unitOf #[gc] #[]]).objDefs ⟨none, "c"⟩ = [(0, gcAt)] := ⟨rfl, rfl⟩
 
 /-- **Refused**: common definitions of one name and different alignments
 (`Linked.WF.commons`; GCC's linker would take the largest). -/
 theorem common_align_refused : ¬ (LOf [unitOf #[gc16] #[], unitOf #[gc] #[]]).WF := fun h => by
   have hd : (LOf [unitOf #[gc16] #[], unitOf #[gc] #[]]).objDecls ⟨none, "c"⟩ = [(0, gc16), (1, gc)] := rfl
-  have := (h.commons ⟨none, "c"⟩ (by decide) (0, gc16) (by rw [hd]; simp) rfl).2.2 (1, gc) (by rw [hd]; simp) rfl
-  exact absurd this (by decide)
+  obtain ⟨-, -, n, -, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gc16) (by rw [hd]; simp) rfl
+  exact absurd (hal (1, gc) (by rw [hd]; simp) rfl).1 (by decide)
 
 /-- **Refused**: a common definition and a strong one of the same name, in
 another unit (`Linked.WF.oneDef`: two definitions; GCC's linker would let
@@ -125,10 +132,96 @@ theorem common_init_refused : ¬ (LOf [unitOf #[gcInit] #[]]).WF := fun h => by
   have := (h.commons ⟨none, "c"⟩ (by decide) (0, gcInit) (by rw [hd]; simp) rfl).2.1
   exact absurd this (by decide)
 
+/-- `int c __attribute__((weak)) = 7;` -/
+def gWeak7 : GlobalVar :=
+  { gv "c" .external .definition with
+    attrs := { weak := true }
+    init := some { typed := .scalar (ex (.intConst 7)), flat := #[.int 4 7] } }
+
+def LWeak : Linked := LOf [unitOf #[gWeak7] #[], unitOf #[gc] #[]]
+
 /-- A common definition prevails over a weak one (`defsExt` counts it as
-strong), as with the ELF linker: the weak definition is dropped. -/
+strong), as with the ELF linker (GNU ld gives `c` the value 0): the weak
+definition is dropped, and resolution makes it a declaration with no
+initialiser, so the common one is the only definition. -/
 theorem common_drops_weak :
-    (LOf [unitOf #[{ gv "c" .external .definition with attrs := { weak := true } }] #[], unitOf #[gc] #[]]).dropped
-      LinkEnv.plain 0 "c" .external { weak := true } = true := by decide
+    LWeak.dropped LinkEnv.plain 0 "c" .external { weak := true } = true ∧
+      (LWeak.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(1, gc)] := by
+  exact ⟨by decide, rfl⟩
+
+/-- **Refused**: the environment's storage for a common symbol of the
+units (`LinkEnv.overrides`: here a shared library's definition, which
+GNU ld would copy into the executable with its initial bytes), by
+`ResolveOK.envStrong`. -/
+theorem common_env_refused :
+    ¬ ∃ ch, (LOf [unitOf #[gc] #[]]).ResolveOK ⟨fun _ => false, fun s => s == "c", fun _ => false⟩ ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.envStrong "c" rfl) (by decide)
+
+/-- **Refused**: a common symbol in units with a non-empty assembler
+template (`.comm c,8,32` would make `c` 8 bytes, aligned to 32): the
+units are not `Linked.plain`, so `ResolveOK.asmPlain` refuses them. -/
+theorem common_asm_refused :
+    ¬ ∃ ch, (LOf [{ unitOf #[gc] #[] with fileAsms := #[{ template := ".comm c,8,32", loc := default }] }]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmPlain (by decide)) (by decide)
+
+/-- `volatile char`. -/
+def vcharTy : QualType := .mk (.int .char) { volatile := true } none
+
+/-- `struct F { long n; char tag; volatile char data[]; }` (`flex`) or
+the same with `data[1]`: 16 bytes, aligned to 8, either way. -/
+def fComp (flex : Bool) : Composite :=
+  { tag := some "F", isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := flex,
+    packed := false,
+    members := #[{ name := some "n", type := .mk (.int .long) {} none, offset := 0, align := 8 },
+      { name := some "tag", type := .mk (.int .char) {} none, offset := 8, align := 1 },
+      { name := some "data", type := .mk (.array vcharTy (if flex then .incomplete else .fixed 1)) {} none,
+        offset := 9, align := 1 }] }
+
+/-- `struct F c;`, common. -/
+def gF : GlobalVar := { gc with type := .mk (.composite 0) {} none, align := 8 }
+
+/-- `struct F c;` in two units, one with the flexible array member. -/
+def LFam : Linked :=
+  LOf [{ unitOf #[gF] #[] with composites := #[fComp true] }, { unitOf #[gF] #[] with composites := #[fComp false] }]
+
+/-- **Refused**: common definitions of one size and alignment but
+different volatile bytes (`Linked.WF.commons`): the flexible array
+member's are bytes 9 to 15 (C17 6.7.2.1p18), `data[1]`'s byte 9 alone,
+so the kept definition would decide whether an access of byte 10 is a
+volatile one. -/
+theorem common_vol_refused : ¬ LFam.WF := fun h => by
+  have hd : LFam.objDecls ⟨none, "c"⟩ = [(0, gF), (1, gF)] := rfl
+  obtain ⟨-, -, n, hn, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gF) (by rw [hd]; simp) rfl
+  have h16 : objSize LFam.target (LFam.comps 0) gF.type.ty = some 16 := by decide
+  rw [h16] at hn; cases hn
+  exact absurd (hal (1, gF) (by rw [hd]; simp) rfl).2 (by decide)
+
+/-- `_Alignas(16) long c[3];`, common: 24 bytes. -/
+def gcArr : GlobalVar := { gc with type := .mk (.array (.mk (.int .long) {} none) (.fixed 3)) {} none, align := 16 }
+
+def LArr : Linked := LOf [unitOf #[gcArr] #[], unitOf #[gcArr] #[]]
+
+/-- **The startup block** of two common `_Alignas(16) long c[3];` is the
+kept definition's (`InitBlock.objUnit`): 24 bytes, aligned to 16, the
+units', zero-filled, with no volatile byte. -/
+theorem common_block {blk : Block} (h : InitBlock LArr ⟨none, "c"⟩ blk) :
+    blk.size = 24 ∧ blk.align = 16 ∧ blk.owner = .unit ∧ blk.volatile = [] ∧
+      ∀ i, blk.contents i = (List.replicate 24 (.int 0 : AByte)).getD i .undef := by
+  have hd : LArr.objDefs ⟨none, "c"⟩ = [(0, gcArr)] := rfl
+  cases h with
+  | fnUnit hf => cases hf
+  | fnEnv hf => exact absurd rfl hf
+  | objEnv _ hn => rw [hd] at hn; cases hn
+  | objUnit hu hn hb hs ha _ ho hc hv =>
+    rw [hd] at hu; cases hu
+    have h24 : objSize LArr.target (LArr.comps 0) gcArr.type.ty = some 24 := by decide
+    rw [h24] at hn; cases hn
+    have hz : initBytes LArr 0 gcArr 24 = some (List.replicate 24 (.int 0 : AByte)) := by
+      simp [initBytes, gcArr, gc, gv]
+    rw [hz] at hb; cases hb
+    exact ⟨hs, ha, ho, by rw [hv]; decide, hc⟩
 
 end VerifiedCC.C.SemTestsCommon

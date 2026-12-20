@@ -756,7 +756,10 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L) &&
   (L.objDecls s).all (fun d => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
-    (L.objDecls s).all fun d' => !d'.2.common || decide (d'.2.align = d.2.align)))
+    match objSize L.target (L.comps d.1) d.2.type.ty with
+    | some n => (L.objDecls s).all fun d' => !d'.2.common || (decide (d'.2.align = d.2.align) &&
+        decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type))
+    | none => false))
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
 refusal of thread-local objects, checked (soundly). -/
@@ -881,7 +884,9 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
     (∀ d ∈ L.objDecls s, d.2.common = true →
-      d.2.status = .tentative ∧ d.2.init = none ∧ ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align) := by
+      d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
+          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
   simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
@@ -909,10 +914,18 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none,
       List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
     obtain ⟨⟨hs, hi⟩, ha⟩ := this
-    refine ⟨hs, hi, fun d' hd' hc' => ?_⟩
-    rcases ha d' hd' with h | h
-    · rw [hc'] at h; cases h
-    · exact h
+    refine ⟨hs, hi, ?_⟩
+    revert ha
+    cases hn : objSize L.target (L.comps d.1) d.2.type.ty with
+    | none => intro ha; cases ha
+    | some n =>
+      intro ha
+      simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true,
+        decide_eq_true_eq] at ha
+      refine ⟨n, rfl, fun d' hd' hc' => ?_⟩
+      rcases ha d' hd' with h | h
+      · rw [hc'] at h; cases h
+      · exact h
 
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by

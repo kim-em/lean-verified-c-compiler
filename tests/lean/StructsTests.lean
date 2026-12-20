@@ -8,6 +8,7 @@ import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCommon
 import Lean.Elab.Tactic.Basic
 
 /-! Unit tests of the structures and unions slice of the intake (milestone
@@ -600,6 +601,18 @@ the sizes differ (`C.Linked.WF.sameSize`). -/
 theorem link_sizes_agree :
     Driver.CLinkCheck.wfCheck (linked #[comp #[mem 0] 4 4] #[comp #[mem 0] 4 4]) = true ∧
       Driver.CLinkCheck.wfCheck (linked #[comp #[mem 0] 4 4] #[comp #[mem 0, mem 4] 8 4]) = false := by
+  decide +kernel
+
+/-- The link check on common symbols (`C.Linked.WF.commons`): it accepts
+two common `int c;`, and refuses common definitions of different
+alignments (the larger first, so `alignDef` alone would pass them) and
+of different volatile bytes (a flexible array member against `data[1]`;
+VerifiedCC/C/SemTestsCommon.lean). -/
+theorem link_commons :
+    Driver.CLinkCheck.wfCheck C.SemTestsCommon.LC2 = true ∧
+      Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc16] #[],
+        C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]]) = false ∧
+      Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
   decide +kernel
 
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`

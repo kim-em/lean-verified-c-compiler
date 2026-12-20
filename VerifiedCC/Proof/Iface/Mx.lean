@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Emit.EmitChecks
 import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.C.ObjDefs
 
 /-!
 # The interface against the selected units (`IfaceMx`)
