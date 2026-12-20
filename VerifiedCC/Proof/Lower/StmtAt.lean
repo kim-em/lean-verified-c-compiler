@@ -138,7 +138,8 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
-    (fun _ h => nomatch h), fun m h => by cases h; exact hnv⟩
+    (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
+    fun m h => by cases h; exact hnv⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the

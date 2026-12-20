@@ -3990,18 +3990,20 @@ Steps:
   instruction may touch a volatile range with no volatile event. The
   trace matcher erases that access only as the table's entry for its
   PC allows (6.2), not as an ordinary access and not as a volatile event,
-  and that a committing access is the source step's atomic access at that
-  address (the inline flag lowering's too, an atomic store or exchange
-  of the flag's byte) is a simulation obligation of the per-thread
+  and that a committing instruction's erased accesses are to the span of
+  the source step's atomic access (the inline flag lowering's too, an
+  atomic store or exchange of the flag's byte; the instruction's own
+  accesses, such as the read of an `xchg` implementing a `seq_cst`
+  store, are 7.1's) is a simulation obligation of the per-thread
   proof (7.2), not something the matcher sees. **Each entry is
   tied to checked lowering evidence**: the lowering emits the table from
   the atomic node it lowers, with that node's site, and the image
   checker verifies that every entry is the instruction of an inline
   atomic node's lowering (an `AtomicAcc` site) and never of a volatile
-  access; the match then requires the source step at that site to be
-  that node's step at the committing instruction, while a retry loop's
-  sample load and a failed internal attempt are matched as 7.1's
-  uncommitted retry instructions (the span the RMW would access, checked,
+  access; the per-thread simulation (7.2), not the matcher, relates the
+  committing instruction to that node's step, and a retry loop's sample
+  load and a failed internal attempt are 7.1's uncommitted retry
+  instructions (the span the RMW would access, checked,
   with no label). A mistaken entry could otherwise erase a genuine
   volatile access and let the trace match another source execution (a
   relaxed flag that decides whether a genuine volatile load runs, with
@@ -4016,13 +4018,13 @@ Steps:
   line up, and a single-threaded race-free volatile load has the same
   trace on both sides.
 - **the boundary's own memory accesses go through the buffer.**
-  `Open.Step.extCall` reads the return address from the stack, and
+  `Open.Step.callOut` reads the return address from the stack, and
   `callIn`, which on `origin/main` runs `EnvMem` and then checks that
   the return slot holds the foreign return address, becomes in the
   concurrent version an explicit buffered write of that slot, checked
   through the calling thread's overlay. Neither is a Kraken instruction or an `EnvOp`. In the
   TSO model they are accesses of the acting thread like any other.
-  `extCall` reads through the thread's view memory, so it sees the
+  `callOut` reads through the thread's view memory, so it sees the
   return address that the `call` just pushed, still in the buffer.
   `callIn`'s write of the return slot, and any argument bytes it places
   on the stack, are appended to the thread's buffer, after any older
@@ -5013,7 +5015,7 @@ execution only under these hypotheses, each stated in 3.1:
   out);
 - it makes no atomic access to an object defined `volatile` only in a
   foreign component (1.4's imprecision, N1, as 3.1 excludes it), whose
-  `volatile` event the trace drops (5.1.2.3p6, 6.7.3p7);
+  `volatile` event the trace drops (5.1.2.3p6, 6.7.3p8);
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17

@@ -6,10 +6,12 @@
  * old (K&R) style of function definition (software tracker,
  * docs/TRACKER.md).
  *
- * The functions demo: its only construct outside lean-cc's intake is the
- * old-style function definitions with identifier lists (C17 6.9.1p6,
- * still C17, obsolescent by 6.11.7), so it needs no other unblocker. It
- * prints with putchar.
+ * A former functions demo (scripts/tracker/classics/powkr.c is the
+ * current one): its only construct outside lean-cc's intake was
+ * the old-style function definitions with identifier lists (C17 6.9.1p6,
+ * still C17, obsolescent by 6.11.7), static here, which the functions
+ * unblocker's PR B admitted (external ones remain refused). It prints
+ * with putchar.
  */
 #include <stdio.h>
 
