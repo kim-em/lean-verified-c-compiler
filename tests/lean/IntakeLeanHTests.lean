@@ -21,8 +21,9 @@ only a slow build: `intake_ok` needs at most 5000 of `maxHeartbeats`'s
 units now and `intake_keeps` at most 3500, and with all of `Arr`'s loops
 over the arrays both exceed 10000, the limit. That is measured for the
 loops together: the unit has no file-scope `asm` statement, no other name
-of a symbol and two pragmas, so those loops alone going back to the
-arrays would not show here.
+of a symbol, two pragmas, one global, four strings, and a kept definition
+that refers to no global symbol, so the loops over those, or the lookup
+in the references, alone going back to the arrays would not show here.
 -/
 
 namespace IntakeLeanHTests

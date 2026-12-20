@@ -5403,9 +5403,10 @@ done
 # The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
 # issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
 # scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
-# it builds). SKIP (printed with its reason) on a host whose toolchain or
-# system headers are not those the module lists; a changed source,
-# manifest or pin fails on every host. Its output is exactly one result
+# it builds). SKIP (printed with its reason) on a host whose Lean
+# toolchain's headers or system headers are not those the module lists; a
+# changed source, manifest or pin, or another Lean release selected,
+# fails on every host. Its output is exactly one result
 # line, consistent with its status.
 python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
 mapfile -t ilh < "$out/intake-lean-h.log"
