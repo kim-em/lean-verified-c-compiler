@@ -30,7 +30,8 @@ open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
 /-- **`return e` as it starts**, at the flag `fl`: the lowered result of
-`e` has the lowered function's result type. Without the floats slice,
+`e` is one (the function's result type is not `void`), of the lowered
+function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkT`). -/
@@ -39,7 +40,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hinv : TInvAt ps fl (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
-    RetR r a'.fn.sig.ret := by
+    RetR r a'.fn.sig.ret ∧ r.isSome := by
   obtain ⟨⟨_, _, _, hc, -⟩, -⟩ := hinv
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
@@ -50,7 +51,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     have hsig := sigOf?_ret (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOk hT e hl he τ (hty.trans hτ)
-    rw [hsig]; exact congrArg some hv
+    rw [hsig]; exact ⟨congrArg some hv, rfl⟩
   | true =>
     simp only [Typed.stmt, Bool.and_eq_true, Bool.or_eq_true, Typed.sameVal, beq_iff_eq, fltKind_beq] at h
     obtain ⟨⟨he, hs⟩, hsl, hfl⟩ := h
@@ -60,10 +61,10 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ
-      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, styOf?_sliceFl hτ, ← hv1]; rfl
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, styOf?_sliceFl hτ, ← hv1]; exact ⟨rfl, rfl⟩
     · obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := by rw [flt?_ty hκ]; simp
       obtain ⟨v, rfl, hv1⟩ := hok.2 κ hκ
-      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, hv1]; rfl
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, hv1]; exact ⟨rfl, rfl⟩
 
 end VerifiedCC.Proof.Lower

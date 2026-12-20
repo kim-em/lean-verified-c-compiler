@@ -260,17 +260,19 @@ theorem call_callee {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.
   refine ⟨P, hP, ?_⟩
   cases fl with
   | false =>
-    rcases hs with h | h | h
+    rcases hs with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | true =>
-    rcases hs with h | h | h
+    rcases hs with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
 
 /-- The declaration a checked direct call names, and what the call's type
 satisfies against it (`Slice.CallDefOK`). -/

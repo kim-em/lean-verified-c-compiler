@@ -102,7 +102,9 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
   rintro ⟨⟨P, hP, ht, -⟩, -⟩
   cases hP
   cases ht with
-  | src h => rcases h with h | h | h <;> revert h <;> decide
+  | src h =>
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, h, -⟩
+    all_goals first | (revert h; decide) | cases h
 
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
 (`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps

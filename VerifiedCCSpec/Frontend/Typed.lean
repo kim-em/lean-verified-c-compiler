@@ -478,7 +478,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .comma a b, fl => expr X a fl && expr X b fl &&
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e, fl => lvalue X e fl && qIsPtr ty
-  | .assign l r, fl => lvalue X l fl && isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l
+  -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
+  -- of a designator, typed as one, not as a value.
+  | .assign l r, fl => lvalue X l fl && (isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l ||
+      aggAssignOk X l r ty fl)
   | .compoundAssign op k l r ct c₁ c₂ _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l &&
       expr X r fl && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&
       (compoundConv c₁ c₂ && !qIsBool l.ty)
@@ -510,6 +513,22 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _, fl => expr X d fl && expr X s fl && expr X n fl && memcpyPtrOk d &&
       memcpyPtrOk s && (Slice.memcpyLen? n).isSome && qIsVoidPtr ty
   | _, _ => false
+
+/-- A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
+`C.Red.assignAgg`), as the slice has it (`Slice.aggAssignShape`,
+`Slice.copyOk`): `l`, the assignment and `r` are of one structure type
+of the unit's table that the slice assigns, `r` is the lvalue
+conversion of a designator `e` of that type, and neither designator is
+volatile. Its value has no slice type: the slice admits it only where
+the value is discarded, and `Typed` asks a value of a slice type
+everywhere else. -/
+def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) : Bool :=
+  match r with
+  | .mk (.conv .lvalue e _ _) rty _ _ =>
+    match l.ty.ty with
+    | .composite c => lvalue X e fl && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
+    | _ => false
+  | _ => false
 
 /-- A designator the lowering takes the address of. -/
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool

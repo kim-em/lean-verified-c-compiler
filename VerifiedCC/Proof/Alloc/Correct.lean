@@ -24,7 +24,7 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.
 variable {S : Func → VReg → VReg} (P : List Mx.Unit) (FL : Bridge.FlatLayout)
 
 /-- The lock-step simulation of the original units by the renamed ones. -/
-def bsim (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) : BSim (Mx.lts (P.map (renU S)) FL (.below FL)) (Mx.lts P FL (.below FL)) where
+def bsim (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) : BSim (Mx.lts (P.map (renU S)) FL (.windows FL)) (Mx.lts P FL (.windows FL)) where
   R _ t s := SR S t s
   final := by
     intro _ t s hr hf
@@ -56,11 +56,11 @@ def bsim (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) : BSim (Mx.lts (P.ma
     | _ => exact hu.elim
   progress := by
     intro _ t s hr hnf
-    by_cases hex : ∃ l s1, Step P FL (.below FL) s l s1
+    by_cases hex : ∃ l s1, Step P FL (.windows FL) s l s1
     · obtain ⟨l, s1, hs⟩ := hex
       obtain ⟨t1, ht⟩ := step_fwd P FL hS hr hs
       exact .inr (.inr (.inr (.inr ⟨l, t1, ht⟩)))
-    · have hns : ∀ l s', ¬ (Mx.lts P FL (.below FL)).step s l s' := fun l s' h => hex ⟨l, s', h⟩
+    · have hns : ∀ l s', ¬ (Mx.lts P FL (.windows FL)).step s l s' := fun l s' h => hex ⟨l, s', h⟩
       cases hr with
       | run _ _ => exact .inr (.inl ⟨_, Star.refl _, fun h => h, fun h => h, fun h => h, fun h => h, fun h => h, hns⟩)
       | wait hstk =>
@@ -80,12 +80,12 @@ def bsim (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) : BSim (Mx.lts (P.ma
 
 /-- **Renaming by a liveness-respecting renaming refines.** -/
 theorem correct_gen (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) (f₀ : Bridge.Flat.FMem) :
-    Refines (Mx.lts (P.map (renU S)) FL (.below FL)) (Mx.init FL f₀) (Mx.lts P FL (.below FL)) (Mx.init FL f₀) :=
+    Refines (Mx.lts (P.map (renU S)) FL (.windows FL)) (Mx.init FL f₀) (Mx.lts P FL (.windows FL)) (Mx.init FL f₀) :=
   (bsim P FL hS).refines (i := 0) (SR.wait .nil)
 
 /-- **The register allocator refines** (docs/design/SSA.md, 5.5, A3). -/
 theorem correct (P : List Mx.Unit) (FL : Bridge.FlatLayout) (f₀ : Bridge.Flat.FMem) :
-    Refines (Mx.lts (P.map Regalloc.unit) FL (.below FL)) (Mx.init FL f₀) (Mx.lts P FL (.below FL)) (Mx.init FL f₀) := by
+    Refines (Mx.lts (P.map Regalloc.unit) FL (.windows FL)) (Mx.init FL f₀) (Mx.lts P FL (.windows FL)) (Mx.init FL f₀) := by
   rw [unit_eq]
   exact correct_gen P FL Regalloc.respects f₀
 

@@ -14,7 +14,8 @@ first slice (`SInv`), from which `C.progress` follows:
 
 * **expressions** (`GE`, on source expressions; `GR`, on runtime ones):
   every local named is bound in the activation, every global resolves,
-  every node is one of the slice (`NodeInSlice`) or a call, and every
+  every node is one of the slice (`NodeInSlice`), a call, or a
+  structure or union node with no step undefined (`AggOK`), and every
   operand, evaluated or not, is too; the current full expression has no
   call hole and each suspended one exactly one (`RExpr.holes`); a full
   expression whose value is used, not discarded, is not a designator
@@ -59,17 +60,38 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC
 
 /-! ### Expressions -/
 
+/-- A structure or union node that `AggNodeIn` covers whatever its
+operands, with the unit's table `cs`: the lvalue conversion of a
+structure or union without volatile parts, and its assignment, of a
+known padding layout (`LaidOut`); with every operand evaluated and no
+`Red` step, each is undefined (`Step.exprAggUB`, `aggOK_in`). -/
+def AggOK (T : Target) (cs : Array Composite) : ExprNode → QualType → Prop
+  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
+      (objSize T cs e.ty.ty).isSome
+  | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
+      l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty
+  | _, _ => False
+
+theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (h : AggOK T cs n ty)
+    (kids : List RExpr) : AggNodeIn T cs n ty kids := by
+  unfold AggOK at h
+  split at h
+  · exact h
+  · exact ⟨h.1, h.2.1, .inl h.2.2⟩
+  · exact h.elim
+
 /-- A node the semantics has a rule for, or undefinedness for: one of the
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
 complex type, or a floating one of no ABI format; whose rules are
-`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain), or
-`__builtin_trap()` (`Step.trap`). -/
-def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
+`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain),
+`__builtin_trap()` (`Step.trap`), or a structure or union node of the
+unit's table `cs` (`AggOK`, `Step.exprAggUB`). -/
+def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false) ∨
-    ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
+    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
@@ -96,7 +118,7 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
       GE L a (.mk (.floatConst n) ty cat loc)
   | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
   | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
-  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target n ty → (∀ e ∈ es, GE L a e) →
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 
 /-- A runtime expression every part of which has a rule. -/
@@ -105,7 +127,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | val {v fp} : GR L a (.val v fp)
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
-  | op {n ty kids} : NodeOK L.target n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
       (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
   /-- A sequenced operator's remaining operand; not a compound literal's
   store being evaluated (`Red.litPick`), whose literal has no rule here. -/

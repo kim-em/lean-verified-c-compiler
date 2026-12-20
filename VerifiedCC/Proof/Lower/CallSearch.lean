@@ -176,17 +176,19 @@ theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
     Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
   cases fl with
   | false =>
-    rcases h with h | h | h
+    rcases h with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact h.1.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | true =>
-    rcases h with h | h | h
+    rcases h with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact h.1.2
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
 
 @[simp] theorem setDst_ctx (a : Lc.Act) (us : List Lc.Unit) (dst : Option ATemp) (v : C.Val) :
     (a.setDst dst v).ctx us = a.ctx us := by
@@ -278,7 +280,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok
       subst hv
-      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
+      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val (.inl rfl) .none (by omega)) (AgreeBelow.refl _)
       simpa [MRP, Lc.Act.setDst] using this
     · have hv : TyOK t v := DstOK.some hdok
       have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settleCall (fpf :: fps).flatten)) []

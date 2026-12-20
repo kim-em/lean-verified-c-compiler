@@ -51,7 +51,7 @@ theorem execs_append {R : Nat → Bool} {a : Act} {m : FMem} {is is' : List Inst
 theorem Act.reserved_regs (a : Act) (ρ : Regs) : ({ a with regs := ρ } : Act).reserved = a.reserved := rfl
 
 theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem} {ρ : Regs} {m' : FMem}
-    (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .ok (ρ, m')) :
+    (h : execs P FL (accReserved FL a stk) a m is = .ok (ρ, m')) :
     Star (lts P FL O) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h; exact .refl _
@@ -65,7 +65,7 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
       · cases h
 
 theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem}
-    (h : execs P FL (fun x => a.reserved x || stkReserved stk x) a m is = .wrong) :
+    (h : execs P FL (accReserved FL a stk) a m is = .wrong) :
     Star (lts P FL O) (.run a (is ++ rest) t stk m) [] .wrong := by
   induction is generalizing a m with
   | nil => simp only [execs] at h; cases h

@@ -368,6 +368,8 @@ theorem CopyHeadAt.toMR {fl : Bool} {k n c r n'} (h : CopyHeadAt X G ρ m fl k n
     MRAt X G ρ m fl k n c r n' := by
   cases h with
   | start hv ha => simpa using MRAt.memcpy hv ha
+  | agg hk hl he hz => simpa using MRAt.assignAgg hk hl he hz
+  | aggOp hk hl he hz => simpa using MRAt.assignAggOp hk hl he hz
 
 /-- **A head matches its own code.** -/
 theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by

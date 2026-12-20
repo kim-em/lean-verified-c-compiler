@@ -481,7 +481,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `fconv` to `double`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
@@ -544,7 +544,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fcompound hT hty hv hal .itof .ftoi hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `itof` to `double`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _ (fltConvR_of_lcv .itof (by rw [hx]; exact itof_three))
@@ -628,7 +628,7 @@ theorem fcomp_nan_path {z : BitVec 64}
     enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.fconv (v := .f64 0) (by simp [Expr.eval, hx]) (.f64f64 (a := (0 : BitVec 64)) (r := (0 : BitVec 64)) (cv64 _)))
@@ -748,7 +748,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
@@ -784,7 +784,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact hwr
   have hw' : C.RedWrong ⟨L, A⟩ h' m → Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m :=
-    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
         (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
@@ -819,7 +819,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `farith`, subtracting `1.0f`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _

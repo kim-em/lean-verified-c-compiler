@@ -127,10 +127,11 @@ with room for the return address at `B - 8`; every slot of `f` has an
 offset, lies inside the frame below the return address, is aligned to
 its alignment from every 16-byte-aligned base, and is disjoint from the
 other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
-the bottom `Flat.argWindow` bytes of its frame free of slots (the back
-end's outgoing argument area, `Frame.outArea`). This is slot geometry
-only: what the environment may do to those bytes during a call out is
-the target's (`Target.Open.envBound`, `Target.Open.FreeStack`). -/
+the bottom `Flat.argWindow` bytes of its frame free of slots and below
+its return address (the back end's outgoing argument area,
+`Frame.outArea`): while its call out is
+pending they are the environment's argument window (`Flat.inWindow`),
+where the environment may announce storage. -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
   retAddr : 8 ≤ fl.size
@@ -138,7 +139,7 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
-  out : f.callsOut = true → Flat.argWindow ≤ fl.size ∧
+  out : f.callsOut = true → Flat.argWindow + 8 ≤ fl.size ∧
     ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size
 
 /-- The layout is well formed for the units `gs`:
