@@ -114,7 +114,7 @@ area it needs (`callsOut`'s 128 bytes, with the frame's alignment
 /-- Whether `s` contains `t`. -/
 def hasSub (s t : String) : Bool := (s.splitOn t).length > 1
 
-def deadSrc : String := "extern void side(void);\nvoid f(void) { return; dead: side(); }\n"
+def deadSrc : String := "void side(void);\nvoid f(void) { return; dead: side(); }\n"
 
 def deadOpts : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
@@ -236,7 +236,7 @@ def inspect : Backend.Backend where
   emit _ g := .ok g
   report g _ := g
 
-def hideSrc : String := "extern void side(void);\nvoid f(void) { side(); }\n"
+def hideSrc : String := "void side(void);\nvoid f(void) { side(); }\n"
 
 def hideOpts : Opts := { deadOpts with optLevel := .O1 }
 
