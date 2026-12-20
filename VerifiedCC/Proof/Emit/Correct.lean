@@ -426,6 +426,21 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
 
+/-- Instruction `k` of block `l` of `c`'s function is one whose code
+continues, at its continuation (`contAddr`), with the store of a result
+`ret` from `rax` (`callRet`): a call (`CallSite`), or a volatile load
+`vload w d _`, whose result is `(w, false, some d)` (volatile part (c)).
+A load's code is its address and its access (`callPre`), then exactly a
+call's `callRet`; its access's step completes the source's volatile
+event, so the code after it is a continuation, as after a call's
+return. Only `ContAt` uses this: a frame's return address is a call's
+(`Rest`'s `CallSite`), never a load's. -/
+def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool × Option Mx.VReg))
+    (is : List Mx.Instr) (t : Mx.Term) : Prop :=
+  CallSite c l k ret is t ∨
+    ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
+      ∃ w d x, ret = some (w, false, some d) ∧ b.body[k]? = some (.vload w d x)
+
 /-- The return address of the call at instruction `k` of block `l`. -/
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
@@ -564,7 +579,8 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
-/-- Just after the `call` of instruction `k - 1`, its callee returned:
+/-- Just after the `call` of instruction `k - 1`, its callee returned
+(or just after the access of a volatile load `k - 1`: `ContSite`):
 the result's low bits, of the result's width, in `rax`, or for an SSE
 one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
 above the width, which the code after the call discards when it
@@ -572,7 +588,7 @@ zero-extends the result into its destination's home), every other home
 holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
-  ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
+  ∃ k' ret is t, k = k' + 1 ∧ ContSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
     (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (retVal (Mx.Instr.retFlt ret) s.data)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →

@@ -570,7 +570,7 @@ the target of its simulation).
   tiles included, but those are placeholders (`load`'s and `store`'s
   code), outside the checked domain: `Backend.ready` refuses a unit
   with one before selection runs (`instExtra`, until volatile part
-  (c)'s c-1b).
+  (c)'s c-1b-ii).
   The `fltFree_*` lemmas tie the floating operations' table signatures
   and the floating parameter or result types in a call's signature to
   `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
@@ -608,8 +608,10 @@ the target of its simulation).
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events (within the checked domain,
-  which has no volatile access until c-1b) and environment rules
+  holding 64-bit values, the same events (a volatile access, `vload`
+  or `vstore`, is run by `Mx.vexec`, not `exec`, as one access of its
+  width, and its step, `Step.vol`, is labelled with its `.vol` event;
+  selection emits them from volatile part (c)'s c-1b-ii) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -695,6 +697,18 @@ the target of its simulation).
   the instruction's sequence, the callee-saved registers and the
   pending boundary crossings (`ctl`) are related as in the spike; index
   = Kraken instructions left in the current sequence.
+  A volatile access's sequence makes exactly one data access of its
+  width at the operand's address: a `vstore` is a `store`'s sequence, a
+  `vload` a memory `mov`'s (the access, then the zero extension and the
+  move to the destination's home). The step of that access is labelled
+  with it (`Open.memLabel`, access-exact), so it matches the `.vol`
+  event (`Abi.AccsMatch.vol`): `Proof/Emit/OpenAccess.lean` (one access
+  per load or store directive, `ev_accessAt`), `SimVol.lean`
+  (`simAt_body_last`, a labelled last instruction) and `SimMem.lean`
+  (`simAt_vstore`, `simAt_vload`). A `vload`'s tail after its access
+  runs as a call's return does: `Placement.callPre` covers the access,
+  `callRet` the tail, and `ContAt`'s site (`ContSite`) is a call or a
+  `vload`, so the tail is `cont_reach`'s (`SimEntry.lean`).
 * **Statements.** `Emit.correct` (`EmitCorrectStatement`,
   Proof/Emit/Correct.lean; proved, `emitCorrect` in Proof/Emit/Gaps.lean):
   for every assignment `al` valid for each function of the units, if

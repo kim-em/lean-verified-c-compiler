@@ -25,6 +25,9 @@ definition is checked here even when it also breaks a proof downstream.
   `Act.reserved`, `readOnly`): `store_slot_ok`, `store_retaddr_wrong`,
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
+* volatile accesses (`vexec`): `vload_event` (one read, labelled, zero
+  extended), `vstore_event` (one write, labelled), `vload_unmapped_wrong`,
+  `vstore_readonly_wrong`, `exec_vol_stuck` (`exec` has no step for one);
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -232,6 +235,48 @@ theorem load_le :
   decide
 
 theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2 }) (r 1) = some 0x3F2 := by decide
+
+/-! ### Volatile accesses
+
+`vexec` runs a volatile access as one access of its width, and labels
+the step with it; `exec` has no step for one. -/
+
+def vrun (ρ : Regs) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  vexec [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
+
+/-- The event of a volatile access (write, address, width, value), its
+destination register's value and the memory's byte at `x` after it. -/
+def volAfter (ρ : Regs) (i : Instr) (d : VReg) (x : Nat) :
+    Option ((Bool × Nat × Nat × Nat) × BitVec 64 × Option (BitVec 8)) :=
+  match vrun ρ i with
+  | .ok (.vol wr p (.mk n v), ρ', m') => some ((wr, p, n, v.toNat), ρ' d, m' x)
+  | _ => none
+
+/-- A 16-bit volatile load of `k + 2` reads the bytes `0x12, 0x13`
+little-endian, zero-extends them, and is labelled with the read. -/
+theorem vload_event :
+    volAfter (regs2 0 0) (.vload .b16 (r 1) { base := .sym { name := "k" }, disp := 2 }) (r 1) 0x2002 =
+      some ((false, 0x2002, 16, 0x1312), 0x1312, some 0x12) := by
+  decide
+
+/-- An 8-bit volatile store to slot 0 writes the low byte, and is
+labelled with the write. -/
+theorem vstore_event :
+    volAfter (regs2 0xF4 0) (.vstore .b8 { base := .slot 0 } (.reg (r 0))) (r 0) 0x3F0 =
+      some ((true, 0x3F0, 8, 0xF4), 0xF4, some 0xF4) := by
+  decide
+
+theorem vload_unmapped_wrong :
+    isWrong (vrun (regs2 0x400 0) (.vload .b8 (r 1) { base := .reg (r 0) })) = true := by decide
+
+theorem vstore_readonly_wrong :
+    isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .sym { name := "k" } } (.imm 0))) = true := by decide
+
+/-- `exec` is stuck on volatile accesses: only `Step.vol` runs them. -/
+theorem exec_vol_stuck :
+    (match run (regs2 0 0) (.vload .b8 (r 1) { base := .slot 0 }) with | .stuck => true | _ => false) = true ∧
+    (match run (regs2 0 0) (.vstore .b8 { base := .slot 0 } (.imm 0)) with | .stuck => true | _ => false) = true := by
+  decide
 
 /-! ### The boundary -/
 

@@ -98,6 +98,27 @@ def ops : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
 
+/-- Volatile accesses (milestone 4, volatile part (c)): through a
+pointer, a 16-bit load, an 8-bit store of its value and a 64-bit load;
+and a 32-bit load of the global `counter` (its symbol's address).
+```
+long volx(volatile unsigned char *p) {
+  unsigned short a = *(volatile unsigned short *)(p + 2);
+  *p = (unsigned char)a;
+  return *(volatile long *)p + counter;
+}
+``` -/
+def volx : Mx.Func where
+  name := { name := "volx" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.vload .b16 (v 1) { base := .reg (v 0), disp := 2 },
+    .vstore .b8 { base := .reg (v 0) } (.reg (v 1)), .vload .b64 (v 2) { base := .reg (v 0) },
+    .vload .b32 (v 3) { base := .sym { name := "counter", internal := true } },
+    .alu .add .b64 (v 4) (v 2) (.reg (v 3))], term := .ret (some (.b64, v 4)) })]
+
 def unit1 : Mx.Unit where
   target := "x86_64-linux"
   globals := [
@@ -111,7 +132,7 @@ def unit1 : Mx.Unit where
             { name := { name := "ext_small" },
               sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none },
               variadic := false }]
-  funcs := [add3, twice, sumto, ops]
+  funcs := [add3, twice, sumto, ops, volx]
 
 def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
@@ -147,6 +168,14 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
   "\tcall \"unit-1.twice\""
 #guard encTag "a_b" ≠ encTag "a.b"
+
+/-- A volatile load's code is a `mov` from memory's, and a volatile
+store's a `store`'s: one access of the memory operand, of its width
+(`SCtx.instr`; the emission proof's `simAt_vload`, `simAt_vstore`). -/
+theorem vload_code (c : SCtx) (w : IR.Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instr (.vload w d a) = c.instr (.mov w d (.mem a)) := rfl
+theorem vstore_code (c : SCtx) (w : IR.Bits) (a : Mx.Addr) (o : Mx.Opnd) :
+    c.instr (.vstore w a o) = c.instr (.store w a o) := rfl
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/

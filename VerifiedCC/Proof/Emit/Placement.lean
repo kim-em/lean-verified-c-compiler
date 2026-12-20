@@ -176,7 +176,9 @@ def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.
 /-- The code of a call before its result's store (`callRet`): the
 stack arguments and the INTEGER argument moves, for an indirect call the
 target into `r10`, the SSE argument moves, then `%al` (`alSet`) and the
-`call`, in that order. Empty for other instructions. -/
+`call`, in that order. For a volatile load (`vload`), its address and
+its access, after which its code is a call's `callRet` (`instr_vload`).
+Empty for other instructions. -/
 def callPre (c : SCtx) : Mx.Instr → Code
   | .call f args _ =>
       stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ sseMoves c.toFCtx args ++
@@ -184,6 +186,7 @@ def callPre (c : SCtx) : Mx.Instr → Code
   | .callInd g args _ =>
       stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ sseMoves c.toFCtx args ++
         [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
+  | .vload w _ a => c.addr a ++ loadAt w .rax
   | _ => []
 
 theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
@@ -193,6 +196,10 @@ theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (B
 theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
     c.instr (.callInd g args ret) =
       callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
+
+theorem instr_vload (c : SCtx) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instr (.vload w d a) = callPre c (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instr, SCtx.ldOp, callPre, callRet]
 
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where

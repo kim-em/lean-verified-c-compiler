@@ -468,6 +468,10 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .fsetcc f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fsetccCore f op ++ c.stV d .rax
   -- The truth value: `a != +0.0`.
   | .ftest f d a => ldImm .rcx 0 ++ c.ldV .rax a ++ fsetccCore f .ne ++ c.stV d .rax
+  -- Volatile accesses: `mov`'s and `store`'s sequences, whose one access
+  -- of the memory operand is the volatile one, of exactly its width.
+  | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
+  | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

@@ -929,10 +929,11 @@ theorem callRet_allI (c : FCtx) (fl : Bool) (ret : Option (Bits × Mx.VReg)) : A
 
 theorem ret_vreg {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block l = some b) {k : Nat}
     {i : Mx.Instr} (hi : b.body[k]? = some i) {w : Bits} {fl : Bool} {r : Mx.VReg}
-    (hc : (∃ g args, i = .call g args (some (w, fl, r))) ∨ ∃ g args, i = .callInd g args (some (w, fl, r))) :
+    (hc : (∃ g args, i = .call g args (some (w, fl, r))) ∨ (∃ g args, i = .callInd g args (some (w, fl, r))) ∨
+      ∃ x, i = .vload w r x) :
     r ∈ f.vregs := by
   refine vregs_of_block hb (List.mem_of_getElem? hi) ?_
-  rcases hc with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ <;> simp [Mx.Instr.vregs]
+  rcases hc with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ | ⟨x, rfl⟩ <;> simp [Mx.Instr.vregs]
 
 /-- **The result's store runs to the next body position** (`ContAt` to
 `BodyAt`): memory changes only on the result's spill slot, which is
@@ -945,17 +946,26 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
     (hcont : ContAt E s a l k stk ctl) :
     ∃ n, OReach E.I ctl h (fun t => BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
       MemAgree E h R t.data.dmem m) n s := by
-  obtain ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, hpc0, hsp, hretv, hhom, hrest⟩ := hcont
+  obtain ⟨k', ret, is, t, rfl, hsite, hpc0, hsp, hretv, hhom, hrest⟩ := hcont
+  obtain ⟨bb, hbb, his, htt, hcall⟩ : ∃ bb, a.fn.block l = some bb ∧ is = bb.body.drop (k' + 1) ∧ t = bb.term ∧
+      ((∃ f args, bb.body[k']? = some (.call f args ret)) ∨ (∃ g args, bb.body[k']? = some (.callInd g args ret)) ∨
+        ∃ w d x, ret = some (w, false, some d) ∧ bb.body[k']? = some (.vload w d x)) := by
+    rcases hsite with ⟨bb, hbb, his, htt, hc | hc⟩ | ⟨bb, hbb, his, htt, hc⟩
+    · exact ⟨bb, hbb, his, htt, .inl hc⟩
+    · exact ⟨bb, hbb, his, htt, .inr (.inl hc)⟩
+    · exact ⟨bb, hbb, his, htt, .inr (.inr hc)⟩
   have hok := hrest.frameOK
   have hin := hok.frameIn
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
   obtain ⟨i, hi, hci⟩ : ∃ i, bb.body[k']? = some i ∧
-      ((∃ g args, i = .call g args ret) ∨ ∃ g args, i = .callInd g args ret) := by
-    rcases hcall with ⟨g, args, h'⟩ | ⟨g, args, h'⟩
+      ((∃ g args, i = .call g args ret) ∨ (∃ g args, i = .callInd g args ret) ∨
+        ∃ w d x, ret = some (w, false, some d) ∧ i = .vload w d x) := by
+    rcases hcall with ⟨g, args, h'⟩ | ⟨g, args, h'⟩ | ⟨w, d, x, hr, h'⟩
     · exact ⟨_, h', .inl ⟨g, args, rfl⟩⟩
-    · exact ⟨_, h', .inr ⟨g, args, rfl⟩⟩
+    · exact ⟨_, h', .inr (.inl ⟨g, args, rfl⟩)⟩
+    · exact ⟨_, h', .inr (.inr ⟨w, d, x, hr, rfl⟩)⟩
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
   have hspS : a.sp + (fctx E a).fr.size = a.base := by
     show a.sp + (Frame.ofFunc a.fn (E.al a.fn)).size = a.base
@@ -972,9 +982,10 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       · rw [List.getElem?_eq_none h'] at hi; cases hi)]
     rw [List.getElem?_eq_some_iff.mp hi |>.2]
   have hinstr : c.instr i = callPre c i ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := by
-    rcases hci with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩
+    rcases hci with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ | ⟨w, d, x, rfl, rfl⟩
     · exact instr_call c g args ret
     · exact instr_callInd c g args ret
+    · exact instr_vload c w d x
   rw [hdrop, List.flatMap_cons, hinstr, hcf] at hpl hrun
   rw [show (callPre c i ++ callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++
       (bb.body.drop (k' + 1)).flatMap c.instr) ++
@@ -1010,7 +1021,10 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       rcases ret with _ | ⟨w', fl', _ | r'⟩ <;> simp [Mx.Instr.retReg] at hrr
       obtain ⟨rfl, rfl⟩ := hrr; exact ⟨fl', rfl⟩
     rw [hrr, show Mx.Instr.retFlt (some (w, fl, some r)) = fl from rfl] at hnext hplX hrunX
-    have hr : r ∈ a.fn.vregs := ret_vreg hbb hi hci
+    have hr : r ∈ a.fn.vregs := ret_vreg hbb hi (hci.imp id (Or.imp id fun ⟨w', d, x, he, hx⟩ => by
+      simp only [Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, -, rfl⟩ := he
+      exact ⟨x, hx⟩))
     have hfit : HomesFit (fctx E a) (s.data.regs.get64 .rsp) a.fn.vregs := by
       refine homesFit_of_valid (hP.valid.of hrest.frameOK) ?_
       rw [hsp]; have : (fctx E a).fr.size = (Frame.ofFunc a.fn (E.al a.fn)).size := rfl; omega

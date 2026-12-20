@@ -86,6 +86,8 @@ def Instr.refSyms : Instr → List SymRef
   | .lea _ a => a.refSyms
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.refSyms
   | .call f _ _ => [f]
+  | .vload _ _ a => a.refSyms
+  | .vstore _ a src => a.refSyms ++ src.refSyms
   | _ => []
 
 end Mx

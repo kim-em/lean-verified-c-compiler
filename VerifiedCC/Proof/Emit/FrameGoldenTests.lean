@@ -26,7 +26,8 @@ namespace VerifiedCC.Proof.Emit.FrameGoldenTests
 open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Emit.Tests
   VerifiedCC.Proof.Emit.FrameGolden
 
-/-- The golden of the emission tests' `unit1` (`spillAll`): slots, a call of an internal function, calls out. -/
+/-- The golden of the emission tests' `unit1` (`spillAll`): slots, a call of an internal function, calls out.
+`volx` (volatile accesses) was added after the golden was taken: the other functions' lines are unchanged. -/
 def golden_unit1 : String := r#"	.globl add3
 	.type add3, @function
 	.type u1.twice, @function
@@ -34,6 +35,8 @@ def golden_unit1 : String := r#"	.globl add3
 	.type sumto, @function
 	.globl ops
 	.type ops, @function
+	.globl volx
+	.type volx, @function
 	.type u1.counter, @object
 	.globl table
 	.type table, @object
@@ -281,6 +284,43 @@ ops:
 	.cfi_restore_state
 .Lvu1_3_end:
 	.cfi_endproc
+volx:
+	.cfi_startproc
+	subq $40, %rsp
+	.cfi_def_cfa_offset 48
+	cmpb $0, (%rsp)
+	movq %rdi, %rax
+	movq %rax, 32(%rsp)
+	lea .Lvu1_4_0(%rip), %r11
+	jmp *%r11
+.Lvu1_4_0:
+	movq 32(%rsp), %rcx
+	lea 2(%rcx), %rcx
+	movzwl (%rcx), %eax
+	movzx %ax, %eax
+	movq %rax, 24(%rsp)
+	movq 24(%rsp), %rax
+	movq 32(%rsp), %rcx
+	movb %al, (%rcx)
+	movq 32(%rsp), %rcx
+	movq (%rcx), %rax
+	movq %rax, 16(%rsp)
+	lea u1.counter(%rip), %rcx
+	movl (%rcx), %eax
+	movl %eax, %eax
+	movq %rax, 8(%rsp)
+	movq 8(%rsp), %rcx
+	movq 16(%rsp), %rax
+	addq %rcx, %rax
+	movq %rax, (%rsp)
+	movq (%rsp), %rax
+	.cfi_remember_state
+	addq $40, %rsp
+	.cfi_def_cfa_offset 8
+	ret
+	.cfi_restore_state
+.Lvu1_4_end:
+	.cfi_endproc
 	.section .data,"aw",@progbits
 __vcc_data.Lvu1:
 	.p2align 2,0
@@ -300,6 +340,7 @@ zeros:
 	.size u1.twice, .Lvu1_1_end-u1.twice
 	.size sumto, .Lvu1_2_end-sumto
 	.size ops, .Lvu1_3_end-ops
+	.size volx, .Lvu1_4_end-volx
 	.size u1.counter, 4
 	.size table, 24
 	.size zeros, 64
