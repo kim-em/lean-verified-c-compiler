@@ -1461,7 +1461,7 @@ admits (`bool_init_idents`) outside `sizeof` (PR #53, reviews 1 and 2). Pointer 
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
-  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
+  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 11), (2, 12)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
@@ -1827,6 +1827,32 @@ theorem bool_init_comp : True := by
     let e := parseError "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);"
     if !((e.splitOn "expr.offsetof").length > 1 && (e.splitOn "negative").length > 1) then
       throwError s!"the negative-offset offsetof is not rejected by expr.offsetof: {e}"
+  -- Codex round 8 on PR #848: a nested typedef's specifiers before its
+  -- keyword, inside a statement expression or an enumerator list of the
+  -- enclosing typedef's (the `.B` use outside it); the positions in
+  -- source order (a compound literal's object before a later member's
+  -- token); a typedef's referenced identifier is one of its spellings;
+  -- an overridden `_Bool` member in an all-integer aggregate gets the
+  -- integer scan; an ISO compound literal as a whole element; a nested
+  -- non-integer member makes the outer aggregate's override unscanned.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ __typeof__(({ _Bool b = 0; b; })) typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ enum E { K = sizeof(_Bool) } typedef B; 0; })) T; return 0; }\nstruct { int B; } s = { .B = 1 };") (some [(2, 26)])
+  run_tac expectEq (boolInitCols "struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };") (some [(2, 37), (2, 64)])
+  run_tac expectEq (boolInitCols "int plain; typedef __typeof__(plain) T;\nstruct { int plain; } s = { .plain = 1 };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "enum { E = 1 }; struct { _Bool b; } s = { .b = E, .b = 1 };") (some [])
+  run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
+  run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
+  -- The pinned frontend's folds the c17-156 entries describe, directly: an
+  -- unreported overflow in a pointer's integer operand, a misaligned
+  -- conversion, a retained pointer-to-integer conversion (no constant),
+  -- and a missing internal definition in an operand it does not
+  -- evaluate, with no diagnostic (6.9p3).
+  run_tac expectEq (nValue "int n = (int)(void *)(2147483647 + 1);") (some (-2147483648))
+  run_tac expectEq (nValue "int n = (int)(unsigned *)(int *)17;") (some 17)
+  run_tac expectEq (nValue "int x; unsigned long n = (unsigned long)&x;") none
+  run_tac expectEq (parseError "int x; unsigned long n = (unsigned long)&x;") ""
+  run_tac expectEq (nValue "static int missing(void); int n = 1 ? 0 : missing();") (some 0)
+  run_tac expectEq (parseError "static int missing(void); int n = 1 ? 0 : missing();") ""
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),

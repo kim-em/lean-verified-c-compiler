@@ -158,9 +158,11 @@ scan; its pointer members get no scan of their own, as a pointer
 object's initialiser gets none (the keyword check covers the whole
 aggregate, pointer members included), and in an object holding a
 pointer (or another non-integer) anywhere, neither does an element a
-later designator overrode, whose member is not known. GCC's compound literal as a
+later designator overrode, whose member is not known. A compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
-S){7};`, `{ (T){7} }`, a GNU extension), in parentheses or not, is
+S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one whose static
+object's address the element is, `{ (int *[1]){0} }`, refused too), in
+parentheses or not, is
 refused at its own `(`, or at an earlier failing token; one inside a
 larger element expression (`(int *[1]){0}[0]`) is that element's scan's,
 and the static object the frontend makes of a literal, when its type
@@ -609,21 +611,19 @@ structure TdFrame where
 /-- The state of `typedefScan`: `bool`, the names so far of `typedef`
 declarations that may name `_Bool`; `block`, the names so far of
 `typedef` declarations at block scope (inside braces); `depth`, the
-brace depth outside `typedef` declarations; `top` and `outer`, outside a
-`typedef` declaration, the current nesting level and the enclosing ones
-(innermost first); `cur`, inside `typedef` declarations (innermost
-first: one nested in a statement expression inside another's, Codex
-round 6 on PR #848), for each the identifiers it has so far, whether
-its specifiers may name `_Bool`, its own nesting depth (parentheses,
-brackets and braces), whether it is at block scope, and whether such a
-keyword or name came inside it since its last `;`, `{` or `}` (so a
-`typedef` nested there takes it: `typedef __typeof__(({ _Bool typedef
-B; 0; })) T;`, Codex round 7 on PR #848). -/
+brace depth; `top` and `outer`, the current nesting level and the
+enclosing ones (innermost first), kept inside `typedef` declarations
+too (Codex round 8 on PR #848); `tds`, the `typedef` declarations being
+read (innermost first: one nested in a statement expression inside
+another's, Codex round 6), for each the number of levels enclosing it
+(`outer`'s length where its keyword came: it ends at a `;` there), the
+identifiers it has so far, whether it may name `_Bool` and whether it
+is at block scope. -/
 structure TdSt where
   bool : Std.HashSet String := {}
   block : Std.HashSet String := {}
   depth : Nat := 0
-  cur : List (List String × Bool × Nat × Bool × Bool) := []
+  tds : List (Nat × List String × Bool × Bool) := []
   top : TdFrame := {}
   outer : List TdFrame := []
   /-- The previous token was a `(`, or `__attribute__`. -/
@@ -631,15 +631,21 @@ structure TdSt where
   prevAttr : Bool := false
 
 /-- The step of `typedefScan` at token `t`. A `typedef` declaration ends
-at a `;` at its own depth 0, so a `;` inside a structure or union it
-declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it.
-Its specifiers before the keyword count too (`TdFrame.pre`: `_Bool
-typedef B;`, Claude stand-in for Codex rounds 7 and 8 on PR #795), at
-the keyword's own nesting level: a `typedef` nested in a statement
-expression of another declaration's specifiers neither takes nor clears
-the outer one's (`__typeof__(({ typedef int I; (_Bool)0; })) typedef
-B;` records `B` and not `I`), and a `;` ends only its own level's
-(`({ _Bool d = 0; typedef int T; ... })` does not record `T`). -/
+at a `;` at its own level, so a `;` inside a structure or union it
+declares (`typedef _Bool P(struct { int k; } *), B;`) or in a statement
+expression in it does not end it. Its specifiers before the keyword
+count too (`TdFrame.pre`: `_Bool typedef B;`, Claude stand-in for Codex
+rounds 7 and 8 on PR #795), at the keyword's own level, whatever
+encloses it: a `typedef` nested in a statement expression of another
+declaration takes its own level's (`__typeof__(({ typedef int I;
+(_Bool)0; })) typedef B;` records `B` and not `I`; `typedef
+__typeof__(({ __typeof__(({ _Bool b = 0; b; })) typedef B; 0; })) T;`
+records `B`), and a `;` ends only its own level's (`({ _Bool d = 0;
+typedef int T; ... })` does not record `T`). Every identifier from a
+declaration's keyword to its `;` is one of its names (a referenced one
+too, `plain` in `typedef __typeof__(plain) T;`), but those of a
+declaration nested in it, which are that one's; a `_Bool` or `typeof`
+keyword or name of `bool` there marks it, and the levels it is in. -/
 def typedefStep (a : TdSt) (t : Token) : TdSt :=
   let f := a.top
   let close (a : TdSt) : TdSt := match a.outer with
@@ -651,15 +657,36 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
       let r := f.prop && f.any
       { a with top := { g with pre := g.pre || r, any := g.any || f.any }, outer := gs }
     | [] => a
-  let a' : TdSt := match a.cur, t.kind with
-  | [], .kw .typedef => { a with cur := [([], f.pre, 0, a.depth > 0, false)], top := { f with pre := false, tag := 0 } }
-  | [], .punct .lparen | [], .punct .lbracket =>
+  -- The innermost declaration being read is marked (`mark`) or gets a name.
+  let mark (a : TdSt) : TdSt := match a.tds with
+    | (l, ns, _, blk) :: r => { a with tds := (l, ns, true, blk) :: r }
+    | [] => a
+  let name (a : TdSt) (n : String) : TdSt := match a.tds with
+    | (l, ns, b, blk) :: r => { a with tds := (l, n :: ns, b || a.bool.contains n, blk) :: r }
+    | [] => a
+  let lvl := a.outer.length
+  let a' : TdSt := match t.kind with
+  | .kw .typedef => { a with tds := (lvl, [], f.pre, a.depth > 0) :: a.tds, top := { f with pre := false, tag := 0 } }
+  | .punct .semi =>
+    match a.tds with
+    | (l, ns, b, blk) :: r =>
+      if l == lvl then
+        let a := { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
+                          block := if blk then ns.foldl (·.insert ·) a.block else a.block,
+                          top := { f with pre := false, tag := 0 } }
+        -- Its marks count for the declaration enclosing it.
+        match r with
+        | (pl, pn, pb, pblk) :: r' => { a with tds := (pl, pn, pb || b, pblk) :: r' }
+        | [] => { a with tds := [] }
+      else { a with top := { f with pre := false, tag := 0 } }
+    | [] => { a with top := { f with pre := false, tag := 0 } }
+  | .punct .lparen | .punct .lbracket =>
     -- A tag is kept only through an attribute's arguments (`struct
     -- __attribute__((packed)) S`): a parenthesised declarator ends it
     -- (`struct S (f)(void) { ... }`, Codex round 5 on PR #848).
     { a with top := { prop := true, paren := true, stmt := false },
              outer := { f with tag := if a.prevAttr then f.tag else 0 } :: a.outer }
-  | [], .punct .lbrace =>
+  | .punct .lbrace =>
     let d := a.depth + 1
     if f.tag > 0 then
       { a with depth := d, top := { prop := true, stmt := false }, outer := { f with tag := 0 } :: a.outer }
@@ -669,42 +696,18 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
       { a with depth := d, top := { prop := true, stmt := false }, outer := f :: a.outer }
     else
       { a with depth := d, top := { prop := false }, outer := { f with pre := false, tag := 0 } :: a.outer }
-  | [], .punct .rparen | [], .punct .rbracket => close a
-  | [], .punct .rbrace => close { a with depth := a.depth - 1 }
-  | [], .punct .semi => { a with top := { f with pre := false, tag := 0 } }
-  | [], .kw .bool | [], .kw .typeof | [], .kw .typeofUnqual =>
-    { a with top := { f with pre := true, any := true, tag := 0 } }
-  | [], .kw .struct | [], .kw .union | [], .kw .enum => { a with top := { f with tag := 1 } }
-  | [], .kw .attribute => a
-  | [], .ident n =>
+  | .punct .rparen | .punct .rbracket => close a
+  | .punct .rbrace => close { a with depth := a.depth - 1 }
+  | .kw .bool | .kw .typeof | .kw .typeofUnqual =>
+    mark { a with top := { f with pre := true, any := true, tag := 0 } }
+  | .kw .struct | .kw .union | .kw .enum => { a with top := { f with tag := 1 } }
+  | .kw .attribute => a
+  | .ident n =>
     let tag := if f.tag == 1 then 2 else 0
+    let a := name a n
     if a.bool.contains n then { a with top := { f with pre := true, any := true, tag } }
     else { a with top := { f with tag } }
-  | [], _ => { a with top := { f with tag := 0 } }
-  | (ns, b, 0, blk, _) :: rest, .punct .semi =>
-    let a := { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
-                      block := if blk then ns.foldl (·.insert ·) a.block else a.block }
-    -- Its keywords count for what encloses it: the enclosing `typedef`
-    -- declaration, or the level it is in (`enum E { K = sizeof(({
-    -- typedef _Bool B; 0; })) } typedef T;`, Codex round 6 on PR #848).
-    match rest with
-    | (pn, pb, pd, pblk, _) :: r => { a with cur := (pn, pb || b, pd, pblk, false) :: r }
-    | [] => { a with cur := [], top := { f with any := f.any || b, pre := false, tag := 0 } }
-  -- A `typedef` nested in a statement expression inside another's: its
-  -- own names (`typedef __typeof__(({ typedef int I; (_Bool)0; })) B;`
-  -- records `B` and not `I`), and its own specifiers before the keyword.
-  | (ns, b, d, blk, q) :: rest, .kw .typedef =>
-    { a with cur := ([], q, 0, true, false) :: (ns, b, d, blk, false) :: rest }
-  | (ns, _, d, blk, _) :: rest, .kw .bool | (ns, _, d, blk, _) :: rest, .kw .typeof
-  | (ns, _, d, blk, _) :: rest, .kw .typeofUnqual => { a with cur := (ns, true, d, blk, true) :: rest }
-  | (ns, b, d, blk, q) :: rest, .ident n =>
-    let k := a.bool.contains n
-    { a with cur := (n :: ns, b || k, d, blk, q || k) :: rest }
-  | (ns, b, d, blk, q) :: rest, k =>
-    let q := q && !(k == .punct .semi || k == .punct .lbrace || k == .punct .rbrace)
-    if opens k then { a with cur := (ns, b, d + 1, blk, q) :: rest }
-    else if closes k then { a with cur := (ns, b, d - 1, blk, q) :: rest }
-    else { a with cur := (ns, b, d, blk, q) :: rest }
+  | _ => { a with top := { f with tag := 0 } }
   { a' with prevL := t.kind == .punct .lparen, prevAttr := t.kind == .kw .attribute }
 
 /-- The `typedef` declarations of the unit, in one pass over its tokens:
@@ -918,7 +921,7 @@ names no type (a call's argument to a `_Bool` parameter, C17
 6.5.2.2p7) is left to the integer scan in the elements that get one
 (it refuses the call: `compInitBad`), and in the others (a pointer
 member's, an overridden one in an aggregate holding a non-integer) to
-c17-156. -/
+c17-156 (and c17-87 for erased pointer arithmetic). -/
 def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
     | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
@@ -1065,18 +1068,24 @@ def bracketMatch (ts : Array Token) : Std.HashMap Nat Nat :=
       | [] => (m, st, i + 1)
     else (m, st, i + 1)).1
 
-/-- The element `ts` is a GNU compound literal, `(struct T){7}` or
-`(T){7}`, which the frontend expands as a list when it initialises a
-structure or union member, in parentheses or not (`((struct T){7})`,
-as the frontend unwraps them) and after `__extension__` or not: the literal's own `(`, refused whatever
-the member's type (Codex round 3 on PR #848: a pointer first in it hid
+/-- The element `ts` is a compound literal, `(struct T){7}` or
+`(T){7}`, in parentheses or not and after `__extension__` or not: the
+literal's own `(`, refused whatever the member's type. The frontend
+takes two paths: `compoundAsList?` expands a literal in parentheses
+(`((struct T){7})`, it unwraps them) as the list initialising a
+structure or union member, a GNU extension; one after `__extension__`
+it elaborates as an expression (`elabRaw` peels the keyword), its static
+object's value (an ISO C17 one, `{ (__extension__ (int *[1]){0}) }`, or
+`init.not-constant` for a structure's), and this function refuses both
+(Codex rounds 7 and 8 on PR #848) (Codex round 3 on PR #848: a pointer first in it hid
 an integer member). The literal must be the whole element, its list's
 `}` its last token: one inside another expression (`(int *[1]){0}[0]`,
 a `sizeof` operand) is left to the element's scan (Codex round 4), but
 a literal the frontend makes a static object of (`&(struct S){1}`) is
-refused by that object's own scan at its `(` when the object's type
-holds integers or structures or unions, but an empty one,
-zero-initialised (issue #903). -/
+refused by that object's own scan at its `(` when the object's type,
+through arrays, is the frontend's `.int` or a structure or union (an
+enumerated one's is the slice's), but an empty one, zero-initialised
+(issue #903). -/
 def compLitPos (ts : List Token) : Option SrcPos :=
   let a := ts.toArray
   let m := bracketMatch a
@@ -1190,8 +1199,9 @@ def zeroInit : Option GlobalInit → Bool
 structures or unions (`compInitBad`: the fold of a member's initialiser
 is the same `staticScalar`), and with an initialiser, whose initialiser (in `toks`, found from the object's
 declarator position) fails its allowlist: the first failing token's
-position (the object's own if a non-zero initialiser is not found, as
-for a compound literal's object). The tokens are indexed by position
+position (the object's own if a non-zero initialiser is not found, or
+for a compound literal's object), in source order (the driver reports
+the first). The tokens are indexed by position
 once, and each object's initialiser is scanned once: the check is
 linear in the size of the unit plus the sum of the scanned initialiser
 spans and of the declarator searches for their `=` (`afterEq`; both
@@ -1209,10 +1219,20 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let td := typedefScan toks
   let bt := td.bool
   let c : IntNames := if scopeHazard toks p then { bt, strict := true } else intNames p td
-  -- Only when some aggregate has an initialiser to scan (not an implicit
-  -- zero one, Codex round 5 on PR #848).
-  let nic := if p.globals.any (fun g => !zeroInit g.init && cHasComp g.type.ty) then nonIntComps p.composites else {}
-  p.globals.toList.filterMap fun g =>
+  -- A compound literal's object: at its `(`, where a declared object's
+  -- name is an identifier.
+  let litObj (g : GlobalVar) : Bool :=
+    ((idx[g.loc]?).bind (toks[·]?) |>.map (·.kind)) == some (.punct .lparen)
+  -- Only when some declared aggregate has an initialiser to scan (not an
+  -- implicit zero one, Codex round 5 on PR #848, nor a compound
+  -- literal's object, which is not scanned, round 8).
+  let nic := if p.globals.any (fun g => !zeroInit g.init && cHasComp g.type.ty && !litObj g) then nonIntComps p.composites else {}
+  -- In source order of the positions (Codex round 8 on PR #848: in the
+  -- objects' order, a compound literal's object, made after the object
+  -- whose initialiser holds it, came after a later token of that
+  -- initialiser), so the driver reports the first.
+  let posIx (q : SrcPos) : Nat := (idx[q]?).getD toks.size
+  List.mergeSort (le := fun x y => posIx x ≤ posIx y) <| p.globals.toList.filterMap fun g =>
     if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
       | none => some g.loc
@@ -1225,16 +1245,16 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         -- declarator's `=`, which would find an unrelated assignment
         -- (`(struct S){ .x=1 }.x = 7`, Codex round 6 on PR #848; issue
         -- #903 for its scan).
-        if (toks[i]?.map (·.kind)) == some (.punct .lparen) then
+        if litObj g then
           if zeroInit g.init then none else some g.loc else
         match afterEq toks (i + 1) 0 with
         | none => if zeroInit g.init then none else some g.loc
         | some j =>
-          let it := (toks.extract j (initEnd toks j 0 0)).toList
+          let e := initEnd toks j 0 0
           if cHasComp g.type.ty then
-            compInitBad bt c idx (holdsNonInt nic g.type.ty) toks j (initEnd toks j 0 0) ((g.init.map (·.typed)).getD .zero)
-          else if qHasBool g.type then boolInitBad it
-          else intInitBad c it
+            compInitBad bt c idx (holdsNonInt nic g.type.ty) toks j e ((g.init.map (·.typed)).getD .zero)
+          else if qHasBool g.type then boolInitBad (toks.extract j e).toList
+          else intInitBad c (toks.extract j e).toList
     else none
 
 /-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as
