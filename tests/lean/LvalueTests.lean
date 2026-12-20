@@ -157,6 +157,78 @@ theorem h_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {b
   rw [hE, pureVal_derefInt (n := 1) (s := false) (al := 1) rfl hv hcast rfl, hc]
 end
 
+/-! ### Assignment through an lvalue
+
+`void f(struct s *p, long x) { p->b = x; }` and
+`void k(long **pp, long *q) { *pp = q; }`, as the frontend gives them:
+an integer stored into a member, and a pointer stored through a pointer
+(`exec_assignLStmt`); the member reads back the value, and the other
+member is as it was (`cellValAt_setMem_disjoint`). -/
+
+def src2 : String :=
+  "struct s { int a; long b; }; void f(struct s *p, long x) { p->b = x; } void k(long **pp, long *q) { *pp = q; }"
+
+def bodyOf2 (name : String) : Option Stmt := match parse' "s.c" src2 with
+  | .ok p => ((p.functions.toList.find? (·.name == name)).bind (·.body)).map (·.body)
+  | .error _ => none
+
+def tPPLong : QualType := .mk (.pointer tPLong) {} none
+def fAsg : Expr := .mk (.assign (pb 60) (rdPtr "x" tLong 67)) tLong .rvalue (ps 65)
+def kLhs : Expr := .mk (.deref (rdPtr "pp" tPPLong 102) false) tPLong .lvalue (ps 101)
+def kAsg : Expr := .mk (.assign kLhs (rdPtr "q" tPLong 107)) tPLong .rvalue (ps 105)
+
+#guard bodyOf2 "f" == some (.block #[] #[.expr fAsg])
+#guard bodyOf2 "k" == some (.block #[] #[.expr kAsg])
+
+section
+variable {a : Act} {m : Mem} {bp b : BlockId} {blk : Block}
+
+/-- **`p->b = x;`** writes `x`'s eight bytes 8 bytes into `*p`. -/
+theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bx off : Nat} {v : Int}
+    (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hs : SlotAt m b (off + 8) 8 8)
+    (hbx : a.locals "x" = some bx) (hdx : declVol ⟨L, a⟩ (.local "x") = false)
+    (hx : cellVal m bx 8 true 8 = some v) :
+    Exec L E log (fun st => st = .stmt .null k a stk
+        (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)))
+      (.stmt (.expr fAsg) k a stk m) := by
+  have hl := pb_loc (c := 60) hu hbp hd hp hblk hal hobj hin
+  have hr : pureVal ⟨L, a⟩ m (rdPtr "x" tLong 67) = some v := by
+    have ha : accessOf L.target tLong = some (.int 8 true, 8) := rfl
+    have ht : intTy tLong = true := rfl
+    show readVal ⟨L, a⟩ m (.local "x") tLong = some v
+    simp only [readVal, ht, hdx, refBlock, hbx, ha, Bool.not_false, Bool.and_self, ↓reduceIte]
+    exact hx
+  exact exec_assignLStmt (asgL_int (n := 8) (s := true) hl volFree_pb rfl rfl hs hr) (.done rfl)
+
+/-- What `p->b = x;` leaves: `p->b` is `x` (a `long` holds any `long`),
+and `p->a`, 8 bytes before, is as it was. -/
+example {off : Nat} {v : Int} (hs : SlotAt m b (off + 8) 8 8) (hv : -2 ^ 63 ≤ v ∧ v < 2 ^ 63) :
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b (off + 8) 8 true 8 =
+      some v ∧
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b off 4 true 4 =
+      cellValAt m b off 4 true 4 := by
+  refine ⟨?_, cellValAt_setMem_disjoint (.inl (by omega))⟩
+  rw [cellValAt_setMem_self hs.readAt, wrapInt_signed (by simpa using hv.1) (by simpa using hv.2) (by decide)]
+
+/-- **`*pp = q;`** stores the pointer `q` where `pp` points; it reads
+back whole (`ptrCellAt_storePtrMem`). -/
+theorem k_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bpp bq off : Nat} {q : Ptr}
+    (hbpp : a.locals "pp" = some bpp) (hdpp : declVol ⟨L, a⟩ (.local "pp") = false)
+    (hpp : ptrCellAt m bpp 0 8 = some (.blk b off)) (hs : SlotAt m b off 8 8)
+    (hbq : a.locals "q" = some bq) (hdq : declVol ⟨L, a⟩ (.local "q") = false)
+    (hq : ptrCellAt m bq 0 8 = some q) :
+    Exec L E log (fun st => st = .stmt .null k a stk (storePtrMem m b off q) ∧
+        ptrCellAt (storePtrMem m b off q) b off 8 = some q)
+      (.stmt (.expr kAsg) k a stk m) := by
+  have hl : locVal ⟨L, a⟩ m kLhs = some (.blk b off) := by
+    rw [kLhs, locVal_deref]; exact rdPtr_val rfl rfl hbpp hdpp hpp
+  have hv : volFree ⟨L, a⟩ kLhs = true := by simp [volFree, namedObj, ptrObj, kLhs, rdPtr]
+  exact exec_assignLStmt (asgL_ptr hl hv rfl rfl hs (rdPtr_val rfl rfl hbq hdq hq))
+    (.done ⟨rfl, ptrCellAt_storePtrMem hs.readAt q⟩)
+end
+
 /-! ### The side conditions bite
 
 `memberPtr` refuses a structure that does not fit the object from the

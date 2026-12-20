@@ -8,6 +8,7 @@ import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
 import VerifiedCCLogic.Lvalue
+import VerifiedCCLogic.AssignLv
 import VerifiedCCLogic.ExprStep
 import VerifiedCCLogic.Stmt
 import VerifiedCCLogic.Assign
@@ -42,6 +43,8 @@ only.
 * `Lvalue`: the location of a member (`e.i`, `p->i`) or of `*p`
   (`locVal`), reads through it, `&e`, and conversions between object
   pointer types.
+* `exec_assignLStmt`: assignment `lhs = e` of an integer or a pointer
+  through such an lvalue (`AssignLv`).
 * `Rules`: the statement rules `c_exec` applies.
 * `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
   block, which ends in an observed memory (`Observed`), and `!`, `&&`
