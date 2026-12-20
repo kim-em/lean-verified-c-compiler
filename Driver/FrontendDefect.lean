@@ -79,10 +79,14 @@ before the slice check. The scan needs no elaborated program:
   file-scope typedef name the unit declares as nothing else
   (`typeNamesOf`).
 
+* `driver.mode-type` (`modeTypeAt`; issue #844's v11): a GNU `mode`
+  attribute inside parentheses or brackets, as on a type name, which the
+  pinned frontend ignores there.
+
 These are refusals of defined programs, each lifted when its own fix is
 pinned: docs/TRUST.md, *Known frontend defects*, names the fix. The
-`driver.tag-scope`, `driver.self-init` and `driver.volatile-literal`
-fixes are in the next re-pin (PR #887, `9d5795b4`); the
+`driver.tag-scope`, `driver.self-init`, `driver.volatile-literal` and
+`driver.mode-type` fixes are in the next re-pin (PR #887, `9d5795b4`); the
 `driver.alignof-expr` fix (lean-c-frontend#356) is not, and waits for a
 later re-pin.
 -/
@@ -478,16 +482,61 @@ def typeNamesOf (p : Ast.Program) : Std.HashSet String := Id.run do
     if !other.contains n then s := s.insert n
   return s
 
+/-- The state of `modeStep`: `d` and `saved`, as `TagSt`'s; `attr`, the
+depth at an open attribute (`__attribute__`, `[[`); `prevL`, the previous
+token was `[`; `hit`, the first refused token. -/
+structure ModeSt where
+  d : Nat := 0
+  saved : List Nat := []
+  attr : Option Nat := none
+  prevL : Bool := false
+  hit : Option SrcPos := none
+
+/-- The step of `modeTypeAt` at token `t`. -/
+def modeStep (a : ModeSt) (t : Token) : ModeSt :=
+  if a.hit.isSome then a else
+  let k := t.kind
+  let pb := k == .punct .lparen || k == .punct .lbracket
+  let pc := k == .punct .rparen || k == .punct .rbracket
+  let d' := if pb then a.d + 1 else if pc then a.d - 1 else a.d
+  -- A `mode` attribute's name, in an attribute opened inside parentheses
+  -- or brackets: a type name's (`sizeof`, a cast, a compound literal,
+  -- `typeof`, a generic association; a prototype's parameter too, more).
+  let hit := match a.attr, k with
+    | some ad, .ident n => if ad > 0 && a.d == ad + 2 && (n == "mode" || n == "__mode__") then some t.pos else none
+    | _, _ => none
+  let attr := match a.attr with
+    | some ad => if pc && d' ≤ ad then none else some ad
+    | none => match k with
+      | .kw .attribute => some a.d
+      | .punct .lbracket => if a.prevL then some (a.d - 1) else none
+      | _ => none
+  let (d'', saved) :=
+    if k == .punct .lbrace then (0, d' :: a.saved)
+    else if k == .punct .rbrace then (match a.saved with | s :: r => (s, r) | [] => (0, []))
+    else (d', a.saved)
+  { d := d'', saved, attr, prevL := k == .punct .lbracket, hit }
+
+/-- The first GNU `mode` attribute (`mode`, `__mode__`, also as
+`[[gnu::mode(...)]]`) of `toks` inside parentheses or brackets, counted
+from the innermost brace (`driver.mode-type`, issue #844's v11): the
+pinned frontend ignores `mode` on a type name (`sizeof(int
+__attribute__((mode(QI))))` is 4, GCC 1). On a declaration outside
+parentheses (glibc's `typedef int register_t __attribute__ ((__mode__
+(__word__)));`) it applies it, which is not refused. -/
+def modeTypeAt (toks : Array Token) : Option SrcPos :=
+  (toks.foldl modeStep {}).hit
+
 /-- The refusals of this module, by code. -/
 inductive Defect where
-  | tagScope | selfInit | volatileLiteral | alignofExpr
+  | tagScope | selfInit | volatileLiteral | alignofExpr | modeType
   deriving DecidableEq, Repr
 
 /-- The first refused pattern of the tokens of the preprocessed `text` of
 `file` (as the frontend lexes it, with the pragmas the parser lifts out
 taken out first, as `BoolInit.boolInitPtrsIn` does), elaborated as `p`,
 in the order `driver.tag-scope`, `driver.self-init`,
-`driver.volatile-literal`, `driver.alignof-expr`. -/
+`driver.volatile-literal`, `driver.alignof-expr`, `driver.mode-type`. -/
 def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defect × SrcPos) :=
   let toks := (Syntax.liftPragmas (Syntax.lex d file text).1).1
   match tagScopeAt toks with
@@ -496,6 +545,8 @@ def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defe
     | some q => some (.selfInit, q)
     | none => match volatileLiteralAt toks with
       | some q => some (.volatileLiteral, q)
-      | none => (alignofExprAt toks (typeNamesOf p)).map (.alignofExpr, ·)
+      | none => match alignofExprAt toks (typeNamesOf p) with
+        | some q => some (.alignofExpr, q)
+        | none => (modeTypeAt toks).map (.modeType, ·)
 
 end Driver.FrontendDefect

@@ -1081,6 +1081,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error (subsetRefusal .volatileLiteral (toString pos) "this compound literal, whose type may be volatile (a volatile keyword, a typeof, or a typedef or tag name declared with volatile in it), is " ": in GNU modes the pinned lean-c-frontend can elaborate a compound literal that initialises an object of its type as the braced list it holds, erasing its volatile accesses (C17 5.1.2.3p6; issue #829); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects)")
   | some (.alignofExpr, pos) =>
     return .error (subsetRefusal .alignofExpr (toString pos) "this GNU __alignof__ (or __alignof), whose operand is not a type name (one starting with a type keyword or a file-scope typedef name the unit declares as nothing else), is " ": the pinned lean-c-frontend can fold __alignof__ of an expression to its type's alignment where GCC gives the designated object's (issue #899, lean-c-frontend#356); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); write the type name, or _Alignof of a type")
+  | some (.modeType, pos) =>
+    return .error (subsetRefusal .modeType (toString pos) "this GNU mode attribute, inside parentheses or brackets (as on a type name), is " ": the pinned lean-c-frontend ignores mode on a type name, so the type keeps its unmodified size (issue #844); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); put the attribute on a typedef declaration and use the typedef name")
   | none => pure ()
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a

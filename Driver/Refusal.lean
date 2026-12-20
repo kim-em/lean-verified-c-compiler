@@ -55,6 +55,10 @@ inductive RefusalCode where
   to the alignment of its type rather than of the designated object
   (`Driver.FrontendDefect`, issue #899): temporary, as `tagScope`. -/
   | alignofExpr
+  /-- A GNU `mode` attribute on a type name, which the pinned frontend
+  ignores there (`Driver.FrontendDefect`, issue #844): temporary, as
+  `tagScope`. -/
+  | modeType
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -70,6 +74,7 @@ def RefusalCode.name : RefusalCode → String
   | .selfInit => "self-init"
   | .volatileLiteral => "volatile-literal"
   | .alignofExpr => "alignof-expr"
+  | .modeType => "mode-type"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

@@ -219,11 +219,13 @@ source's is the inputs' account.
 | #844, v1 | an array of unknown size naming itself in its initialiser (`static char a[] = { [sizeof a[0]] = 1 };`) gets an outer declaration's meaning in its length | `driver.self-init`: the array's name anywhere in its own initialiser | lean-c-frontend#347 (`68481e2`), in #887's pin |
 | #829 | in GNU modes, a volatile compound literal that initialises an object of its type is elaborated as a braced list, erasing its volatile accesses (C17 5.1.2.3p6) | `driver.volatile-literal`: a compound literal whose type name has `volatile`, a `typeof`, or a typedef or tag name declared with `volatile` in it | lean-c-frontend#342 (`f33920c`), in #887's pin. A literal of a structure with a volatile member, named through a typedef declared before the structure's body, can escape the scan; the slice refuses every structure with a volatile member (`slice.type`), so such a unit is refused anyway |
 | #899 (also #844's v10) | GNU `__alignof__` of an expression gives the alignment of its type, not of the object it designates (`long a __attribute__((aligned(4)));` then `__alignof__(a)` is 8, GCC 4) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` whose operand does not start with a type keyword or a file-scope typedef name the unit declares as nothing else | lean-c-frontend#356, not in #887's pin: a later re-pin |
+| #844, v11 | GNU `mode` on a type name is ignored (`sizeof(int __attribute__((mode(QI))))` is 4, GCC 1) | `driver.mode-type`: a `mode` or `__mode__` attribute inside parentheses or brackets (a type name's, or a prototype parameter's); not one on a declaration outside them, as glibc's headers write it | lean-c-frontend `7fdcaf1` (#351), in #887's pin |
 
-Two of #844's GNU items have no refusal yet: v11, the `mode` attribute
-on a type name (`sizeof(int __attribute__((mode(QI))))` is 4, GCC 1),
-and v12, `__builtin_types_compatible_p` of qualified array types (0, GCC
-1). Both are fixed in #887's pin. The other differences these issues
+One of #844's GNU items has no refusal: v12, `__builtin_types_compatible_p`
+of qualified array types (`(const int[3], int[3])` gives 0, GCC 1;
+docs/C-SEMANTICS.md, *Known imprecisions*). A cheap refusal would also
+refuse glibc's `<math.h>` macros; the fix, lean-c-frontend `7fdcaf1`
+(#352), is in #887's pin, `9d5795b4`. The other differences these issues
 record are not miscompiles: #829's override of a non-volatile literal's
 member keeps a value C17 allows (DR 413), and #844's item 5 (a GNU
 enumerator wider than `int`) follows GCC 14.

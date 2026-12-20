@@ -14422,6 +14422,16 @@ refusal.
 
 ## Known imprecisions (TODO)
 
+* **`__builtin_types_compatible_p` of qualified array types** (GNU; issue
+  #844, v12). The pinned lean-c-frontend (`cd0ea7c5`) folds
+  `__builtin_types_compatible_p(const int[3], int[3])` to 0, where GCC,
+  which ignores the qualifiers of array elements there, gives 1. No
+  driver refusal guards it (a cheap one would refuse glibc's `<math.h>`
+  macros, which pass `__typeof` operands): the fix, lean-c-frontend
+  `7fdcaf1` (#352), is in the next re-pin (#887, `9d5795b4`).
+  docs/TRUST.md, *Known frontend defects*, lists the defects that are
+  refused until then.
+
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
   mergeable storage of decision 49:d (docs/design/C17-PROFILE.md,

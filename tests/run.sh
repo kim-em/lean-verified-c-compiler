@@ -4867,8 +4867,8 @@ done
 # token with its code: #837's generic selection, #844's array bounds, an
 # attribute argument before the tag body that redeclares it, an array of
 # unknown size naming itself (#844's v1), #829's volatile compound
-# literal, through a typedef too, and #899's GNU __alignof__ of an
-# expression. The near misses, the same programs with
+# literal, through a typedef too, #899's GNU __alignof__ of an
+# expression, and #844's v11, mode on a type name. The near misses, the same programs with
 # the declaration moved or the qualifier dropped, compile with -c.
 for t in 'fd-generic|enum { N = 1 };\nint f(void) { (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 })); int y = N; return y; }|2:57|tag-scope' \
          'fd-bounds|enum { N = 1 };\nint f(void) { int a[(enum { N = 2 })2][N]; return sizeof a; }|2:27|tag-scope' \
@@ -4876,7 +4876,8 @@ for t in 'fd-generic|enum { N = 1 };\nint f(void) { (void)_Generic(0, int: 0, de
          'fd-self|int a[4];\nint f(void) { static char a[] = { [sizeof a[0]] = 1 }; return sizeof a; }|2:43|self-init' \
          'fd-vol|int b = 3;\nint f(void) { int a[2] = {1, (volatile int){b}}; return a[1]; }|2:30|volatile-literal' \
          'fd-voltd|typedef volatile int VI;\nint f(int b) { int x = (VI){b}; return x; }|2:24|volatile-literal' \
-         'fd-alignof|int f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(a); }|1:67|alignof-expr'; do
+         'fd-alignof|int f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(a); }|1:67|alignof-expr' \
+         'fd-mode|int f(void) { return sizeof(int __attribute__((mode(QI)))); }|1:48|mode-type'; do
   n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
@@ -4889,7 +4890,8 @@ for t in 'fd-ok-generic|enum { N = 1 };\nenum M { K = 2 };\nint f(void) { (void)
          'fd-ok-self|int a[4];\nint f(void) { static char a[3] = { [sizeof a[0]] = 1 }; return sizeof a; }' \
          'fd-ok-vol|int b = 3;\nint f(void) { int a[2] = {1, (int){b}}; return a[1]; }' \
          'fd-ok-voltd|typedef const int CI;\nint f(int b) { int x = (CI){b}; return x; }' \
-         'fd-ok-alignof|typedef long T;\nint f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(long) + __alignof__(T); }'; do
+         'fd-ok-alignof|typedef long T;\nint f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(long) + __alignof__(T); }' \
+         'fd-ok-mode|typedef int Q __attribute__((__mode__(__QI__)));\nint f(void) { Q q = 3; return q + (int)sizeof(Q); }'; do
   n=${t%%|*}; body=${t#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
