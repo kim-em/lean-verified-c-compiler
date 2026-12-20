@@ -76,6 +76,18 @@ def fileNameOk (f : String) : Bool := !f.isEmpty && !f.endsWith "/" && !f.toList
 (`as` reads it as signed). -/
 def lineOk (l : Nat) : Bool := decide (0 < l) && decide (l < 2 ^ 31)
 
+/-- A file name under the debug prefix maps `maps` (`Compile.Opts.debugPrefixMap`,
+in command-line order): rewritten by the last map whose old prefix is a
+prefix of it, as a string, to that map's new prefix followed by the rest
+of the name; at most one map applies; a name no map matches is kept. -/
+def mapName (maps : List (String × String)) (f : String) : String :=
+  match maps.reverse.find? (fun m => m.1.isPrefixOf f) with
+  | some (old, new) => new ++ String.ofList (f.toList.drop old.length)
+  | none => f
+
+/-- A position with its file name under the debug prefix maps `maps` (`mapName`). -/
+def mapPos (maps : List (String × String)) (p : LinePos) : LinePos := { p with file := mapName maps p.file }
+
 /-- The index of each name of a file table (its first entry's). -/
 def fileIndex (tbl : List String) : Std.HashMap String Nat :=
   tbl.zipIdx.foldl (fun m (s, i) => if m.contains s then m else m.insert s i) {}

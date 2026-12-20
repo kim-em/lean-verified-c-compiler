@@ -89,13 +89,16 @@ the code model `cm` (the driver's `codeModelOf` of the compile's
 levels), hidden visibility for the external definitions without a
 `visibility` attribute when `hidden` (`-fvisibility=hidden`,
 `Compile.Opts.hiddenDefault`), the optimisation level `lvl`
-(`Codegen.optLevel`), and with line rows when `lines`
-(`Compile.Opts.debugLines`: the effective debug level is above 0), or
-the diagnostic. -/
+(`Codegen.optLevel`), with line rows when `lines`
+(`Compile.Opts.debugLines`: the effective debug level is above 0), and
+their file names under the debug prefix maps `maps`
+(`Compile.Opts.debugPrefixMap`, `Codegen.debugPrefixMap`), or the
+diagnostic. -/
 def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
+    (lvl : OptLevel) (lines : Bool) (maps : List (String × String)) (p : LeanCFrontend.Ast.Program) :
+    Except String Backend.X64.Obj :=
   match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
-                              debugLines := lines } p with
+                              debugLines := lines, debugPrefixMap := maps } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -107,14 +110,14 @@ the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
 theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof cm hidden lvl lines p =
+    (lvl : OptLevel) (lines : Bool) (maps : List (String × String)) (p : LeanCFrontend.Ast.Program) :
+    compileProgram path tag prof cm hidden lvl lines maps p =
       Except.mapError (errorMessage path)
         (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
-                               debugLines := lines } p) := by
+                               debugLines := lines, debugPrefixMap := maps } p) := by
   unfold compileProgram
   cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
-                              debugLines := lines } p <;> rfl
+                              debugLines := lines, debugPrefixMap := maps } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -124,14 +127,15 @@ object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
 def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof cm hidden lvl lines p).map fun o => (o, o.asm.print)
+    (lvl : OptLevel) (lines : Bool) (maps : List (String × String)) (p : LeanCFrontend.Ast.Program) :
+    Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof cm hidden lvl lines maps p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
 theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof cm hidden lvl lines p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden lvl lines p) :=
+    (lvl : OptLevel) (lines : Bool) (maps : List (String × String)) (p : LeanCFrontend.Ast.Program) :
+    emitText path tag prof cm hidden lvl lines maps p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden lvl lines maps p) :=
   rfl
 
 /-- **A hidden library or reserved name in a compiled unit** (issue #245,
@@ -222,7 +226,8 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     let tag := uniqueTag used (← canonical path)
     return ((dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (compileProgram path tag o.cProfile
-      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel o.codegen.debugLines p).bind
+      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel o.codegen.debugLines
+        o.codegen.debugPrefixMap p).bind
         (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -249,7 +254,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     let tag := uniqueTag [] (← canonical path)
     return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel
-        o.codegen.debugLines p).bind
+        o.codegen.debugLines o.codegen.debugPrefixMap p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
@@ -281,6 +286,36 @@ directory? -/
 def relativeSearchPath (v : String) : Bool :=
   (LeanCFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
+/-- The `.file 0` line the driver appends to a C unit's assembly after
+its unit record's note (`UnitRecord.noteAsm`), under DWARF version
+`dwarf` 5, for a unit whose file table `files` (already mapped,
+`Compile.Opts.debugPrefixMap`) is not empty: the compilation directory
+`compDir` (`debugCompDir`) as the line table's directory 0, and the
+table's first name as the compilation unit's name (`DW_AT_name`, which
+GNU `as` 2.41 takes from `.file 0`): the placeholder when the unit's
+only rows are its (`Backend.X64.placeholderFile`). None under DWARF 4 and
+older (with `as` 2.41 a `.file 0` makes the line table and the
+compilation unit version 5 even under `--gdwarf-4`) or for a unit
+without a file table (no code, or level 0). Outside the printed program,
+and so outside the unit record's hash: a function of the recorded
+settings (the record's DWARF version and compilation directory) and of
+the compiled object, which the replay compiles again, so it regenerates
+this line (docs/DRIVER.md, *Line tables*). -/
+def file0Asm (dwarf : Nat) (compDir : String) (files : List String) : String :=
+  match files with
+  | f :: _ =>
+    if dwarf == 5 then
+      s!"\t.file 0 {VerifiedAsm.Print.stringLit compDir.toUTF8.toList} {VerifiedAsm.Print.stringLit f.toUTF8.toList}\n"
+    else ""
+  | [] => ""
+
+/-- The compilation directory a C unit's debug information names: the
+physical working directory (`Options.cwd`) under the unit's debug prefix
+maps (`Codegen.debugPrefixMap`, `Backend.X64.mapName`), as GCC 11.5 maps
+it. -/
+def debugCompDir (o : Options) : String :=
+  VerifiedCC.Backend.X64.mapName o.codegen.debugPrefixMap o.cwd
+
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
@@ -297,8 +332,11 @@ the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
 whose values the record keeps for the replay (PR 61's third review);
 otherwise it is `/`, so that the record does not depend on the
-directory it is compiled in (at a debug level above 0 the object still
-does, through the compilation directory GNU `as` writes; D1b3b). -/
+directory it is compiled in. At a debug level above 0 the record also
+keeps the debug prefix maps (`debugMaps`) and the compilation directory
+the debug sections name (`compDir`, `debugCompDir`: the physical working
+directory under the maps, so the object depends on the directory only
+as the maps leave it); at level 0 both are empty. -/
 def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
@@ -310,6 +348,7 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
          stackClash := o.codegen.stackClashProtection, level,
          debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
+         debugMaps := o.codegen.debugPrefixMap, compDir := if o.codegen.debugLines then debugCompDir o else "",
          cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
@@ -435,7 +474,8 @@ def replayDriverOptions (r : UnitRecord.Record) : Options :=
      cppFlags := if r.noWarnings then #["-w"] else #[],
      codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash,
                   debugLevel := r.debugLevel,
-                  dwarfVersion := if r.debugLevel == 0 then none else some r.dwarfVersion } } : Options).withStd (if r.std.isEmpty then none else some r.std)
+                  dwarfVersion := if r.debugLevel == 0 then none else some r.dwarfVersion,
+                  prefixMaps := (r.debugMaps.map fun (a, b) => s!"-fdebug-prefix-map={a}={b}").toArray } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -601,9 +641,10 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
       if let .error e := dynAllocGate r.path (replayDriverOptions r).codegen.stackClashProtection p then
         return .error e
       -- The profile of its dialect (as `compileCSrc`), at its level.
-      -- With line rows at its recorded debug level.
+      -- With line rows at its recorded debug level, their names under its
+      -- recorded maps.
       match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level
-          (replayDriverOptions r).codegen.debugLines p with
+          (replayDriverOptions r).codegen.debugLines (replayDriverOptions r).codegen.debugPrefixMap p with
       | .error e => return .error e
       | .ok ob =>
         -- Told of the object inside the replay's scope, so that a failure
