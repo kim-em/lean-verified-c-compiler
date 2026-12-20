@@ -40,9 +40,13 @@ namespace VerifiedCC.Backend.X64.Select
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Bridge.Flat (frameBase)
 
-/-- The bytes a program access of `Mx` activation `a` running on stack
+/-- The bytes an ordinary program access of `Mx` activation `a` running
+on stack `stk` may not touch (`Mx.ordReserved`). -/
+def rsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := ordReserved FL a stk
+
+/-- The bytes a volatile access of `Mx` activation `a` running on stack
 `stk` may not touch (`Mx.accReserved`). -/
-def rsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := accReserved FL a stk
+def vrsv (FL : FlatLayout) (a : Act) (stk : List Mx.Frame) : Nat → Bool := accReserved FL a stk
 
 def _root_.VerifiedCC.Backend.X64.Mx.Frame.act : Mx.Frame → Act
   | .internal a .. | .pending a .. => a
@@ -233,10 +237,23 @@ theorem StkRel.envReserved {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx
     (hs : StkRel gs FL stk fstk) : Mx.envReserved FL stk = Cfg.envReserved FL fstk := by
   funext x; simp only [Mx.envReserved, Cfg.envReserved, hs.reserved, hs.pendSps]
 
+theorem vrsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
+    {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs FL stk fstk) :
+    vrsv FL a stk = Cfg.accReserved FL fa fstk := by
+  funext x; simp only [vrsv, accReserved, Cfg.accReserved, Cfg.runReserved, ha.reserved, hs.reserved, hs.pendSps, ha.heap]
+
+/-- Selection's ordinary accesses refuse the flat ones' bytes: those of
+`vrsv_eq`, and the same volatile bytes (`FlatLayout.volB`; volatile part
+(c), c-1c-ii-b). The tiles' accesses are the flat instruction's, at its
+address and width (`selInstr_on`), so an `Mx` access to a volatile byte
+is one the flat instruction makes too. -/
 theorem rsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
     {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs FL stk fstk) :
-    rsv FL a stk = Cfg.accReserved FL fa fstk := by
-  funext x; simp only [rsv, accReserved, Cfg.accReserved, Cfg.runReserved, ha.reserved, hs.reserved, hs.pendSps, ha.heap]
+    rsv FL a stk = Cfg.ordReserved FL fa fstk := by
+  funext x
+  have := congrFun (vrsv_eq ha hs) x
+  simp only [vrsv] at this
+  simp only [rsv, ordReserved, Cfg.ordReserved, this]
 
 theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
     (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by

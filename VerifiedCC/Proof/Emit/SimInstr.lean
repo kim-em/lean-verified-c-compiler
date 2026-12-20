@@ -675,7 +675,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
     (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
-  refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
+  refine ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [hP.ord]; exact hexec)) (Star.refl _), ?_⟩
   exact match_after_dst hP.valid hhp hdf hmem hb hdrop hterm hbody hin hdst' he
 
 /-! ## The straight-line instructions -/
@@ -1196,7 +1196,7 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
-  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [hP.ord]; exact hexec)) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
 
 /-! ## The `instr` field at body positions -/
 

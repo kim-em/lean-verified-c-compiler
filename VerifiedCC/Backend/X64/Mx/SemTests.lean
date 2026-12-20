@@ -112,7 +112,7 @@ def deepFr : FrameLayout := { size := 0x2F8, slotOff := fun _ => none }
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x2000 else none,
     frame := fun s => if s = ⟨none, "inc"⟩ then some fr else if s = ⟨none, "deep"⟩ then some deepFr else none,
-    stackLo := 0x100, top := 0x400 }
+    stackLo := 0x100, top := 0x400, vols := [] }
 
 /-- The stack `[0x100, 0x400)` and the global `k` at `0x2000` are mapped. -/
 def mem0 : FMem := fun x =>
@@ -234,7 +234,7 @@ def UW : Unit := { target := "x86_64-linux", globals := [kG, wG, yG], decls := [
 def FLW : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "k"⟩ then some 0x2000 else if s = ⟨none, "w"⟩ then some 0x2010
       else if s = ⟨none, "y"⟩ then some 0x2020 else none,
-    frame := fun _ => none, stackLo := 0x100, top := 0x400 }
+    frame := fun _ => none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def memW : FMem := fun x =>
   if (0x100 ≤ x ∧ x < 0x400) ∨ (0x2000 ≤ x ∧ x < 0x2030) ∨ (0x5000 ≤ x ∧ x < 0x5010) then some 0 else none

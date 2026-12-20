@@ -145,7 +145,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     rw [hla] at hla'; cases hla'
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
-  have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
+  have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev rfl
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from

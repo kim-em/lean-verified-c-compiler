@@ -39,6 +39,11 @@ promoted:
   program may access a stack buffer the environment announced there
   (`accReserved`). A returning activation's frame
   may hold anything afterwards (`FrameMem`).
+* **Volatile bytes.** An ordinary access (`FAct.instr`) to a byte of the
+  volatile parts of the units' static objects (`FlatLayout.vols`) is
+  undefined too (`ordReserved`), as an ordinary access to a volatile
+  byte is on the block side (`IR.NoVolHit`); a volatile access
+  (`FAct.vinstr`) is not.
 * **The stack is finite.** A call whose frame would reach below
   `FL.stackLo` faults (`fault`, the spike's `callFault`): the back end
   probes each new page, so the machine faults in the guard.
@@ -162,6 +167,17 @@ environment covers (a stack buffer the environment announced there, such
 as its callee's stack parameter, which it may pass to a callback). -/
 def accReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
   runReserved a stk x && !(inHeap a.heap x && inWindows FL.top (pendSps stk) x)
+
+/-- The bytes an ordinary program access (`FAct.instr`, `FStep.instr`)
+may not touch: those of `accReserved`, and the volatile bytes of the
+units' static objects (`FlatLayout.volB`; volatile part (c), c-1c-ii-b).
+A volatile access (`FAct.vinstr`) is checked against `accReserved`
+only. -/
+def ordReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
+  accReserved FL a stk x || FL.volB x
+
+theorem ordReserved_eq (FL : FlatLayout) (a : FAct) (stk : List FFrame) :
+    ordReserved FL a stk = fun x => accReserved FL a stk x || FL.volB x := rfl
 
 /-- The reserved bytes the environment's listed reads and writes may
 not touch at a wait state with call stack `stk`: the suspended frames'
@@ -571,13 +587,13 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | alloc {a ss body term stk m} : FStep (.run a (.alloc ss :: body) term stk m) none (.run a body term stk m)
   | free {a ss body term stk m} : FStep (.run a (.free ss :: body) term stk m) none (.run a body term stk m)
   | instr {a i body term stk m temps m'} :
-      a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
+      a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
   /-- An undefined instruction (an undefined integer operation, an access
-  to reserved or unmapped bytes, a store to a byte not known to be
-  writable, `writableB`). -/
+  to reserved, volatile (`ordReserved`) or unmapped bytes, a store to a
+  byte not known to be writable, `writableB`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
-      a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
   /-- A volatile access (`FAct.vinstr`), with its event. -/
   | vol {a i body term stk m ev temps m'} : isVol i = true →

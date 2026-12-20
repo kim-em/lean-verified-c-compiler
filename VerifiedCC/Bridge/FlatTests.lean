@@ -203,6 +203,7 @@ def FL1 : FlatLayout where
     else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The stack is mapped (all zero); nothing else is. -/
 def m1 : FMem := fun a => if 0x10000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -257,6 +258,7 @@ def FLK : FlatLayout where
   frame s := if s = ⟨none, "k"⟩ then some frame32 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The environment calls `k` with a noncanonical NaN of class SSE; `k`
 binds it to its parameter slot, loads it back and returns it: the same
@@ -301,6 +303,7 @@ def FLC : FlatLayout where
   frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- An outbound call with an INTEGER and an SSE argument, in order and of
 their classes (`.mk 64 5`, then the signalling NaN's bits as `.sse 64`),
@@ -560,6 +563,7 @@ def FL2 : FlatLayout where
   frame s := if s = fSym then some frame32 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- The stack and the object `k` are mapped. -/
 def m3 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -607,6 +611,7 @@ def FLW : FlatLayout where
   frame s := if s = gSym then some frame16 else none
   stackLo := 0x10000
   top := 0x20000
+  vols := []
 
 /-- `g`'s activation with the address `x` in temporary 1 and the
 environment's live allocations `h`, about to store a byte there. -/

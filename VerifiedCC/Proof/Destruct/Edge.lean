@@ -37,7 +37,7 @@ theorem star_selfs {a : Act} {term : Term} {stk : List Frame} {m : FMem} :
     obtain ⟨d, rfl⟩ := isSelf_eq (h i List.mem_cons_self)
     have hs : Step P FL (.windows FL) (.run a (mv d d :: (sl ++ rest)) term stk m) none (.run a (sl ++ rest) term stk m) := by
       have := Step.exec (P := P) (FL := FL) (O := .windows FL) (is := sl ++ rest) (t := term) (stk := stk)
-        (exec_mv P FL (accReserved FL a stk) a m d d)
+        (exec_mv P FL (ordReserved FL a stk) a m d d)
       rw [set_self] at this; exact this
     exact Star.step (l := none) hs (star_selfs (fun j hj => h j (List.mem_cons_of_mem _ hj)))
 
