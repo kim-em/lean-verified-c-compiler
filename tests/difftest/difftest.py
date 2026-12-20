@@ -175,13 +175,15 @@ def defines_main(obj):
     """(whether the object file defines `main`, None), or (None, why) if
     nm fails, why with its status and diagnostic. (nm, not the linker's
     messages: a link can mention main for an unresolved call inside it.)
-    A file a linker plugin claimed is a failure too, whatever nm's status:
-    nm loads every plugin in bfd-plugins, and LLVMgold 18's (which
-    Ubuntu's clang brings, there) claims a file it cannot parse, a
+    A message from a linker plugin is a failure too, whatever nm's
+    status: nm loads every plugin in bfd-plugins, and LLVMgold 18's
+    (which Ubuntu's clang brings, there) claims a file it cannot parse, a
     truncated ELF object say, with its error as a `bfd plugin: ` line on
-    nm's standard output (bfd/plugin.c's message), which then exits 0
-    with no symbols. (No line of `nm -P`'s, a name and a one-letter type,
-    starts so.)"""
+    nm's standard output (bfd/plugin.c's message, for any severity), and
+    nm then exits 0 with no symbols. (A plugin's other messages, which
+    the reference's object, gcc's without LTO, gives no cause for, are
+    failures as well; so would be a symbol named `bfd plugin:...`, which
+    `nm -P` prints so too and which no reference defines.)"""
     st, out, err = harness.run(["nm", "-P", "--defined-only", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
     lines = out.decode(errors="replace").splitlines()
     plugin = [ln for ln in lines if ln.startswith("bfd plugin: ")]
@@ -199,6 +201,13 @@ def defines_main(obj):
 # or letters), link, info, alignment.
 SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-f]+\s+([0-9a-f]+)\s+([0-9a-f]+)\s"
                          r"(?:\s*[A-Za-z]+)?\s+\d+\s+(\d+)\s+\d+\s*$")
+
+
+# The words readelf prints for a symbol's type, binding and visibility,
+# each one column (binutils 2.41 and 2.42).
+SYM_TYPES = ("NOTYPE", "OBJECT", "FUNC", "SECTION", "FILE", "COMMON", "TLS", "IFUNC")
+SYM_BINDS = ("LOCAL", "GLOBAL", "WEAK", "UNIQUE")
+SYM_VIS = ("DEFAULT", "INTERNAL", "HIDDEN", "PROTECTED")
 
 
 def global_defs(obj):
@@ -226,7 +235,11 @@ def global_defs(obj):
     symbol with no name, or one whose section index is neither a section
     of the object nor UND, ABS, COM or LARGE_COM (by the index readelf
     prints, not its words for a bad one, which differ between releases:
-    `bad section index[1024]` in 2.41, `BAD[0x400]` in 2.42).
+    `bad section index[1024]` in 2.41, `BAD[0x400]` in 2.42; 2.42 also
+    prints there the name of a section it can only show escaped, `<..>`,
+    which is then a failure too: the pinned gcc names none so), or one
+    whose type, binding or visibility readelf prints otherwise than as
+    one of SYM_TYPES, SYM_BINDS and SYM_VIS.
     (The reference's object, the pinned gcc's, is trusted not to be
     damaged on purpose; these checks are for the compiler under test's.)"""
     st, out, err = harness.run(["readelf", "-S", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
@@ -271,6 +284,11 @@ def global_defs(obj):
         if not (len(f) >= 7 and f[0].endswith(":") and f[0][:-1].isdigit()):
             continue
         num = int(f[0][:-1])
+        # (A type, binding or visibility readelf prints in more than one
+        # word, `<OS specific>: 11` say, or with extra st_other bits in
+        # brackets, would shift the columns read below: a failure.)
+        if f[3] not in SYM_TYPES or f[4] not in SYM_BINDS or f[5] not in SYM_VIS:
+            return None, f"readelf listed a symbol whose type, binding or visibility this check cannot read: {ln.strip()}"
         # (Entry 0 is the null symbol; the locals are those below sh_info.)
         if num == 0 and f[1:] != ["0" * 16, "0", "NOTYPE", "LOCAL", "DEFAULT", "UND"]:
             return None, f"readelf found a symbol table whose entry 0 is not the null symbol: {ln.strip()}"

@@ -517,10 +517,12 @@ try:
         f.write(b"x")
     p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
+    denied = []
+
     def waiting(k):
         """Is the Kth flock run (from 0) blocked on the lock of the record?
-        Either /proc/locks lists its request as blocked ("->" before the
-        type, then its PID), or it sleeps in flock(2), exclusive and
+        Either /proc/locks lists its request, exclusive, as blocked ("->"
+        before the type, WRITE, then its PID), or it sleeps in flock(2), exclusive and
         blocking, on a descriptor open on the lock file (/proc/PID/syscall:
         the number of the call, then its arguments). /proc/locks alone is
         not enough: in a PID namespace (as in the container of the hosted
@@ -535,22 +537,26 @@ try:
         if len(ps) <= k:
             return False
         with open("/proc/locks") as f:
-            if any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[5] == ps[k] for l in f):
+            if any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[4] == "WRITE" and l.split()[5] == ps[k] for l in f):
                 return True
         try:
             with open(f"/proc/{ps[k]}/stat") as f:
-                state = f.read().rsplit(")", 1)[1].split()[0]
+                if f.read().rsplit(")", 1)[1].split()[0] != "S":
+                    return False
             with open(f"/proc/{ps[k]}/syscall") as f:
                 call = f.read().split()
             # (73 is flock(2) on x86-64, the only target.)
-            if state != "S" or len(call) < 3 or call[0] != "73":
+            if len(call) < 3 or call[0] != "73":
                 return False
             op = int(call[2], 16)
             held = os.stat(f"/proc/{ps[k]}/fd/{int(call[1], 16)}")
         except (FileNotFoundError, ProcessLookupError, ValueError):
             return False
         except PermissionError as e:
-            sys.exit(f"cannot read the call or the descriptor of flock run {ps[k]}: {e}")
+            # (Unreadable here, a ptrace policy say: /proc/locks may still
+            # show the request; the deadline reports this if neither does.)
+            denied[:] = [f"; /proc/{ps[k]}/syscall or its descriptor unreadable: {e}"]
+            return False
         here = os.stat(lock)
         return op == fcntl.LOCK_EX and (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
     deadline = time.monotonic() + 60
@@ -558,7 +564,7 @@ try:
         if (rc := ended(p)) is not None:
             sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
         if time.monotonic() > deadline:
-            sys.exit("the fetch was not seen waiting for the lock within 60 s")
+            sys.exit("the fetch was not seen waiting for the lock within 60 s" + "".join(denied))
         time.sleep(0.05)
     with open(a_c) as f:
         if f.read().splitlines()[-1:] != ["x"]:
@@ -579,7 +585,7 @@ try:
         if (rc := ended(p2)) is not None:
             sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
         if time.monotonic() > deadline:
-            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s")
+            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s" + "".join(denied))
         time.sleep(0.05)
     open(curl_go, "w").close()
     # At the publication of the repaired tree, the second still waits.
@@ -589,7 +595,7 @@ try:
             sys.exit(f"the fetch did not reach the publication of the tree (exit {rc})")
         time.sleep(0.05)
     if ended(p2) is not None or not waiting(1):
-        sys.exit("a second fetch did not wait while the first published the repaired tree")
+        sys.exit("a second fetch did not wait while the first published the repaired tree" + "".join(denied))
     open(mv_go, "w").close()
     # And at its scan for unlisted files, after the publication.
     deadline = time.monotonic() + 120
@@ -598,7 +604,7 @@ try:
             sys.exit(f"the fetch did not reach its scan for unlisted files (exit {rc})")
         time.sleep(0.05)
     if ended(p2) is not None or not waiting(1):
-        sys.exit("a second fetch did not wait while the first checked the published tree")
+        sys.exit("a second fetch did not wait while the first checked the published tree" + "".join(denied))
     open(find_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
         sys.exit(f"the fetch failed (exit {rc}) after the lock was released")

@@ -856,18 +856,40 @@ def run(d):
                 out_ = re.sub(rb"BAD\[0x([0-9a-f]+)\]", lambda m: b"bad section index[%4d]" % int(m.group(1), 16), out_)
             else:
                 out_ = re.sub(rb"bad section index\[\s*(\d+)\]", lambda m: b"BAD[0x%x]" % int(m.group(1)), out_)
+            seen.append(out_)
             return st_, out_, err_
         return run_
-    spell = {}
+    spell, seen = {}, []
     try:
         for old in (True, False):
             difftest.harness.run = spelled(old)
-            spell[old] = (difftest.global_defs(damaged("badndx")), difftest.global_defs(good_o))
+            del seen[:]
+            spell[old] = (difftest.global_defs(damaged("badndx")), difftest.global_defs(good_o),
+                          (b"bad section index[1024]" if old else b"BAD[0x400]") in seen[0])
     finally:
         difftest.harness.run = real_run
     t("global_defs: a bad section index is a failure in binutils 2.41's words and in 2.42's",
-      all(bad_[0] is None and "in a bad section" in (bad_[1] or "") and good_ == (good_defs, None)
-          for bad_, good_ in spell.values()))
+      all(bad_[0] is None and "in a bad section" in (bad_[1] or "") and good_ == (good_defs, None) and spelt
+          for bad_, good_, spelt in spell.values()))
+    # A symbol whose binding readelf prints in two words (`<OS specific>:
+    # 11`), in a bad section: the shifted columns are a failure, never an
+    # index read from the binding; the same for a type (`<processor specific>:
+    # 13`, a processor-specific type). (The last entry, g, so changed.)
+    def odd(byte):
+        elf = bytearray(open(damaged("badndx"), "rb").read())
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+                last = int.from_bytes(elf[o + 0x18:o + 0x20], "little") + int.from_bytes(elf[o + 0x20:o + 0x28], "little") - 24
+                elf[last + 4] = byte
+        path = os.path.join(d, f"odd-{byte}.o")
+        with open(path, "wb") as f:
+            f.write(elf)
+        return path
+    odd_defs = [difftest.global_defs(odd(b)) for b in (0xb1, 0x1d)]
+    t("global_defs: a binding or a type readelf prints in two words is a failure, not its columns shifted",
+      all(x[0] is None and "cannot read" in (x[1] or "") for x in odd_defs)
+      and all(difftest.object_problem(odd(b), {"f": good_defs["f"]}) is not None for b in (0xb1, 0x1d)))
     real_gd = difftest.global_defs
     try:
         difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
@@ -935,6 +957,7 @@ def run(d):
     t("defines_main: a file a linker plugin claimed (nm exits 0, the plugin's error on its output) is nm's failure",
       plug_st == 0 and plug_main[0] is None
       and (plug_main[1] or "").startswith("nm failed (status 0): bfd plugin: LLVM gold plugin has failed")
+      and "STAND-IN" in plug_main[1]
       and difftest.defines_main(good_o) == (False, None))
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
