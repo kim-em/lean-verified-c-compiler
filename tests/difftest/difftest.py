@@ -174,13 +174,23 @@ def text(b):
 def defines_main(obj):
     """(whether the object file defines `main`, None), or (None, why) if
     nm fails, why with its status and diagnostic. (nm, not the linker's
-    messages: a link can mention main for an unresolved call inside it.)"""
+    messages: a link can mention main for an unresolved call inside it.)
+    A file a linker plugin claimed is a failure too, whatever nm's status:
+    nm loads every plugin in bfd-plugins, and LLVMgold 18's (which
+    Ubuntu's clang brings, there) claims a file it cannot parse, a
+    truncated ELF object say, with its error as a `bfd plugin: ` line on
+    nm's standard output (bfd/plugin.c's message), which then exits 0
+    with no symbols. (No line of `nm -P`'s, a name and a one-letter type,
+    starts so.)"""
     st, out, err = harness.run(["nm", "-P", "--defined-only", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
-    # (Its status only: nm also writes "no symbols" for an object that
-    # defines none; a corrupt symbol table is then readelf's to report.)
-    if st != 0:
-        return None, f"nm failed (status {st}): " + harness.decode(err, 600)
-    return any(ln.split()[:1] == ["main"] for ln in out.decode(errors="replace").splitlines()), None
+    lines = out.decode(errors="replace").splitlines()
+    plugin = [ln for ln in lines if ln.startswith("bfd plugin: ")]
+    # (Its status only, and a plugin's claim: nm also writes "no symbols"
+    # for an object that defines none; a corrupt symbol table is then
+    # readelf's to report.)
+    if st != 0 or plugin:
+        return None, f"nm failed (status {st}): " + (plugin[0][:300] + "; " if plugin else "") + harness.decode(err, 600)
+    return any(ln.split()[:1] == ["main"] for ln in lines), None
 
 
 # A row of `readelf -S -W`'s section headers: name (empty, or with spaces,
@@ -213,7 +223,10 @@ def global_defs(obj):
     whose sh_info (its first non-local symbol) does not divide its locals
     from the rest; a symbol whose name readelf could not read
     (`<corrupt>`, for a name past the string table), a defined external
-    symbol with no name, or one in a section readelf calls a bad index.
+    symbol with no name, or one whose section index is neither a section
+    of the object nor UND, ABS, COM or LARGE_COM (by the index readelf
+    prints, not its words for a bad one, which differ between releases:
+    `bad section index[1024]` in 2.41, `BAD[0x400]` in 2.42).
     (The reference's object, the pinned gcc's, is trusted not to be
     damaged on purpose; these checks are for the compiler under test's.)"""
     st, out, err = harness.run(["readelf", "-S", "-s", "-W", obj], timeout=60, env=dict(os.environ, LC_ALL="C"))
@@ -247,6 +260,8 @@ def global_defs(obj):
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     if not 1 <= info <= int(tab.group(1)):
         return None, f"the .symtab's sh_info ({info}, its first non-local symbol) is outside its {tab.group(1)} entries"
+    # (The section headers' rows, [N] first, as SECTION_ROW's.)
+    nsec = len(re.findall(r"(?m)^\s*\[\s*\d+\]", text))
     defs = {}
     # (The rows of .symtab's listing only, up to the next heading.)
     for ln in text[tab.start():].split("\n")[1:]:
@@ -261,7 +276,7 @@ def global_defs(obj):
             return None, f"readelf found a symbol table whose entry 0 is not the null symbol: {ln.strip()}"
         if (num < info) != (f[4] == "LOCAL"):
             return None, f"readelf found a symbol on the wrong side of the .symtab's sh_info ({info}): {ln.strip()}"
-        if "bad section index" in ln:
+        if not (f[6] in ("UND", "ABS", "COM", "LARGE_COM") or f[6].isdigit() and 0 < int(f[6]) < nsec):
             return None, f"readelf found a symbol in a bad section: {ln.strip()}"
         if len(f) >= 8 and f[7] == "<corrupt>":
             return None, f"readelf could not read a symbol's name: {ln.strip()}"

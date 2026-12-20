@@ -845,6 +845,29 @@ def run(d):
         difftest.harness.run = real_run
     t("global_defs: a .symtab whose entry size is not 24 bytes is a failure, so reported",
       es_defs is None and "entry size is 16 bytes, not 24" in (es_why or ""))
+    # A bad section index in either release's words (binutils 2.41's
+    # `bad section index[1024]`, 2.42's `BAD[0x400]`), readelf's real
+    # listing respelled through a stand-in run: each is a failure, and the
+    # intact object's listing in either spelling still defines f and g.
+    def spelled(old):
+        def run_(argv, **kw):
+            st_, out_, err_ = real_run(argv, **kw)
+            if old:
+                out_ = re.sub(rb"BAD\[0x([0-9a-f]+)\]", lambda m: b"bad section index[%4d]" % int(m.group(1), 16), out_)
+            else:
+                out_ = re.sub(rb"bad section index\[\s*(\d+)\]", lambda m: b"BAD[0x%x]" % int(m.group(1)), out_)
+            return st_, out_, err_
+        return run_
+    spell = {}
+    try:
+        for old in (True, False):
+            difftest.harness.run = spelled(old)
+            spell[old] = (difftest.global_defs(damaged("badndx")), difftest.global_defs(good_o))
+    finally:
+        difftest.harness.run = real_run
+    t("global_defs: a bad section index is a failure in binutils 2.41's words and in 2.42's",
+      all(bad_[0] is None and "in a bad section" in (bad_[1] or "") and good_ == (good_defs, None)
+          for bad_, good_ in spell.values()))
     real_gd = difftest.global_defs
     try:
         difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
@@ -873,8 +896,46 @@ def run(d):
         harness.REFERENCE = real_ref
     t("corpus: a real reference object nm cannot read is invalid, or cut-compile-fail when the compiler under test "
       "crashed (status kept)",
-      r_ok["class"] == "invalid" and "nm failed (status 1)" in r_ok.get("why", "")
+      r_ok["class"] == "invalid" and ("nm failed (status 1)" in r_ok.get("why", "")
+                                      or "nm failed (status 0): bfd plugin: " in r_ok.get("why", ""))
       and r_crash["class"] == "cut-compile-fail" and "status 134" in r_crash.get("why", ""))
+    # nm with a linker plugin that claims the file it cannot parse, as
+    # LLVMgold 18 does in Ubuntu's bfd-plugins (the hosted CI's: there nm
+    # exits 0 for the truncated object above, its plugin's error on its
+    # standard output): a real plugin, built here, through the real nm
+    # (--plugin, by a stand-in run). nm's failure, not an object without
+    # main; the intact object (without the plugin) is the control.
+    plug_c, plug_so = os.path.join(d, "claim.c"), os.path.join(d, "claim.so")
+    with open(plug_c, "w") as f:
+        f.write("enum { LDPT_NULL = 0, LDPT_REGISTER_CLAIM_FILE_HOOK = 5, LDPT_MESSAGE = 11 };\n"
+                "struct tv { int tag; union { int val; void *ptr; } u; };\n"
+                "typedef int (*claim_t)(const void *, int *);\n"
+                "static int (*msg)(int, const char *, ...);\n"
+                "static int claim(const void *file, int *claimed) {\n"
+                "  (void) file; *claimed = 1;\n"
+                "  msg(3, \"LLVM gold plugin has failed to create LTO module: %s\", \"STAND-IN\");\n"
+                "  return 1;\n}\n"
+                "int onload(struct tv *tv) {\n"
+                "  int (*reg)(claim_t) = 0;\n"
+                "  for (; tv->tag != LDPT_NULL; tv++) {\n"
+                "    if (tv->tag == LDPT_MESSAGE) msg = (int (*)(int, const char *, ...)) tv->u.ptr;\n"
+                "    if (tv->tag == LDPT_REGISTER_CLAIM_FILE_HOOK) reg = (int (*)(claim_t)) tv->u.ptr;\n"
+                "  }\n"
+                "  if (reg) reg(claim);\n"
+                "  return 0;\n}\n")
+    plug_st = harness.run(["gcc", "-shared", "-fPIC", plug_c, "-o", plug_so], timeout=120)[0]
+
+    def with_plugin(argv, **kw):
+        return real_run(argv[:1] + ["--plugin", plug_so] + argv[1:] if argv[:1] == ["nm"] else argv, **kw)
+    try:
+        difftest.harness.run = with_plugin
+        plug_main = difftest.defines_main(junk)
+    finally:
+        difftest.harness.run = real_run
+    t("defines_main: a file a linker plugin claimed (nm exits 0, the plugin's error on its output) is nm's failure",
+      plug_st == 0 and plug_main[0] is None
+      and (plug_main[1] or "").startswith("nm failed (status 0): bfd plugin: LLVM gold plugin has failed")
+      and difftest.defines_main(good_o) == (False, None))
     t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
       jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
       and "readelf:" in jw and "nm failed" not in jw)
