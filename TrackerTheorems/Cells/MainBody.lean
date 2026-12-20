@@ -116,7 +116,10 @@ abbrev step1 (l : List SrcPos) : Expr := .mk (.incDec false true (lvI l[0]!) (.s
 abbrev body1 (la lra lb lrb li l' : List SrcPos) (a₁ a₂ b₁ : SrcPos) : Stmt :=
   .block #[] #[linkS (rdI lra[0]! lra[1]!) 1 la a₁ a₂, nextS lb lrb li l' b₁]
 
-/-- The first loop. -/
+/-- The first loop's `for` node, without its initializer: the frontend
+gives `i = 0` as the statement before it in its block (`zeroI`,
+`ForInit.expr`, C17 6.8.5.3p1), so entering this node does not reset
+`i`. -/
 abbrev for1 (lc ln ls la lra lb lrb li l' : List SrcPos) (a₁ a₂ b₁ : SrcPos) : Stmt :=
   .for (some (cond1 lc ln)) (some (step1 ls)) (body1 la lra lb lrb li l' a₁ a₂ b₁) .expr
 
@@ -143,7 +146,9 @@ abbrev plS (pT pP sT sP : QualType) (l ls lr la : List SrcPos) : Stmt :=
 abbrev nlS (cT cP : QualType) (l : List SrcPos) : Stmt :=
   .expr (call1E (.global "putchar" none) cT l[0]! cP l[1]! (cI 10 l[2]!) pcFty false tI .rvalue l[3]!)
 
-/-- The second loop. -/
+/-- The second loop's `for` node, without its initializer: `i = 0` is
+the statement before it in its block (`zeroI`, `ForInit.expr`), so
+entering this node does not reset `i`. -/
 abbrev for2 (pT pP sT sP cT cP : QualType) (lc ls lp lps lpr lpa lnl : List SrcPos) : Stmt :=
   .for (some (cond2 lc)) (some (step2 ls)) (.block #[] #[plS pT pP sT sP lp lps lpr lpa, nlS cT cP lnl]) .expr
 

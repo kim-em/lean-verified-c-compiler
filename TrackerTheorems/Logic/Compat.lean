@@ -7,7 +7,7 @@ import VerifiedCCSpec.C.Program
 /-!
 # Compatibility of a unit's types with themselves
 
-`Linked.compatTy_none` shows `L.CompatTy u₁ u₂ t₁ t₂` for types naming
+(Sketch; the definition is normative.) `Linked.compatTy_none` shows `L.CompatTy u₁ u₂ t₁ t₂` for types naming
 no structure or union, given that `tyCompatIn` succeeds on them with the
 empty composite relation (so not `int *` and `long *`: C17 6.7.6.1p2
 asks compatible pointed-to types). For a type of one unit that names

@@ -45,7 +45,9 @@ only.
   `*p` (`locVal`); integer reads through `*p` and through a member
   (of integer bytes), pointer reads of an object or `void` pointer member
   only (of a whole stored pointer's fragments; no pointer-valued `*p`,
-  no function pointer member); `&e`; and the frontend's
+  no function pointer member); `&e` when `locVal` computes `e`'s
+  designator (not `&s.a[0]`, whose subscript needs the decay of the
+  member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,
   to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
   null and foreign ones included, or otherwise a pointer into a live
@@ -56,17 +58,21 @@ only.
   `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
   nor is a null pointer constant's conversion (`.nullToPointer`), nor
   the implicit removal of a qualifier from an operand of a comparison
-  (`Red.convQualImplicit`, defined with no alignment check).
+  (`Red.convQualImplicit`, defined with no alignment check). (Sketch; the definition is normative.)
 * `exec_assignLStmt`: assignment `lhs = e` of an integer or of an
   object or `void` pointer (a `.ptr` access chunk; not a function
-  pointer, whose chunk is `.fnPtr`) through such an lvalue (`AssignLv`).
+  pointer, whose chunk is `.fnPtr`) through such an lvalue, of a right
+  operand whose value `pureVal` or `ptrVal` computes (so not
+  `s.p = next()`, a call) (`AssignLv`). (Sketch; the definition is normative.)
 * `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
   array of them whose first scalar is a non-bit-field integer other than
   `_Bool` (`intTy`, an `.int` access chunk) and whose remaining steps
   are ordinary zero steps (`ZeroStepOK`: no bit-field zero step,
   `initZeroBF`, so not `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
-  zero, padding included by the model's prefill (`Step.initAgg`)
-  (`InitAgg`).
+  zero, padding included by the model's prefill (`Step.initAgg`), in a
+  live object block of sufficient size with no volatile range whose
+  recorded alignment suits the first scalar (`ReadOK`; so not
+  `volatile struct S { int n; } s = {0};`) (`InitAgg`). (Sketch; the definition is normative.)
 * `Rules`: the statement rules `c_exec` applies.
 * `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
   block, which ends in an observed memory (`Observed`), and `!`, `&&`

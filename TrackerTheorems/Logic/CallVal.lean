@@ -8,7 +8,7 @@ import TrackerTheorems.Logic.Frame
 /-!
 # A call whose value is used whole
 
-The direct call `g(e₁, …, eₙ)` of a function defined in one of the
+(Sketch; the definition is normative.) The direct call `g(e₁, …, eₙ)` of a function defined in one of the
 units (`g` the function's designator, not a function pointer object
 read first), its arguments pure
 (`CallN`), as a whole expression or as the right operand of an
@@ -131,8 +131,11 @@ variable (X : Ctx) (lhs : Ast.Expr)
   (ftyg : FunType) (geng : Bool) (tyg : QualType) (catg : ValueCat) (lg : SrcPos) (bg : BlockId)
   (ty : QualType) (cat : ValueCat) (loc : SrcPos) (b n : Nat) (v : Int)
 
-/-- **The assignment `x = g(e₁, …, eₙ)` as it is evaluated** from the
-memory `M`, in the memory given last: the source; the node with its
+/-- **The assignment `x = g(e₁, …, eₙ)` as it is evaluated**, the first
+memory index `M` the current memory before the assignment's store (it
+moves on across the call, to the one the call returns, with the dead
+parameter blocks and a later `next`), the last the memory of the
+runtime expression: the source; the node with its
 operands partly evaluated (`PE`, `CallV`, `g` returning `v`); the
 pending store of `v`; or the value `v`, stored. -/
 inductive AsgV : Mem → RExpr → Mem → Prop

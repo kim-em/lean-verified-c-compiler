@@ -9,7 +9,8 @@ import TrackerTheorems.Logic.Internal
 /-!
 # A call of `print_long`
 
-A ready call `print_long(x)`, for a `long` `x`, from a sound memory
+A ready call `print_long(x)`, for a `long` `x`, from an activation of
+the unit `u` that `PlLink`'s function-type compatibility is about, from a sound memory
 (`MemOK`) with `print_long`'s and `putchar`'s blocks live (`PlBlocks`),
 under the link's premises (`PlLink`) and with a read-only argument
 footprint, makes a silent step into its body, with the frame `PrintSpec` starts from (`pl_callStep`); that
@@ -57,7 +58,8 @@ theorem pl_callsInternal (hL : PlLink L E u bp bc) (hb : PlBlocks u bp bc m) {y 
   rw [hb₀] at hb'; cases hb'
   exact ⟨u, "print_long", plDecl, plBody, hk₀, hL.defn, plDecl_variadic, plBody_hasVolParam⟩
 
-/-- **The call of `print_long`**, from a sound memory with the blocks
+/-- **The call of `print_long`**, from an activation of unit `u`
+(`a.unit = u`), from a sound memory with the blocks
 `PlBlocks` asks, under `PlLink`, its argument a `long` and its
 footprint reads only, enters its body, in the frame `PrintSpec` starts
 from: its parameter in a cell at `m.next`

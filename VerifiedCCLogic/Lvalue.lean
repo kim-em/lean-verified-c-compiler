@@ -7,7 +7,7 @@ import VerifiedCCLogic.Pure
 /-!
 # Lvalues other than variables: locations, reads, `&` and pointer casts
 
-`locVal` (`Pure`) computes the runtime designator of an lvalue without
+(Sketch; the definition is normative.) `locVal` (`Pure`) computes the runtime designator of an lvalue without
 evaluating it against `C.Step`: a variable's block at offset 0, `*p` the
 pointer `p` evaluates to (which may be null or otherwise not designate
 an object: C17 6.5.3.2p3 permits `&*p` then, p4 forbids the access), and
@@ -27,7 +27,9 @@ and a pointer read of a member only, of an object or `void` pointer
 type (`PE.mpload`; there is no pointer-valued read of `*p`, such as
 `*pp` for `long **pp`, nor of a function pointer member, whose access
 chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
-(`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types,
+(`PE.addrOf`, 6.5.3.2p3), when `locVal` computes it (not for
+`&s.a[0]`, whose subscript needs the decay of the member array `s.a`,
+which `decayPtr` does not cover), and a conversion between object pointer types,
 to and from `void *` included (6.3.2.3p1), that the frontend elaborates
 as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`,
 6.3.2.3p2, p7) in the cases `castPtr`
@@ -97,7 +99,7 @@ theorem locVal_member {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} 
 whose access is the chunk `.int n s` at alignment `al`: `cellValAt`,
 defined only when those `n` bytes are integer bytes (not, for example,
 after a pointer was stored into an overlapping union member, C17
-6.5.2.3p3, footnote 97). -/
+6.5.2.3p3, footnote 97). (Sketch; the definition is normative.) -/
 theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
@@ -114,7 +116,7 @@ defined only when the eight bytes are the fragments of one stored
 pointer. Zero integer bytes (the omitted member `p` of
 `struct S { int n; int *p; } s = {0};`, null under C17 6.7.9p10, p21)
 are not covered: `C.Step` reads them by
-`Mem.Decode.ptrInts`, which also changes the memory (`ambNext`). -/
+`Mem.Decode.ptrInts`, which also changes the memory (`ambNext`). (Sketch; the definition is normative.) -/
 theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}
     (ht : ptrTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
@@ -124,7 +126,8 @@ theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualTyp
   rw [ptrVal.eq_2]
   simp [ht, hv, hl, hacc]
 
-/-- **`&e`** is `e`'s location (C17 6.5.3.2p3). -/
+/-- **`&e`** is `e`'s location (C17 6.5.3.2p3), `none` where `locVal`
+computes no designator for `e` (`&s.a[0]`: no decay of a member array). (Sketch; the definition is normative.) -/
 theorem ptrVal_addrOf {e : Ast.Expr} {ty : QualType} {cat : ValueCat} {l : SrcPos} :
     ptrVal X m (.mk (.addrOf e) ty cat l) = locVal X m e := by
   simp [ptrVal]
@@ -146,7 +149,7 @@ itself; a conversion that only adds qualifiers keeps any pointer,
 misaligned or not (6.3.2.3p2, `castPtr_addsQuals`), and so does the
 implicit removal of a qualifier the frontend makes for an operand of a
 comparison (`p == q` for `int *p`, `const int *q`: `Red.convQualImplicit`,
-6.5.9p2, p6), which `castPtr` does not cover. -/
+6.5.9p2, p6), which `castPtr` does not cover. (Sketch; the definition is normative.) -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :

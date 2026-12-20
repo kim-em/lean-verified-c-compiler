@@ -11,7 +11,7 @@ import VerifiedCCLogic.PtrStmt
 /-!
 # A function returning its pointer parameter, converted
 
-A function of one pointer parameter whose body returns it converted to
+(Sketch; the definition is normative.) A function of one pointer parameter whose body returns it converted to
 another pointer type,
 
     static const unsigned char *bytes_of(const unsigned *w) { return (const unsigned char *)w; }
@@ -19,7 +19,9 @@ another pointer type,
 (`CastFn`: the shape of the definition, the conversion a
 `pointerToPointer` one: C17 6.3.2.3p7 between object pointer types,
 6.3.2.3p2 when it adds qualifiers, 6.3.2.3p1 to or from `void *`), meets
-the generic callee interface (`castCallee`, `CalleeSpec`): a call with
+the generic callee interface (`castCallee`, `CalleeSpec`): a call from
+an activation of the definition's unit `u` (a call from another
+translation unit, through a compatible prototype, is not covered) with
 the argument a block pointer `.blk b o` of a live block, `o` and the
 block's recorded alignment multiples of the alignment `ptrAlign` gives
 for the result's pointee type (`CastArg`; for an ordinary character
@@ -28,13 +30,13 @@ the same pointer, silently, in a sound memory that keeps the caller's.
 `CastArg` asks no bounds: callers establish those for any later access
 (C17 6.5.3.2p4, 6.5.6p8).
 
-* `ptrVal_rdLocal`: the rvalue of an unqualified object or `void`
+* (Sketch; the definition is normative.) `ptrVal_rdLocal`: the rvalue of an unqualified object or `void`
   pointer local (a `.ptr` access chunk; not a function pointer, whose
   chunk is `.fnPtr`, C17 6.2.5p20) is the pointer its cell holds, when the cell's eight bytes are the fragments
   of one stored pointer (`ptrCellAt`; bytes written otherwise, such as
   the zero bytes `memset(&p, 0, sizeof p)` leaves, which read as null
   through `Mem.Decode.ptrInts`, are not covered);
-* `ptrVal_castLocal`: `(T *)p`, elaborated as `.conv .pointerToPointer`
+* (Sketch; the definition is normative.) `ptrVal_castLocal`: `(T *)p`, elaborated as `.conv .pointerToPointer`
   (an identity cast, elaborated as `.conv .cast`, is not covered), for
   `p` such a local whose cell holds the fragments of one stored
   `.blk b o`, is `.blk b o` when the block is live and `o` and its
@@ -52,7 +54,7 @@ type `t`, C17 6.3.2.1p2; the pointee may be qualified): the pointer its
 cell `b` holds, when the cell's eight bytes are the fragments of one
 stored pointer (`ptrCellAt`). Other bytes, such as the zero bytes
 `memset(&x, 0, sizeof x)` leaves (C17 7.24.6.1p2), which `C.Step` reads
-as null (`Mem.Decode.ptrInts`), are not covered. -/
+as null (`Mem.Decode.ptrInts`), are not covered. (Sketch; the definition is normative.) -/
 theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l₂ : SrcPos} {b : BlockId} {q : Ptr}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hb : refBlock X (.local x) = some b)
     (ha : accessOf X.L.target t = some (.ptr, 8)) (hq : ptrCellAt m b 0 8 = some q) :
@@ -114,12 +116,13 @@ structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body 
   tR_ty : tR.ty = .pointer q
   body_eq : ∃ l₁ l₂ l₃ f₁ f₂, body.body = .block #[] #[castRetS pn tP tR l₁ l₂ l₃ f₁ f₂]
 
-/-- **What a call of the cast function needs of the memory**: its block
-`bf` live, and the argument `.blk b o` a block pointer of a live block,
+/-- **What a call of the cast function needs of the memory**: `bf` the
+live block of the function `sym` defined in unit `u`
+(`.function (some u) sym`), and the argument `.blk b o` a block pointer of a live block,
 `o` and the block's recorded alignment multiples of the alignment
 `ptrAlign` gives for `q`, the result's pointee type. No size or bounds
 check: callers establish what a later access needs (C17 6.5.3.2p4,
-6.5.6p8). -/
+6.5.6p8). (Sketch; the definition is normative.) -/
 def CastArg (L : Linked) (u : Nat) (sym : String) (bf b o : Nat) (q : QualType) (m : Mem) : Prop :=
   (∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) sym) ∧
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ ptrAlign L.target (L.prog u) q ∣ o ∧
@@ -139,7 +142,7 @@ variable {L : Linked} {E : EnvSpec} {u : Nat} {sym : String} {d : FunctionDecl} 
 /-- **A call of a cast function returns its argument**, as the generic
 callee interface says (`CalleeSpec`): the call is made from an
 activation of unit `u`, with one argument expression of type `tP` whose
-value is `.blk b o`, from a memory with `CastArg`. -/
+value is `.blk b o`, from a memory with `CastArg`. (Sketch; the definition is normative.) -/
 theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Event) {a : Act} (ha : a.unit = u)
     {bf b o : Nat} {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [tP.ty]) :
     CalleeSpec L E log a (CastArg L u sym bf b o q) bf es (.mk tR [tP] false true) [.ptr (.blk b o)]

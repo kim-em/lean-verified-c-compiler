@@ -270,8 +270,9 @@ def L3 : Linked := { target := .x86_64_linux, units := [P3], profile := fun _ =>
 def a3 : Act := { unit := 0, fn := default, body := fBody, locals := fun x => if x = "rs" then some 0 else
   if x = "d" then some 1 else none, va := none }
 
-/-- **`struct r rs[2] = {0};`** leaves `rs`'s 16 bytes zero, in a block of
-at least 16 bytes, live, aligned to 4. -/
+/-- **`struct r rs[2] = {0};`** leaves `rs`'s 16 bytes zero, in a live
+object block of at least 16 bytes, recorded alignment a multiple of 4,
+with no volatile range (`ReadOK`). -/
 theorem rs_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
     (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 16 ≤ blk.size) :
     Exec L3 E log (fun st => st = .stmt .null k a3 stk (zeroMem m 0 16)) (.stmt (.init "rs" rsSteps) k a3 stk m) := by
@@ -378,6 +379,14 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
+/-- A `struct s` from offset 16 of a 24-byte block: its first member
+`int a` (bytes 16 to 19) fits, but the whole structure (16 bytes, to 32)
+does not: refused, the check made from the pointer's offset (C17
+6.5.2.3p3-4). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+
 /-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` (its check that
 4 divides the recorded alignment; the block may still be placed at an
@@ -396,11 +405,20 @@ example {a : Act} {m : Mem} {b : BlockId} :
       some (.blk b 2) :=
   castPtr_addsQuals (by decide)
 
+/-- Adding `const` keeps a null pointer too (`.addr 0`, a non-block
+pointer, C17 6.3.2.3p2, p4): the qualifier-only case asks for no block. -/
+example {a : Act} {m : Mem} :
+    castPtr ⟨L, a⟩ m tPUInt.ty (.pointer (.mk (.int .uint) { const := true } none)) (.addr 0) =
+      some (.addr 0) :=
+  castPtr_addsQuals (by decide)
+
 /-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` there (its
 offset check fails; whether the resulting address can be aligned
 depends on the block's permitted placements: never for a recorded
-alignment of 4, in some placements for a weaker one). -/
+alignment of 4; a weaker recorded alignment can permit an aligned
+placement, depending on the block's address, if one is revealed, and its
+placement constraints). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk) :
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl

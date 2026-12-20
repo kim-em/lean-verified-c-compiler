@@ -9,18 +9,22 @@ import VerifiedCCLogic.AssignLv
 
 Two declarations of a local object that is not a scalar:
 
-* **No initialiser**, `unsigned data[8];`: an array of scalars is no
+* (Sketch; the definition is normative.) **No initialiser**, `unsigned data[8];`: an array of scalars is no
   aggregate of structures (`holdsComp` false), so `exec_initNone`
   applies as for a scalar, with the array's size; the object's bytes are
   kept as they are or reset to indeterminate (`ResetOf`; C17 6.7.9p10
   makes its initial value indeterminate), and its slots stay slots
   (`slotAt_resetOf`).
-* **`= {0}`**, `struct rec recs[6] = {0};`, for a structure, union or
+* (Sketch; the definition is normative.) **`= {0}`**, `struct rec recs[6] = {0};`, for a structure, union or
   array of them (`holdsComp`) whose elaboration is a store of the
   integer `0` into a first scalar that is a non-bit-field integer other
 than `_Bool` (`intTy`, an `.int` access chunk; a `_Bool`, enumeration
 or bit-field first member is not covered) and ordinary zero steps
-  (`ZeroStepOK`) for the rest (C17 6.7.9p10, p21): `Step.initAgg` first
+  (`ZeroStepOK`) for the rest (C17 6.7.9p10, p21), in a live object
+  block of sufficient size with no volatile range (so not
+  `volatile struct S { int n; } s = {0};`, 6.7.3p7) whose recorded
+  alignment and the first scalar's offset suit its access (`ReadOK`):
+  `Step.initAgg` first
   sets every byte of the object to zero, padding included (the model's
   prefill: C17 6.7.9p10, p21 already make the padding of an implicitly
   initialized subaggregate zero bits, and the model also zeroes the
@@ -244,7 +248,10 @@ theorem notAsm_initHold {b ty pre path e post} : NotAsm (.initHold b ty pre path
 /-- **A declaration `T x = {0};` of a local structure, union or array of
 them** (`holdsComp`; not an array of scalars): steps a store of `0` into
 a non-bit-field subobject satisfying `intTy` with an `.int` access
-chunk (the first scalar) and zero steps (`ZeroStepOK`) for the rest. Every execution leaves the object's `n` bytes zero
+chunk (the first scalar) and zero steps (`ZeroStepOK`) for the rest, in
+a live block of at least `n` bytes whose bytes at the first scalar are a
+nonvolatile, aligned read (`ReadOK`: no volatile range in the block, so
+not `volatile struct S { int n; } s = {0};`, C17 6.7.3p7). Every execution leaves the object's `n` bytes zero
 (`zeroMem`), padding included by `Step.initAgg`'s zero prefill (zero
 bits for an implicitly initialized subaggregate's padding, C17 6.7.9p10,
 p21, and the model's choice for the explicitly initialized object's
@@ -252,7 +259,7 @@ padding, which 6.2.6.1p6 leaves unspecified, and for bytes belonging only
 to a union's members other than the one initialized, which 6.2.6.1p7
 leaves unspecified), on the in-turn path (`Step.initStore`, then
 `Step.initV`) and, whenever its premises hold (at least two remaining
-steps), the held-value path (`Step.initEarly`). -/
+steps), the held-value path (`Step.initEarly`). (Sketch; the definition is normative.) -/
 theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array SubobjectStep} {e : Ast.Expr}
     {zs : List InitStep} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar}
     {n : Nat} {blk : Block} {off : Nat} {sty : QualType} {kk : Nat} {sg : Bool} {al : Nat}

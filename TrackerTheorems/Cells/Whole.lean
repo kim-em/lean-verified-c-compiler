@@ -370,7 +370,9 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
 /-- **`pool`'s block at `main`'s entry**: as at startup (`init_pool`),
 since the environment's operations before the call in, which make no
 reads of modeled memory (`Libc.NoReads`), keep a block that is not
-shared (with `EnvOps`' other premises). -/
+shared (so the environment writes none of it) and that the unit owns
+(`InitObj.owner`; so not an `.envHeap` block the environment may free),
+with `EnvOps`' other premises. -/
 theorem poolBlock_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : PoolBlock 0 m₁ := by

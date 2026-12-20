@@ -30,7 +30,8 @@ modeled memory (`Libc.NoReads`, with the other `EnvOps` premises), leave
 definition of `putchar` one the calls agree with (`ExtInv`; at the
 actual startup none is fixed), the blocks of `bytes_of`, `checksum` and `putchar`
 alive, `hex`'s block as at startup (`init_hex`; neither writable nor
-shared, so kept, `Top.keep_after`), so holding the digits (`hxTable`),
+shared, so the environment writes none of it, and owned by the unit, so
+it frees none of it: kept, `Top.keep_after`), so holding the digits (`hxTable`),
 and the next block id past the symbols'.
 -/
 
@@ -356,7 +357,8 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
 
 /-- **`hex`'s block at `main`'s entry**: as at startup (`init_hex`),
 since the environment's operations before the call in, which make no
-reads of modeled memory (`Libc.NoReads`), keep a block that is neither writable nor shared; so it holds
+reads of modeled memory (`Libc.NoReads`), keep a block that is neither writable nor shared (no
+environment write) and that the unit owns (no environment free); so it holds
 the digits. -/
 theorem hexTable_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })

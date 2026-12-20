@@ -9,7 +9,7 @@ import VerifiedCCLogic.Lvalue
 /-!
 # Assignment through an lvalue
 
-`lhs = rhs` for an lvalue `lhs` that `locVal` locates (a variable, `*p`,
+(Sketch; the definition is normative.) `lhs = rhs` for an lvalue `lhs` that `locVal` locates (a variable, `*p`,
 an array element `a[i]`, a member `e.i` or `p->i`), of a non-volatile
 integer type other than `_Bool` (`intTy`) or of an object or `void`
 pointer type (`ptrTy`, a `.ptr` access chunk; a function pointer, whose
@@ -22,8 +22,9 @@ writable slot (`SlotAt`), and a right operand with a value: an integer
 (`setMem m b off bs`, C17 6.5.16.1p2: the value replaces the object's).
 The frontend converts the right operand to the assignment expression's
 type, the type of the left operand after lvalue conversion (6.5.16p3,
-6.3.2.1p2: unqualified, so `int *` for `int *restrict p`), so `w` is of
-that type. As `Assign` for a variable, on the way it passes
+6.3.2.1p2: unqualified, so `int *` for `int *restrict p`), so in its
+ASTs `w` is of that type; the rule itself checks only `w`'s kind
+(`AsgVal`). As `Assign` for a variable, on the way it passes
 through the forms of `ASL`: the source, the node with its operands
 partly evaluated (`PE`), and, if the store is deferred (`Red.defer`),
 the pending store over the value.
@@ -46,7 +47,11 @@ namespace VerifiedCC.Logic
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The value `w` of the right operand, of the left one's kind: an
-integer of the integer type the chunk `c` accesses, or a pointer. -/
+integer when the chunk `c` is an integer chunk, or a pointer. Only the
+value's kind is checked, not that the integer is in the range of the left
+operand's type: that is the frontend's conversion of the right operand
+(C17 6.5.16.1p2, 6.3.1.3p2), so a hand-built `unsigned char` assignment
+of an unconverted `256` meets this. (Sketch; the definition is normative.) -/
 def AsgVal (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (c : Chunk) (w : Val) : Prop :=
   (∃ n s v, c = .int n s ∧ w = .int v ∧ intTy lhs.ty = true ∧ pureVal X m rhs = some v) ∨
     (∃ q, c = .ptr ∧ w = .ptr q ∧ ptrTy lhs.ty = true ∧ ptrVal X m rhs = some q)
@@ -508,9 +513,9 @@ theorem step_ASL_exists {E : EnvSpec} {log : List Event} (ha : AsgL ⟨L, a⟩ m
     exact step_of_red not_exprConflict_pend rfl .here (.pendFire (by simpa [asgLPend] using hb) hok.2.1)
   | done => simp [RExpr.done] at hd
 
-/-- **An assignment through an lvalue evaluates silently to the value it
-stores**, `w`, in the memory with `w`'s bytes at the location
-(`setMem m b off bs`). -/
+/-- **An assignment through an lvalue evaluates silently to the right
+operand's value `w`**, in the memory with `w`'s encoding `bs` written at
+the location (`setMem m b off bs`). -/
 theorem exec_assignL {E : EnvSpec} {log : List Event} (ha : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs)
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
     Exec L E log (fun st => ∃ fp, st = .expr (.val w fp) ec k a stk (setMem m b off bs))

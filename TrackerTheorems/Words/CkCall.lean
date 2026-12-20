@@ -18,9 +18,12 @@ What `main`'s proof uses of its call `s = checksum(data, 8);`.
   pointer is to a live block, so the arguments are passable (C17 6.5.2.2p4, 6.2.4p2).
 * With `ckSpec`, the call meets the generic callee interface
   (`ckCallee`), returning `sumTo 8`, from every sound memory (`MemOK`)
-  with `checksum`'s
-  and `bytes_of`'s blocks live and `data`'s block holding the 8 words
-  (`CkInv`: `CalleeSpec` asks `MemOK` beside it); `Keeps` keeps all three, below the caller's `m.next`.
+  satisfying `CkInv`: `checksum`'s
+  and `bytes_of`'s blocks live and `data`'s block meeting the whole of
+  `DataBlock` (a live, writable object with no volatile range, its
+  recorded alignment a multiple of 16, holding the 8 words; a read-only or
+  4-aligned block with the same values does not meet it, though the
+  reads would be defined) (`CalleeSpec` asks `MemOK` beside it); `Keeps` keeps all three, below the caller's `m.next`.
 -/
 
 namespace TrackerTheorems.Words
@@ -32,8 +35,9 @@ abbrev CkBlock (u : Nat) (bc : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bc = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "checksum"
 
 /-- **What a call of `checksum` needs of the memory**: `checksum`'s block
-`bc` and `bytes_of`'s `bb` live, and `data`'s block `bd` holding the 8
-words (`DataBlock`). -/
+`bc` and `bytes_of`'s `bb` live, and `data`'s block `bd` meeting
+`DataBlock`: a live, writable object with no volatile range, recorded
+alignment a multiple of 16, holding the 8 words. -/
 def CkInv (u bc bb bd : Nat) (m : Mem) : Prop := CkBlock u bc m ∧ BoBlock u bb m ∧ DataBlock bd m
 
 /-- `CkInv` holds of every memory that keeps one it holds of, when the

@@ -28,7 +28,7 @@ by.
   model's load is defined: a read of bytes that are not integer bytes
   already present (`cellValAt`), such as a character read of an
   indeterminate byte, which `Mem.LoadChar.pick` supplies and records
-  (C17 6.3.2.1p2, 6.2.6.1p4-5).
+  (C17 6.3.2.1p2, 6.2.6.1p4-5). (Sketch; the definition is normative.)
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
@@ -36,14 +36,15 @@ by.
   of `*p` or of a function pointer member), the
   decay of a named array of fixed length (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
-  `&e` (`locVal`), and a conversion between object pointer types, to and
+  `&e` when `locVal` computes `e`'s designator (not `&s.a[0]`, whose
+  subscript needs the decay of a member array), and a conversion between object pointer types, to and
   from `void *` included (C17 6.3.2.3p1), that the frontend elaborates
   as `.conv .pointerToPointer` (`castPtr`, in its supported subset); an
   identity cast, such as `(unsigned *)p` for `unsigned *p`, is
-  elaborated as `.conv .cast` and gives `none`.
+  elaborated as `.conv .cast` and gives `none`. (Sketch; the definition is normative.)
 * `locVal X m e`: the runtime designator of an lvalue `e`: a variable,
   `*p` or a member (`memberPtr`). `pureVal`, `ptrVal` and `locVal` are
-  mutually recursive (an index is an integer expression).
+  mutually recursive (an index is an integer expression). (Sketch; the definition is normative.)
 * `PE X m e r`: an invariant of the runtime expressions `r` that the
   evaluation of `e` reaches, in any order: each subexpression not yet
   started (`.src`), evaluated (`.val` of its value, an integer or a
@@ -195,9 +196,10 @@ instance (blk : Block) (n al : Nat) : Decidable (DecayOK blk n al) := by unfold 
 
 /-- **The pointer an array variable decays to** (`Red.arrayDecay`): the
 start of the variable's block, if the decay's check (`decayExtent`)
-accepts it. Only an array of a size known at compile time
-(`runtimeArray`): the extent of a variable length array is read from
-memory. -/
+accepts it. Only a named array variable (`.var`), not a member array
+such as `s.a` in `&s.a[0]` (C17 6.3.2.1p3 decays it too), and only an
+array of a size known at compile time (`runtimeArray`): the extent of a
+variable length array is read from memory. (Sketch; the definition is normative.) -/
 def decayPtr (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.var r) t .lvalue l =>
     if runtimeArray t.ty then none else
@@ -257,12 +259,12 @@ is one whose provenance `Red.member` may resolve and commit, which is
 left to other rules. A raw integer address (`.addr a`) has no
 `Red.member` step at all (`Mem.norm` keeps it and `Mem.PtrAdd` has no
 case for it), even if a live structure is at `a`: `Red.member` never
-re-resolves an existing `.addr`. A pointer with provenance comes instead
-from `Mem.IntToPtr`, which gives `.blk` or `.amb` when it finds
+re-resolves an existing `.addr`. When a pointer is reconstructed from a
+numeric address, one with provenance comes instead from `Mem.IntToPtr`, which gives `.blk` or `.amb` when it finds
 candidate blocks, at an integer-to-pointer conversion (`Conv.intToPtr`,
 the model's choice for C17 6.3.2.3p5), at a foreign call's pointer
 result (`OfAbi.ptr`), or at a pointer load of bytes other than a whole
-stored pointer (`Mem.Decode.ptrInts`). -/
+stored pointer (`Mem.Decode.ptrInts`). (Sketch; the definition is normative.) -/
 def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option Ptr
   | .blk b off =>
     match memberOf (X.L.comps X.act.unit) c i, compSize (X.L.comps X.act.unit) c with
@@ -294,7 +296,7 @@ docs/C-SEMANTICS.md, *Alignment*): `.blk b 2` of a live block of
 recorded alignment 4, from `void *` to `unsigned *`, is one; and of the
 implicit removal of a qualifier from an operand of a comparison
 (`Red.convQualImplicit`, which keeps the pointer, aligned or not:
-`p == q` for `int *p` and `const int *q`, C17 6.5.9p2, p6). -/
+`p == q` for `int *p` and `const int *q`, C17 6.5.9p2, p6). (Sketch; the definition is normative.) -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>
@@ -385,7 +387,7 @@ not an object: C17 6.5.3.2p3 permits `&*p`, p4 forbids the access), a
 member of the structure or union such an lvalue designates
 (`memberPtr`, which checks the composite fits). Loads and stores check
 access separately: a load by `ReadOK`, a store by `SlotAt` (`ReadOK` and
-a writable block). -/
+a writable block). (Sketch; the definition is normative.) -/
 def locVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.var r) _ .lvalue _ => (refBlock X r).map fun b => .blk b 0
   | .mk (.deref p _) _ .lvalue _ => ptrVal X m p

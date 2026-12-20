@@ -11,8 +11,9 @@ The characters a hexadecimal printer over the table
 `static const char hex[] = "0123456789abcdef";` passes to `putchar`:
 `hexDigit d`, the character `hex[d]` for `d < 16`, and `hexText ss v`,
 the digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss` in order
-(as C for a 32-bit `unsigned` `v`, so `v < 2 ^ 32`, the pinned target's
-width (C17 5.2.4.2.1), and each `s < 32`: a shift by the width or more
+(as C for a 32-bit `unsigned` `v`, so `v < 2 ^ 32`, the width of
+`unsigned` on the pinned target `Target.x86_64_linux`; C17 5.2.4.2.1
+asks only at least 16 bits, and each `s < 32`: a shift by the width or more
 is undefined, C17 6.5.7p3), so that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8
 digits of the low 32 bits of `v`, most significant first (of a 32-bit
 `unsigned`, all of it), which

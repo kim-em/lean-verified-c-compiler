@@ -36,15 +36,17 @@ die, then the parameters', and if the body's memory after the entry
 kept the frame's (`Keeps M M₂`), the result keeps the caller's memory
 (`Keeps.frame`, `Keeps.frame_consistent`; a body that compares pointers
 records placement constraints and keeps it only up to them, `KeepsP`, as
-`find`'s does). A block may also hold other automatic objects
+`find`'s does). (Sketch; the definition is normative.) A block may also hold other automatic objects
 (`LocalObj`: writable, so not `const`, with no `volatile` bytes, of an
 alignment that divides 8 or that 8 divides; an array, `unsigned
 data[8];`, of 32 bytes aligned to 16, `localAlign`): the proof places
 each at the next slot rounded up to its alignment (`alignUp`,
 `CallSlot.allocAligned`; the results expose a `CallSlot` at or above
 the start, not these exact addresses), and the block is entered from a
-stack slot (`allocLocals_slots`) or, at `main`'s entry, from a sound
-memory (`allocLocals_memOK`, with no slot witness). `CallSlot`'s
+stack slot (`allocLocals_slots`) or from a sound memory
+(`allocLocals_memOK`, with no slot witness), at any entry meeting its
+premises: `main`'s, and the loop block of each `checksum` in words and
+records. `CallSlot`'s
 placements are `Mem.Consistent` ones; it asks no `Bounded`, so reading
 them as realizable addresses needs a separate bound. `IntVar.x86` gives the x86-64 layout of every integer
 kind of `x86Ints` (the integer types other than `_Bool` and the 128-bit
@@ -587,10 +589,11 @@ theorem le_slotSize (n : Nat) : n ≤ slotSize n := by unfold slotSize; omega
 /-- **An allocation of any object, placed at `X` rounded up to its
 alignment** (`alignUp`): of `n` bytes aligned to `al`, an alignment that
 divides 8 (a scalar's) or that 8 divides (an array of 16 bytes or more,
-aligned to at least 16 on x86-64, `localAlign`), its volatile ranges,
+aligned to at least 16 on x86-64, `localAlign`), with room for it
+from its alignment (`al + n ≤ addrBound`), its volatile ranges,
 kind, owner and register-likeness any. The next slot is `slotSize n`
 bytes on. The placement is a `Mem.Consistent` one (`CallSlot` asks no
-`Bounded`). -/
+`Bounded`). (Sketch; the definition is normative.) -/
 theorem CallSlot.allocAligned (h : CallSlot m pl X) {n al : Nat} (hal : 0 < al) (h8 : al ∣ 8 ∨ 8 ∣ al)
     (hfit : al + n ≤ addrBound) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
     CallSlot (m.alloc n al vr kd o rl).1 (plAt m pl (alignUp X al)) (alignUp X al + slotSize n) := by
@@ -859,8 +862,10 @@ AMD64 ABI §3.1.2), an alignment that divides 8 or that 8 divides,
 writable (so not `const`), with no volatile bytes (so not `volatile`),
 and fitting the address space. A scalar of `ObjVar` (`n` bytes already
 aligned to `n`: not, say, an `_Alignas(8) unsigned`) is one
-(`ObjVar.local`), and so is an array of them: `unsigned data[8];` is
-one of 32 bytes aligned to 16. -/
+(`ObjVar.local`), and so is a fixed-size array of them meeting these
+conditions (`objSize` gives no size for a variable length array such as
+`unsigned data[n];`): `unsigned data[8];` is one of 32 bytes aligned to
+16. (Sketch; the definition is normative.) -/
 structure LocalObj (T : Target) (cs : Array Composite) (lv : LocalVar) (n al : Nat) : Prop where
   size : objSize T cs lv.type.ty = some n
   align : localAlign T cs lv = al
@@ -943,7 +948,8 @@ theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Blo
     · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
 
 /-- **A block of automatic objects entered, in a sound memory**: as
-`allocLocals_slots`, from a memory with `MemOK` (`main`'s entry), the
+`allocLocals_slots`, from a memory with `MemOK` (any entry: `main`'s,
+or a callee's inner block), the
 memory after the allocations sound (`MemOK`). It requires no slot
 witness: soundness is carried through each allocation (`MemOK.alloc`),
 though `CallSlot.of_memOK` would give one from the same premise. -/

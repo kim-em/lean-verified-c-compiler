@@ -7,7 +7,7 @@ import VerifiedCCLogic.PtrCells
 /-!
 # `unsigned` bit operations and reads of one block
 
-The `unsigned` (32-bit) operations of `intArith` on values below
+(Sketch; the definition is normative.) The `unsigned` (32-bit) operations of `intArith` on values below
 `2 ^ 32`, as operations on natural numbers: `|` and `^` (C17 6.5.12p4
 and 6.5.11p4, on the unsigned representation, 6.2.6.2p1: `bitOr_nat`,
 `bitXor_nat`),
@@ -15,8 +15,9 @@ and `<<` and `>>` by a count below the width, constant or not (6.5.7p3–5: the 
 shift reduced modulo `2 ^ 32`, `intArith_shl_u32`; the right shift a
 quotient, `intArith_shr_u32`). And the reads of a cell (`cellVal`,
 `cellValAt`, `ptrCellAt`) and the predicate `CellAt` on its block and
-access conditions (which holds of a fresh local whose bytes are still
-indeterminate) depend only on its block (`cellVal_eqB` and the rest), and `bytesOfInt n v` emits `n` bytes
+access conditions (which holds of a fresh writable, nonvolatile local
+whose bytes are still indeterminate, of the size and alignment it asks:
+not of a `const unsigned x;`, whose block is read-only) depend only on its block (`cellVal_eqB` and the rest), and `bytesOfInt n v` emits `n` bytes
 (`bytesInt_length`; `n` in bytes, 4 for a 32-bit `unsigned`).
 -/
 

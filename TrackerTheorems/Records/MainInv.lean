@@ -54,8 +54,8 @@ section
 variable {L : Linked} {E : EnvSpec} {u bb bk bc bh N : Nat} {b : BlockId} {M M' : Mem}
 
 /-- **A memory whose blocks below `b + 3` are as they were** keeps
-`WInv`, given its soundness and `ExtInv` (the globals' blocks are below
-`N ≤ b`). -/
+`WInv`, given its soundness, `ExtInv` and a `next` no lower than the old
+one (`M.next ≤ M'.next`) (the globals' blocks are below `N ≤ b`). -/
 theorem WInv.of_low (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N)
     (hlow : ∀ c, c < b + 3 → M'.blocks c = M.blocks c) (hn : M.next ≤ M'.next) (hok : MemOK M')
     (hext : ExtInv L E u hxPcFty M') : WInv L E u bb bk bc bh N b M' := by

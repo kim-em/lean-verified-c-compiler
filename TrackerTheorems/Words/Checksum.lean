@@ -294,7 +294,8 @@ variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State â†
 
 /-- **`checksum(data, 8)` returns `sumTo 8`**: from its entry, with the
 caller's memory `m` sound, `bytes_of`'s block live and `data` the start
-of the caller's 8 words, the body returns `sumTo 8` (C17 6.8.6.4p3),
+of the caller's 8 words with the contents `main` writes (`DataBlock`: with other
+contents, all zeros say, the body returns another sum), the body returns `sumTo 8` (C17 6.8.6.4p3),
 silently, the caller's memory kept once the frame dies (C17 6.2.4p2;
 the model frees the body's locals `s` and `i` first, then the two
 parameters' blocks). -/

@@ -24,7 +24,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Main VerifiedCC.Logic L
 /-- The linked unit. -/
 abbrev linked (o : Compile.Opts) : C.Linked := srcOf Target.x86_64_linux [(o, program)]
 
-/-- The declaration of a static of the unit. -/
+/-- The unit's file-scope variable declaration named `name`, the first
+in `program.globals`, which also lists external declarations (`stdout`);
+`get!` panics for a name absent from them. Used for `pool`. -/
 def staticDef (name : String) : GlobalVar := (program.globals.toList.find? (·.name == name)).get!
 
 /-- The bytes of `pool` at startup: 1024 zeros. -/

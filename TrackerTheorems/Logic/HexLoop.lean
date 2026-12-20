@@ -13,8 +13,9 @@ import VerifiedCCLogic.Rules
 /-!
 # A hexadecimal printer's loop
 
-The loop that prints the low `4 n` bits of an `unsigned` variable `x` in
-hexadecimal, most significant digit first, from the table
+(Sketch; the definition is normative.) The loop that passes to `putchar` the digits of the low `4 n` bits of
+an `unsigned` variable `x` in hexadecimal (a call may return `EOF` and
+write nothing, C17 7.21.7.3p3, 7.21.7.8p2), most significant digit first, from the table
 `static const char hex[] = "0123456789abcdef";`:
 
     for (i = 4 * (n - 1); i >= 0; i -= 4)
@@ -22,7 +23,11 @@ hexadecimal, most significant digit first, from the table
 
 (`hxLoop`: the `for` node with `ForInit.expr`, its first clause the
 statement before it in its block, as the frontend gives it; a loop
-written `for (; …)` has `ForInit.none` and is not covered), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
+written `for (; …)` has `ForInit.none` and is not covered), with `n`
+read as an `int` with `0 <= n && n <= 8` (an unsigned `n`, such as a
+`size_t n = 0`, would make `4 * (n - 1)` unsigned arithmetic, C17
+6.2.5p9; the theorem takes the counter's initial value `hexI n 0` as a
+premise, however it was computed), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
 `hexI 0 0`, the condition is false and no `putchar` call is made, C17
 6.8.5.3p1), in any function, its counter `i` an `int` and `x` an
 `unsigned`, both local variables with their cells, on the target
@@ -34,13 +39,15 @@ written `for (; …)` has `ForInit.none` and is not covered), for `n ≤ 8` (for
 * `pureVal_hxDigit`: the argument `hex[(x >> i) & 15u]`, converted to
   `int`, is the code of `hexDigit ((x >>> i) &&& 15)` (C17 6.5.7p5,
   6.5.10p4, 6.5.2.1p2);
-* `hexLoop_spec`: from an invariant `Inv` the caller chooses, with
+* (Sketch; the definition is normative.) `hexLoop_spec`: from an invariant `Inv` the caller chooses, with
   `hinv` projecting its `HexFacts` (after `j` passes, the counter
   `hexI n j`, which is `4 * (n - 1 - j)` in `Int` (so `-4` at `j = n`),
-  `x`'s value `v`, the memory sound, `putchar`'s block live with an
+  `x`'s value `v`, the memory sound, a live external function block
+  for `putchar` (`.function none "putchar"`) with an
   admissible definition bound if any (`ExtInv`), and `hex` a valid
   table), the loop makes the calls of
-  `putchar` for `hexText (hexShifts n) v` (`Common.Writes`, each
+  `putchar` (passing it the digits; a call may return `EOF` and write
+  nothing) for `hexText (hexShifts n) v` (`Common.Writes`, each
   answered as the contract allows, after any finite number of idle
   steps), then the continuation goes on, or the environment idles for
   ever or breaks its contract during a call.
@@ -123,7 +130,7 @@ theorem hexShifts_eight : hexShifts 8 = shifts8 := by decide
 /-- The counter's value before pass `j` of an `n`-digit loop. -/
 abbrev hexI (n j : Nat) : Int := 4 * ((n : Int) - 1 - j)
 
-/-- The digit pass `j` prints, for `j < n` (natural subtraction
+/-- The digit pass `j` passes to `putchar`, for `j < n` (natural subtraction
 saturates beyond). -/
 def hexAtN (n v j : Nat) : Char := hexDigit ((v >>> (4 * (n - 1 - j))) &&& 15)
 
@@ -174,8 +181,9 @@ theorem hxBytes_digit : ∀ d, d < 16 →
       (hexDigit d).toNat < 128 ∧ BitVec.ofInt 32 ((hexDigit d).toNat : Int) = charArg (hexDigit d) := by
   decide
 
-/-- **A block holding `hxBytes`** is a table (`hxTable`): live, an
-object of 17 bytes, with no volatile bytes. -/
+/-- **A live object block of 17 bytes with no volatile bytes, holding
+`hxBytes`**, is a table (`hxTable`); the bytes alone do not make one (a
+dead block may still hold them). -/
 theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = some blk) (ha : blk.alive = true)
     (hk : blk.isObject = true) (hs : blk.size = 17) (hv : blk.volatile = [])
     (hc : ∀ d, d < 17 → blk.contents d = hxBytes.getD d .undef) : hxTable bh m :=
@@ -312,10 +320,11 @@ structure HexLink (L : Linked) (E : EnvSpec) (u bc bh : Nat) : Prop where
   pre : E.PreTrue
 
 /-- **The invariant's facts the loop reads**, after `j` passes of an
-`n`-digit loop printing `v`: the memory sound, any fixed definition of
+`n`-digit loop passing `v`'s digits to `putchar`: the memory sound, any fixed definition of
 `putchar` one the calls agree with (`ExtInv`); the counter's cell
-`bi` holding `hexI n j`; `x`'s cell `bv` holding `v`; `putchar`'s
-block live; `hex` a table. -/
+`bi` holding `hexI n j`; `x`'s cell `bv` holding `v`; `bc` a live external function block
+for `putchar` (`.function none "putchar"`, not a unit-defined one);
+`hex` a table. -/
 structure HexFacts (L : Linked) (E : EnvSpec) (u bc bh bv bi n v j : Nat) (M : Mem) : Prop where
   ok : MemOK M
   ext : ExtInv L E u hxPcFty M
@@ -327,8 +336,9 @@ structure HexFacts (L : Linked) (E : EnvSpec) (u bc bh bv bi n v j : Nat) (M : M
 section
 variable {L : Linked} {E : EnvSpec} {u bc bh : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
-/-- **The loop makes the calls of `putchar` for the digits**: for an
-`n`-digit loop (`n ≤ 8`; for `n = 0` no call) printing `v` from the variable `x` with
+/-- (Sketch; the definition is normative.) **The loop makes the calls of `putchar` for the digits**: for an
+`n`-digit loop (`n ≤ 8`; for `n = 0` no call) passing `v`'s digits, from
+the variable `x`, to `putchar`, with
 the counter `iv` (`HexVars`) in an activation of unit `u`, and an
 invariant `Inv` the caller chooses, holding after `j` passes the facts
 the loop reads (`hinv`) and kept by a pass (`hstep`: the call of
