@@ -1467,8 +1467,10 @@ def addrG (ty : Ast.QualType) : Ast.Expr :=
 /-- A conversion between two pointers to functions is `Typed` (fn-ptr
 F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` at a pointer to a
 function is, at `g`'s slice type only (as `g`'s decay). `Typed` does not
-check the C type of the result exactly (its object-pointer arm takes any
-pointer type): `WellTyped` does. -/
+check the C type of the result exactly (its object-pointer arm takes the
+result types `qIsPtr` recognises, slice object pointers and `void *`, so
+a function-pointer result of the wrong slice type is refused, as here):
+`WellTyped` does. -/
 theorem typed_fnptr_conv_addr :
     (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
       Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =

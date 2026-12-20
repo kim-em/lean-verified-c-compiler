@@ -3336,8 +3336,10 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard ids? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }" == some []
 #guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }" "no C17 conversion" == some true
 #guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }" "no C17 conversion" == some true
--- Only `(void *)0` itself is the null pointer constant (C17 6.3.2.3p3):
--- a null pointer of another type, or through a conversion, is not.
+-- A null pointer constant is an integer constant expression of value 0,
+-- optionally cast to `void *` (C17 6.3.2.3p3: `0`, `(void *)0`,
+-- `(void *)(1 - 1)`); a conversion of an already formed pointer, a null
+-- one of another type or through a further conversion, is not one.
 #guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(int *)0; return q != 0; }" "no C17 conversion" == some true
 #guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(const void *)0; return q != 0; }" "no C17 conversion" == some true
 #guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)(int *)0; return q != 0; }" "no C17 conversion" == some true

@@ -516,9 +516,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   -- Or of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
   -- F3b-i), to a pointer to a function of its slice type, as its decay
-  -- is. Neither arm checks the exact C type (the first takes any pointer
-  -- result; `Slice.Ty` forgets pointee qualifiers): the frontend's typing
-  -- (`WellTyped`) does.
+  -- is. Neither arm checks the exact C type (the first takes any result
+  -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
+  -- forgets pointee qualifiers): the slice check and the frontend's
+  -- typing (`WellTyped`) do.
   | .addrOf e, fl => lvalue X e fl &&
       (qIsPtr ty || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
@@ -587,7 +588,8 @@ def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
   -- declaration of the unit takes (`C.Linked.resolve`).
   | .mk (.stringLit s) _ _ _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
   -- A pointer to a function designates the function (C17 6.5.3.2p4),
-  -- which only decays again (`fnDesignator`).
+  -- which decays again (`fnDesignator`) or is the operand of `&` in
+  -- `&*fp`, which suppresses the decay (6.3.2.1p4, 6.5.3.2p3).
   | .mk (.deref e _) _ _ _, fl => expr X e fl && (isPtr e || isFnPtrE e)
   | .mk (.member e c i) _ _ _, fl => lvalue X e fl && decide (e.cat = .lvalue) && memberOk X c i
   | _, _ => false

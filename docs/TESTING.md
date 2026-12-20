@@ -337,8 +337,10 @@ is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
 token patterns below, which cover the generator's output for the
-feature mixes the self-tests generate (not a unit whose headers are
-another feature's, `+fnptr`'s say) and some sources it never writes
+feature mixes the self-tests generate (with `+fnptr` as well, the
+`fnptr` allowance admits its `dt_apply` prototype and local
+function-pointer declarators, so both allowances together admit the
+mix, `harness_test.py`'s combined check) and some sources it never writes
 (`char a[9999] = "\000";` say), matched token by
 token (see `check_slice.strinit_ok`; for what that admits in contexts
 the intake refuses, and reduction, see `difftest.Config.lexical_unreducible`):

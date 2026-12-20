@@ -29,7 +29,8 @@ observation (its standard output and exit status), by construction:
     to operands masked to a range where it cannot overflow;
   - division and shifts have guarded or constant operands;
   - every variable is initialised at its declaration;
-  - pointers only ever point to live `int` objects: a pointer variable
+  - object pointers only ever point to live `int` objects (with
+    +fnptr, a function pointer designates a function, 6.3.2.1p4): a pointer variable
     never holds the address of an object whose lifetime is shorter than
     its own scope, global pointers only hold addresses of globals, and
     functions return only addresses of globals;

@@ -1662,16 +1662,17 @@ PLT-specific exception.
   entry. GCC 11's `-fno-pie -no-pie` build does, while a `-fPIC
   -no-pie` consumer goes through the GOT and gets the address that
   `dlsym` returns for `f` on the library's handle, when the global
-  lookup and the handle lookup resolve `f` to the same definition and
-  version (a single provider of `f`, and the consumer's reference and
-  the handle lookup both selecting its default version: a bare `dlsym`
-  finds the default, and a reference bound to an older version, such
-  as glibc's `realpath@GLIBC_2.2.5`, finds another body; with two
-  providers, the global lookup can find an earlier provider's, by the
-  lookup rules above), unless the
-  executable's final link gives `f` a canonical PLT entry (another
-  unit's non-PIC body reference), when its GOT slot holds that entry
-  too. In the canonical case the two compare unequal
+  lookup for the consumer's reference and the handle lookup resolve
+  `f` to the same definition (a single provider of `f`, and the
+  reference's version one whose body is the default's, which a bare
+  `dlsym` finds: version selection can change the address, as glibc
+  2.34's `realpath@GLIBC_2.2.5` has another body than `realpath`'s,
+  or not, as its `pthread_create@GLIBC_2.2.5` aliases the default's;
+  with two providers, the global lookup can find an earlier provider's,
+  by the lookup rules above), unless the executable's final link gives
+  the definition that reference resolves to a canonical PLT entry
+  (another unit's non-PIC body reference resolving to the same symbol
+  and version), when its GOT slot holds that entry too. In the canonical case the two compare unequal
   (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
@@ -1929,19 +1930,22 @@ PLT-specific exception.
   link's binding of `f`, not the consumer's code model: when no unit of
   the executable gives `f` a canonical PLT entry, a `-fPIC -no-pie`
   consumer goes through the GOT and passes the address `dlsym` returns
-  for `f` on the library's handle, as in D1, when the library is `f`'s
-  only provider and the relocation's version is the one that lookup
-  selects, its default (with another provider earlier in the global
-  lookup scope, the GOT holds that one's body address, a different
-  function's; with the relocation bound to a non-default version, as
-  `realpath@GLIBC_2.2.5` is in glibc 2.34, the library's own other
-  body; either way recovery must follow the definition and version the
-  relocation resolved, not map the address to what a bare `dlsym`
+  for `f` on the library's handle, as in D1, when the relocation's
+  lookup and the handle's select the same definition (both the
+  definition and the version are the lookup's: the library `f`'s only
+  provider, and the relocation's version one whose body is the
+  default's, as an alias can be, glibc 2.34's
+  `pthread_create@GLIBC_2.2.5`, and another version need not be,
+  `realpath@GLIBC_2.2.5`; an earlier provider in the global lookup
+  scope supplies its body only if it defines the version the relocation
+  requires; either way recovery must follow the definition and version
+  the relocation resolved, not map the address to what a bare `dlsym`
   returns), and a consumer naming `f`
   only in a static initialiser gets a loader-resolved word
   (`fa-dso-data`, §2), neither of them this case; when one does (another
-  unit's non-PIC body reference to `f`), the GOT slot and the word hold
-  the canonical entry too (GCC 11.5, GNU ld 2.41: a `-fPIC` function
+  unit's non-PIC body reference to `f` resolving to the same symbol and
+  version: a canonical entry applies to the references that resolve to
+  it), the GOT slot and the word hold the canonical entry too (GCC 11.5, GNU ld 2.41: a `-fPIC` function
   returning `f` in such an executable returns the stub's address, unequal
   to `dlsym`'s), so they are this case as well. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it

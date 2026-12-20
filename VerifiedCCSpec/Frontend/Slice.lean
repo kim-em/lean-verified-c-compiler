@@ -870,7 +870,10 @@ between `void *` and a pointer to an object type of the slice, either
 way, between two pointers to object types of the slice, and between two
 pointers to function types of the slice (6.3.2.3p8, fn-ptr F3b-i: a call
 through the result at a type incompatible with the function's is
-undefined, 6.5.2.2p9, as `C.CallStep` has it). Not between a pointer to a
+undefined, 6.5.2.2p9; `C.CallStep` checks the call against the unit's
+definition or a contract's type, and for a foreign function with neither
+the model may choose a compatible definition, more defined than C17,
+docs/C-SEMANTICS.md c17-46). Not between a pointer to a
 function and an object pointer or `void *`, refused whatever the value
 (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4, an
 implicit one violating 6.5.16.1p1; of any other value it is no C17

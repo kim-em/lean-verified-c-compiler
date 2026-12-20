@@ -1433,8 +1433,13 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   meet the other member rules, `Slice.memberOk`: not `const`, say, so
   `struct S { const F cb; }` stays refused); a conversion between two
   distinct function pointer types (6.3.2.3p8, `Slice.ptrToPtrConv`; a
-  call through the result at a type incompatible with the function's is
-  undefined, 6.5.2.2p9, as `C.CallStep` has it; an identity cast,
+  call through the result at a type incompatible with the function's
+  definition is undefined, 6.5.2.2p9; `C.CallStep` checks it against the
+  unit's definition or a contract's type, and for a foreign function with
+  neither the model may choose a definition compatible with the call,
+  more defined than C17, docs/C-SEMANTICS.md c17-46: `int f(int (*)[2]);`
+  called through `int (*)(int (*)[3])` may step with `int f(int (*)[])`
+  chosen; an identity cast,
   `(F)p` of an `F p`, is refused as every identity pointer cast is,
   #808, `(G)p` with `G` a pointer to a function returning `const int`
   among them, the same type by 6.7.6.3p5);
@@ -1450,9 +1455,12 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   closing brace, defined when its value is discarded, 6.9.1p12, gives
   the `*` no value: c17-162, #908, tests/intake/reject/fnptr-addr-deref-call.c
   and addr-deref-call-*.c):
-  `Slice.checkNode` and `Typed.node'` check its slice type (`Slice.Ty`,
-  which forgets the qualifiers of pointees) against the decay's, and the
-  frontend's typing (`WellTyped`) its C type.
+  `Slice.checkNode`, and `Typed.node'` in its function-pointer-result
+  arm, check its slice type (`Slice.Ty`, which forgets the qualifiers of
+  pointees) against the decay's, and the frontend's typing (`WellTyped`)
+  its C type (`Typed.node'`'s object-pointer arm alone would take a
+  fabricated `&f` at `int *`, which the slice check and the typing
+  refuse on the shipped path).
 
 Refused: a pointer to a function type with a pointer to a structure or
 union among its parameters or result, at any depth (a named function
