@@ -17,9 +17,9 @@ C's memories (`InvAt.novol`) and gives `NoVolHit` at each access it
 builds (`NoVolMem.hit`). The intake refuses volatile qualifiers on the
 objects and accesses it checks (the used declarations, the definitions'
 parameters and locals and their structures and unions), so the
-objects the units allocate have none (`ObjsNoVol`, `VolFree.lean`); every
-other operation keeps each block's volatile bytes, or allocates a block
-with none (the environment's, `va_list` storage).
+objects the units allocate have empty range lists (`ObjsNoVol`,
+`VolFree.lean`); every other operation keeps each block's volatile range
+list, or allocates a block with an empty one (the environment's, `va_list` storage).
 
 These are the operations' lemmas, as `ObjPos`'s (`objPos_*`, InvStep.lean
 and SimEnv.lean): `noVolMem_update`, `noVolMem_alloc`, the reveals,

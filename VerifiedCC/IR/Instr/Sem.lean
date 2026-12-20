@@ -90,26 +90,21 @@ undefined on a volatile byte; the volatile accesses (`VolInstrStep`)
 are not (nor are calls' parameter bindings and the environment's
 operations, `EnvOps.write`, which these rules do not cover). This is an
 IR restriction, stricter than C: C17 6.7.3p7 (N1570's p6) judges an
-access by the lvalue that designates the object. The C semantics'
-`RedUB.volObj` (`VolTouch`) does so when it can name and locate the
-object and the access fits its layout, and otherwise falls back to
-byte overlap (`VolHit`). So `u.i = 1` of a union with a volatile member
-is defined in the C semantics (#959), as is the initialisation
-`volatile int v = 1` (6.7.9p11; `Step.initVol`, whose value has an ABI
-form, `VolAbi`: a volatile `_Complex` or a whole volatile aggregate
-initialiser has no step there), while a store through a saved `int *p =
-&u.i` goes wrong there by the fallback (`union_ptr_residual_ub`), though
-C17 defines it. It adds no undefined behaviour to an accepted program
-because no memory the lowering's simulation meets has a nonempty
-volatile range list (`NoVolMem`: the startup memory of units that lower
-and link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
-step, `InvAt.novol`; volatile part (c), c-1c-ii). Admitting
-volatile objects (c-3) must tell the two source branches apart, not
-read source undefinedness off byte overlap. -/
+access by the lvalue that designates the object, so a direct `u.i = 1`
+of a union with a volatile member is defined in C, and in the C
+semantics (`RedUB.volObj`, `VolTouch`, #959), but not here. Which
+volatile accesses the C semantics covers, and where it falls back to
+byte overlap, is docs/C-SEMANTICS.md's (*Volatile*); this rule makes
+no claim about them. It adds no undefined behaviour to an accepted
+program because no memory the lowering's simulation meets has a
+nonempty volatile range list (`NoVolMem`: the startup memory of units
+that lower and link, `Linked.WF`, from a valid `InitMem`,
+`novol_init_of`; and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
 
-/-- A block whose volatile range list is empty has no byte an access hits. -/
+/-- A block whose volatile range list is empty has no volatile byte an access hits. -/
 theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
     (h : ∀ blk, m.blocks b = some blk → blk.volatile = []) : NoVolHit m b off n := by
   intro blk hb ⟨_, r, hr, _⟩

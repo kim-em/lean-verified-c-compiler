@@ -7290,7 +7290,7 @@ access to one of them that the model judges by its bytes is undefined,
 also where the byte holds another bit-field's bits, while a named
 access whose designation the model recovers (`u.c` of a union with
 such a bit-field) is judged by that designation (`VolTouch`, 6.5.2.3p3,
-6.7.3p7); an unnamed bit-field is padding, not a
+6.7.3p6 (C17 p7)); an unnamed bit-field is padding, not a
 member (6.7.2.1p12), and has no volatile bytes, whatever its type
 (`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`) of the
 structures and unions it checks (an unused table entry's members are not checked for

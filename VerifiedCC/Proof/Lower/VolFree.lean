@@ -13,9 +13,9 @@ The intake refuses volatile qualifiers on the objects and accesses it
 checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration, and
 an unused table entry's members, are not checked for volatile, while
 the incomplete-entry check, `Slice.checkIncomplete`, covers the whole
-table; a member access checks the pointee's layout, `checkMember`, and
-arithmetic on a pointer to a structure or union its pointee,
-`checkPtrComp`), so the objects the units allocate have no volatile ranges
+table; a member selection, `s.m` or `p->m`, checks the containing
+structure's or union's layout, `checkMember`, and arithmetic on a
+pointer to a structure or union its pointee, `checkPtrComp`), so the objects the units allocate have no volatile ranges
 (`C.volRanges`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
@@ -53,13 +53,15 @@ open VerifiedCC.C
 
 /-! ### No volatile ranges -/
 
-/-- An array type with no volatile part: its qualifiers and its element's. -/
+/-- `hasVolatile` of an array type is `false` exactly when its own and its
+element type's are (an element's structures are not looked into). -/
 theorem hasVolatile_array {e : QualType} {n : ArrayLen} {q : Quals} {w : Option String}
     (h : hasVolatile ⟨.array e n, q, w⟩ = false) : q.volatile = false ∧ hasVolatile e = false := by
   simpa [hasVolatile] using h
 
-/-- A type with no volatile part (`hasVolatile`, which sees through
-arrays) whose top-level structures and unions `tab` gives `[]` has no
+/-- A type `t` with `hasVolatile t = false` (its own and its array
+elements' qualifiers) whose top-level structures and unions `tab`
+gives `[]` (the memo's entries, which cover their members) has no
 volatile ranges, at any size. -/
 theorem volRangesWith_nil (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) :
     ∀ (t : QualType) (size : Nat), hasVolatile t = false → (∀ c ∈ topComps t, tab c = []) →
@@ -479,7 +481,11 @@ theorem transfer_closed {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Boo
       exact hv
 
 /-- **An object declared with a type compatible with a `Good` one has no
-volatile ranges** (`compat_transfer`, `transfer_closed`). -/
+volatile ranges** (`compat_transfer`, `transfer_closed`), given that the
+declaring table's incomplete entries list no members (`hinc`):
+`CompMatch` compares members only when both entries are complete
+(C17 6.2.7p1, 6.7.2.3p4), so an incomplete entry's members are not
+constrained by the match. -/
 theorem volRanges_compat {T : Target} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[])

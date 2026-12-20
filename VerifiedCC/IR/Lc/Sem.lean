@@ -357,7 +357,8 @@ inductive Step : State → Option Event → State → Prop
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
-  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  /-- A volatile access with no step is undefined (as `C.Step.volUB` is
+  for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/
   | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
