@@ -3071,10 +3071,11 @@ def sampleRecord : UnitRecord.Record :=
     std := "c99", noWarnings := true, pie := 1, level := .O1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
 
 /-- A record at level 2 with a compilation directory and debug prefix
-maps (D1b3b), one with `=` in its old prefix and one empty. -/
+maps (D1b3b), one empty and one with `=` in its old prefix: the
+directory `/src` is its cwd `/w` under them (the last match wins). -/
 def dbgRecord : UnitRecord.Record :=
   { sampleRecord with debugLevel := 2, dwarfVersion := 5, compDir := "/src",
-                      debugMaps := [("/w", "/src"), ("/d/e=q", "/Z"), ("", "")] }
+                      debugMaps := [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")] }
 
 /-- The replay's setting is the record's (`replayDriverOptions`): a
 record under the flag refuses the unit, one without lets it through. -/
@@ -3153,28 +3154,28 @@ theorem unit_records : True := by
     (List.replicate 9 true))
   -- The compilation directory and the debug prefix maps (D1b3b): read
   -- back, in order, and replayed (`replayDriverOptions`, whose maps are
-  -- the record's); a map count that does not match, a directory or maps
-  -- at level 0, and no directory above it, are refused.
+  -- the record's); a map count that does not match and a directory or
+  -- maps at level 0 are refused.
   run_tac (expectEq ((UnitRecord.decode dbgRecord.encode).toOption.map fun r => (r.compDir, r.debugMaps, r.cppArgs))
-    (some ("/src", [("/w", "/src"), ("/d/e=q", "/Z"), ("", "")], sampleRecord.cppArgs)))
-  run_tac (expectEq ((CUnit.replayDriverOptions dbgRecord).codegen.debugPrefixMap) [("/w", "/src"), ("/d/e=q", "/Z"), ("", "")])
+    (some ("/src", [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")], sampleRecord.cppArgs)))
+  run_tac (expectEq ((CUnit.replayDriverOptions dbgRecord).codegen.debugPrefixMap) [("", ""), ("/d/e=q", "/Z"), ("/w", "/src")])
   -- A new prefix with `=`, which no flag gives (it is split at its last
   -- `=`), is refused.
   run_tac (expectEq (match UnitRecord.decode { dbgRecord with debugMaps := [("/a", "b=c")] }.encode with
     | .error e => e | .ok _ => "") "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives")
-  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.replace "\x003\x00/w\x00" "\x002\x00/w\x00") with
+  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.replace "\x003\x00\x00\x00/d/e=q\x00" "\x002\x00\x00\x00/d/e=q\x00") with
     | .error e => e | .ok _ => "") "a unit record whose debug prefix map count does not match")
-  -- Its last field (an empty new prefix) dropped: the count does not match.
-  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.dropEnd 1 |>.toString) with
+  -- Its last field (`/src`, with its terminator) dropped: the count does not match.
+  run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.dropEnd 5 |>.toString) with
     | .error e => e | .ok _ => "") "a unit record whose debug prefix map count does not match")
   run_tac (expectEq (match UnitRecord.decode { sampleRecord with compDir := "/src" }.encode with
     | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
   run_tac (expectEq (match UnitRecord.decode { sampleRecord with debugMaps := [("/a", "/b")] }.encode with
     | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
-  -- Above level 0 the directory can be empty (a map to the empty
+  -- Above level 0 the directory can be empty (a map of it to the empty
   -- spelling): it round-trips.
-  run_tac (expectEq (UnitRecord.decode { dbgRecord with compDir := "" }.encode).toOption
-    (some { dbgRecord with compDir := "" }))
+  run_tac (expectEq (UnitRecord.decode { dbgRecord with compDir := "", debugMaps := [("/w", "")] }.encode).toOption
+    (some { dbgRecord with compDir := "", debugMaps := [("/w", "")] }))
   -- The previous format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with
@@ -4150,15 +4151,15 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
--- The version by value: `5.0` is `5` (the check goes on to the producer).
+-- The version by value: `6.0` is `6` (the check goes on to the producer).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":6.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- A record of another version has no identity here, though its other
--- members are those of a version-5 record with one (version 4 had no
--- debug settings; #469's version 3's `optLevel` was provenance: its
--- `-O0` unit selected the optional rules); the encoding of the inputs
--- alone (`identityOfInputs`), which reads no version, is the version-5
--- record's.
+-- members are those of a version-6 record with one (version 5 had no
+-- prefix maps, version 4 no debug settings; #469's version 3's
+-- `optLevel` was provenance: its `-O0` unit selected the optional
+-- rules); the encoding of the inputs alone (`identityOfInputs`), which
+-- reads no version, is the version-6 record's.
 #guard (do
     let body := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":0,\"dwarfVersion\":0,\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
     let v2 ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":5," ++ body)
@@ -4541,7 +4542,7 @@ def identityMaps (l maps : String) : Option String :=
 #guard ["", "{}", "[[\"/a\"]]", "[[\"/a\",\"/b\",\"/c\"]]", "[[\"/a\",1]]", "[\"/a=/b\"]"].all fun m => (identityMaps "2" m).isNone
 #guard (identityMaps "0" "[[\"/a\",\"/b\"]]").isNone && (identityMaps "0" "[]").isSome
 -- The direct inputs (`identityOfInputs`) name the level alone: at level 1
--- with no DWARF version, they are a complete version-5 record's identity
+-- with no DWARF version, they are a complete version-6 record's identity
 -- at level 1 (any version); the record itself needs its version.
 #guard (do
     let cfg (v : String) := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[],\"debugLevel\":1," ++ v ++ "\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"

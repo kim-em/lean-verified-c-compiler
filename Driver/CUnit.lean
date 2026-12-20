@@ -296,25 +296,37 @@ def debugUnitName (maps : List (String × String)) (path : String) : String :=
   let n := VerifiedCC.Target.mapName maps (if path == "-" then "<stdin>" else path)
   if VerifiedCC.Target.fileNameOk n then n else VerifiedCC.Target.placeholderFile
 
-/-- The `.file 0` line the driver appends to a C unit's assembly, after
-its unit record's note (`UnitRecord.noteAsm`), when the record `r` names
-DWARF version 5 and the unit has a file table (`files` not empty, so it
-has code and line rows): the compilation directory `r.compDir`
-(`debugCompDir`) as the line table's directory 0, and the unit's name
-(`debugUnitName` of `r.path` under `r.debugMaps`) as the compilation
-unit's name (`DW_AT_name`, which GNU `as` 2.41 takes from `.file 0`;
-without it `as` would name the unit after the table's first file, which
-can be a header's). None under DWARF 4 and older (with `as` 2.41 a
-`.file 0` makes the line table and the compilation unit version 5 even
-under `--gdwarf-4`; there `as` names the unit after the table's first
-file) or for a unit without a file table (no code, or level 0). Outside
-the printed program, and so outside the unit record's hash: a function
-of the record and of the compiled object, which the replay compiles
-again, so it regenerates this line (docs/DRIVER.md, *Line tables*). -/
+/-- The `.file 0` line the driver puts before a C unit's printed
+program (outside it, and outside the unit record's hash), when the
+record `r` names DWARF version 5 and the unit has a file table (`files`
+not empty, so it has code and line rows): the compilation directory
+`r.compDir` (`debugCompDir`) as the line table's directory 0, and the
+unit's name (`debugUnitName` of `r.path` under `r.debugMaps`) as the
+compilation unit's name (`DW_AT_name`, which GNU `as` 2.41 takes from
+`.file 0`; without it `as` would name the unit after the table's first
+file, which can be a header's). Before the program, not after it: with
+`as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
+their directory entries (after `.file 1 "inc/h.h"`, a late `.file 0 "/L"
+"sub/a.c"` leaves entry 1 as `sub/h.h`), and a relative name gets
+another entry's directory (`.file 0 "/L" "a.c"` after `.file 1
+"/L/h.h"` names the unit `/L/a.c`); first, it takes directory 0 and the
+numbered entries keep theirs. None under DWARF 4 and older (with `as`
+2.41 a `.file 0` makes the line table and the compilation unit version 5
+even under `--gdwarf-4`; there `as` names the unit after the table's
+first file) or for a unit without a file table (no code, or level 0). A
+function of the record and of the compiled object, which the replay
+compiles again, so it regenerates this line (docs/DRIVER.md, *Line
+tables*). -/
 def file0Asm (r : UnitRecord.Record) (files : List String) : String :=
   if r.dwarfVersion == 5 && !files.isEmpty then
     s!"\t.file 0 {VerifiedAsm.Print.stringLit r.compDir.toUTF8.toList} {VerifiedAsm.Print.stringLit (debugUnitName r.debugMaps r.path).toUTF8.toList}\n"
   else ""
+
+/-- The name `file0Asm` writes, when it writes one: the names besides the
+file table's that the assembler's compilation-directory rule would see
+(`Build.compDirFileRefusal?`). -/
+def file0Names (r : UnitRecord.Record) (files : List String) : List String :=
+  if r.dwarfVersion == 5 && !files.isEmpty then [debugUnitName r.debugMaps r.path] else []
 
 /-- The compilation directory a C unit's debug information names: the
 physical working directory (`Options.cwd`) under the unit's debug prefix

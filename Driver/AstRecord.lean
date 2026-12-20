@@ -57,7 +57,7 @@ the proof identity names the optimisation level too
 as provenance, and a frozen unit is compiled and replayed at it. A
 record of another version is refused (`producerOf`) before its other
 fields are read; no older version is read compatibly (greenfield), and
-version 4 also required the PIC fields, as this lean-cc's version 5 does
+version 4 also required the PIC fields, as this lean-cc's version 6 does
 (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity

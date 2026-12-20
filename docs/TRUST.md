@@ -305,12 +305,13 @@ requirement. A unit's DWARF version and its compilation directory are
 assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
 compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
 `PWD`), outside the printed assembly and so outside the record's hash,
-and so is the `.file 0` line the driver appends after the note under
-DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+and so is the `.file 0` line the driver puts before the printed program
+under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
 directory, the source path and the maps) and of the compiled unit, which
-the replay regenerates. The DWARF version and the debug sections'
-presence are recorded but not yet read back from the object; D1b3b-ii
-adds both checks, at the checked link and at `--check-image`
+the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
+the debug sections' presence, which follows from the recorded level and
+whether the unit has code, is not yet checked; D1b3b-ii adds both
+checks, at the checked link and at `--check-image`
 (docs/design/HARDENING.md, D1b3b-ii).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the

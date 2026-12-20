@@ -653,7 +653,7 @@ code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`, and `-g`, `-g1`, `-g2`, `-ggdb`, `-ggdb1`, `-ggdb2`, `-gdwarf`, `-gdwarf-2` to `-gdwarf-5` (line rows and their file table, *Line tables*); the negative `-g` modifiers, and the positive ones at level 0; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (at a debug level above 0 the line table's names and the compilation directory are mapped, *Line tables*; at level 0 no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g3`, `-ggdb3` (macro information); at a debug level above 0, a positive `-g` modifier (`-gcolumn-info`, `-gz`, …; *Code generation*) in C code generation (`-fsyntax-only` takes it); a `-fdebug-prefix-map=` without `=`, as GCC refuses it; under a map, a working directory containing `=`, a map of it to a name under it, or a mapped file name still under it (*Line tables*); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`, and `-g`, `-g1`, `-g2`, `-ggdb`, `-ggdb1`, `-ggdb2`, `-gdwarf`, `-gdwarf-2` to `-gdwarf-5` (line rows and their file table, *Line tables*); the negative `-g` modifiers, and the positive ones at level 0; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (at a debug level above 0 the line table's names and the compilation directory are mapped, *Line tables*; at level 0 no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g3`, `-ggdb3` (macro information); at a debug level above 0, a positive `-g` modifier (`-gcolumn-info`, `-gz`, …; *Code generation*) in C code generation (`-fsyntax-only` takes it); a `-fdebug-prefix-map=` without `=`, as GCC refuses it; when a map renames the working directory (so the assembler needs the directory's rule), a working directory containing `=`, a map of it to a name under it, or a mapped file name or unit name still under it (*Line tables*); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -1482,9 +1482,11 @@ is): the assemble step runs with `PWD` set to the physical directory
 another name, with the single rule `--debug-prefix-map=<working
 directory>=<mapped directory>`, passed as one `-Xassembler` operand
 (`-Wa,` would split it at a comma; `Build.debugAsmArgs`). Under DWARF 5
-the driver also appends, after the unit note, `.file 0 "<mapped
-directory>" "<unit name>"`, which sets the line table's directory 0 and
-the compilation unit's name (`CUnit.file0Asm`). The unit name is GCC's:
+the driver also puts `.file 0 "<mapped directory>" "<unit name>"` before
+the printed program, which sets the line table's directory 0 and the
+compilation unit's name (`CUnit.file0Asm`): before it, because with
+`as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
+their directory entries. The unit name is GCC's:
 the source path as given (`<stdin>` for `-`), whatever `#line` makes the
 presumed names, under the maps, or the placeholder when the mapped name
 is one the file table cannot hold (`CUnit.debugUnitName`). There is no
@@ -1492,7 +1494,8 @@ is one the file table cannot hold (`CUnit.debugUnitName`). There is no
 version 5, nor for a unit without a file table; under DWARF 4 and older
 `as` names the compilation unit after the file table's first name, which
 for a unit whose first function comes from a header is the header's.
-That line is outside the note's assembly hash: it is a function of the
+That line is outside the printed program and so outside the note's
+assembly hash: it is a function of the
 record (the DWARF version, the compilation directory, the source path
 and the maps) and of the compiled unit, which the replay compiles again,
 so the replay gives the same line (tests/debug/run.sh, through
@@ -1506,7 +1509,8 @@ recorded in the unit note and in the AST record, and the replay compiles
 with the maps. The maps cover the debug sections' paths only: one source
 compiled under a map of its root from two roots gets debug sections
 whose paths name neither root, and, for a unit without internal-linkage
-functions, byte-identical sections; a `static` function's symbol is
+functions whose code does not depend on the root (as through
+`__FILE__`, which the maps leave as it is), byte-identical sections; a `static` function's symbol is
 named after the unit's tag, which is derived from the physical source
 path (`CUnit.tagOf`), and GNU `as` copies the symbol's name into the
 debug information, so those sections still differ by root (logical tags
@@ -1733,10 +1737,10 @@ tag's logical inputs and no source fields: *Frozen units*):
   `-I` directory, an `-include` file, or a directory of `CPATH` or
   `C_INCLUDE_PATH`, which the frontend passes to its preprocessor, is
   relative, `CUnit.relativeIn`, `CUnit.relativeSearchPath`; otherwise
-  `/`, so that the record does not depend on the compile's directory;
-  at a debug level above 0 the object still does, through the
-  compilation directory GNU `as` writes, unless a map gives it the same
-  mapped name, *Line tables*);
+  `/`, so that this field does not depend on the compile's directory;
+  at a debug level above 0 the record's compilation directory and the
+  object still do, through the compilation directory GNU `as` writes,
+  unless a map gives it the same mapped name, *Line tables*);
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
 * `-std=`, `-w`;

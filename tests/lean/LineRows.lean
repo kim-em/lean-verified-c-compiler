@@ -45,7 +45,7 @@ as on its fixtures.
 record of `lean-cc -S`'s output `FILE.s` (`UnitRecord.notesOfAsm`),
 replays it as a checked link does (`CUnit.compileRecorded`: the source
 recompiled under the recorded settings) and prints the `.file 0` line
-the driver appends after the note (`CUnit.file0Asm`, of the record: its
+the driver puts before the printed program (`CUnit.file0Asm`, of the record: its
 DWARF version, compilation directory, source path and maps, and of the
 replayed object's file table), with nothing after it but a newline, or nothing when it appends
 none. It fails if the record cannot be read or the replay does not give
@@ -194,6 +194,8 @@ def replayFile0 (s : String) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     if let ["--replay-file0", s] := args then return ← replayFile0 s
+    if args.head? == some "--replay-file0" then
+      IO.eprintln "usage: vcc-line-rows --replay-file0 FILE.s (one operand)"; return 2
     LineRows.main args
   catch e =>
     IO.eprintln (toString e)

@@ -140,7 +140,9 @@ unsupported preprocessor flag), for a C input only; that reason is
 reported before any step runs (`cPreflight`). The settings the verified
 backend cannot honour were refused before anything ran (`verifiedRefusal`);
 it honours all the others as it is. Each compiled unit is recorded in
-`units`, for the linked-image check, and its assembly ends with its unit
+`units`, for the linked-image check, and its assembly is the printed
+program (`obj.asm.print`, whose digest the records keep), preceded under
+DWARF 5 by the `.file 0` line (`CUnit.file0Asm`) and followed by its unit
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. With
 the assembly it gives the files the frontend's preprocessor read
@@ -172,10 +174,11 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       recordOutcomes ref i.path false obj
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
-      -- A mapped name the assembler's compilation-directory rule would map
-      -- again (`compDirFileRefusal?`).
-      if let some e := compDirFileRefusal? { o with codegen := settings } i.path obj.asm.files then die e
       let rd ← CUnit.recordOf i.path o settings.optLevel tag asm
+      -- A mapped name the assembler's compilation-directory rule would map
+      -- again (`compDirFileRefusal?`): the file table's, and the unit's
+      -- name when `.file 0` gives it (`CUnit.file0Names`).
+      if let some e := compDirFileRefusal? { o with codegen := settings } i.path (obj.asm.files ++ CUnit.file0Names rd obj.asm.files) then die e
       let r := rd.encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
@@ -186,7 +189,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       -- The files the frontend's preprocessor read, for the dependency
       -- file (`Step.compile`; issue #540).
       let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
-      return { asm := asm ++ UnitRecord.noteAsm r ++ CUnit.file0Asm rd obj.asm.files, reads }
+      return { asm := CUnit.file0Asm rd obj.asm.files ++ asm ++ UnitRecord.noteAsm r, reads }
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"

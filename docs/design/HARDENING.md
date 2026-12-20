@@ -1653,7 +1653,8 @@ sketched:
   and standalone `--check-image`) from directory B, where the
   preprocessing record's sentinel is `/` but the debug compilation
   directory is A; the complete debug sections of one source (with no
-  internal-linkage function) compiled under
+  internal-linkage function, and code that does not depend on the root)
+  compiled under
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
@@ -1669,10 +1670,14 @@ sketched:
   (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
   unit's identity, and the unit records (`vcc-unit-8`) and AST records
   (version 6) carry them and the mapped compilation directory. Under
-  DWARF 5 the driver appends `.file 0 "<directory>" "<primary file>"`
-  after the unit record note: it lies outside the assembly hash and is a
-  function of the recorded settings (`CUnit.file0Asm`), which the replay
-  gives again (tested). One difference from GCC remains: for chained
+  DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
+  (a)), before the printed program rather than after the note (with
+  `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
+  their directory entries, so `.file 1 "inc/h.h"` would become
+  `sub/h.h` under a late `.file 0 "/L" "sub/a.c"`): it lies outside the
+  printed program and so outside the assembly hash, and is a function of
+  the recorded settings (`CUnit.file0Asm`), which the replay gives again
+  (tested). One difference from GCC remains: for chained
   maps (`/old=/middle`, `/middle=/final`) GCC's line-table directory 0 is
   `/final`, because GCC also passes its maps to `as`, which maps the
   directory GCC gave it again; lean-cc's is `/middle`, the compilation

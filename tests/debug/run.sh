@@ -328,16 +328,27 @@ if (cd rootA && ! "$cc" -g -fdebug-prefix-map="$phys/rootA=$phys/rootA/logical" 
 else fail "maps: the directory mapped under itself: $(head -1 mp.err)"; fi
 rm -f rootA/r.o
 if (cd rootA && ! "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -fdebug-prefix-map="$phys/rootA/sub/calls.c=$phys/rootA/x.c" \
-      -c "$phys/rootA/sub/calls.c" -o r.o) 2> mp.err && [ ! -e rootA/r.o ] && has "the line table names '$phys/rootA/x.c'" < mp.err; then
+      -c "$phys/rootA/sub/calls.c" -o r.o) 2> mp.err && [ ! -e rootA/r.o ] && has -F "the line table names '$phys/rootA/x.c'" < mp.err; then
   pass "maps: a mapped name still under the working directory is refused"
 else fail "maps: the mapped name under the directory: $(head -1 mp.err)"; fi
+# The unit's name too (.file 0's, not in the file table when no row names
+# the source): under -c and -S.
+printf '#line 1 "other.c"\nint f(void) { return 1; }\n' > rootA/pn.c
+rm -f rootA/r.o rootA/r.s
+for k in c S; do
+  if (cd rootA && ! "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -fdebug-prefix-map="$phys/rootA/pn.c=$phys/rootA/kept.c" \
+        -$k "$phys/rootA/pn.c" -o "r.$(tr cS os <<< "$k")") 2> mp.err && [ ! -e rootA/r.o ] && [ ! -e rootA/r.s ] \
+     && has -F "the line table names '$phys/rootA/kept.c'" < mp.err; then
+    pass "maps: under -$k, a mapped unit name still under the working directory is refused"
+  else fail "maps: the mapped unit name under the directory (-$k): $(head -1 mp.err)"; fi
+done
 rm -f rootA/r.o
 if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA=$phys/rootA" -c sub/calls.c -o r.o) 2> mp.err \
    && n=$(dwname rootA/r.o) && [ "$(sed -n 2p <<< "$n")" = "$phys/rootA" ] \
    && (cd rootA && "$cc" -### -g -fdebug-prefix-map="$phys/rootA=$phys/rootA" -c sub/calls.c -o r.o) 2> mp.plan \
    && has -- '--gdwarf-5' < mp.plan && ! has -- '--debug-prefix-map' < mp.plan \
    && (cd rootA && "$cc" -### -g -fdebug-prefix-map="$phys/rootA=/vcc-mapped" -c sub/calls.c -o r.o) 2> mp.plan \
-   && has -- "-Xassembler\" \"--debug-prefix-map=$phys/rootA=/vcc-mapped" < mp.plan && has "PWD=\"$phys/rootA\"" < mp.plan; then
+   && has -F -- "-Xassembler\" \"--debug-prefix-map=$phys/rootA=/vcc-mapped" < mp.plan && has -F "PWD=\"$phys/rootA\"" < mp.plan; then
   pass "maps: a map of the directory to itself needs no rule (none planned), and the directory is its own; another map plans the rule as one -Xassembler operand, with PWD"
 else fail "maps: the identity map: '${n-}' $(head -1 mp.err)"; fi
 if "$cc" -g0 -fdebug-prefix-map="$out"=/vcc-mapped -c calls.c -o pm.o 2> mp.err && [ "$(dbgsecs pm.o)" = 0 ]; then
@@ -355,14 +366,36 @@ for dv in 5 4; do
     pass "maps: -S -gdwarf-$dv then the documented assembly gives -c's object"
   else fail "maps: -S -gdwarf-$dv and -c: $(head -1 mp.err)"; fi
 done
-f0=$(grep $'^\t\.file 0 ' rootA/S5.s || :)
-if [ "$f0" = $'\t.file 0 "/vcc-mapped" "sub/calls.c"' ] && ! grep -q $'^\t\.file 0 ' rootA/S4.s \
-   && [ "$(grep -n $'^\t\.file 0 ' rootA/S5.s | cut -d: -f1)" -gt "$(grep -n 'note\.vcc\.unit' rootA/S5.s | cut -d: -f1)" ] \
-   && [ "$(tail -n 1 rootA/S5.s)" = "$f0" ] \
+f0=$(head -n 1 rootA/S5.s)
+if [ -s rootA/S5.s ] && [ -s rootA/S4.s ] && [ "$f0" = $'\t.file 0 "/vcc-mapped" "sub/calls.c"' ] \
+   && [ "$(grep -c $'^\t\.file 0 ' rootA/S5.s)" = 1 ] && [ "$(grep -c $'^\t\.file 0 ' rootA/S4.s)" = 0 ] \
    && (cd rootA && "$rows" --replay-file0 S5.s > r5.out 2> "$out/mp.err") && [ "$(cat rootA/r5.out; echo x)" = "$f0"$'\n'x ] \
-   && (cd rootA && "$rows" --replay-file0 S4.s > r4.out 2>> "$out/mp.err") && [ ! -s rootA/r4.out ]; then
-  pass "maps: the DWARF 5 .s ends with .file 0 after its note, which the replay of its record gives again (exactly that line); the DWARF 4 one has none"
-else fail "maps: the .file 0 line '$f0', the replay's '${r5-}' '${r4-}': $(head -1 mp.err)"; fi
+   && (cd rootA && "$rows" --replay-file0 S4.s > r4.out 2>> "$out/mp.err") && [ -e rootA/r4.out ] && [ ! -s rootA/r4.out ]; then
+  pass "maps: the DWARF 5 .s begins with its one .file 0, which the replay of its record gives again (exactly that line); the DWARF 4 one has none"
+else fail "maps: the .file 0 line '$f0', the replay's '$(cat rootA/r5.out 2>/dev/null)' '$(cat rootA/r4.out 2>/dev/null)': $(head -1 mp.err)"; fi
+# The numbered entries keep their directories with .file 0, and a
+# relative unit name stays relative (directory 0): a unit whose code is
+# under #line "inc/h.h", compiled as sub/a.c, and a unit a.c whose code
+# is under #line of an absolute header in the mapped directory.
+mkdir -p fz/sub fz/inc
+printf '#line 1 "inc/h.h"\nint f(void) { return 1; }\n' > fz/sub/a.c
+printf '#line 1 "%s/fz/h.h"\nint f(void) { return 1; }\n' "$phys" > fz/a.c
+rm -f fz/s.o fz/r.o
+if (cd fz && "$cc" -g -c sub/a.c -o s.o && "$cc" -g -fdebug-prefix-map="$phys/fz=/vcc-mapped" -c a.c -o r.o) 2> mp.err \
+   && ls=$(LC_ALL=C readelf --debug-dump=line fz/s.o) && lr=$(LC_ALL=C readelf --debug-dump=line fz/r.o) \
+   && python3 -I - "$ls" "$lr" "$(dwname fz/r.o | head -1)" <<'PY'
+import re, sys
+def table(t):
+    dirs = dict(re.findall(r"^  (\d+)\t\(indirect line string, offset: [0-9a-fx]+\): (.*)$", t.split("The File Name Table")[0], re.M))
+    files = re.findall(r"^  (\d+)\t(\d+)\t\(indirect line string, offset: [0-9a-fx]+\): (.*)$", t.split("The File Name Table")[1], re.M)
+    return {int(e): (dirs[d], n) for e, d, n in files}
+s, r = table(sys.argv[1]), table(sys.argv[2])
+assert s[1] == ("inc", "h.h") and s[0][1] == "a.c" and s[0][0] in ("sub",), s
+assert r[1] == ("/vcc-mapped", "h.h") and sys.argv[3] == "a.c", (r, sys.argv[3])
+PY
+then
+  pass "maps: with .file 0 the numbered entries keep their directories (inc/h.h), and a relative unit name stays a.c"
+else fail "maps: the file table under .file 0: $(head -1 mp.err)"; fi
 # The records: a -g unit under a map links checked and passes
 # --check-image; its note with the maps removed replays to other assembly.
 rm -f rootA/mapp
@@ -371,6 +404,12 @@ if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -c "$phys/
       && "$cc" --check-image=mapp) 2> mp.err; then
   pass "maps: a unit compiled under a map links checked, runs, and passes --check-image"
 else fail "maps: the checked link under a map: $(head -2 mp.err)"; fi
+# The same, compiled in the linking invocation itself.
+rm -f rootA/mapq
+if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -fvcc-require-image-check "$phys/rootA/sub/calls.c" mm.o -o mapq \
+      && ./mapq && "$cc" --check-image=mapq) 2> mp.err; then
+  pass "maps: a unit compiled under a map in the checked link itself runs and passes --check-image"
+else fail "maps: the checked link compiling under a map: $(head -2 mp.err)"; fi
 rm -f rootA/mapp
 if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -S "$phys/rootA/sub/calls.c" -o A5.s) 2> mp.err \
    && python3 -I - rootA/A5.s rootA/nm.s <<'PY'
@@ -403,7 +442,7 @@ printf '\t.text\nf:\n\tret\n' > rawa.s
 printf '\t.file 1 "a.c"\n\t.text\nf:\n\tret\n' > rawb.s
 printf '\t.file 0 "/vcc-mapped" "original.c"\n\t.file 1 "<unknown>"\n\t.text\nf:\n\t.loc 1 1\n\tret\n' > rawc.s
 if as --gdwarf-5 rawa.s -o rawa.o && as --gdwarf-5 rawb.s -o rawb.o && as --gdwarf-5 rawc.s -o rawc.o \
-   && [ "$(dwname rawa.o | head -1)" = rawa.s ] && [ -z "$(LC_ALL=C readelf --debug-dump=info rawb.o | grep 'Compilation Unit')" ] \
+   && [ "$(dwname rawa.o | head -1)" = rawa.s ] && rb=$(LC_ALL=C readelf -S --debug-dump=info rawb.o) && has -F '.text' <<< "$rb" && ! has 'Compilation Unit' <<< "$rb" \
    && [ "$(dwname rawc.o | head -1)" = original.c ]; then
   pass "maps: the raw-assembler controls: a bare ret's unit names the .s, a .file without rows has none, .file 0 names a placeholder-row unit"
 else fail "maps: the raw-assembler controls: '$(dwname rawa.o | head -1)' '$(dwname rawc.o | head -1)'"; fi
@@ -432,7 +471,7 @@ if (cd rootA && env -u CPATH -u C_INCLUDE_PATH "$cc" -g -I"$phys/rootA/sub" -c "
       && env -u CPATH -u C_INCLUDE_PATH "$cc" -g -I"$phys/rootA/sub" -S "$phys/rootA/sub/calls.c" -o ab.s) 2> mp.err \
    && n=$(dwname rootA/ab.o) && [ "$(sed -n 2,3p <<< "$n")" = "$(printf '%s\n%s' "$phys/rootA" "$phys/rootA")" ] \
    && [ "$(notefield rootA/ab.o 3)" = / ] && [ "$(notefield rootA/ab.o 13)" = "$phys/rootA" ] \
-   && (cd rootB && "$rows" --replay-file0 ../rootA/ab.s > ab.f0) 2>> mp.err && [ "$(cat rootB/ab.f0)" = "$(tail -n 1 rootA/ab.s)" ] \
+   && (cd rootB && "$rows" --replay-file0 ../rootA/ab.s > ab.f0) 2>> mp.err && [ "$(cat rootB/ab.f0)" = "$(head -n 1 rootA/ab.s)" ] && [ -s rootB/ab.f0 ] \
    && (cd rootB && "$cc" -g0 -c ../main.c -o abm.o && "$cc" -fvcc-require-image-check "$phys/rootA/ab.o" abm.o -o abapp && ./abapp \
          && "$cc" --check-image=abapp) 2>> mp.err; then
   pass "maps: an absolute unit compiled in one directory records / for its preprocessing and that directory for its debug information, replays its .file 0 from another, and links checked and passes --check-image there"
@@ -464,7 +503,10 @@ else fail "maps: commas in the directories: '${n-}' $(head -2 mp.err)"; fi
 rm -f rootA/emo.o rootA/emapp
 if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA"= -c "$phys/rootA/sub/calls.c" -o emo.o \
       && "$cc" -fvcc-require-image-check emo.o mm.o -o emapp && ./emapp && "$cc" --check-image=emapp) 2> mp.err \
-   && f13=$(notefield rootA/emo.o 13) && [ -z "$f13" ] && [ "$(notefield rootA/emo.o 12)" = g2:5 ]; then
+   && f13=$(notefield rootA/emo.o 13) && [ -z "$f13" ] && [ "$(notefield rootA/emo.o 12)" = g2:5 ] \
+   && ei=$(LC_ALL=C readelf --debug-dump=info,line rootA/emo.o) \
+   && has -E 'DW_AT_comp_dir +: \(indirect (line )?string, offset: [0-9a-fx]+\): $' <<< "$ei" \
+   && has -E '^  0'$'\t''\(indirect line string, offset: [0-9a-fx]+\): $' <<< "$ei"; then
   pass "maps: a map of the directory to the empty name records an empty compilation directory, links checked and passes --check-image"
 else fail "maps: the empty compilation directory: $(head -2 mp.err)"; fi
 
