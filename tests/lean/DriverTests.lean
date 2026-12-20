@@ -1337,6 +1337,10 @@ theorem defect_tag_scope : True := by
   run_tac expectEq (nearMiss "int f(int x) { return _Generic(x, int: 1, default: 2) + __builtin_constant_p(x); }") true
   run_tac expectEq (nearMiss "int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nstruct __attribute__((aligned(8))) S { int a; };\nenum E { A = 1 };") true
   run_tac expectEq (nearMiss "struct S f(void);\nstruct S { int a; };\nstruct S g(int (*p)(void)) { struct S s = { p() }; return s; }") true
+  -- An attribute between the tag's name and its body; a whole `struct S;`
+  -- in a generic selection, which declares a new tag (Codex round 1).
+  run_tac expectEq ((defectOf "enum { N = 1 };\nint f(void) { (void)sizeof(enum E __attribute__((packed)) { N = 2 }); return N; }").map (·.1)) (some .tagScope)
+  run_tac expectEq ((defectOf "struct S { int m; };\nint f(void) { return _Generic(0, int: 0, default: ({ struct S; 0; })); }").map (·.1)) (some .tagScope)
   trivial
 
 /-- `driver.self-init`: the name of an array of unknown size in its own
@@ -1348,6 +1352,9 @@ theorem defect_self_init : True := by
   run_tac expectEq (nearMiss "struct P { int a; };\nint f(void) { struct P a[] = { { .a = 1 } }; return a[0].a; }") true
   run_tac expectEq (nearMiss "int a[4];\nint f(void) { static char a[3] = { [sizeof a[0]] = 1 }; return a[1]; }") true
   run_tac expectEq (nearMiss "int f(int a[], int n) { return a[n]; }\nint g = 1;\nint h(int a) { int x = a; return x; }") true
+  -- An array of unknown size through a typedef or `typeof` (Codex round 1).
+  run_tac expectEq ((defectOf "typedef char A[];\nint a[4];\nint f(void) { static A a = { [sizeof a[0]] = 1 }; return sizeof a; }").map (·.1)) (some .selfInit)
+  run_tac expectEq ((defectOf "char seed[2];\nint a[4];\nint f(void) { static __typeof__(seed) a = { [sizeof a[0]] = 1 }; return sizeof a; }").map (·.1)) (some .selfInit)
   trivial
 
 /-- `driver.volatile-literal`: a compound literal whose type is volatile
@@ -1367,6 +1374,11 @@ theorem defect_volatile_literal : True := by
   run_tac expectEq (nearMiss "int f(int b) { int x = (int){b}; const int y = (const int){b}; return x + y + (volatile int)b; }") true
   run_tac expectEq (nearMiss "int f(volatile int *p) { if ((volatile int)*p) { return 1; } while ((volatile int)*p) { } return 0; }") true
   run_tac expectEq (nearMiss "int (*g(volatile int x))(void) { return 0; }\nint h(void) __attribute__((noinline));") true
+  -- A volatile specifier before `typedef`, a volatile typedef name before
+  -- it, and a typedef of `typeof` (Codex round 1).
+  run_tac expectEq ((defectOf "volatile typedef int V;\nint f(int n) { int r = (V){n}; return r; }").map (·.1)) (some .volatileLiteral)
+  run_tac expectEq ((defectOf "typedef volatile int V;\nV typedef W;\nint f(int n) { int r = (W){n}; return r; }").map (·.1)) (some .volatileLiteral)
+  run_tac expectEq ((defectOf "volatile int v;\ntypedef __typeof__(v) V;\nint f(int n) { int r = (V){n}; return r; }").map (·.1)) (some .volatileLiteral)
   trivial
 
 /-- `driver.alignof-expr` (#899): GNU `__alignof__` of an expression, in
@@ -1378,6 +1390,8 @@ theorem defect_alignof_expr : True := by
   run_tac expectEq (defectOf "long a __attribute__((aligned(16)));\nint f(void) { return __alignof__(*&a) + __alignof a; }") (some (.alignofExpr, 2, 22))
   run_tac expectEq (defectOf "typedef long T;\nint f(void) { int T = 1; return __alignof__(T) + T; }") (some (.alignofExpr, 2, 33))
   run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
+  -- A compound literal's type name (Codex round 1).
+  run_tac expectEq ((defectOf "int f(void) { return __alignof__(long){0}; }").map (·.1)) (some .alignofExpr)
   trivial
 
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,

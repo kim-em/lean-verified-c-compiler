@@ -42,9 +42,10 @@ before the slice check. The scan needs no elaborated program:
   - a `struct`, `union` or `enum` keyword inside a generic selection or
     `__builtin_constant_p` (also `(__builtin_constant_p)(...)`), a body or
     not: a forward reference (`struct S *`) declares the tag there, and is
-    rolled back too (#844's v4). Not a reference, with no body, to a tag
-    named earlier at file scope, which is visible there and declares
-    nothing new (C17 6.7.2.3p7, p8);
+    rolled back too (#844's v4). Not a reference, with no body and not
+    the whole declaration (`struct S;`, 6.7.2.3p7), to a tag named earlier
+    at file scope, which is visible there and declares nothing new
+    (6.7.2.3p8);
   - a tag body after an attribute (`__attribute__`, `[[...]]`) or
     `_Alignas` argument naming an identifier, in the same declaration's
     specifiers: the frontend resolves a GNU attribute's argument after the
@@ -97,8 +98,8 @@ enclosing braces; `gd`, the depth inside the outermost generic selection
 or `__builtin_constant_p` (every bracket counted, 0 outside), with
 `garm` set after one's keyword until its `(`; `tag`, the depth of a
 pending `struct`, `union` or `enum` keyword whose body may follow, and
-whether its name has been seen (a second identifier, or a `(`, at that
-depth after the name ends it); `attr`, the depth at an attribute
+whether its name has been seen (a second identifier at that depth ends
+it; an attribute may come between the name and the body); `attr`, the depth at an attribute
 (`__attribute__`, `[[`) or `_Alignas`, with the depth inside it up to
 which an identifier is the attribute's own name (as `BoolInit.HzSt`);
 `argId`, an attribute or `_Alignas` argument has named an identifier
@@ -148,7 +149,7 @@ def tagStep (a : TagSt) (t : Token) : TagSt :=
     | some (p, none), .ident n => (none, some (p, some n))
     | some (p, none), _ => (some p, none)
     | some (p, some n), _ =>
-      if k != .punct .lbrace && a.fileTags.contains n then (none, none) else (some p, none)
+      if k != .punct .lbrace && k != .punct .semi && a.fileTags.contains n then (none, none) else (some p, none)
     | none, _ => (none, none)
   let gref := if gHit.isNone && tagKw && a.gd > 0 then some (t.pos, none) else gref
   let hit := if gHit.isSome then gHit
@@ -168,7 +169,6 @@ def tagStep (a : TagSt) (t : Token) : TagSt :=
           | .punct .semi | .punct .comma | .punct .assign | .punct .star
           | .punct .lbrace | .punct .rbrace | .punct .rparen | .punct .rbracket => none
           | .ident _ => if named then none else some (td, true)
-          | .punct .lparen => if named then none else some (td, false)
           | _ => some (td, named)
         else if a.d < td then none
         else some (td, named)
@@ -231,91 +231,144 @@ def skipClose (toks : Array Token) (i : Nat) : Nat :=
   else i
 termination_by toks.size - i
 
-/-- The first token of `toks` that names, in its initialiser, the array of
-unknown size that its declarator declares (`driver.self-init`): an
-identifier followed (after any `)`) by `[]`, then an `=`
-(`assignAfter`), and the same identifier in the initialiser
-(`BoolInit.initEnd`), not after `.` or `->` (a member name). The
-initialiser of each such declarator is scanned once. -/
-def selfInitAt (toks : Array Token) : Option SrcPos := Id.run do
+/-- The position of the first mention, in the initialiser that begins
+after the `=` at index `s` of `toks` (to its end, `BoolInit.initEnd`), of
+the identifier `n`, not after `.` or `->` (a member name). -/
+def mentionIn (toks : Array Token) (s : Nat) (n : String) : Option SrcPos := Id.run do
+  let e := BoolInit.initEnd toks (s + 1) 0 0
+  for h : x in [s + 1:e] do
+    if toks[x]?.map (·.kind) == some (.ident n) then
+      let member := x > 0 && (toks[x - 1]?.map fun t => t.kind == .punct .dot || t.kind == .punct .arrow) == some true
+      if !member then return some toks[x]!.pos
+  return none
+
+/-- The first token of `toks` that names, in its initialiser, the array
+that its declarator declares (`driver.self-init`): the identifier of a
+declarator followed (after any `)`) by `[]`, or at a position of
+`arrays` (the declarators of the elaborated program's array objects)
+and followed by no `[` (an array of unknown size through a typedef or
+`typeof`, `static A a = ...` with `typedef char A[];`),
+then an `=` (`assignAfter`), and the same identifier in the initialiser
+(`mentionIn`). Each candidate's initialiser is scanned once. -/
+def selfInitAt (toks : Array Token) (arrays : Std.HashSet SrcPos) : Option SrcPos := Id.run do
   for h : i in [0:toks.size] do
     if let .ident n := toks[i].kind then
       let j := skipClose toks (i + 1)
-      if (toks[j]?.map (·.kind)) == some (.punct .lbracket) && (toks[j + 1]?.map (·.kind)) == some (.punct .rbracket) then
-        if let some s := assignAfter toks (j + 2) 0 then
-          let e := BoolInit.initEnd toks (s + 1) 0 0
-          for h' : x in [s + 1:e] do
-            if toks[x]?.map (·.kind) == some (.ident n) then
-              let member := x > 0 && (toks[x - 1]?.map fun t => t.kind == .punct .dot || t.kind == .punct .arrow) == some true
-              if !member then return some toks[x]!.pos
+      let s? :=
+        if (toks[j]?.map (·.kind)) == some (.punct .lbracket) && (toks[j + 1]?.map (·.kind)) == some (.punct .rbracket) then
+          assignAfter toks (j + 2) 0
+        -- An array of the elaborated program whose declarator gives no
+        -- bound (its type a typedef's or `typeof`'s, maybe of unknown size).
+        else if arrays.contains toks[i].pos && (toks[j]?.map (·.kind)) != some (.punct .lbracket) then
+          assignAfter toks (i + 1) 0
+        else none
+      if let some s := s? then
+        if let some q := mentionIn toks s n then return some q
   return none
 
-/-- The state of `volNamesStep`: `names`, the names found so far; `depth`,
-the nesting depth in every bracket; `td`, a pending `typedef`
-declaration (its depth, whether it is volatile, its identifiers); `tag`,
-a pending tag keyword (its depth, and its name once seen); `frames`, the
-open braces (the name of the tag whose body each is, and whether it is
-volatile). -/
+/-- The declarator positions of the array objects of `p`: those with
+static storage, and the automatic objects of its function definitions. -/
+def arrayObjects (p : Ast.Program) : Std.HashSet SrcPos := Id.run do
+  let mut s : Std.HashSet SrcPos := {}
+  for g in p.globals do
+    if g.type.ty matches .array .. then s := s.insert g.loc
+  for f in p.functions ++ p.sharedFunctions do
+    if let some b := f.body then
+      for l in b.locals do
+        if l.type.ty matches .array .. then s := s.insert l.loc
+  return s
+
+/-- A segment of `volatileNames`: the tokens of one declaration at one
+brace level so far: whether one is volatile (`volTok`), whether one is
+`typedef`, and its identifiers. -/
+structure VolSeg where
+  vol : Bool := false
+  isTypedef : Bool := false
+  ids : Array String := #[]
+
+/-- The state of `volNamesStep`: `names`, the names found so far; `pd`,
+the nesting depth in parentheses and brackets; `segs`, the segment of
+each open brace level (innermost first, the file scope's last); `frames`,
+for each open brace, the name of the tag whose body it is, whether it is
+one, `pd` at its `{`, and whether a volatile token is inside it (across
+its declarations); `tag`, a pending tag keyword (its `pd`, and its
+name once seen). -/
 structure VolSt where
   names : Std.HashSet String := {}
-  depth : Nat := 0
-  td : Option (Nat × Bool × Array String) := none
+  pd : Nat := 0
+  segs : List VolSeg := [{}]
+  frames : List (Option String × Bool × Nat × Bool) := []
   tag : Option (Nat × Option String) := none
-  frames : List (Option String × Bool) := []
 
-/-- The token is a `volatile` keyword or a name of `names`. -/
+/-- The token is a `volatile` keyword, or a name of `names`. -/
 def volTok (names : Std.HashSet String) : TokKind → Bool
   | .kw .volatile => true
   | .ident n => names.contains n
   | _ => false
 
+/-- The token may make the type it is in volatile: `volTok`, or a
+`typeof` (`typeof`, `__typeof__`, `typeof_unqual`), whose operand's
+qualifiers the scan cannot see. -/
+def volishTok (names : Std.HashSet String) (k : TokKind) : Bool :=
+  volTok names k || k == .kw .typeof || k == .kw .typeofUnqual
+
 /-- The step of `volatileNames` at token `t`. -/
 def volNamesStep (a : VolSt) (t : Token) : VolSt :=
   let k := t.kind
-  let vol := volTok a.names k
-  -- The open brace frames: a volatile token marks the innermost.
-  let frames := if vol then (match a.frames with | (n, _) :: r => (n, true) :: r | [] => []) else a.frames
-  -- The pending typedef declaration, to its `;` at its depth.
-  let (names, td) : Std.HashSet String × Option (Nat × Bool × Array String) := match a.td with
-    | some (dd, fl, ids) =>
-      let fl := fl || vol
-      let ids := match k with | .ident n => ids.push n | _ => ids
-      if k == .punct .semi && a.depth == dd then
-        ((if fl then ids.foldl (fun (s : Std.HashSet String) n => s.insert n) a.names else a.names), none)
-      else (a.names, some (dd, fl, ids))
-    | none => (a.names, if k == .kw .typedef then some (a.depth, false, #[]) else none)
-  -- A tag body opens a frame with the tag's name; its `}` closes it and,
-  -- if it is volatile, adds the name and marks the enclosing frame.
+  let vol := volishTok a.names k
+  let (cur, rest) := match a.segs with
+    | c :: r => (c, r)
+    | [] => ({}, [])
+  let cur : VolSeg := { vol := cur.vol || vol, isTypedef := cur.isTypedef || k == .kw .typedef,
+                        ids := match k with | .ident n => cur.ids.push n | _ => cur.ids }
   let body := k == .punct .lbrace && a.tag.isSome
-  let (names, frames) : Std.HashSet String × List (Option String × Bool) :=
-    if k == .punct .lbrace then
-      (names, ((if body then a.tag.bind (·.2) else none), false) :: frames)
+  let aframes := if vol then (match a.frames with | (n, t, o, _) :: r => (n, t, o, true) :: r | [] => []) else a.frames
+  let (names, segs, frames) : Std.HashSet String × List VolSeg × List (Option String × Bool × Nat × Bool) :=
+    if k == .punct .semi then
+      -- The end of a declaration: a volatile `typedef` declaration's
+      -- identifiers are names (more than the typedef names).
+      ((if cur.isTypedef && cur.vol then cur.ids.foldl (fun (s : Std.HashSet String) n => s.insert n) a.names
+        else a.names), ({} : VolSeg) :: rest, aframes)
+    else if k == .punct .lbrace then
+      (a.names, ({} : VolSeg) :: cur :: rest,
+        ((if body then a.tag.bind (·.2) else none), body, a.pd, false) :: aframes)
     else if k == .punct .rbrace then
-      match frames with
-      | (n, true) :: r =>
-        ((match n with | some s => names.insert s | none => names),
-          match r with | (m, _) :: r' => (m, true) :: r' | [] => [])
-      | _ :: r => (names, r)
-      | [] => (names, [])
-    else (names, frames)
+      match rest, aframes with
+      | parent :: rest', (nm, isTag, opd, fv) :: frames0 =>
+        -- A volatile token inside the closed brace (a member's or a
+        -- nested tag's) marks the enclosing brace too.
+        let v := fv || cur.vol
+        let frames' := if v then (match frames0 with | (n, t, o, _) :: r => (n, t, o, true) :: r | [] => []) else frames0
+        if isTag then
+          ((match nm with | some s => if v then a.names.insert s else a.names | none => a.names),
+            { parent with vol := parent.vol || v } :: rest', frames')
+        -- A function body or a block at depth 0 ends its declaration; a
+        -- brace in parentheses or brackets (a compound literal's, a
+        -- statement expression's) does not.
+        else if opd == 0 then (a.names, ({} : VolSeg) :: rest', frames')
+        else (a.names, parent :: rest', frames')
+      | _, _ => (a.names, [{}], [])
+    else (a.names, cur :: rest, aframes)
   let tag : Option (Nat × Option String) :=
-    if isTagKw k then some (a.depth, none)
+    if isTagKw k then some (a.pd, none)
     else match a.tag with
       | none => none
       | some (dd, nm) =>
-        if a.depth != dd then some (dd, nm)
+        if a.pd != dd then (if a.pd < dd then none else some (dd, nm))
         else match k with
           | .ident s => if nm.isNone then some (dd, some s) else none
           | .punct .semi | .punct .comma | .punct .assign | .punct .star | .punct .lbrace
           | .punct .rbrace | .punct .rparen | .punct .rbracket => none
           | _ => some (dd, nm)
-  let depth :=
-    if BoolInit.opens k then a.depth + 1 else if BoolInit.closes k then a.depth - 1 else a.depth
-  { names, depth, td, tag, frames }
+  let pd := if k == .punct .lparen || k == .punct .lbracket then a.pd + 1
+    else if k == .punct .rparen || k == .punct .rbracket then a.pd - 1 else a.pd
+  { names, pd, segs, frames, tag }
 
 /-- The names that may make a type volatile, in source order, in one pass
-over `toks`: every identifier of a `typedef` declaration (to its `;`)
-with a `volatile` keyword or such a name in it, and the name of every
+over `toks`: every identifier of a `typedef` declaration (from the start
+of the declaration to its `;`, so `volatile typedef int V;` too) with a
+volatile token (`volishTok`: a `volatile` or `typeof` keyword or an
+earlier such name) in it, a tag body's included, and the name of every
 tag whose body has one (a member's, a nested tag's or a pointer's
 qualifier: more than the volatile types, which only refuses more). -/
 def volatileNames (toks : Array Token) : Std.HashSet String :=
@@ -339,9 +392,7 @@ keyword (`typeof`, `__typeof__`, `typeof_unqual`) or a name of
 stack, and the tokens counted by prefix sums. -/
 def volatileLiteralAt (toks : Array Token) : Option SrcPos := Id.run do
   let names := volatileNames toks
-  let bad : TokKind → Bool := fun k => match k with
-    | .kw .typeof | .kw .typeofUnqual => true
-    | k => volTok names k
+  let bad : TokKind → Bool := volishTok names
   -- `cnt[i]`, the number of such tokens before index `i`.
   let mut cnt : Array Nat := #[0]
   for t in toks do cnt := cnt.push (cnt.back! + if bad t.kind then 1 else 0)
@@ -372,9 +423,21 @@ def typeStart (typeNames : Std.HashSet String) : TokKind → Bool
   | .ident n => typeNames.contains n
   | _ => false
 
+/-- The index of the `)` that closes, at depth `d`, the parenthesis open
+before index `i` of `toks` (every bracket counted), or the size. -/
+def closeOf (toks : Array Token) (i d : Nat) : Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if BoolInit.closes k then (if d == 0 then i else closeOf toks (i + 1) (d - 1))
+    else if BoolInit.opens k then closeOf toks (i + 1) (d + 1)
+    else closeOf toks (i + 1) d
+  else toks.size
+termination_by toks.size - i
+
 /-- The first GNU `__alignof__` or `__alignof` of `toks` applied to an
 expression (`driver.alignof-expr`, issue #899): one not followed by `(`
-and a token that can begin a type name (`typeStart`). `typeNames` is the
+and a token that can begin a type name (`typeStart`), or whose
+parenthesised type name a `{` follows (a compound literal). `typeNames` is the
 typedef names the scan takes as types (`typeNamesOf`); any other
 identifier, a `(`, a `*` or anything else after the `(` is an expression
 operand, refused. `_Alignof` takes only a type name in the pinned
@@ -384,6 +447,8 @@ def alignofExprAt (toks : Array Token) (typeNames : Std.HashSet String) : Option
     if toks[i].kind == .kw .gnuAlignof then
       let isType := (toks[i + 1]?.map (·.kind)) == some (.punct .lparen)
         && (toks[i + 2]?.map (typeStart typeNames ·.kind)) == some true
+        -- Not a compound literal's type name, `__alignof__(long){0}`.
+        && (toks[closeOf toks (i + 2) 0 + 1]?.map (·.kind)) != some (.punct .lbrace)
       if !isType then return some toks[i].pos
   return none
 
@@ -423,7 +488,7 @@ def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defe
   let toks := (Syntax.liftPragmas (Syntax.lex d file text).1).1
   match tagScopeAt toks with
   | some q => some (.tagScope, q)
-  | none => match selfInitAt toks with
+  | none => match selfInitAt toks (arrayObjects p) with
     | some q => some (.selfInit, q)
     | none => match volatileLiteralAt toks with
       | some q => some (.volatileLiteral, q)
