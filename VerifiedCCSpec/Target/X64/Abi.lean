@@ -71,8 +71,8 @@ The argument and result values are scalars here, of class INTEGER (an
 integer or pointer of 1, 2, 4, 8 or 16 bytes) or SSE (a `float` or
 `double`): an aggregate or another ABI value has no case (`abiTy`), so no
 event with one matches. The classifier is given no result type. For a
-call in whose result is a structure the C side returns in memory
-(`C.retInMem`), that side already makes the hidden pointer a leading
+call in to a covered definition (`C.DefCovered`) whose result is a
+structure the C side returns in memory (`C.retInMem`), that side already makes the hidden pointer a leading
 INTEGER argument and the result an INTEGER value, so the call matches as
 one of scalars. A call out to a function whose result is of class
 MEMORY has no matching return, as its result is an aggregate (`RetAt`),

@@ -22,7 +22,8 @@ pending events of a `State.emit` counted with the trace).
 * every memory operation of the semantics keeps the masks (`rm_*`, one
   per memory function and relation): only `Mem.recordRet` changes them;
 * every step of the open semantics keeps the alignment
-  (`retAligned_step`): `Step.retOut` adds one mask and one `retOut`; no
+  (`retAligned_step`): `Step.retOut`, `Step.retOutMem` and
+  `Step.retOutMemMissing` each add one mask and one `retOut`; no
   other step adds a mask, and the only other step that adds a `retOut`
   to the trace (`emitCons`) moves one a `State.emit` already counts (a
   volatile access or a volatile read-modify-write emits no `retOut`,

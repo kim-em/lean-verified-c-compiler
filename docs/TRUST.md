@@ -1740,7 +1740,8 @@ assumes of the other code in the process:
     from startup that has a memory, its `retMasks` has as many entries
     as the trace has `retOut`s (`retAligned_reachable` for the open
     semantics, `cRetAligned_reachable` for the closed one; every rule
-    but `Step.retOut` keeps the masks, `retAligned_step`). A terminated
+    but `Step.retOut`, `Step.retOutMem` and `Step.retOutMemMissing` keeps
+    the masks, `retAligned_step`). A terminated
     state has no memory and no masks, which is why `CallInTotal`'s
     `halt` and `trap` project the trace with the masks of the state
     before the last step. `C.CallInTotal` and `C.CImplementsFrom`
