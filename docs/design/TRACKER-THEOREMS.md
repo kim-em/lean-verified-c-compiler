@@ -97,13 +97,15 @@ Section 12's order and sizes count P1–P3 and #884 as done first.
   - `collect.py` records `unit_sha256` as an ordered list over the row's
     sources. A generation step's added units are not digested, a
     pre-existing gap noted in section 3.6.
-  - generate.py's `theorem_of`, and the loader feeding it, require one
-    unit and a `bench`.
+  - generate.py's loader passes a non-bench row through with `bench =
+    None`, and `theorem_of` then refuses to attach it; attachment also
+    requires one unit.
 
 Fib already has the two-half shape that section 10 asks for:
 
-- `c_run` proves that the unit prints `output`, a Lean function of `fib`,
-  for the whole loop;
+- `c_run` proves that the unit attempts the characters of `output`, a
+  Lean function of `fib`, in order, for the whole loop (a `putchar` may
+  return `EOF` and write nothing, section 5);
 - `output_line38` then computes line 38 cheaply (`fibPair`).
 
 Hanoi has the same shape. In both, the C-side derivation (`reach_init`)
@@ -379,8 +381,10 @@ handles separately, and the proposed waiting lemmas keep that case. That
 case is a source step only: no `AbiMatch` constructor matches an
 `.asmStep`, so no machine run is cut off there, and it never witnesses
 the corollary's `envBad` arm (`HasPrefixBy` through the breaching
-event). In the machine corollary's proof it is a source behaviour no
-machine behaviour is matched with, nothing more. A
+event), nor `SameBy`. A machine run that faults earlier, after a prefix
+the source shares, can still be matched with a source behaviour that
+continues to this step, through the fault arm (`bs.HasPrefix tr`), and
+the corollary's proof keeps that case. A
 response with no source step at all is not a violation: one of the wrong
 ABI shape (`RetShape`; a call-in's shape, checked as rule 1 of section
 4.1 says), one whose read disagrees with memory before any violating
@@ -601,7 +605,9 @@ PR rewrites it to generate independent negative rows:
 - a fact over another call;
 - the units in the wrong order;
 - the wrong world, a world naming a missing symbol, and a descriptor
-  whose argument width differs from the entry's parameter;
+  whose argument width differs from the entry's parameter, and one with
+  the right width and no value of the type (a `_Bool` argument of 2,
+  `OfAbi.bool`);
 - a math theorem that is not used;
 - the C and machine proof names rotated within a row (as today's fixture
   does), which only the theorem-proofs.py verdict catches. Swapping names
@@ -683,10 +689,16 @@ relative to one of three logical roots: the record's root, the
 repository, or the generation directory, written `generated/` as
 collect.py spells it (`Program.generate` creates the directory under the
 collection's scratch directory, which changes each run). Source paths,
-dependency paths and AST locations all use them, except system headers,
-which are recorded by their host path (`/usr/include/stdio.h`), the
+dependency paths and AST locations all use them. System headers are
+the exception: those under the public system roots the tracker already
+permits keep their literal path (`/usr/include/stdio.h`); the headers
+lean-cc supplies itself, which it reports under
+`$XDG_CACHE_HOME/cfrontend/include-…` or `$HOME/.cache/…`
+(docs/DRIVER.md), get a fourth logical root, `frontend/`, resolved
+locally, so no committed entry holds a user's home path and two users
+with the same compiler and header bytes get the same entry. Both are the
 eligibility check's reference (below); the relocation fixture includes
-one. So a relocated
+the frontend's `<stddef.h>`, which md5-driver.c includes. So a relocated
 `$BENCH_CACHE` or scratch directory gives the same module. That holds for
 the AST's locations, not for a program's own use of its path: a string
 initialised by `__FILE__` (C17 6.10.8.1) keeps the path the preprocessor
@@ -710,7 +722,10 @@ for each generated module:
 - the SHA-256 of the AST document it was written from;
 - the SHA-256 of the generated module itself.
 
-**Where `--check` runs.** Without the record in the cache, `--check`
+**Where `--check` runs.** Rows whose sources are all in the repository
+(`record = "repo"`: hello, wc, strrev) need no fetched record, and are
+replayed in full from the checkout on a host whose headers match. For
+the others, without the record in the cache, `--check`
 checks the manifest against the row fields and against the repository's
 own files (our drivers and `unit.c`s, the stdin files, the args), and
 reports SKIP for everything about the generated module. With the cache,
@@ -763,8 +778,10 @@ these modules are not committed:
   a separate Lake library, `TrackerTheoremsGen`, which is not a default
   target. `scripts/audit.sh`'s enumeration of library modules, CI's
   default build and theorem-proofs.py's umbrella import cover it per
-  closure: a generated row is eligible on a host only when every record
-  its closure imports is in the cache and the host's system headers have
+  closure: a generated row is eligible on a host only when every
+  external (fetched) record its closure imports is in the cache, an
+  empty set for a repository-only row (hello, the clean-cache positive
+  fixture), and the host's system headers have
   the manifest's recorded paths and digests (so a differing header is
   told apart from a bad replay with no generated module present,
   tested). An ineligible row is SKIP locally (a
@@ -878,17 +895,23 @@ The rules every contract follows:
      follows `C.EnvViolation`'s two arms, event by event, used
      throughout this note ("rule 1's order"). Write `m` for the memory
      before the response's operations and `m₁` for the one after them.
-     - `extRet`, `envStep`, `exit`, `abort`: a return of the wrong shape
-       (`RetShape`) has no source step. Otherwise it is a breach when its
-       operations are bad in `m` (`EnvBadOps`: a bad operation before any
-       read that disagrees with memory), or when they complete
-       (`EnvOps`) and one of these holds: no external call is pending
-       (an unsolicited `extRet` or `envStep`, a breach even when the top
-       contract would accept it); the contract refuses the response,
-       judged in `m` (`ContractOK` sees the memory before the response,
-       so a return allowed when a shared byte is 0, whose operations
-       write 1 there, is accepted); the return's value is no value of
-       its type in `m₁`; or `RetBreach` in `m₁`.
+     - In every event below, "bad" means `EnvBadOps` in `m` (a bad
+       operation before any read that disagrees with memory), and
+       "complete" means `EnvOps` from `m` to `m₁`. `ContractOK` is
+       judged in `m` for these four events (so a return allowed when a
+       shared byte is 0, whose operations write 1 there, is accepted).
+     - `extRet`: a return of the wrong shape (`RetShape`) has no source
+       step. Otherwise a breach when its operations are bad, or complete
+       and one of these holds: no external call is pending; the contract
+       refuses it; its value is no value of its type in `m₁`; or
+       `RetBreach` in `m₁`.
+     - `envStep`: a breach when bad, or complete and either no external
+       call is pending or the contract refuses it. `RetBreach` is no
+       condition here: a permitted output step with a live announcement
+       in `[lo, sp)` is accepted, and the breach comes at the return
+       (tested in one trace, since `Says.envBad` drops the breaching
+       event's output).
+     - `exit`, `abort`: a breach when bad, or complete and refused.
      - `callIn`: a breach when its shape (`CallInShape`) holds in `m`
        and its operations are bad in `m`; or when they complete, its
        shape holds in `m₁` (whose reads may share the target), and in
@@ -1583,7 +1606,7 @@ t₂)` (section 10.2).
 
 ## 6. argv: `main(argc, argv)` with fixed arguments
 
-`Start.argv rest` gives `Libc.hostedTopArgv rest` as the top-level caller,
+`Start.argv rest` gives `Libc.hostedTopArgv fm rest` as the top-level caller,
 in `Libc.lean`. Its first response is a `callIn` with
 `args = [.mk 32 argc, .mk 64 p]` and these operations:
 
@@ -1592,6 +1615,12 @@ in `Libc.lean`. Its first response is a `callIn` with
 - writes inside those blocks only: each string's bytes and its null byte,
   then the array's elements;
 - no read, and, in a world with `fputs`, no write to `stdout`.
+
+The caller is `Libc.hostedTopArgv fm rest` (with `so` as well in a world
+with `fputs`), and the `callIn`'s target is exactly `fm`, `syms "main"`
+(section 3.1; C17 5.1.2.2.1p1): an exported `int helper(int, char **)`
+with a correct `argv` is refused (tested, beside the no-argument entry
+fixture).
 
 In the view after them, the following hold:
 
@@ -1842,12 +1871,15 @@ calls. So `Inv` is:
 - `EnvClosed`, which the bridge needs;
 - the link's function blocks and bindings that the body's calls reach,
   present as `C.InitMem` makes them;
-- the private objects (`masks`, `mins`, `shiftc`, `shifte`) as live
-  blocks at their static symbols, with their declared extent and
+- every private static object the body reads, an inventory per body
+  (for the decoder `lengths`, `masks`, `mins`, `shiftc` and `shifte`;
+  the private round-constant arrays of the WjCryptLib SHA-256/512 and
+  amosnier SHA-256 bodies), as live blocks at their static symbols, with their declared extent and
   alignment (`InitBlock.objUnit`), and their initial values; an
   arbitrary waiting memory could otherwise give `masks` the right
   contents and too small a block for `masks[3]`, which `E2 82 AC`
-  selects (C17 6.2.4p3, 6.5.6p8). These are preserved through yields;
+  selects, or `lengths[28]` the value 1, so that the decoder returns
+  `buf + 1` (C17 6.2.4p3, 6.5.6p8). These are preserved through yields;
 - for each library function the body calls, its external definition
   (`m.extDefs f`) absent or exactly the record the call would make: the
   triple `(home, type, knr)` of its contract, which is what
@@ -2148,11 +2180,17 @@ describe it, and that PR records the source it uses.
 - **A waiting lemma** (`Logic/<F>.lean`, as `Logic/Putchar.lean` is): the
   steps of the environment at a pending call, under the contract. It
   idles, breaks the contract, makes an `envStep`, or returns as allowed.
-  The lemma discharges the placement obligation of the reads, using
-  `EnvClosed` at the yield for `Mem.ReadOK`'s `ExposeClosure []` (an
-  integer byte needs no placement itself, but another shared block can
-  point to an unshared object), preserved by the earlier operations of
-  the response. A compliant return still steps to `.wrong` when a
+  The lemma takes a read-specific placement premise, proved at the row:
+  `EnvClosed` at the yield is not enough, since a byte a contract lets
+  the environment read can be an integer-valued fragment of a revealed
+  pointer, whose `ExposeFrags` exposes a private block `x`, after which
+  `ExposeClosure []` (from that later memory, `Mem.ReadOK`) can fail on
+  a pointer inside `x`. So the row proves that every byte its contracts
+  permit the environment to read (the format, `%s`'s, `puts`'s,
+  `fputs`'s and `strlen`'s strings) is no such fragment, or that the
+  closure holds after its exposure, as `CallsOK` already requires of a
+  `memcpy` source; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
+  `readClosure` failure. A compliant return still steps to `.wrong` when a
   linked declaration of F is `_Noreturn` (`Step.extRetNoreturnUB`, C17
   6.7.4p8), which a compatible type does not rule out, so each lemma
   takes the absence of such a declaration as a per-symbol premise, as
