@@ -25,9 +25,9 @@ def toolchain : String := "leanprover/lean4:v4.38.0-rc1"
 /-- Each package of `lake-manifest.json` with its `rev`, in the
 manifest's order. -/
 def packages : List (String × String) := [
-  ("lean-verified-asm", "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"),
-  ("hardwarefloat", "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"),
-  ("LeanCFrontend", "92db491270f571a8bc5233977e9f75b820f65cca"),
-  ("Kraken", "35c1bf141c01885dcd01135abf90a5be1a7cf003")]
+  ("lean-verified-asm", "4bd7a3c3a465d01d36b28b89a52d3391216a5658"),
+  ("hardwarefloat", "cc7213acfc97b9856cadf2565183914a0026baf9"),
+  ("LeanCFrontend", "cd0ea7c50ae810d1d628fed0591df9a5288b8e44"),
+  ("Kraken", "ced3a53db983040c1c1d5966c343cbd983cd133a")]
 
 end Driver.Pins
