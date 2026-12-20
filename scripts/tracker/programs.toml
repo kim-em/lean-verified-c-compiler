@@ -863,12 +863,12 @@ witness = "tls"
 
 [[program]]
 name = "crc32"
-title = "CRC-32 (-g)"
+title = "CRC-32 (-g3)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["crc32.c"]
-defs = ["-g"]
+defs = ["-g3"]
 link = true
 run = true
 witness = "hardening-debug"
