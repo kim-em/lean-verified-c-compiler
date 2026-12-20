@@ -5,9 +5,9 @@
  * by key, then a check that equal keys keep no particular order, with a
  * fingerprint (the serial sum) of the records that survive (software tracker, docs/TRACKER.md).
  *
- * The aggregates demo: its only construct outside lean-cc's intake is a
- * structure used as a value (a record copied by assignment, C17 6.5.16.1),
- * so it needs no other unblocker. It prints with putchar.
+ * It copies records by structure assignment (C17 6.5.16.1), which
+ * lean-cc's intake now takes for a structure with no padding byte; it was
+ * the aggregates demo until then. It prints with putchar.
  */
 #include <stdio.h>
 
