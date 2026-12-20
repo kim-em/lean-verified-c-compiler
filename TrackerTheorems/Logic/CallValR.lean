@@ -25,33 +25,62 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
+/-- The forms of an assignment `x = g(…)` after the call of `g` has
+returned: the node with its right operand done, the pending store, the
+value. -/
+def asgPost : RExpr → Prop
+  | .op _ _ [_, kr] => kr.done.isSome = true
+  | .pend _ _ => True
+  | .val _ _ => True
+  | _ => False
+
+/-- **A step of an assignment's node has its right operand done**, when
+neither operand is a pending store: each rule for the node (the store, its
+deferral, the lift of an operand's pending store) takes its right operand
+evaluated. -/
+theorem red_assign_rdone {X : Ctx} {l r : Ast.Expr} {ty : QualType} {kl kr r' : RExpr} {m m' : Mem}
+    (hl : ∀ st e, kl ≠ .pend st e) (hr : ∀ st e, kr ≠ .pend st e)
+    (hred : Red X (.op (.assign l r) ty [kl, kr]) m r' m') : kr.done.isSome := by
+  generalize he : RExpr.op (.assign l r) ty [kl, kr] = e at hred
+  induction hred generalizing kl kr with
+  | defer _ _ _ _ _ _ _ _ ih => exact ih hl hr he
+  | @pendLift n ty kids i st k m _ hk =>
+    cases he
+    match i, hk with
+    | 0, hk => cases hk; exact absurd rfl (hl _ _)
+    | 1, hk => cases hk; exact absurd rfl (hr _ _)
+  | _ => first | (cases he; done) | (cases he; simp_all [RExpr.done, compoundLhs])
+
 /-- **`x = g(e₁, …, eₙ)` stores its value, the callee changing the
-caller's memory** (module documentation). The right operand is the bare
+caller's memory, with an invariant after the call** (module
+documentation): as `exec_asgCallVR`, the memories from the call's return
+on also having `P'` (`hPR`), which implies `P` (`hP'`), and the
+memory the value is stored in having `P'`. The right operand is the bare
 call, with no separate assignment conversion in the AST, as for
 `exec_asgCallV`. -/
-theorem exec_asgCallVR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop} {R : Mem → Mem → Prop} {P : Mem → Prop}
+theorem exec_asgCallVRP {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop} {R : Mem → Mem → Prop} {P P' : Mem → Prop}
     {lhs : Ast.Expr} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
     {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
     {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
     (hc : NotAsm c) (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m₀)
-    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P M₂) (hI : ∀ M, P M → MemOK M → I M)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P' M₂) (hP' : ∀ M, P' M → P M) (hI : ∀ M, P M → MemOK M → I M)
     (hok₀ : MemOK m₀) (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
     (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs) :
-    Exec L E log (fun s => ∃ M fp, P M ∧ MemOK M ∧ s = .expr (.val (.int v) fp) c kk a stk (storeMem M b n v))
+    Exec L E log (fun s => ∃ M fp, P' M ∧ MemOK M ∧ s = .expr (.val (.int v) fp) c kk a stk (storeMem M b n v))
       (.expr (.src (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) c kk a stk m₀) := by
   have hgood : ∀ {M}, P M → Good ⟨L, a⟩ M lhs := fun {M} _ => by
     obtain ⟨r, t, l, he, hb, -⟩ := (hlv m₀ hP₀).var
     subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
   refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
-    (fun M' k => ∃ M, (P M ∧ MemOK M) ∧
+    (fun M' k => ∃ M, (P M ∧ MemOK M ∧ (asgPost k → P' M)) ∧
       AsgV ⟨L, a⟩ lhs rg tg lvg pTg lfg es ftyg geng tyg catg lg bg ty cat loc b n v M k M')
-    μa hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨m₀, ⟨hP₀, hok₀⟩, .src⟩
-  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+    μa hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨m₀, ⟨hP₀, hok₀, fun h => by simp [asgPost] at h⟩, .src⟩
+  · rintro M' k ⟨M, ⟨hk, hok, hpo⟩, h⟩ hd
     cases h with
-    | done => exact .done ⟨M, _, hk, hok, rfl⟩
+    | done => exact .done ⟨M, _, hpo trivial, hok, rfl⟩
     | _ => simp [RExpr.done] at hd
-  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+  · rintro M' k ⟨M, ⟨hk, hok, hpo⟩, h⟩ hd
     cases h with
     | src =>
       have hrd : Redexes L a M' (.src (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat
@@ -89,7 +118,7 @@ theorem exec_asgCallVR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
         cases hp with
         | pend hp' => cases (plug_val hp').1
     | done => simp [RExpr.done] at hd
-  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd
+  · rintro M' k ⟨M, ⟨hk, hok, hpo⟩, h⟩ hd
     cases h with
     | src => exact step_of_red not_exprConflict_src rfl .here (.unfold rfl)
     | @node kl kr hpe hop =>
@@ -118,32 +147,38 @@ theorem exec_asgCallVR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
       obtain ⟨blk, hb, hokc⟩ := (hlv _ hk).cell
       exact step_of_red not_exprConflict_pend rfl .here (.pendFire (by simpa [asgPend] using hb) hokc.2.1)
     | done => simp [RExpr.done] at hd
-  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd r₀ y r' m' hp hin hred
+  · rintro M' k ⟨M, ⟨hk, hok, hpo⟩, h⟩ hd r₀ y r' m' hp hin hred
     cases h with
     | src =>
       obtain ⟨rfl, rfl⟩ := plug_src hp
       cases hred with
       | unfold hk' =>
         simp [kidsOf] at hk'; subst hk'
-        exact ⟨⟨_, ⟨hk, hok⟩, .node (.src (hgood hk)) (.call .src)⟩, by simp [μa, μ, μl, esz]⟩
+        exact ⟨⟨_, ⟨hk, hok, fun h => by simp [asgPost, RExpr.done] at h⟩, .node (.src (hgood hk)) (.call .src)⟩,
+          by simp [μa, μ, μl, esz]⟩
       | vmUnfold hk' => simp [vmKids] at hk'
     | @node kl kr hpe hop =>
       rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kl', hp', rfl⟩ | ⟨kr', hp', rfl⟩
-      · rcases (hlv _ hk).red_node hpe hop.rhsV hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
-        · exact ⟨⟨_, ⟨hk, hok⟩, .done⟩, by simp [μa, μ, μl]⟩
-        · exact ⟨⟨_, ⟨hk, hok⟩, .pend⟩, by simp [μa, μl]⟩
+      · have hpost := hpo (red_assign_rdone (fun _ _ h => PE.not_pend (h ▸ hpe)) hop.rhsV.1 hred)
+        rcases (hlv _ hk).red_node hpe hop.rhsV hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+        · exact ⟨⟨_, ⟨hk, hok, fun _ => hpost⟩, .done⟩, by simp [μa, μ, μl]⟩
+        · exact ⟨⟨_, ⟨hk, hok, fun _ => hpost⟩, .pend⟩, by simp [μa, μl]⟩
       · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp' hred
-        exact ⟨⟨_, ⟨hk, hok⟩, .node hpe' hop⟩, by simp only [μa, μl]; omega⟩
-      · obtain ⟨rfl, hop', hlt⟩ := hop.step hbg (hpv _ hk) hp' hin hred
-        exact ⟨⟨_, ⟨hk, hok⟩, .node hpe hop'⟩, by simp only [μa, μl]; omega⟩
+        exact ⟨⟨_, ⟨hk, hok, hpo⟩, .node hpe' hop⟩, by simp only [μa, μl]; omega⟩
+      · cases hop with
+        | val => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+        | call hc =>
+          obtain ⟨rfl, hc', hlt⟩ := hc.step hbg (hpv _ hk) hp' hin hred
+          exact ⟨⟨_, ⟨hk, hok, fun h => by simp [asgPost, hc'.done] at h⟩, .node hpe (.call hc')⟩,
+            by simp only [μa, μl] at hlt ⊢; omega⟩
     | pend =>
       cases hp with
       | here =>
         obtain ⟨rfl, rfl⟩ := (hlv _ hk).asg.red_pend (hlv _ hk).cell rfl hred
-        exact ⟨⟨_, ⟨hk, hok⟩, .done⟩, by simp [μa, μ]⟩
+        exact ⟨⟨_, ⟨hk, hok, fun _ => hpo trivial⟩, .done⟩, by simp [μa, μ]⟩
       | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
     | done => simp [RExpr.done] at hd
-  · rintro M' k ⟨M, ⟨hk, hok⟩, h⟩ hd l' s hcs'
+  · rintro M' k ⟨M, ⟨hk, hok, hpo⟩, h⟩ hd l' s hcs'
     cases h with
     | src =>
       exfalso
@@ -176,10 +211,28 @@ theorem exec_asgCallVR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
         obtain ⟨he, rfl⟩ := plugRet_hole hpr₂
         cases he
         obtain ⟨r₁, t₁, l₁, rfl, -⟩ := (hlv _ hk).var
-        refine .done (.inr ⟨M₂, _, rfl, ⟨M₂, ⟨hPR _ _ hk hok hk₂ hok₂, hok₂⟩,
+        have hP₂ := hPR _ _ hk hok hk₂ hok₂
+        refine .done (.inr ⟨M₂, _, rfl, ⟨M₂, ⟨hP' _ hP₂, hok₂, fun _ => hP₂⟩,
           .node hpe.var_mem (.val (reads_settleCall hfr))⟩, ?_⟩)
         simp [μa, μ, μl]
 
+
+/-- **`x = g(e₁, …, eₙ)` stores its value, the callee changing the
+caller's memory** (module documentation). The right operand is the bare
+call, with no separate assignment conversion in the AST, as for
+`exec_asgCallV`. -/
+theorem exec_asgCallVR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop} {R : Mem → Mem → Prop} {P : Mem → Prop}
+    {lhs : Ast.Expr} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
+    {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
+    {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
+    (hc : NotAsm c) (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m₀)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P M₂) (hI : ∀ M, P M → MemOK M → I M)
+    (hok₀ : MemOK m₀) (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs) :
+    Exec L E log (fun s => ∃ M fp, P M ∧ MemOK M ∧ s = .expr (.val (.int v) fp) c kk a stk (storeMem M b n v))
+      (.expr (.src (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) c kk a stk m₀) :=
+  exec_asgCallVRP hc hs hP₀ hPR (fun _ h => h) hI hok₀ hlv hbg hpv
 
 /-- **`x = g(e₁, …, eₙ);`**, the statement: `exec_asgCallVR`, its value
 discarded. -/
@@ -197,5 +250,24 @@ theorem exec_asgCallVRStmt {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Ev
       (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) kk a stk m₀) :=
   only_exprS.exec <| (exec_asgCallVR notAsm_discard hs hP₀ hPR hI hok₀ hlv hbg hpv).bind fun _ ⟨M, _, hk, hok, he⟩ =>
     he ▸ only_discardV.exec (h M hk hok)
+
+/-- **`x = g(e₁, …, eₙ);`**, the statement, with an invariant after the
+call: `exec_asgCallVRP`, its value discarded. -/
+theorem exec_asgCallVRPStmt {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {a : Act}
+    {I : Mem → Prop} {R : Mem → Mem → Prop} {P P' : Mem → Prop} {lhs : Ast.Expr} {rg : VarRef} {tg : QualType}
+    {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos}
+    {es : Array Ast.Expr} {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos}
+    {bg : BlockId} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int}
+    {vs : List Val} {kk : Cont} {stk : List Frame} {m₀ : Mem}
+    (hs : CalleeSpecR L E log a I R bg es ftyg vs (.int v)) (hP₀ : P m₀)
+    (hPR : ∀ M M₂, P M → MemOK M → R M M₂ → MemOK M₂ → P' M₂) (hP' : ∀ M, P' M → P M)
+    (hI : ∀ M, P M → MemOK M → I M)
+    (hok₀ : MemOK m₀) (hlv : ∀ M, P M → AsgVar ⟨L, a⟩ M lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hpv : ∀ M, P M → argVals ⟨L, a⟩ M es.toList = some vs)
+    (h : ∀ M, P' M → MemOK M → Exec L E log Q (.stmt .null kk a stk (storeMem M b n v))) :
+    Exec L E log Q
+      (.stmt (.expr (.mk (.assign lhs (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc)) kk a stk m₀) :=
+  only_exprS.exec <| (exec_asgCallVRP notAsm_discard hs hP₀ hPR hP' hI hok₀ hlv hbg hpv).bind
+    fun _ ⟨M, _, hk, hok, he⟩ => he ▸ only_discardV.exec (h M hk hok)
 
 end VerifiedCC.Logic
