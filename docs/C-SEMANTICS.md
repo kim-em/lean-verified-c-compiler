@@ -7227,10 +7227,7 @@ here, as 6.7.3p6 makes it, and neither is one when a unit declares
 `extern volatile int v;` but reaches `v` only through a pointer foreign
 code passes it, so that `v` has no symbol in the link: the semantics
 sees no block of ours for the object, and this case is outside its
-volatile check. <a id="c17-60"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object in storage the semantics records no range for (foreign static storage, `EnvOp.alloc` blocks) as unreachable. An
-`EnvOp.alloc` that announces a foreign `volatile` object is outside the
-guarantee (docs/TRUST.md, *The environment announces no qualified
-object*, ruling R3(a)). A volatile access
+volatile check. <a id="c17-60"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object in storage the semantics records no range for (foreign static storage, `EnvOp.alloc` blocks) as unreachable. A volatile access
 to an object whose type is not volatile (`*(volatile int *)&x` for a
 plain `int x`, 6.3.2.3p2) is defined, and is a volatile access with its
 event. The semantics' own
@@ -12947,15 +12944,37 @@ justified*):
    (`EnvOp.alloc` and `EnvOp.write` of its bytes in the response), but:
    (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
    `const char *name(void) { return "abc"; }`, whose string literal is
-   there) cannot be announced: an allocation at the target names no
-   read-only byte (`Open.Ops.alloc`, `alloc_not_readOnly`), and the
+   there) cannot be announced: the target refuses an allocation whose
+   span touches the image's modelled read-only data (`Open.Ops.alloc`,
+   `alloc_not_readOnly`; other read-only mappings, below), and the
    source's allocation is always writable (`.object true`). Storage the
    program must not modify need not be read-only data: `strerror`'s
    string (C17 7.24.6.2p4: the program shall not modify it, and a
    subsequent call to `strerror` may overwrite it) can be writable memory of the C library's,
    which an allocation can announce where the allocation's guards allow
    (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
-   writable in the source, where C17 forbids the program to modify it; (b) foreign data inside the
+   writable in the source, where C17 forbids the program to modify it.
+   The same holds of a host object or subobject defined with a
+   `const`-qualified type in writable storage
+   that the allocation's guards let the environment announce (since
+   #645's PR C2b a shared object's footprint leaves its stack out, so a
+   caller's automatic `const int a[4] = {1, 2, 3, 4}` outside the stack
+   the calls in progress hold, passed as `(int *)a` and announced with
+   `EnvOp.write`s of its bytes, is one): its
+   announced block is writable. A read of the initial bytes through a
+   `const int *` is defined, as in C17; a store through the pointer
+   with the `const` cast away (`((int *)p)[0] = 5`, modifying the
+   element `a[0]`), which 6.7.3p6 makes undefined, is defined here; the
+   ordinary access and sequencing rules still apply. An announced block
+   has no volatile bytes (`Mem.EnvOps.alloc`), also when it stands for
+   a host object defined `volatile` (`c17-60`, *Volatile accesses*);
+   the volatile bytes of a foreign object's linked-symbol startup block
+   are `InitBlock.objEnv`'s. An announcement of the image's read-only data
+   is refused (`Open.Ops.alloc`); one of other read-only mappings (a
+   foreign `PROT_READ` page) is outside the guarantee by docs/TRUST.md's
+   premise that announcements are of storage the process can write (a
+   pointer into such a page that is not announced, compared with null,
+   say, is not affected); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
