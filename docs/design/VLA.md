@@ -56,7 +56,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | V8 | Where the dynamic discipline is checked | a proved checker on `Cfg`, `Cfg.DynOk` (section 4.3), run by `Compile.checkLinearised` after unreachable blocks are pruned: one allocation site per dynamic slot, direct slot operands only while the slot is live, frees last-in first-out, the function entered with none live, and an `alloca` only where none is live. Lowering of accepted units passes it (totality): the intake checks the source facts it rests on (the slice's VLA structure check, section 3.1), since the totality domain has no frontend `WellTyped` premise. `Mx`'s semantics tracks the same dynamic stack, and a `release` whose operand is not a live mark, or that would cross a live `alloca` block, is undefined there |
 | V9 | Allocation sequence | lvcc's own, in the shape of its prologue's `grow`: the request rounded up, the outgoing-argument area added, then steps of at most 4096 bytes, **each followed by a probe at the new `%rsp`**, the last one included; no wrapping test and no `ud2` (section 5.3). The block is **above** the outgoing-argument area at the new `%rsp`. The companion's `Frame.dynAlloc` is not used: its last partial step is not probed and its wrapping test traps where the source may be defined (section 5.3) |
 | V10 | Alignment | 16 for every admitted dynamic block: `vlaAlign al = max al 16`, and the intake's alignment check for a VLA is `checkAlign`'s `align ≤ 16` branch (`QualType.object?` does not recognise a VLA type), so `al ≤ 16`; `allocaAlign` is 16. With `%rsp` 16-aligned and every step a multiple of 16, the sequence needs no mask. An alignment above 16 needs a masking step and its proof, outside this slice |
-| V11 | Zero bytes | the block of a request of `n` bytes has `vlaBytes n = max n 1` bytes (`vla_alloc_empty_ok`, `alloca_zero_unique`); the object reservation is that rounded up to 16 (16 bytes for `alloca(0)`), and the stack pointer moves by that plus `O` (144 bytes in a function with `O = 128`), so the block's base is distinct from every other live dynamic block's |
+| V11 | Zero bytes | the block of a request of `n` bytes has `vlaBytes n = max n 1` bytes (`vla_alloc_empty_ok`, `alloca_zero_unique`); under the default policy the object reservation is that rounded up to 16 (16 bytes for `alloca(0)`), and the stack pointer moves by that plus `O` (144 bytes in a function with `O = 128`; under `-fstack-clash-protection` the reservation is whole pages, 4096 bytes there, with the base at `old sp - 3968`, by S2b's shared calculation, HARDENING.md §5, S2b), so the block's base is distinct from every other live dynamic block's |
 | V12 | Stack-bound certificate | **not in this slice now** (coordinator). Its design PR (PR 8) states it in a separate `VerifiedCCSpec/StackBound.lean`; any change to the fault disjunct of `RefinesAt` is `VerifiedCCSpec/Correctness.lean` text and goes to the coordinator for Kim's ledger before it is written |
 
 No PR of this slice changes the text of `VerifiedCCSpec/Correctness.lean`.
@@ -205,7 +205,12 @@ removing the refusals (pre-7b, section 10):
   bound object's type `size_t`, the canonical allocation size and the
   stride expressions' type `size_t`),
   and `Scoped` the declaration lifetimes of the arrays and the saved
-  bounds, with a traversal of the VLA statements in place of the
+  bounds, with a traversal of the VLA statements and of the VLA
+  expression constructors (`Scoped.scN` falls through to `true` on
+  `vlaBoundExpr`, `vlaSizeof` and the `vmPtr*` nodes today, so a
+  `vlaBoundExpr` whose size reads a local of an ended block would pass;
+  tested with `Scoped.check` directly, beside an in-scope control, C17
+  6.2.1p4, p7, 6.2.4p6) in place of the
   permissive fallback; both decided by their checks, so that
   `sourceCheck` never reports an internal error on an admitted unit.
   `Typed.func` has two checks of its own on that path, in both of its
@@ -1139,7 +1144,9 @@ The steps:
   total, so the case does not arise there; tested at the flat layer,
   apart from a zero size and an oversized one, which are tested at both
   layers (4a).
-* `dynAlloc s n` and `alloca x n`: with `N = round16 (vlaBytes n)` and
+* `dynAlloc s n` and `alloca x n` (the default policy; under the flag,
+  the reservation and base are S2b's shared calculation, a parameter of
+  `FrameLayout`, HARDENING.md §5, S2b): with `N = round16 (vlaBytes n)` and
   `O` the function's outgoing-argument area, the existing
   `Frame.outAreaOf f` with its rule as on main (128 if `callsOut f`, the
   syntactic test `Frame.callsOut` defines: any `.callInd`, so a
@@ -1495,7 +1502,9 @@ always, as the frame pointer.
 
 ### 5.3 The sequences
 
-* **Allocation** (`dynAlloc`, `alloca`): the size is copied into
+* **Allocation** (`dynAlloc`, `alloca`; the default policy: under
+  `-fstack-clash-protection` S2b's page-step sequence and shared
+  calculation replace it, HARDENING.md §5, S2b): the size is copied into
   `%rdx`, the sequence's counter. The register contract is stated
   against the clobbers of every fragment the sequence emits: no home is
   `%rdx` (homes are `allocatableFor f`'s callee-saved registers or
@@ -1754,8 +1763,10 @@ until S2b's page-step sequences (HARDENING.md §5, S2b; coordinator
 ruling, 20 Dec) make every protected dynamic reservation and release a
 state-local `StackProbed` form (the gate lifting once S2b is proved;
 clause 3 is "never downward", an upward overshoot from a corrupted
-mark being outside the claim, HARDENING.md §5, S2b; a link with an unprotected dynamic unit is
-covered in its other sections only): under the flag each reservation is rounded up to
+mark being outside the claim, HARDENING.md §5, S2b; the scope is every step of a covered section, a
+unit compiled with the flag or without a dynamic allocation, from a
+state whose `%rsp` is below `2 ^ 62`; an unprotected dynamic unit's
+steps in a link are outside it): under the flag each reservation is rounded up to
 whole pages and made by `sub $4096` steps, each followed by a probe,
 and each release by `add $4096` steps; the cost, page-granular
 reservations under the flag only, is measured on the VLA corpus once
