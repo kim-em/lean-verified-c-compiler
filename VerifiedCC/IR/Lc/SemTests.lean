@@ -801,23 +801,32 @@ def arrRO : Block :=
 
 def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- The initialisation of a `const` object writes it (`InstrStep.init`,
-`Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
-has no step (`InstrStep.store`, `Mem.Store`: modifying a `const` object
-is undefined, C11 6.7.3p6). -/
+/-- A `const int[4]`, block 0, of kind `object true`, as `AllocSlots`
+allocates a `const` slot (`lc_slot_const_typed`): writable storage whose
+bytes are `const` by its declared type (`C.Block.ConstAt`). -/
+def arrC : Block := { arr with ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
+
+def memC : Mem := { blocks := fun b => if b = 0 then some arrC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **The initialisation of a `const` object writes its bytes**
+(`InstrStep.init`, `Mem.Initialise`, as the C semantics' `Step.initV`),
+**but a store at the same offset has no step** (`InstrStep.store`,
+`Mem.Store`: modifying a `const` object is undefined, C11 6.7.3p6): the
+storage is writable (`object true`), so the store is refused for the
+`const` bits of its declared type alone. -/
 theorem lc_init_const :
-    InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ₁
-      (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
-  have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
+    InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ₁
+      (memC.update 0 (Mem.setBytes arrC 4 ((bytesOfInt 4 7).map .int))) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memC ρ' m' := by
+  have hal : Mem.Aligned memC (.blk 0 4) 4 := by
     intro pl ⟨hc, _⟩
-    have := (hc.1 0 arrRO (by simp [memRO])).1
-    simp only [arrRO, arr] at this
+    have := (hc.1 0 arrC (by simp [memC])).1
+    simp only [arrC, arr] at this
     simp only [Mem.locOf]
     omega
   refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
-    (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl)
-    (s := 0) rfl (.of_nil fun blk h => by simp [memRO] at h; subst h; rfl), ?_⟩
+    (.mk (blk := arrC) (.blk (blk := arrC) (by simp [memC]) rfl rfl (by decide) hal) (by simp [memC]) rfl)
+    (s := 0) rfl (.of_nil fun blk h => by simp [memC] at h; subst h; rfl), ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
   | store hp _ hs =>
@@ -825,14 +834,16 @@ theorem lc_init_const :
     cases hp
     cases hs with
     | mk hr hb hw _ =>
-      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      have : memC.norm (.blk 0 4) = .blk 0 4 := rfl
       rw [this] at hr
       cases hr with
       | blk hb' =>
-        simp only [memRO, ite_true, Option.some.injEq] at hb' hb
+        simp only [memC, ite_true, Option.some.injEq] at hb' hb
         subst hb'
         subst hb
-        exact absurd hw.1 (by simp [arrRO, Block.isWritable])
+        exact Block.not_writableBytes_of_constAt (blk := arrC) (j := 4) (k := 0) (by decide) (by decide) (by decide)
+          ⟨by decide, C.constAt_array1 (m := 4) (e := cintQ) (qa := {}) (w := none) rfl
+            (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩ hw
 
 /-- An initialisation of an object that is not the current instance of
 one of the activation's slots has no step (`InstrStep.init`: the
@@ -1685,8 +1696,9 @@ theorem lc_dynAlloc_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
     Step [] E [] (.stmt (.dynAlloc 3 (.temp ⟨0⟩)) k aDyn [] m) none .wrong :=
   .dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => by cases h
 
-/-- A memory where slot 3's instance, block 0, is a live 4-byte object,
-read-only as `dynAlloc` makes it for the `const` slot 3 (`lc_dynAlloc`). -/
+/-- A memory where slot 3's instance, block 0, is a live 4-byte object:
+a writable dynamic allocation with no declared type (`allocDyn`, kind
+`object true`). -/
 def mDyn : Mem := (allocDyn Mem.empty 4 (.object true)).1
 
 def aDyn0 : Act := { aDyn with slots := fun s => if s = 3 then some 0 else none }
