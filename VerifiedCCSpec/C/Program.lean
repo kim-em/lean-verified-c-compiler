@@ -638,10 +638,11 @@ structure Linked.WF (L : Linked) : Prop where
   of an enumerated type and one of its compatible integer type
   (6.7.2.2p4), through `volRanges`'s approximation of the former (it
   takes the bytes up to the next member, `compRanges`; issue #956). Nor
-  has a common definition a symbol GNU ld's script assigns
+  has a common definition a symbol GNU ld assigns or makes itself
   (`ldAssigned`: ld would place `_edata` where another object may be),
-  or a weak alternate name in its unit (`Program.sharedGlobals`: GCC
-  would emit `.weak c` beside `.comm c`, which GNU as refuses), as
+  or a weak alternate name in its unit (`Program.sharedGlobals`, used or
+  not: GCC may emit `.weak c` beside `.comm c`, which GNU as refuses,
+  when a reference to the alternate name survives), as
   `ResolveOK.ldAssign` and `ResolveOK.commonWeak` refuse on the
   resolution's side. -/
   commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →

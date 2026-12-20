@@ -1260,7 +1260,7 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
         if !((L.objDecls s).all (·.2.threadLocal) || (L.objDecls s).all (!·.2.threadLocal)) then
           s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
         else if (commonDecls L s).any (fun (d, _) => ldAssigned.contains d.2.symbol) then
-          s!"the common symbol '{s.name}' is one GNU ld's script assigns, which may give it the address of another object (a model restriction: C.Linked.WF.commons)"
+          s!"the common symbol '{s.name}' is a name the model reserves for a symbol GNU ld assigns or makes itself (C.ldAssigned: _edata, _end, _DYNAMIC, __GNU_EH_FRAME_HDR, ...), which would not be the units' object (a model restriction: C.Linked.WF.commons)"
         else if (commonDecls L s).any (fun (d, _) => !sharedWeakFreeB L d) then
           s!"the common symbol '{s.name}' has a weak alternate name in its unit, with which GCC may emit both .comm and .weak, which GNU as refuses (a model restriction: C.Linked.WF.commons)"
         else if !commonsBaseB L s then

@@ -10733,9 +10733,10 @@ an external tentative definition with the `common` attribute common
 under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
 lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
 `section` attribute, for instance) and it has no placement attribute the
-frontend discards (`noinit`, `persistent`, `retain`, with which GCC
-emits an ordinary definition; the driver refuses them: *Refusals kept
-for agreement with GCC*), and GNU ld then lets an ordinary
+frontend discards (`noinit` and `retain`, with which GCC emits an
+ordinary definition; `persistent`, which GCC ignores here with a
+warning, applying it only to initialised objects; the driver refuses
+all three: *Refusals kept for agreement with GCC*), and GNU ld then lets an ordinary
 definition of another unit prevail over it; the model refuses that pair
 (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak

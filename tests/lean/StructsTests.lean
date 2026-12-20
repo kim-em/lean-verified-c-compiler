@@ -680,11 +680,16 @@ def atomicComps : Array Composite :=
 #guard (((Driver.CLinkCheck.problem
     (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
 
--- The link check refuses a common symbol GNU ld's script assigns, and one
+-- The link check refuses a common symbol named as one GNU ld assigns, and one
 -- with a weak alternate name in its unit, saying which.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
     [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[],
-      C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[]])).getD "").splitOn "script assigns").length == 2
+      C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[]])).getD "").splitOn "C.ldAssigned").length == 2
+-- So is one GNU ld makes itself (`--eh-frame-hdr`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[]])).getD "").splitOn
+    "C.ldAssigned").length == 2
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
     [C.SemTestsCommon.weakAltUnit, C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]])).getD "").splitOn
     "weak alternate name").length == 2
