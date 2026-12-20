@@ -9,7 +9,15 @@ import TrackerTheorems.Statements
 # records: the record checksum, in C and in machine code
 
 The tracker's `records` (`scripts/tracker/classics/records.c`,
-docs/TRACKER.md, *Theorems*) fills a local array of 6 records of two `unsigned` members, `key = 0x9e3779b9u * (i + 1)` and `val = 0x85ebca6bu ^ i`, and checksums it with `checksum`, which reads each record through its character view (`const unsigned char *`) converted back to a pointer to the record, and folds `key * 31u + val` into a sum rotated left by 7 bits. It then attempts to print, with `putchar`, the sum's 8 hexadecimal digits, most significant first, and a newline, and returns 0. Its sample theorems state one fact
+docs/TRACKER.md, *Theorems*) fills a local array of 6 records of two
+`unsigned` members, `key = 0x9e3779b9u * (i + 1)` and `val = 0x85ebca6bu
+^ i`, and checksums it with `checksum`, which reads each record through
+its character view (`const unsigned char *`) converted back to a pointer
+to the record, and starting from 0 replaces the sum `s` at each record
+by `(s << 7 | s >> 25) ^ (key * 31u + val)` (`s` rotated left by 7 bits,
+then exclusive-or with the record's value). It then attempts to print,
+with `putchar`, the sum's 8 hexadecimal digits, most significant first,
+and a newline, and returns 0. Its sample theorems state one fact
 about the characters it passes to `putchar` (attempts, which a call may
 fail with `EOF`): **line 0 is `a0ac0164`**: the checksum is `0xa0ac0164`. (The other lines, if any,
 are in the full description, not the statements.)

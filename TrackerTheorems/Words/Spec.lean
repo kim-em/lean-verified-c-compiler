@@ -9,7 +9,14 @@ import TrackerTheorems.Statements
 # words: the word checksum, in C and in machine code
 
 The tracker's `words` (`scripts/tracker/classics/words.c`,
-docs/TRACKER.md, *Theorems*) fills a local array of 8 `unsigned` words with `0x9e3779b9u * (i + 1)` and checksums it with `checksum`, which reads each word through its character view (`const unsigned char *`) converted back to a pointer to the word, and folds it into a sum rotated left by 5 bits. It then attempts to print, with `putchar`, the sum's 8 hexadecimal digits, most significant first, and a newline, and returns 0. Its sample theorems state one fact
+docs/TRACKER.md, *Theorems*) fills a local array of 8 `unsigned` words
+with `0x9e3779b9u * (i + 1)` and checksums it with `checksum`, which
+reads each word through its character view (`const unsigned char *`)
+converted back to a pointer to the word, and starting from 0 replaces
+the sum `s` at each word `w` by `(s << 5 | s >> 27) ^ w` (`s` rotated
+left by 5 bits, then exclusive-or with `w`). It then attempts to print,
+with `putchar`, the sum's 8 hexadecimal digits, most significant first,
+and a newline, and returns 0. Its sample theorems state one fact
 about the characters it passes to `putchar` (attempts, which a call may
 fail with `EOF`): **line 0 is `45442d69`**: the checksum is `0x45442d69`. (The other lines, if any,
 are in the full description, not the statements.)
