@@ -300,6 +300,66 @@ BOOL_INIT_MSG = (
     "such a unit's names out of source order and give a defined expression another value; a "
     "structure or union's none of those keywords and no typedef name of _Bool) "
     "[driver.bool-init]")
+# The driver's refusals, after the frontend, of a function's address by
+# code model (Driver/FnAddr.lean, picRefusal and noPieRefusal), located
+# at FILE:L or FILE:L:C, of the function N: FN_ADDR_PIC_BEFORE N
+# FN_ADDR_PIC_MID `outside the verified subset` FN_ADDR_PIC_AFTER
+# ` [driver.fn-addr-pic]`, and the same with FN_ADDR_NOPIE_*.
+FN_ADDR_BEFORE = "the address of '"
+FN_ADDR_PIC_MID = "', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) is "
+FN_ADDR_PIC_AFTER = (
+    " (a -shared link binds a library's references to its exported functions locally, "
+    "-Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could "
+    "compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md \u00a710). Direct "
+    "calls are not affected, nor is a static function's address; to compile it, give the function "
+    "internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's "
+    "default where that is PIE) or without -fpic")
+FN_ADDR_NOPIE_MID = (
+    "', a function with external linkage this unit only declares, taken in a non-PIE compile "
+    "(-fno-pie, or the host compiler's default where that is not PIE), is ")
+FN_ADDR_NOPIE_AFTER = (
+    " (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the "
+    "executable's, which is the function's address only if the link makes it the canonical one; a "
+    "shared library that binds its own references locally, or whose function the link does not give a "
+    "canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 "
+    "excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, "
+    "call it directly, or define it in this unit, or compile this unit with -fPIE and link it -no-pie "
+    "with a lean-cc C unit that defines it with external linkage, or, if a unit of the executable "
+    "defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is "
+    "PIE); a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
+    "emit yet (#859)")
+FN_ADDR = [re.compile(re.escape(FN_ADDR_BEFORE) + r"[A-Za-z_$][A-Za-z0-9_$]*" + re.escape(
+    mid + "outside the verified subset" + after + f" [driver.{code}]"))
+    for mid, after, code in ((FN_ADDR_PIC_MID, FN_ADDR_PIC_AFTER, "fn-addr-pic"),
+                             (FN_ADDR_NOPIE_MID, FN_ADDR_NOPIE_AFTER, "fn-addr-nopie"))]
+# lean-cc's refusal of a hidden library name N, which only -c prints
+# (Driver/CUnit.lean's hiddenLibraryRefusal, for the input PATH):
+# `lean-cc: PATH: N` HIDDEN_LIB_BEFORE `outside the verified subset`
+# HIDDEN_LIB_AFTER ` [driver.hidden-library]` (harness_test.py checks the
+# texts against the driver's).
+HIDDEN_LIB_BEFORE = " would be hidden (by -fvisibility=hidden or a visibility attribute), which is "
+HIDDEN_LIB_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (memset, say), whose undefined symbol GCC 11 makes "
+    "default, so the linked visibility would depend on GCC's code (issue #245, docs/COMPLETENESS.md); rename it, "
+    "or make its effective visibility default: replace an explicit visibility(\"hidden\") with "
+    "visibility(\"default\"), and under -fvisibility=hidden give a definition without an attribute "
+    "visibility(\"default\")")
+# The frontend's refusal (Driver/Frontend.lean, hiddenCallTarget) of an
+# explicit visibility("hidden") on such a name, which -fsyntax-only prints
+# too: `lean-cc: PATH: ` FE_HIDDEN_BEFORE `N is outside the verified
+# subset` FE_HIDDEN_AFTER ` [driver.hidden-library]`.
+FE_HIDDEN_BEFORE = 'the visibility("hidden") of '
+FE_HIDDEN_AFTER = (
+    ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins "
+    "call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set "
+    "that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and "
+    "discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such "
+    "a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could "
+    "depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with "
+    "visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it "
+    "visibility(\"default\"))")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -331,10 +391,11 @@ def driver_failed(err, path=None):
 
 def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
-    PATH? `lean-cc: PATH: ` and one of the overflow messages or the
-    <threads.h> refusal of a C99 unit (`THREADS_C99`), or
-    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
-    or _Bool-initialiser message, to the end of the line."""
+    PATH? `lean-cc: PATH: ` and one of the overflow messages, the
+    <threads.h> refusal of a C99 unit (`THREADS_C99`) or a hidden-library
+    refusal (`hidden_lib_refusal`), or `lean-cc: FILE:L[:C]: ` (FILE
+    holding no ": ") and the folded-'%', _Bool-initialiser or
+    function-address message (`FN_ADDR`), to the end of the line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -350,7 +411,26 @@ def subset_reason(line, path):
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True
-    return False
+    # (FILE holds no ": ", so the message starts after the first one.)
+    loc, _, msg = rest.partition(": ")
+    if POSITION.fullmatch(loc) and any(r.fullmatch(msg) for r in FN_ADDR):
+        return True
+    return hidden_lib_refusal(line, path)
+
+
+def hidden_lib_refusal(line, src):
+    """Is LINE, in full, lean-cc's hidden-library refusal of SRC (the
+    object's, CUnit's, or the frontend's of an explicit attribute)?"""
+    head = f"lean-cc: {src}: "
+    ident = r"[A-Za-z_][A-Za-z0-9_]*"
+    tail = HIDDEN_LIB_BEFORE + "outside the verified subset" + HIDDEN_LIB_AFTER + " [driver.hidden-library]"
+    fe_tail = " is outside the verified subset" + FE_HIDDEN_AFTER + " [driver.hidden-library]"
+    if not (src and line.startswith(head)):
+        return False
+    if line.endswith(tail) and re.fullmatch(ident, line[len(head):-len(tail)]):
+        return True
+    return (line.startswith(head + FE_HIDDEN_BEFORE) and line.endswith(fe_tail)
+            and re.fullmatch(ident, line[len(head) + len(FE_HIDDEN_BEFORE):-len(fe_tail)]) is not None)
 
 
 def is_driver_refusal(st, err, path=None):

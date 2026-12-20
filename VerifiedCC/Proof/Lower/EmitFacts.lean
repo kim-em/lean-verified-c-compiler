@@ -13,8 +13,9 @@ For emission's totality (`Emit.total'`: `NamesOk.refs`, and the
 `unitChecks` clauses `callResolved`, `callDeclared`, `callArgsOk`): the
 code the lowering of a `Typed` function produces refers only to symbols
 the unit declares, by their linkage (`SymGood`: `refOf s ln` with
-`C.declLinkage P s = some ln`), and only to symbols its definitions
-use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
+`C.declLinkage P s = some ln`) and only to symbols its definitions
+use (`s ∈ C.usedSyms P`), or to the internal object of one of its string
+literals (`P.strings`, by its symbol); and every call is a direct call of a function
 the unit declares, through a prototyped type compatible with the
 declaration's, or an indirect call (fn-ptr F3a) with at most
 `Slice.maxCallArgs` arguments, at the signature of its call type (`Slice.callType`:

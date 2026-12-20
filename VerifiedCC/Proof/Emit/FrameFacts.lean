@@ -121,7 +121,7 @@ variable {f : Mx.Func} {a : Assignment} {p : Bool}
 
 /-- **A slot's place**: its declaration (the first with its id) lies in
 `[o - size, o)` with `8 ≤ o - size` and `o ≤ saveBase`, and `o` is a
-multiple of its alignment. -/
+multiple of its effective alignment (`slotAlign s.align`). -/
 theorem slot_at {x : SlotId} {o : Nat} (h : (Frame.ofFunc f a p).slots.lookup x = some o) :
     ∃ s, f.slots.find? (·.id == x) = some s ∧ 8 + s.size ≤ o ∧ o ≤ Frame.saveBase f p ∧
       o % slotAlign s.align = 0 := by
@@ -239,7 +239,7 @@ theorem save_at {r : Reg64} {o : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves
     · rw [List.getElem?_eq_none h] at hi; cases hi
   rw [(ofFunc_layout f a p).spillBase]; omega
 
-/-- Distinct saves are 8 bytes apart. -/
+/-- Distinct saves are at least 8 bytes apart, so they do not overlap. -/
 theorem save_disjoint {r r' : Reg64} {o o' : Nat} (h : (r, o) ∈ (Frame.ofFunc f a p).saves)
     (h' : (r', o') ∈ (Frame.ofFunc f a p).saves) (hne : (r, o) ≠ (r', o')) : o + 8 ≤ o' ∨ o' + 8 ≤ o := by
   obtain ⟨i, hi, rfl⟩ := (ofFunc_layout f a p).saves r o h

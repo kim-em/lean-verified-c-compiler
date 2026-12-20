@@ -936,8 +936,10 @@ length is greater than zero, so `int a[0]` is a constraint violation).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it
-may have a type without a size here (a `double`, or an array of unknown
-length). -/
+may have a type without a size here, `C.objSize` being `none` (a
+`long double` object declared and not defined, whose type has no format
+in the model and so no `C.objSize` on `x86_64_linux`, though
+`C.layoutSize` gives it 16, or an array of unknown length). -/
 def checkAt (floats : Bool) (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&

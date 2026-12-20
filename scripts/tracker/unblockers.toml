@@ -1138,7 +1138,9 @@ unblocker = "pic"
 
 # The address of a function a unit only declares, in a non-PIE compile or
 # link (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 2): taking
-# it through the GOT, as GCC does, lifts it, with the same GOT slice.
+# it through the GOT, as GCC's PIE and PIC code does (its -fno-pie code
+# uses an absolute reference and the canonical PLT entry), lifts it, with
+# the same GOT slice.
 [[rule]]
 code = "driver.fn-addr-nopie"
 unblocker = "pic"

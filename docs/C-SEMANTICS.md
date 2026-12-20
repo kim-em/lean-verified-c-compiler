@@ -5349,8 +5349,8 @@ typedef that sets no bound (*Excluded* below).
   `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
   node, `.builtin .embedder args "__builtin_alloca"`, with its operand
   converted to `unsigned long` (`frontend_alloca`). **Model choice:**
-  the semantics gives that node, in a unit whose `builtins` contain
-  `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
+  the semantics gives that node, in a unit whose first declaration of
+  the name in `builtins` is `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
   stuck (`alloca_needs_decl`). The operand is evaluated
   (`alloca_unfolds`). The call allocates a new block of `n` bytes,
@@ -10530,7 +10530,8 @@ the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
 function the library defines binds to that definition whatever another
 object defines (D1), so the source's one binding of each external
 identifier (6.2.2, 6.9p5) holds for its calls; an address reference
-of a function with external linkage (`&f`) is refused in a PIC compile
+of a function with external linkage (`F p = f;`, the decayed designator,
+6.3.2.1p4) is refused in a PIC compile
 (D1; since fn-ptr F3a, by the driver, `Driver.FnAddr`, `[driver.fn-addr-pic]`:
 `= f`, an assignment and a static initialiser naming `f`, and, since
 fn-ptr F3b-i, `&f`, `return f;` and `f` as an argument).
@@ -12568,7 +12569,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`), and, since the aggregates unblocker's PR A, through a member with a byte holding `.undef` (never stored, or written back by a copy) of an automatic structure without an initialiser (`struct S s; g(&s); s.n + 1u`; C17: an unspecified value, not undefined for these types on x86-64 outside 6.3.2.1p2's `register`-like objects, which stay refused, `c17-146`, a use undefined only where the consuming operation's own conditions make it so; lvcc: undefined, less defined than C17; lifted when #574 lands: #267's C3 widened to scalars and members, or a dedicated follow-up); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 | [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy` or a scalar copy of an indeterminate value, copies the marker, and the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at each location still holding it, in a block whose `regLike` is false, picks and installs a byte (a member of a structure value, `Red.memberVal`, takes no pick), so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since before #440 PR 3 through character arrays and through a character pointer local loaded from a character view (their `.undef` bytes also copied into an initialised structure's padding), through the direct spellings into pointer-bearing storage since #440 PR 3, and by the padding and unstored members of structures declared without an initialiser since the aggregates unblocker's PR A; lifted by [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719), or CHOICE-ORACLE C2 or #574 widened to `.undef` copies |
-| [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (fa-grab): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for an anonymous function, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced import's body address, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859); admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
+| [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (fa-grab): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (fa-grab), the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
 | [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p` or a conversion to another function pointer type, `(void)(G)p`, where C17 gives an unspecified value, possibly the null pointer the representation held, and defines the use, `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.3.2p3, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step` |
@@ -13946,7 +13947,9 @@ profile refusal):
     nothing about it from that point on.
 * *A call to an anonymous function of the environment* ([c17-151](#c17-151),
   restriction 4; milestone 14,
-  [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236)):
+  [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236),
+  and for the referenced-import case
+  [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859)):
   a function pointer the environment supplies to a function the units
   neither refer to nor were given has no block, and one it supplies at a
   shared library's own body address to a library function the units do
@@ -13967,15 +13970,13 @@ profile refusal):
   library*). Keeping it out means refusing every call through a function
   pointer that the units did not form themselves: a load from memory the
   environment can write, a parameter, or an external call's result. That
-  is every callback interface. The fixes differ by witness. For an
-  anonymous function of the environment, it is milestone 14's callback
+  is every callback interface. The fix for a function the units neither
+  refer to nor were given is milestone 14's callback
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
-  callback case). For a canonical PLT address of the units' own function,
-  it is resolving that address to the known definition, not a callback
-  contract: by external linkage the units' `f` and the library's denote
-  one function (C17 6.2.2p2), so the call, at a compatible type
-  (6.5.2.2p9), is a call of the library's `f`. A pointer whose address is that of an exposed function block
+  callback case). The fix for a referenced shared library's function at
+  its own body address (fa-grab) is the GOT model (#859), which gives the
+  import that address; callback registration alone leaves it. A pointer whose address is that of an exposed function block
   of the linked model, converted from an integer or received from the
   environment, finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`: an
   exact address) and is not this entry; one that keeps empty or object

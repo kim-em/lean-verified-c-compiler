@@ -115,7 +115,7 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 `-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `long` function) with a `[slice.*]`
+reject an out-of-slice one (a `double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
@@ -136,7 +136,7 @@ the frontend's warnings and notes, if any, then exactly one
 refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
 harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
-text in `Driver/Frontend.lean` (`harness.subset_reason`). The driver
+text in `Driver/Frontend.lean` or `Driver/FnAddr.lean` (`harness.subset_reason`). The driver
 does not print them as diagnostics. One comes before elaboration, and
 may follow a preprocessing error (an `#error` after the include, say),
 which then decides as the diagnostic rule below says:
@@ -147,11 +147,16 @@ which then decides as the diagnostic rule below says:
 The others are refusals of units that lean-c-frontend accepted
 (`frontendSlice`):
 - an overflowing constant, or an overflow check that could not be
-  completed, located at the input's path;
+  completed, or an explicit hidden visibility on a C library name
+  (`[driver.hidden-library]`, which `-c` also prints for a name hidden
+  otherwise), located at the input's path;
 - a folded `%`, or a static initialiser's token that
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
   to `_Bool`, an identifier it does not admit, or any identifier or
-  `__builtin_offsetof` in a unit with a scope hazard), located
+  `__builtin_offsetof` in a unit with a scope hazard), or the address of
+  a function with external linkage in a PIC compile, or of one the unit
+  only declares in a non-PIE compile (`Driver.FnAddr`,
+  `[driver.fn-addr-pic]`, `[driver.fn-addr-nopie]`), located
   at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
@@ -678,10 +683,18 @@ result keeps it: a compile-only file, which is not run, has none, and a case cla
 process's exit status, `-N` for its
 death by signal N, `"timeout"`, or `"launch-error"` when it could not be
 started.
-Nothing exported quotes a corpus file: the summary, a failing case's
-`meta.json` and the log record the file by path and checksum, its class,
-the reason without the diagnostics or output it quoted, and the exit
-statuses. Compiler diagnostics quote source lines and observations are
+Nothing exported quotes a corpus file. The summary lists each selected
+file by path and checksum, with its origin, its class and its exit
+statuses, and no reason (an absent origin is `null` there). A failing
+case's `meta.json` records the file's corpus, path, checksum and class,
+its origin when it has one, the statuses, and, when the case has them,
+the interpreter's status (`interp`) and the reason (the three-way
+result is set only on agreement, so it is counted in the summary, not
+in a failing case), without the diagnostics or output the reason quoted (the text up to its first `: `, at most 200
+characters, `difftest.redact`); and the log prints each failing or
+noted file's path, class and that reason, without the `statuses` map
+(a reason can itself name a status, `reference compiler failed (status
+timeout)`). Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the

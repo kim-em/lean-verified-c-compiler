@@ -882,8 +882,9 @@ so `tgt-btc-stack` now drops that register (`Operation.offsetReg` gives
 `none` for `btc`) and is still killed by `nonOperand_not_stackInstr`;
 `tgt-idx-ignored`, `tgt-narrow-stack` and `tgt-narrow-trunc` patch the
 new `StackAddr` body (`opAddrOff I aw a r p off = ...`) with the same
-expectations. Kraken has no other bit-test operation (`bt`, `bts`,
-`btr`). Each mutation keeps every constructor and the arity of every
+expectations. (Kraken also has the bit tests `bt`, `bts` and `btr`,
+whose forms with a memory destination and a register bit index take the
+same word offset, `Operation.offsetReg`; this review covered `btc`.) Each mutation keeps every constructor and the arity of every
 definition and match arm, and its named test fails on the meaning: the
 guard fault is no longer a stack access, or a `decide` on the computed
 addresses comes out the other way.
@@ -4489,6 +4490,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
 | `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
 | `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-dynalloc-vla` | C/Vla | hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate, `CUnit.dynAllocGate`, lets it through) | VerifiedCC/C/SemTestsVla `dyn_vla_nested` | not measured |
 | `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
 | `vla-alloc-ub-placeable` | C/Step | Step.vlaAllocUB: a VLA that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `vla_alloc_keeps_cont` | not measured |
 | `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |

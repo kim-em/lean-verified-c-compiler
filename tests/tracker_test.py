@@ -4816,6 +4816,27 @@ try:
           == ["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]"]
           # A whole located refusal before another stays separate.
           and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
+    # The function-address refusals (Driver/FnAddr.lean) are located too:
+    # a `#line` name holding `:12:3: ` stays the file, and one split by a
+    # newline joins its refusal.
+    fa_ = (":20:7: the address of 'f', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) "
+           "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
+           "compiler's default where that is PIE) or without -fpic [driver.fn-addr-pic]")
+    fn_ = (":20:7: the address of 'f', a function with external linkage this unit only declares, taken in a "
+           "non-PIE compile (...), is outside the verified subset (...) a PIE takes a shared library's function's "
+           "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
+    fa_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fa_)
+    fn_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fn_)
+    fa_j = collect.join_refusals(["lean-cc: generated", "part.c" + fa_])
+    fn_j = collect.join_refusals(["lean-cc: generated", "part.c" + fn_])
+    check("driver_refusal and join_refusals: the function-address refusals are located refusals",
+          fa_r["file"] == "generated:12:3: section.c" and fa_r["line"] == 20 and fa_r["code"] == "driver.fn-addr-pic"
+          and fn_r["file"] == "generated:12:3: section.c" and fn_r["code"] == "driver.fn-addr-nopie"
+          and fa_j == ["lean-cc: generated\npart.c" + fa_] and fn_j == ["lean-cc: generated\npart.c" + fn_]
+          and collect.driver_refusal(fa_j[0])["file"] == "generated\npart.c"
+          # (Their endings alone, a name's fragment, are no refusal.)
+          and collect.join_refusals(["lean-cc: x or without -fpic [driver.fn-addr-pic]", "lean-cc: b.c" + fa_])
+          == ["lean-cc: x or without -fpic [driver.fn-addr-pic]\nlean-cc: b.c" + fa_])
     jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
           jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_])
