@@ -902,7 +902,7 @@ or its correctness theorems import depends on it
   occurrence in the table: `find`'s pointer scan returns a pointer to
   that element (or one past the table, for a value not there), and
   `main` subtracts the table's start from that pointer to get the
-  index), or, where the
+  index, reporting -1 when it is 12, past the table), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
