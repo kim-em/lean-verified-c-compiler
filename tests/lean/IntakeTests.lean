@@ -2775,14 +2775,19 @@ theorem fnptr_call_bounds :
 #guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard ids? "int (*g(int (*f)(int)))(int) { return &*f; }" == some []
--- `&*` of a call returning a function pointer, or of a comma or
--- conditional whose value may be one's, is refused (c17-162, #908); of a
--- call returning an object pointer it is admitted (c17-162's recorded
--- flavour).
+-- `&*` of a call, or of a comma or conditional whose value may be
+-- one's, is refused whatever the pointer type (c17-162, #908): returning
+-- a function pointer, an object pointer, or an object pointer holding a
+-- function pointer (`F *`), called directly or through a function
+-- pointer.
 #guard ids? "typedef int (*F)(int); static F make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : make()); (void)&*(0, make()); return 0; }" == some ["slice.expr", "slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : g); (void)&*(make(), g); return 0; }" == some []
-#guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some []
+#guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
+#guard ids? "typedef int (*F)(int); static F *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
+#guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*(&make)(); return 0; }" == some ["slice.expr"]
+#guard ids? "static int *make(void) { return 0; } int h(int c) { int x; (void)&*(c ? &x : make()); return 0; }" == some ["slice.expr"]
+#guard ids? "static int *make(void) { return 0; } int h(void) { int x; int *p = make(); (void)&*p; (void)&x; return 0; }" == some []
 #guard ids? "int f(int); int (*g(void))(int) { return (int (*)(int))(long (*)(long))f; }" == some []
 
 /-- `&f` is checked at the slice type of the pointer to the function's

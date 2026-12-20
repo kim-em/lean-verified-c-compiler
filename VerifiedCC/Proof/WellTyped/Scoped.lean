@@ -247,7 +247,8 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
         simp only [scN]
         exact hD p sb rfl hl hd
       all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
-    · exact scE_of e hl hc
+    · simp only [rej_append, isEmpty_append] at hc
+      exact scE_of e hl hc.2
   | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
   | .deref e _, _, _, _, _, hl, hc | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc

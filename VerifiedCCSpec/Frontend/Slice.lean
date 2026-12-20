@@ -613,6 +613,21 @@ def fnQualWhy (it : String) (t : CType) (w : String) : String :=
   else s!"{it} points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)" ++
     (if w == "outside the slice, though its function type is the slice's" then "" else "; and " ++ w)
 
+/-- An array of unknown, variable or zero length, reached through
+pointers and arrays (not into a function type), for `fnSigWhy`'s
+messages: the shape `QualType.elem?` refuses. -/
+def CType.arrShapeOut : CType → Bool
+  | .pointer (.mk t _ _) => CType.arrShapeOut t
+  | .array (.mk t _ _) n => (match n with | .fixed k => k == 0 | _ => true) || CType.arrShapeOut t
+  | _ => false
+
+/-- An array reached through pointers (not into a function type), for
+`fnSigWhy`'s messages. -/
+def CType.arrHeld : CType → Bool
+  | .pointer (.mk t _ _) => CType.arrHeld t
+  | .array .. => true
+  | _ => false
+
 /-- Why the function type `f` is outside `Ty.fn`'s, for the messages
 (fn-ptr F3a): unprototyped (the functions entry's), variadic (fn-ptr's, a
 call through a pointer to a variadic function), or a parameter or result
@@ -642,8 +657,10 @@ def fnSigWhy : Nat → FunType → String
           | true, some g =>
             some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy n g)}"
           | _, _ =>
-            if q.ty matches .array .. || q.ty matches .pointer ⟨.array .., _, _⟩ then
-              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of slice types, of fixed, positive lengths in every dimension)"
+            if CType.arrShapeOut q.ty then
+              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)"
+            else if CType.arrHeld q.ty then
+              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, whose element type is outside the slice"
             else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
     let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)
     let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
@@ -689,6 +706,18 @@ def Expr.callValued : Expr → Bool
   | .mk (.comma _ b) _ _ _ => Expr.callValued b
   | .mk (.cond _ a b) _ _ _ => Expr.callValued a || Expr.callValued b
   | _ => false
+
+/-- The operand of `&` is not `*E` for a call `E` (`Expr.callValued`), of
+any pointer type: the model evaluates the `*` that C17 6.5.3.2p3
+cancels, so a call reaching its closing brace, defined when its value is
+discarded (6.9.1p12), leaves the `*` no value (c17-162, #908). -/
+def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
+  match e.node with
+  | .deref p _ =>
+    if Expr.callValued p then
+      reject "slice.expr" loc s!"'&*' of a function call's result, {if CType.isFnPtr p.ty.ty then "a pointer to a function" else "a pointer"}, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
+    else ok
+  | _ => ok
 
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
@@ -1949,26 +1978,21 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- F3b-i): its operand is no object, so it is checked as a designator,
   -- as a decay's is, and the result is a pointer to its type.
   -- Not `&*E` for a call `E` (or a comma or conditional whose value may
-  -- be one's, `Expr.callValued`): the model evaluates the `*` that C17
-  -- 6.5.3.2p3 cancels, so a call reaching its closing brace, defined when
-  -- the value is discarded (6.9.1p12), has no value to dereference
-  -- (c17-162, #908, for the object-pointer flavour, which is admitted).
+  -- be one's, `Expr.callValued`), of any pointer type (`derefCallCheck`):
+  -- the model evaluates the `*` that C17 6.5.3.2p3 cancels, so a call
+  -- reaching its closing brace, defined when the value is discarded
+  -- (6.9.1p12), has no value to dereference (c17-162, #908).
   | .addrOf e, fl =>
     match e.ty.ty with
     | .function _ =>
-      (match e.node with
-       | .deref p _ =>
-         if Expr.callValued p then
-           reject "slice.expr" loc "'&*' of a function call's result, a pointer to a function, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
-         else ok
-       | _ => ok) ++
+      derefCallCheck loc e ++
       (match QualType.slice? ty with
        | some (.ptr (.fn r ps)) =>
          if CType.slice? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
            reject "slice.expr" loc "the address of a function at another type"
        | _ => reject "slice.type" loc (fnPtrTyMsg "the address of a function" ty)) ++
       checkFnDesignator loc e fl
-    | _ => checkExpr e (floats := fl)
+    | _ => derefCallCheck loc e ++ checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).

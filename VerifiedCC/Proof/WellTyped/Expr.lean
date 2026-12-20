@@ -411,7 +411,8 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
       simp [hl.2, hT'.1, hT'.2]
     · -- Of an object.
       rename_i hnf
-      obtain ⟨hxl, hxo⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hxc
+      simp only [rej_append, isEmpty_append] at hn
+      obtain ⟨hxl, hxo⟩ := (ih hx (hs.child hn.2 hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hxc
       refine ⟨hxl, Bool.or_eq_true_iff.2 (.inl (isPtr_of hv (by rw [← isPointerTy_erase, hT]; rfl) fun r ps hq => ?_))⟩
       -- The pointee is no function: `x` designates an object.
       obtain ⟨f, qs, w, hf⟩ := fnPtr_shape hq

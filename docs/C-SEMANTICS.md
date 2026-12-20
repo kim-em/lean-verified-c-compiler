@@ -12649,9 +12649,9 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `grab`; its consumer making the call is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which needs an uninitialised or byte-overwritten function pointer, not ordinary use, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it or returning it to the environment (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it, `return p;` to the environment), and a return into the units steps to `wrong` (`Step.retIndetUB`; `return p;` with the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
+| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which needs an uninitialised or byte-overwritten function pointer as its source, not ordinary use (a whole initialisation or assignment from such a pointer copies it on, 6.7.9p11, 6.5.16.1p2), as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it), and a return steps to `wrong`, into the units by `Step.retIndetUB` (no `Passable` value) and to the environment by `Step.retOutUB` (no `ToAbiRet` form; `return p;`, the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
-| [Not yet kept out](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | not yet kept out for a pointer to an object type, admitted before fn-ptr F3b-i (*The decision-72 refusals*, *Not yet kept out*, *`&*` of a call reaching its closing brace*); for a pointer to a function, refused by the intake since F3b-i (`slice.expr`, tests/intake/reject/fnptr-addr-deref-call.c); fixed by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
+| [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
 *Lifted by #440 PR 3*; now admitted: tests/intake/accept/ptr-bytes.c,
@@ -13451,26 +13451,31 @@ empty provenance.
 6.5.9p6): not yet kept out* (*The decision-72 refusals*, *Not yet kept
 out*, *A function pointer holding an indeterminate byte*;
 [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)).
-It needs an uninitialised or byte-overwritten function pointer, not
-ordinary use: a function pointer the units initialise, assign, pass or
-return as a whole never holds an indeterminate byte. Since fn-ptr F3a, a
+It needs an uninitialised or byte-overwritten function pointer as its
+source, not ordinary use: no initialisation, assignment, argument or
+return of a determinate function pointer makes a byte indeterminate,
+though one of a `mixed` value copies it on (`F q = p; F r = 0; r = q;`
+stores it whole, `Step.initV` and `Red.assign`, so `r == 0` then has no
+step either; 6.7.9p11, 6.5.16.1p2). Since fn-ptr F3a, a
 function pointer object any of whose bytes is
 indeterminate loads as `mixed` (`Mem.Decode.fnIndet`), and a use that
 needs a determinate value (`==`, `!=`, a truth test, a conversion to
 `_Bool`; since fn-ptr F3b-i also the `*p` of `(void)&*p`, where C17
 6.5.3.2p3 cancels `&` and `*` so that it is `(void)p`, and a conversion
 to another function pointer type, `(void)(G)p`, which 6.3.2.3p4 and p8
-define for the null pointer the bytes may hold, and passing or returning
-it: an argument of an internal call, which needs a `Passable` value, and
-a fixed or variadic argument of a foreign call or a return to the
-environment, which need its ABI form, a pointer, `ToAbi`; C17 assigns
+define for the null pointer the bytes may hold, and passing it: an
+argument of an internal call, which needs a `Passable` value, and a
+fixed or variadic argument of a foreign call, which needs its ABI form,
+a pointer, `ToAbi`; C17 assigns
 the unspecified value to a fixed parameter, 6.5.2.2p4, p7, and converts
 a returned one as if by assignment, 6.8.6.4p3, and passes a trailing
 argument after the default argument promotions, 6.5.2.2p7, which leave
 a function pointer unchanged, even when the callee never reads it or
 the caller discards the result) then has no step, so the evaluation
-goes `wrong`; a return into the units, which also needs a `Passable`
-value, steps to `wrong` (`Step.retIndetUB`). In `F p = 0;
+goes `wrong`; a return steps to `wrong`: into the units, which needs a
+`Passable` value, by `Step.retIndetUB`, and to the environment, which
+needs its ABI form, by `Step.retOutUB`, which the absence of a
+`ToAbiRet` form enables. In `F p = 0;
 unsigned char byte; __builtin_memcpy(&p, &byte, 1); return p == 0;`,
 `byte`'s address is taken, so 6.3.2.1p2 does not apply, and under this
 document's reading of 3.19.2-3 and 6.2.6.1p4-5 (c17-147's, for
@@ -13958,6 +13963,34 @@ the first entry, from the environment, never had a refusal.
   would leave those conversions available.
 
 
+<a id="c17-162"></a>*Less defined than C17 (6.5.3.2p3, 6.9.1p12): kept
+out by* `slice.expr` (`Slice.derefCallCheck`, in `Slice.checkNode`'s
+`.addrOf` arm, since fn-ptr F3b-i; tests/intake/reject/fnptr-addr-deref-call.c
+and the addr-deref-call-*.c fixtures) (*`&*` of a call reaching its
+closing brace*;
+[#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908)).
+`static int *make(void) { called = 1; } ... (void)&*make();` is
+`(void)make();` in C17 (6.5.3.2p3: neither `&` nor `*` is evaluated),
+and reaching `make`'s closing brace is defined, the value being
+discarded (6.9.1p12). The model evaluates the `*`: the call's value is
+`.void` (`Step.nullStop`, `Step.retInternal`), `Red.deref` needs a
+pointer, and the evaluation goes `wrong` (`Step.exprUB`). The intake
+refuses `&*E` for every `E` whose value may be a call's
+(`Expr.callValued`: a call, or a comma or conditional with such an
+operand giving the value), whatever the pointer type: a function
+pointer, an object pointer (admitted before fn-ptr F3b-i), and the
+object pointers holding a function pointer that F3b-i's results,
+parameters and callees would otherwise add (`F *make(void)`, `F
+**make(void)`, a pointer to an array of `F`, `int *make(F f)` called
+with `0`, `(&make)()`, a call through a function pointer cast to
+another type and back). No tracker program has such a site (measured
+over the preprocessed sources). The fix cancels `&*` before the
+dereference, evaluating the operand and its side effects only, which
+lifts the refusal (#908). `SemTestsFnPtr.void_deref_no_step` pins the
+redex fact (a `*` of `.void` has no step); the fix bypasses that redex
+rather than falsifying it, so #908's regression must be the whole
+discarded `(void)&*make()`.
+
 **Not yet kept out.** These entries are less defined than their
 baseline for programs the intake accepts (C17, unless the entry names
 another: TS 6010's disambiguation, GCC's builtins, the loaded image, or
@@ -14189,28 +14222,6 @@ profile refusal):
   fn-ptr F5 fixes it, #754's exposure rule widened to `fnWhole`.
   `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole` and
   `witness_call` pin it.
-
-* *`&*` of a call reaching its closing brace*
-  (<a id="c17-162"></a>[c17-162](#c17-162),
-  [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908)):
-  `static int *make(void) { called = 1; } ... (void)&*make();` is
-  `(void)make();` in C17 (6.5.3.2p3: neither `&` nor `*` is evaluated),
-  and reaching `make`'s closing brace is defined, the value being
-  discarded (6.9.1p12). The model evaluates the `*`: the call's value is
-  `.void` (`Step.nullStop`, `Step.retInternal`), `Red.deref` needs a
-  pointer, and the evaluation goes `wrong` (`Step.exprUB`). The
-  object-pointer flavour has been admitted since before fn-ptr F3b-i, and
-  keeping it out would mean refusing `&*` of every call returning an
-  object pointer; the function-pointer flavour, which F3b-i's `&*fp`
-  would have added, is refused by the intake (`Slice.checkNode`'s
-  `.addrOf` arm, `Expr.callValued`: a call, or a comma or conditional
-  whose value may be one's; tests/intake/reject/fnptr-addr-deref-call.c).
-  The fix cancels `&*` before the dereference, evaluating the operand
-  and its side effects only, which also lifts that refusal (#908).
-  `SemTestsFnPtr.void_deref_no_step` pins the redex fact (a `*` of
-  `.void` has no step); the fix bypasses that redex rather than
-  falsifying it, so #908's regression must be the whole discarded
-  `(void)&*make()`.
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to

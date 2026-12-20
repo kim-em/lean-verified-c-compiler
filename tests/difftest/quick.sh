@@ -330,19 +330,21 @@ if [ "$real_slice" -eq 1 ]; then
   # batch's own size and features (+fnptr,+loops,+switch): a call of
   # dt_apply, a function-pointer parameter, and a function-pointer local
   # called indirectly, in large seed 0 (of the real slice check's batch
-  # above) and in medium seed 2 (of the differential run's, the cut-fnptr
-  # comparison below, whose default seeds 0:60 include it).
+  # above) and in medium seed 5 (of the differential run's, the cut-fnptr
+  # comparison below, whose default seeds 0:60 include it and which must
+  # agree on every seed; under gcc --coverage, seed 5 executes two
+  # dt_apply calls and its local indirect call).
   py "$here/gen_slice.py" --seed 0 --size large --features +fnptr,+loops,+switch > "$out/fnptr-l0.c"
-  py "$here/gen_slice.py" --seed 2 --size medium --features +fnptr,+loops,+switch > "$out/fnptr-m2.c"
+  py "$here/gen_slice.py" --seed 5 --size medium --features +fnptr,+loops,+switch > "$out/fnptr-m5.c"
   pin_ok=1
-  for f in "$out/fnptr-l0.c" "$out/fnptr-m2.c"; do
+  for f in "$out/fnptr-l0.c" "$out/fnptr-m5.c"; do
     [ "$(grep -c 'dt_apply(' "$f")" -ge 2 ] && grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$f" \
       && grep -qE '= fp[0-9]+\(' "$f" || pin_ok=0
   done
   if [ "$pin_ok" -eq 1 ] \
-     && dt slice --seeds 2:3 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m2.log" 2>&1
-  then pass "the pinned function-pointer seeds (large 0, medium 2; +fnptr,+loops,+switch) call dt_apply and a function-pointer local, and pass the real slice check"
-  else fail "the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr-m2.log" 2>/dev/null)"; fi
+     && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1
+  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local, and pass the real slice check"
+  else fail "the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr-m5.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program

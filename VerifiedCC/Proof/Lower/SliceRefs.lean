@@ -227,7 +227,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
         simp only [checkFnDesignator]
         exact RC.sub (expr_rc q (fl := fl)) (by simp [C.nodeRefs, C.exprRefs])
       all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
-    · exact RC.sub (expr_rc _) (by simp [C.nodeRefs])
+    · exact RC.skip (RC.sub (expr_rc _) (by simp [C.nodeRefs]))
   | .member e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
   | .bitField _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by

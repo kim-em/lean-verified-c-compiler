@@ -689,7 +689,7 @@ check("classify: a conversion between two function pointer types, one outside th
 # aggregates entry's, not fn-ptr's, in a type and at a cast endpoint; with
 # an F3b-ii reason besides, fn-ptr is credited too.
 _shape_ = ("its parameter 1 has type 'pointer to array of {}', an array, or a pointer to one, of a shape outside "
-           "the slice (only arrays of slice types, of fixed, positive lengths in every dimension)")
+           "the slice (only arrays of fixed, positive lengths in every dimension)")
 check("classify: a function-pointer signature refused only for an array's shape is aggregates' alone",
       ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
           + _shape_.format("pointer to a function type")) == ["aggregates"]
@@ -701,6 +701,23 @@ check("classify: a function-pointer signature refused only for an array's shape 
       and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
               + _shape_.format("int") + "; and its parameter 2 has type 'pointer to struct S', which holds a pointer "
               "to a structure or union: outside the slice until fn-ptr F3b-ii") == ["fn-ptr", "aggregates"])
+# Codex round 12 on #782, from the checker's own diagnostics: an array's
+# shape or element type behind more pointers, in a result, in a nested
+# signature and in a member is not fn-ptr's; with an F3b-ii reason besides,
+# fn-ptr is credited too; '&*' of a call returning an object pointer is
+# refused with the function-pointer one (#908).
+_r12_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (that member has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)) is outside the slice", ["aggregates"]),
+    ('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)) is outside the slice", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ["volatile", "aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension); and its parameter 2 has type 'pointer to a structure or union type', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii", ["fn-ptr", "aggregates"]),
+    ('slice.expr', "'&*' of a function call's result, a pointer, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
+]
+check("classify: round 12's array-shape, element-type, nested, member and '&*' diagnostics credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r12_))
 # Codex round 4 on #782, from the checker's own diagnostics: a pointer to
 # a function of the slice refused for a qualifier or an array of arrays is
 # not fn-ptr's; independent signature blockers are all credited; an

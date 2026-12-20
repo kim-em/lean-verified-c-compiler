@@ -18,7 +18,10 @@
    block, C17 6.5.2.2p9); and a function of the unit
    taking a pointer to a function, called back by the foreign side with
    one (an incoming parameter), and one returning a pointer to a
-   function, called back by the foreign side, which calls the result. */
+   function, called back by the foreign side, which calls the result;
+   and the null pointer across the boundary (C17 6.3.2.3p3, p4): passed
+   out and received back as a result, and passed in to a function of the
+   unit, which checks it before any call through it. */
 int putchar(int c);
 
 int fapply(int (*f)(int), int x);
@@ -29,6 +32,7 @@ int fdec(int x);
 int fcall7(int (*h)(int, int, int, int, int, int, int (*)(int)));
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
 int fpick(int (*(*pick)(int))(int), int k, int x);
+int fnull(int (*g)(int (*)(int)));
 
 static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
@@ -37,6 +41,7 @@ static int tri(int x) { return 3 * x; }
 static int useven(int a, int b, int c, int d, int e, int f, int (*g)(int)) { return g(a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f) + 1000; }
 static int uapply(int (*f)(int), int x) { return f(x) + 100; }
 static int (*upick(int k))(int) { return k ? sq : inc; }
+static int unull(int (*f)(int)) { return f == 0 ? 7 : f(1); }
 
 int main(void) {
   int (*k)(int) = fkeep(sq);
@@ -49,6 +54,8 @@ int main(void) {
   r += useven(6, 5, 4, 3, 2, 1, tri) - 1168;
   r += fvia(uapply, sq, 3) - 109;
   r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 30) - 31;
+  r += fkeep(0) == 0;
+  r += fnull(unull) - 7;
   putchar('0' + r / 10);
   putchar('0' + r % 10);
   putchar('\n');

@@ -482,9 +482,9 @@ theorem indet_no_toAbiRet {L : Linked} {cs : Array Composite} {es : Array EnumIn
 reaching its closing brace. C17 6.5.3.2p3 cancels `&*`, so the
 statement is `(void)make();`, defined by 6.9.1p12 (the value is
 discarded); the model evaluates the `*`, and the call's value is `.void`
-(`Step.nullStop`, `Step.retInternal`). The intake admits the
-object-pointer flavour and refuses the function-pointer one (`Slice`'s
-`.addrOf` arm, `Expr.callValued`); `Red.deref` is the same for both. -/
+(`Step.nullStop`, `Step.retInternal`). The intake refuses it for every
+pointer type since fn-ptr F3b-i (`Slice.derefCallCheck`,
+`Expr.callValued`); `Red.deref` is the same for all. -/
 
 /-- **`*` of a call's missing value has no step** (c17-162): the
 dereference needs a pointer (`Red.deref`). A redex fact: #908's

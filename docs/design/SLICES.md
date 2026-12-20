@@ -1417,9 +1417,11 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   but no step for one holding an indeterminate byte, `mixed`, where C17's
   `(void)&*p` is `(void)p`: docs/C-SEMANTICS.md, c17-155, #839; and
   `&*` of a call, or of a comma or conditional whose value may be one's,
-  is refused, `slice.expr`, since a call reaching its closing brace,
-  defined when its value is discarded, 6.9.1p12, gives the `*` no
-  value: c17-162, #908, tests/intake/reject/fnptr-addr-deref-call.c):
+  is refused, `slice.expr`, whatever the pointer type, an object
+  pointer's included (`Slice.derefCallCheck`), since a call reaching its
+  closing brace, defined when its value is discarded, 6.9.1p12, gives
+  the `*` no value: c17-162, #908, tests/intake/reject/fnptr-addr-deref-call.c
+  and addr-deref-call-*.c):
   `Slice.checkNode` and `Typed.node'` check its slice type (`Slice.Ty`,
   which forgets the qualifiers of pointees) against the decay's, and the
   frontend's typing (`WellTyped`) its C type.

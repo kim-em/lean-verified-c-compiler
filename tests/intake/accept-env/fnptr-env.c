@@ -28,3 +28,5 @@ int (*fgetdec(void))(int) { return fdec; }
    a call of a function of the unit. */
 int fcall7(int (*h)(int, int, int, int, int, int, int (*)(int))) { int r = h(1, 2, 3, 4, 5, 6, fdec); fenv_seen = r; return r; }
 int fpick(int (*(*pick)(int))(int), int k, int x) { int r = pick(k)(x); fenv_seen = r; return r; }
+/* A null pointer passed to a function of the unit. */
+int fnull(int (*g)(int (*)(int))) { int r = g(0); fenv_seen = r; return r; }
