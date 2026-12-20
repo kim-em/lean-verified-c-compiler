@@ -174,6 +174,12 @@ theorem condVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.E
     exact pureVal_cellsEq h e
   | _ => simp_all [condVal, ptrVal_cellsEq h, aliveB_cellsEq h]
 
+/-- An observation keeps every condition's value (`c_exec` carries a
+condition decided before it across, `CExec.observedLemmas`). -/
+theorem Observed.condVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) :
+    condVal X m' e = condVal X m e :=
+  condVal_cellsEq h.cellsEq e
+
 theorem condVal_of_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal X m e = some v) :
     condVal X m e = some v := by
   induction e using condVal.induct (X := X) (m := m) generalizing v with
@@ -1009,6 +1015,14 @@ theorem condVal_cvalOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : (con
 
 theorem cvalOf_eq {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {v : Int} (h : condVal ⟨L, a⟩ m e = some v) :
     cvalOf L a m e = v := by simp [cvalOf, h]
+
+theorem Observed.cvalOf_eq {m m' : Mem} (h : Observed m m') (L : Linked) (a : Act) (e : Ast.Expr) :
+    cvalOf L a m' e = cvalOf L a m e := by
+  simp [cvalOf, h.condVal_eq]
+
+theorem Observed.valOf_eq {m m' : Mem} (h : Observed m m') (L : Linked) (a : Act) (e : Ast.Expr) :
+    valOf L a m' e = valOf L a m e := by
+  simp [valOf, h.pureVal_eq]
 
 theorem exec_whileC_auto {c : Ast.Expr} {body k a stk m} (hv : (condVal ⟨L, a⟩ m c).isSome)
     (ht : ∀ m', Observed m m' → cvalOf L a m c ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) a stk m'))

@@ -20,8 +20,9 @@ by.
   types, unary minus and complement (`intUnary`: `-INT_MIN` has no value)
   and logical negation of such, or the read of an integer through a pointer, `*p` (the
   frontend's `a[k]` is `*(a + k)`), at any offset of a live object,
-  read-only ones included (`cellValAt`); `none` if `e` is of no such
-  form or an operation in it is undefined (`intArith`).
+  read-only ones included (`cellValAt`), or the difference `p - q` of
+  two pure pointer expressions (`ptrDiffVal`); `none` if `e` is of no
+  such form or an operation in it is undefined (`intArith`).
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
   `ptrCellAt`, `readPtr`), the decay of a named array of fixed length (`decayPtr`), and
@@ -215,9 +216,14 @@ def liveObjB (m : Mem) (b : BlockId) : Bool :=
   | some blk => blk.alive && blk.isObject
   | none => false
 
-/-- The value of `p - q` for pointers into one live object, the byte
-distance `o₁ - o₂` a multiple of the element size `sz` and the quotient
-representable in the result's type (`Red.ptrDiff`). -/
+/-- The value of `p - q` (`Red.ptrDiff`) for two pointers into one live
+object block, the byte distance `o₁ - o₂` of their raw offsets a
+multiple of the element size `sz` and the quotient representable in the
+result's type. The check is the block's (`Mem.SameObj.blk`), not C's
+same array (C17 6.5.6p9): it neither bounds the offsets nor asks one
+array subobject, so the starts of two rows of one matrix have a
+difference here, the model's choice documented in docs/C-SEMANTICS.md
+(`Mem.SameObj`). -/
 def ptrDiffVal (T : Target) (m : Mem) (k : IntKind) (sz : Nat) : Ptr → Ptr → Option Int
   | .blk b₁ o₁, .blk b₂ o₂ =>
     if b₁ = b₂ ∧ liveObjB m b₁ = true ∧ 0 < sz ∧ ((o₁ : Int) - o₂) % (sz : Int) = 0 ∧
