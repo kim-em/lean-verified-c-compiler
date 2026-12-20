@@ -109,8 +109,9 @@ abbrev ckAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u ckDecl ckBod
 `b + 3`. -/
 abbrev ckBAct (u : Nat) (b : BlockId) : Act := bindFrom (ckAct u b) ["s", "i"] (b + 2)
 
-/-- The activation of the loop's body: `b` and `w` in `c` and `c + 1`. -/
-abbrev ckIAct (u : Nat) (b c : BlockId) : Act := bindFrom (ckBAct u b) ["b", "w"] c
+/-- The activation of the loop's body from the loop's `A`: `b` and `w`
+in `c` and `c + 1`. -/
+abbrev ckIAct (A : Act) (c : BlockId) : Act := bindFrom A ["b", "w"] c
 
 /-- The memory at `checksum`'s entry from the caller's `m`, for the call
 `checksum(data, 8)` with `data` the start of block `bd`. -/
@@ -119,27 +120,57 @@ abbrev ckEntry (m : Mem) (bd : BlockId) : Mem := pushArgs m ckBody.params.toList
 /-- `checksum`'s local `x`. -/
 def ckLV (x : String) : LocalVar := ((Act.start 0 ckDecl ckBody).localVar x).get!
 
+/-- **An activation of `checksum`'s block** (in a pass of its loop, the
+loop body's earlier bindings of `b` and `w` stay, shadowed): of unit
+`u`, `checksum`'s, its parameters `data` and `n` in the blocks `b` and
+`b + 1`, its locals `s` and `i` in `b + 2` and `b + 3`. -/
+structure CkA (u : Nat) (b : BlockId) (A : Act) : Prop where
+  unit : A.unit = u
+  fn : A.fn = ckDecl
+  body : A.body = ckBody
+  data : A.locals "data" = some b
+  n : A.locals "n" = some (b + 1)
+  s : A.locals "s" = some (b + 2)
+  i : A.locals "i" = some (b + 3)
+
 section
-variable {L : Linked} {u : Nat} {b c : BlockId}
+variable {L : Linked} {u : Nat} {b c : BlockId} {A : Act}
 
-theorem ckBAct_lv (x : String) (hx : x = "s" ∨ x = "i") : (ckBAct u b).localVar x = some (ckLV x) := by
-  rcases hx with rfl | rfl <;> rfl
-theorem ckIAct_lv (x : String) (hx : x = "s" ∨ x = "i" ∨ x = "b" ∨ x = "w") :
-    (ckIAct u b c).localVar x = some (ckLV x) := by
-  rcases hx with rfl | rfl | rfl | rfl <;> rfl
+theorem ckA_start : CkA u b (ckBAct u b) where
+  unit := rfl
+  fn := rfl
+  body := rfl
+  data := by simp [Act.bind, bindFrom]
+  n := by simp [Act.bind, bindFrom]
+  s := by simp [Act.bind, bindFrom]
+  i := by simp [Act.bind, bindFrom]
 
-theorem ckBAct_s : (ckBAct u b).locals "s" = some (b + 2) := by simp [Act.bind, bindFrom]
-theorem ckBAct_i : (ckBAct u b).locals "i" = some (b + 3) := by simp [Act.bind, bindFrom]
-theorem ckIAct_data : (ckIAct u b c).locals "data" = some b := by simp [Act.bind, bindFrom]
-theorem ckIAct_n : (ckIAct u b c).locals "n" = some (b + 1) := by simp [Act.bind, bindFrom]
-theorem ckIAct_s : (ckIAct u b c).locals "s" = some (b + 2) := by simp [Act.bind, bindFrom]
-theorem ckIAct_i : (ckIAct u b c).locals "i" = some (b + 3) := by simp [Act.bind, bindFrom]
-theorem ckIAct_b : (ckIAct u b c).locals "b" = some c := by simp [Act.bind, bindFrom]
-theorem ckIAct_w : (ckIAct u b c).locals "w" = some (c + 1) := by simp [Act.bind, bindFrom]
-theorem ckBAct_n : (ckBAct u b).locals "n" = some (b + 1) := by simp [Act.bind, bindFrom]
-theorem ckIAct_fn : (ckIAct u b c).fn = ckDecl := rfl
-theorem ckBAct_fn : (ckBAct u b).fn = ckDecl := rfl
-theorem ckIAct_unit : (ckIAct u b c).unit = u := rfl
+theorem CkA.inner (hA : CkA u b A) (c : BlockId) : CkA u b (ckIAct A c) where
+  unit := hA.unit
+  fn := hA.fn
+  body := hA.body
+  data := by simp [Act.bind, bindFrom, hA.data]
+  n := by simp [Act.bind, bindFrom, hA.n]
+  s := by simp [Act.bind, bindFrom, hA.s]
+  i := by simp [Act.bind, bindFrom, hA.i]
+
+theorem ckIAct_b : (ckIAct A c).locals "b" = some c := by simp [Act.bind, bindFrom]
+theorem ckIAct_w : (ckIAct A c).locals "w" = some (c + 1) := by simp [Act.bind, bindFrom]
+
+theorem CkA.lv_eq (hA : CkA u b A) {x : String} (hx : x = "data" ∨ x = "n" ∨ x = "s" ∨ x = "i" ∨ x = "b" ∨ x = "w") :
+    A.localVar x = some (ckLV x) := by
+  simp only [Act.localVar, hA.body, ckLV]
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+theorem CkA.declVol (hA : CkA u b A) {x : String}
+    (hx : x = "data" ∨ x = "n" ∨ x = "s" ∨ x = "i" ∨ x = "b" ∨ x = "w") :
+    VerifiedCC.Logic.declVol ⟨L, A⟩ (.local x) = false := by
+  simp only [VerifiedCC.Logic.declVol, hA.lv_eq hx]
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+end
+
+section
+variable {L : Linked}
 
 theorem ckLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (ckLV "s") 4 false := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
@@ -231,8 +262,9 @@ theorem sumTo_lt : ∀ {j : Nat}, j ≤ 8 → sumTo j < 2 ^ 32
   | j + 1, hj => by rw [sumTo_succ]; exact step_lt (sumTo_lt (by omega)) (word_lt (by omega))
 
 section
-variable {L : Linked} {u : Nat} {b c : BlockId} {M : Mem} (hT : L.target = Target.x86_64_linux)
-include hT
+variable {L : Linked} {u : Nat} {b c : BlockId} {A : Act} {M : Mem} (hT : L.target = Target.x86_64_linux)
+  (hA : CkA u b A)
+include hT hA
 
 /-- **`(s << 5 | s >> 27) ^ *w`** is `step s v`, for `s`'s cell holding
 `s` and `w`'s the pointer `4 i` bytes into the array's block, whose
@@ -240,22 +272,22 @@ word `i` is `v`. -/
 theorem pureVal_stepE {s v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : Int)) (hs32 : s < 2 ^ 32)
     {bd : BlockId} {o : Nat} (hw : ptrCellAt M (c + 1) 0 8 = some (.blk bd o))
     (hv : cellValAt M bd o 4 false 4 = some (v : Int)) (hv32 : v < 2 ^ 32) (l lw : List SrcPos) :
-    pureVal ⟨L, ckIAct u b c⟩ M (stepE l lw) = some ((step s v : Nat) : Int) := by
-  have hrs : ∀ l₁ l₂, pureVal ⟨L, ckIAct u b c⟩ M (rdV "s" tU l₁ l₂) = some (s : Int) := fun l₁ l₂ =>
-    pureVal_rdInt rfl rfl (by simp [refBlock, ckIAct_s]) (access_tU hT) hs
-  have hshl := pureVal_opU (X := ⟨L, ckIAct u b c⟩) (m := M) (o := .shl) (l := l[3]!) (hrs l[0]! l[1]!)
+    pureVal ⟨L, ckIAct A c⟩ M (stepE l lw) = some ((step s v : Nat) : Int) := by
+  have hrs : ∀ l₁ l₂, pureVal ⟨L, ckIAct A c⟩ M (rdV "s" tU l₁ l₂) = some (s : Int) := fun l₁ l₂ =>
+    pureVal_rdInt rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, (hA.inner c).s]) (access_tU hT) hs
+  have hshl := pureVal_opU (X := ⟨L, ckIAct A c⟩) (m := M) (o := .shl) (l := l[3]!) (hrs l[0]! l[1]!)
     (show pureVal _ M (cI 5 l[2]!) = some 5 from rfl) rfl rfl
-  have hshr := pureVal_opU (X := ⟨L, ckIAct u b c⟩) (m := M) (o := .shr) (l := l[7]!) (hrs l[4]! l[5]!)
+  have hshr := pureVal_opU (X := ⟨L, ckIAct A c⟩) (m := M) (o := .shr) (l := l[7]!) (hrs l[4]! l[5]!)
     (show pureVal _ M (cI 27 l[6]!) = some 27 from rfl) rfl rfl
   rw [intArith_shl5] at hshl
   rw [intArith_shr27] at hshr
-  have hor := pureVal_opU (X := ⟨L, ckIAct u b c⟩) (m := M) (o := .bitOr) (l := l[8]!) hshl hshr rfl rfl
+  have hor := pureVal_opU (X := ⟨L, ckIAct A c⟩) (m := M) (o := .bitOr) (l := l[8]!) hshl hshr rfl rfl
   rw [intArith_rotl hs32] at hor
-  have hpw : ptrVal ⟨L, ckIAct u b c⟩ M (rdV "w" tPcU lw[0]! lw[1]!) = some (.blk bd o) :=
-    ptrVal_rdLocal rfl rfl (by simp [refBlock, ckIAct_w]) (access_tPcU hT) hw
-  have hst : pureVal ⟨L, ckIAct u b c⟩ M (starW lw) = some (v : Int) := by
+  have hpw : ptrVal ⟨L, ckIAct A c⟩ M (rdV "w" tPcU lw[0]! lw[1]!) = some (.blk bd o) :=
+    ptrVal_rdLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_w]) (access_tPcU hT) hw
+  have hst : pureVal ⟨L, ckIAct A c⟩ M (starW lw) = some (v : Int) := by
     rw [pureVal_derefInt rfl (by simp [volFree, namedObj, ptrObj]) hpw (access_tcU hT), hv]
-  have hx := pureVal_opU (X := ⟨L, ckIAct u b c⟩) (m := M) (o := .bitXor) (l := l[9]!) hor hst rfl rfl
+  have hx := pureVal_opU (X := ⟨L, ckIAct A c⟩) (m := M) (o := .bitXor) (l := l[9]!) hor hst rfl rfl
   rw [intArith_step hs32 hv32] at hx
   exact hx
 
@@ -264,17 +296,17 @@ bytes into the array's block, for `data`'s cell holding the array's
 start and `i`'s holding `i < 8`. -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi8 : i < 8) (hD : CellAt M bd 32 16) (l : List SrcPos) :
-    argVals ⟨L, ckIAct u b c⟩ M [elemP l] = some [.ptr (.blk bd (4 * i))] := by
+    argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (4 * i))] := by
   obtain ⟨blk, hb, hok⟩ := hD
-  have hpd : ptrVal ⟨L, ckIAct u b c⟩ M (rdV "data" tPcU l[0]! l[1]!) = some (.blk bd 0) :=
-    ptrVal_rdLocal rfl rfl (by simp [refBlock, ckIAct_data]) (access_tPcU hT) hd
-  have hri : pureVal ⟨L, ckIAct u b c⟩ M (rdV "i" tI l[2]! l[3]!) = some (i : Int) :=
-    pureVal_rdInt rfl rfl (by simp [refBlock, ckIAct_i]) (access_tI hT) hi
+  have hpd : ptrVal ⟨L, ckIAct A c⟩ M (rdV "data" tPcU l[0]! l[1]!) = some (.blk bd 0) :=
+    ptrVal_rdLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, (hA.inner c).data]) (access_tPcU hT) hd
+  have hri : pureVal ⟨L, ckIAct A c⟩ M (rdV "i" tI l[2]! l[3]!) = some (i : Int) :=
+    pureVal_rdInt rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, (hA.inner c).i]) (access_tI hT) hi
   have hpa := ptrVal_ptrAdd (sz := 4) (pt := tPcU) (cat := .rvalue) (l := l[4]!) hpd hri hb hok.2.1
     (by simp [Block.isObject, hok.2.2.1]) (Nat.zero_le _) (by omega) (by have := hok.2.2.2.1; omega)
-  have hel : ptrVal ⟨L, ckIAct u b c⟩ M (elemP l) = some (.blk bd (4 * i)) := by
+  have hel : ptrVal ⟨L, ckIAct A c⟩ M (elemP l) = some (.blk bd (4 * i)) := by
     rw [ptrVal_addrOf, locVal_deref, hpa]; congr 2; omega
-  have hpv : pureVal ⟨L, ckIAct u b c⟩ M (elemP l) = none := by simp [pureVal]
+  have hpv : pureVal ⟨L, ckIAct A c⟩ M (elemP l) = none := by simp [pureVal]
   simp [argVals, argVal, hpv, hel]
 
 /-- **`(const unsigned *)b`**, for `b` holding the pointer `4 i` bytes
@@ -282,12 +314,12 @@ into the array's block, is the same pointer: it is aligned for
 `unsigned` (C17 6.3.2.3p7). -/
 theorem ptrVal_castB {bd : BlockId} {i : Nat} (hb : ptrCellAt M c 0 8 = some (.blk bd (4 * i)))
     (hD : CellAt M bd 32 16) (l : List SrcPos) (f₁ f₂ : Bool) :
-    ptrVal ⟨L, ckIAct u b c⟩ M (castB l f₁ f₂) = some (.blk bd (4 * i)) := by
+    ptrVal ⟨L, ckIAct A c⟩ M (castB l f₁ f₂) = some (.blk bd (4 * i)) := by
   obtain ⟨blk, hbk, hok⟩ := hD
   have ha : ptrAlign L.target (L.prog u) tcU = 4 := by rw [hT]; rfl
-  exact ptrVal_castLocal rfl rfl (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl rfl hbk hok.2.1
-    (by simp only [ckIAct_unit]; rw [ha]; exact Nat.dvd_mul_right 4 i)
-    (by simp only [ckIAct_unit]; rw [ha]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
+  exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl rfl hbk hok.2.1
+    (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_mul_right 4 i)
+    (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
 end
 
 end TrackerTheorems.Words
