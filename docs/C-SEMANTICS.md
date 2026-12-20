@@ -720,7 +720,9 @@ positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
 `Step.initIndet` path of the declaration the semantics has no step for
 the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
 the bytes are those of `1.0f` and it gives 1. The intake admits it on a
-member of a structure without an initialiser, as here, and, since #949,
+member of a structure without an initialiser, as here, on a scalar
+`float` or `double` whose address is taken (since #927, through a
+character view of it), and, since #949,
 on a member read after a structure assignment copies the indeterminate
 bytes (`out = in; return
 out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean

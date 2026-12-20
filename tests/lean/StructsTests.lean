@@ -1288,10 +1288,11 @@ theorem agg_frag_intake : True := by
 
 /-- The floating spellings of `c17-147` (docs/C-SEMANTICS.md): a read at
 `float` or `double` of a member with indeterminate bytes (written in part
-through a character view of its structure), and of a member a structure
-assignment copied them into (since #949), is admitted until #574
-lands. -/
+through a character view of its structure), of a scalar whose address
+is taken (since #927), and of a member a structure assignment copied
+them into (since #949), is admitted until #574 lands. -/
 theorem agg_indet_float_intake : True := by
+  run_tac expectEq (accepted "int main(void) { float f; unsigned char *p = (unsigned char *)&f; p[2] = 0x80; p[3] = 0x3f; return f >= 0.0f; }") true
   run_tac expectEq (accepted "struct F { float f; }; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; return in.f >= 0.0f; }") true
   run_tac expectEq (accepted "struct F { float f; } out; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; out = in; return out.f >= 0.0f; }") true
   run_tac expectEq (accepted "struct D { double d; }; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; return in.d >= 0.0; }") true
