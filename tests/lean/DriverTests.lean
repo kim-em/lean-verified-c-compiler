@@ -1457,6 +1457,21 @@ def nValue (src : String) : Option Int :=
       | _ => none
   | .error _ => none
 
+/-- The scalar leaves of the typed initialiser of the global `name` of
+`src`, in order: `some v` for an integer constant `v`, `none` for any
+other scalar (zero-initialised subobjects and strings are left out). -/
+partial def typedLeaves (src name : String) : Option (List (Option Int)) :=
+  let rec go : LeanCFrontend.Ast.StaticInit → List (Option Int)
+    | .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _) => [some v]
+    | .scalar _ => [none]
+    | .array es | .struct es => es.toList.flatMap go
+    | .union _ v => go v
+    | _ => []
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else g.init.map fun i => go i.typed
+  | .error _ => none
+
 /-- The frontend's error for `src` (empty if it elaborates). -/
 def parseError (src : String) : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
@@ -1879,6 +1894,13 @@ theorem bool_init_comp : True := by
   -- mixed aggregate.
   run_tac expectEq (boolInitCols "int g; struct T { int *p; int n; };\nstruct { struct T t; } s = { (struct T){ &g, (int)((char *)0 + 5) } };") (some [(2, 30)])
   run_tac expectEq (boolInitCols "typedef struct { int n; } T;\nstruct { T t; } s = { (T){7} };") (some [(2, 23)])
+  -- The pinned frontend's GNU expansion of an unknown-bound array
+  -- literal compares element types with qualifiers dropped, so
+  -- `(const int[]){7}` initialises an `int a[2]` member (its typed
+  -- member holds 7); the driver refuses the literal at its `(` (Codex
+  -- round 16 on PR #848).
+  run_tac expectEq (typedLeaves "struct { int a[2]; } s = { .a = (const int[]){7} };" "s") (some [some 7])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a = (const int[]){7} };") (some [(1, 33)])
   run_tac expectEq (boolInitCols "struct S { char a[4]; } s = { (\"abc\") };") (some [])
   run_tac expectEq (boolInitCols "struct S { char a[4]; int *p; } s = { (\"abc\"), 0 };") (some [])
   run_tac expectEq (boolInitCols "struct S { int *p; } a[2] = { [__builtin_constant_p(1)] = { 0 } };") (some [(1, 32)])
@@ -2021,10 +2043,16 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s[3] = { [0 ... 1] = { 0 && &missing }, [0 ... 1] = { 1 } };") (some [(1, 68)])
   -- An array designator's index expression is scanned.
   -- But only in the aggregate's own lists: one in a compound literal's
-  -- list inside a `sizeof` operand is that operand's, skipped; and a
-  -- call converting its argument to `_Bool` there is skipped too
-  -- (Codex round 15 on PR #848: both unevaluated, C17 6.5.3.4p2).
+  -- list inside a grouped `sizeof` operand is that operand's, which
+  -- BoolInit skips (the frontend's elaboration still checks the index,
+  -- C17 6.7.9p6: an index 2 there is `init.designator`); and a call
+  -- converting its argument to `_Bool` there is skipped too (Codex
+  -- round 15 on PR #848: both unevaluated, C17 6.5.3.4p2). The skip is
+  -- lexical: with no parentheses round the literal it skips `(int[2])`
+  -- only and scans the list, refusing the defined program (Codex round
+  -- 16 on PR #848).
   run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 0)] = 1 }) }; return s.n; }") (some [])
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a;\nint f(void) {\n  static struct { int n; } s = { sizeof (int[2]){ [_Generic(&a, int *: 0)] = 1 } };\n  return s.n;\n}") (some [(3, 62)])
   run_tac expectEq (boolInitCols "int call(_Bool); int obj; struct { int n; } s = { sizeof call(&obj) };") (some [])
   run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])
   run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0) ... 1] = 7 };") (some [(1, 61)])
@@ -2056,6 +2084,10 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "static int v; struct S { int a; int b; } s = { .b = 0 && &v, .a = 1, 0 };") (some [(1, 59)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
+  -- A string matched to a `_Bool` member is scanned with that
+  -- allowlist (it decays and converts, C17 6.3.2.1p3, 6.3.1.2p1), not
+  -- skipped as a character array's code units (Codex round 16 on PR #848).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { \"x\" };") (some [(1, 27)])
   -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[3]) };") (some [(1, 89)])

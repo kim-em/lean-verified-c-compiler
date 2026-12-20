@@ -14022,7 +14022,9 @@ and a structure or union's (sketch; the docstring is normative:
 `Driver.BoolInit.compInitBad`, with `Driver.BoolInit.compKwBad`,
 `Driver.BoolInit.compLitPos` and `Driver.BoolInit.typedefScan`;
 milestone 12's RC-1b, issue #807): no `_Bool` or `typeof` keyword, or
-identifier spelled as a `_Bool` typedef name, anywhere in it; no
+identifier spelled as one `typedefScan` collects (a `_Bool` typedef
+name, or a name such a declaration mentions: `.plain` after `typedef
+__typeof__(plain) T;`), anywhere in it; no
 compound literal as the whole initialiser or a whole list element; and
 the array designators' indices in its own lists and its integer members' surviving
 initialisers scanned as integer objects' initialisers. Its pointer

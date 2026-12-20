@@ -71,7 +71,9 @@ allowlists:
   keyword (so no cast and no `sizeof`), string or other brace;
 * any other integer object, outside the operand of `sizeof` or
   `_Alignof` (C23 `alignof`, GNU `__alignof__`), which is not evaluated
-  (so C23's `alignof(typeof(true))` passes): no `_Bool` (or C23 `bool`)
+  (so C23's `alignof(typeof(true))` passes), as far as `intInitBadBy`'s
+  lexical skip finds the operand (it can stop short of it, refusing
+  more: `sizeof (int[2]){ 1 }` skips `(int[2])` only): no `_Bool` (or C23 `bool`)
   keyword, no `typeof`, `typeof_unqual` or `__typeof__`, and no typedef
   name that may name `_Bool` (`boolTypedefs`) (no conversion to `_Bool`
   by a cast, written, through a typedef name or through `typeof`, as
@@ -196,7 +198,9 @@ names are not in the elaborated program for a type-based check. Each
 array designator's index (both ends of a GNU range) in the aggregate's
 own initialiser lists (those `leafRanges` walks; one inside an
 element's expression, in a compound literal's list, is that
-expression's scan's, which skips a `sizeof` operand) gets the integer
+expression's scan's, whose `sizeof` skip is lexical, `intInitBadBy`'s,
+and can stop before the literal's braces: `sizeof (int[2]){ [i] = 1 }`
+skips `(int[2])` and scans the list) gets the integer
 object's scan too, whatever the designated member's type (C17
 6.7.9p6). The
 scans are conservative source restrictions: they refuse defined
@@ -975,7 +979,9 @@ def scopeHazard (toks : Array Token) (p : Program) : Bool :=
 
 /-- The first token of a structure or union object's initialiser that
 may convert to `_Bool`: a `_Bool` or `typeof` keyword, or an identifier
-spelled as a typedef name of `bt` (`boolTypedefs`), anywhere, the
+whose spelling is in `bt` (`boolTypedefs`: typedef names and the names
+those declarations mention, an object's `plain` in `typedef
+__typeof__(plain) T;` included), anywhere, the
 operands of `sizeof` included (refusing more): a spelling check. The
 slice excludes `_Bool` members (`Slice.memberOk`), but this scan runs
 before the slice: `compInitBad` scans such a member's surviving
@@ -1023,7 +1029,8 @@ nested lists entered. `none` if the tokens do not have that shape as
 far as this pass checks (the scan then refuses); it does not validate
 the grammar (a `.` skips the token after it, whatever that is): the
 caller's tokens are the parsed unit's, which the frontend accepted as
-C17 6.7.9 initialisers. One pass over the list. -/
+initialisers in the active dialect (C17 6.7.9, and GNU ranges `[k ...
+l]` in a GNU one). One pass over the list. -/
 def leafRanges (toks : Array Token) (i lvl : Nat) (st : Bool) (acc : Array (Nat × Nat × Bool)) :
     Option (Array (Nat × Nat × Bool)) :=
   if lvl == 0 then some acc else
@@ -1338,7 +1345,9 @@ position (the object's own if a non-zero initialiser is not found, or
 for a compound literal's object), in source order (the driver reports
 the first; bucketed by token index, linear in the unit's tokens plus the
 results). The tokens are indexed by position
-once, and each object's initialiser is scanned once: the check is
+once, and each object's initialiser span gets a bounded number of
+passes (an aggregate's: the keyword check, `leafRanges`, the ownership
+entries and the element scans): the check is
 linear in the size of the unit plus the sum of the scanned initialiser
 spans and of the declarator searches for their `=` (`afterEq`; both
 overlapping for nested static objects, see the module doc; a compound
