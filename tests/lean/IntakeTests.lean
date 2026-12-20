@@ -3142,7 +3142,9 @@ private def fnPtrE (f : FunType) : Expr :=
 /-- A pointer to a prototyped, non-variadic function of the slice's
 parameters and result is a slice type (`Ty.fn`); a variadic, an
 unprototyped one, and one taking a function pointer (or a pointer to an
-array of them) are not; one taking a pointer to an array of `int` is. -/
+array of them) are not; one taking a pointer to an array of `int` is.
+A floating scalar alone, as the result (`double (*)(int)`) or as a
+parameter (`int (*)(double)`), is refused too (`Ty.fnSigOk`). -/
 theorem fnptr_slice_types :
     QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
       QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
@@ -3151,7 +3153,9 @@ theorem fnptr_slice_types :
       QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.int .int) 3)) .nil))) ∧
       QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
-        none := by
+        none ∧
+      QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [dblQ])) = none := by
   decide +kernel
 
 /-- Every pointer conversion from or to a function pointer is refused

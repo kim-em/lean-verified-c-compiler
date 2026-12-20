@@ -685,7 +685,7 @@ while keeping the unit well typed (#368).
 
 **Admitted since the frontend pin of #887: `(void *)0` against a
 function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
-p` (so `p == NULL` with glibc's `NULL`) and `(F)(void *)0` are admitted:
+p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)0)`; C17 7.19p3 leaves its spelling to the implementation) and `(F)(void *)0` are admitted:
 the pinned frontend converts the null pointer constant by
 `nullToPointer`, as C17 6.3.2.3p3 makes it (tests/intake/accept/funptr.c).
 Before that pin it gave a `pointerToPointer` between `void *` and the

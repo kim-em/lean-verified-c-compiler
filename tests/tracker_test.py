@@ -597,7 +597,8 @@ check("classify: a conversion between a function pointer and an object pointer (
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
           "between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer "
-          "alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any "
+          "alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, "
+          "6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any "
           "other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
           "J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
       and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 "

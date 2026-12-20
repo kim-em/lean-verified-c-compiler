@@ -1422,7 +1422,9 @@ result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
 union member holding one (`Slice.memberOk`: a definition of an object
 of such a type, a `.member` expression naming the member, and assignment
-of the aggregate; access through an object pointer, above, is F3a's), a
+of the aggregate, whose message is for now the generic layout one of
+`checkAggAssign`, not naming F3b (#782 adds the clause); access through
+an object pointer, above, is F3a's), a
 pointer conversion
 between distinct function pointer types (`Slice.ptrToPtrConv`, C17
 6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
@@ -1443,8 +1445,8 @@ from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
 `&fp`: a copy of a function pointer object's bytes passes its address,
 an object pointer, which F3a admits). The null pointer constant
 `(void *)0` compared with a function pointer, in either order, or cast
-to one (`p == (void *)0`, `(void *)0 == p`, so `p == NULL` with glibc's
-`NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) is admitted since the
+to one (`p == (void *)0`, `(void *)0 == p`, so `p == NULL` with `<stddef.h>`'s
+`NULL` as the host's GCC defines it, `((void *)0)`, tests/intake/accept/funptr.c, and `(F)(void *)0`; C17 6.3.2.3p3) is admitted since the
 lean-c-frontend pin of #887, which converts it as a null pointer
 constant (`nullToPointer`; tests/intake/accept/funptr.c). An earlier
 frontend gave it as `pointerToPointer` between `void *` and the function

@@ -767,7 +767,9 @@ to a pointer to a function: a conversion between two pointers to
 function types (6.3.2.3p8) is fn-ptr F3b's, and one between a pointer to
 a function and an object pointer or `void *` is refused whatever the
 value (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4, an
-implicit one violating 6.5.16.1p1; of any other value it is no C17
+implicit one violating a constraint of assignment, 6.5.16.1p1, of
+equality, 6.5.9p2, or of a conditional's operands, 6.5.15p3; of any
+other value it is no C17
 conversion, J.5.7's extension), except a null
 pointer constant's (`nullToPointer`). Its value is the
 operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1057,7 +1059,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until fn-ptr F3b"
       else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
@@ -4764,8 +4766,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- refers to besides: a function designator a retained typed
   -- initialiser evaluates though the flattened one drops it (`static F p
   -- = missing ? impl : 0;`, C17 6.9p3, fn-ptr F3a's seventeenth review).
+  let usedAll := C.usedSyms p ++ defs₀.refs.toList
   let defs : Result := defs₀ ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p ++ defs₀.refs.toList) f) ok
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>
