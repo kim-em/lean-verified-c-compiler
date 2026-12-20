@@ -787,7 +787,11 @@ back to a pointer to a structure of a stricter alignment
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
 subscript takes, and `dsum.c`, once the slice took those (#869), by
 `dnorm.c`, a pointer to `const double` (a qualified floating type,
-#870).
+#870); and `bytes.c`, the `provenance` demo until the intake took a
+byte view of an integer variable written inline (#361 P1,
+`Slice.varView`), by `bytetype.c`, a byte member read through a
+type-changing pointer conversion written inline, as expat's
+`SB_BYTE_TYPE` reads it.
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,

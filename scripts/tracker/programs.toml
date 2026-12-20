@@ -598,6 +598,16 @@ root = "scripts/tracker/classics"
 srcs = ["bytes.c"]
 link = true
 run = true
+
+[[program]]
+name = "bytetype"
+title = "A tokenizer's byte classes (a byte member through a cast)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bytetype.c"]
+link = true
+run = true
 witness = "provenance"
 
 [[program]]
