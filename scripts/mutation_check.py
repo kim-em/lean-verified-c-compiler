@@ -15161,7 +15161,7 @@ MUTATIONS += [
     dict(id="vp-condarms-member",
          what="Slice.checkMemberCondArms: skipped for member accesses",
          file=SLICE,
-         hunks=[("""  | .mk (.deref q _) .. => checkCondArms .base loc q""", """  | .mk (.deref q _) .. => ok""")],
+         hunks=[("""  | .mk (.deref q _) .. => checkCondArms .base loc ty q""", """  | .mk (.deref q _) .. => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-startsaddrderef",
          what="Slice.startsCls: a chain stops at &*q, so its start is judged against the outer destination",
