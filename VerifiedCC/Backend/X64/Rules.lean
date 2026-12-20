@@ -62,11 +62,13 @@ namespace Mx
 
 /-- Not a call: the instructions a rule's code may contain. -/
 def Instr.straight : Instr → Bool
-  | .call .. | .callInd .. => false
+  | .call .. | .callInd .. | .vload .. | .vstore .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
-suspends the frame; it is a fixed rule's, not a rule's, code). -/
+suspends the frame; it is a fixed rule's, not a rule's, code), and no
+volatile access (`vload`, `vstore`: its step has an event, which `exec`,
+the rules' semantics, does not run; volatile part (c)). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/

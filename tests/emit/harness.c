@@ -26,10 +26,11 @@ int main(void) {
   /* table[0] is the address of the unit's counter (7): a relocated object
      address, in the non-PIE link and in the PIE. */
   printf("%d\n", *(const int *)table[0]);
-  /* Volatile accesses: buf[2..3] = 0x0403 loaded, its low byte stored at
-     buf[0], then the eight bytes loaded, plus the counter (7), plus
-     0x0403 (all 16 bits of the first load). */
-  unsigned char buf[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  /* Volatile accesses: buf[2..3] = 0x8403 loaded (zero-extended), its
+     low byte stored at buf[0], then the eight bytes loaded, plus vcount
+     (0x89ABCDEF, zero-extended), plus 0x8403 (all 16 bits of the first
+     load). */
+  unsigned char buf[8] = {1, 2, 3, 0x84, 5, 6, 7, 8};
   unsigned long vx = (unsigned long)volx(buf);
   printf("%lx %d\n", vx, buf[0]);
   return 0;

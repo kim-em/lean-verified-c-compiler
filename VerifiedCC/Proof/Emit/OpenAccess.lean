@@ -12,8 +12,10 @@ Volatile part (c): a volatile access (`Mx.Instr.vload`, `vstore`) is a
 `.vol` event of the source, which the target must perform as the one
 labelled step of the access's instruction (`loadAt`, `storeAt`: a load
 or store through `[rcx]`), matched through `Abi.AccsMatch.vol`. The
-emission proof's other steps only need their labels quiet (`Quiet`), so
-`OutA`'s list of accesses is unused there; here it is the exact list.
+ordinary instruction steps of the access sequences and of the code
+around them only need their labels quiet (`Quiet`), so `OutA`'s list of
+accesses is unused there; here it is the exact list. (Boundary steps, a
+call out or a return to the environment, match boundary events.)
 
 * `outA_loadAt`, `outA_storeAt`: an instruction of `loadAt`, `storeAt`
   that ends in a successor state was granted exactly one access, the

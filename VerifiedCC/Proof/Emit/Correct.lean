@@ -44,7 +44,10 @@ This file reduces it to per-step obligations, and proves the reduction.
   an external call returned, or just after a volatile load's access,
   before its result's store, `ContSite`): the program counter at the placed code
   (`Placement`, from the link), `rsp` at the frame, every virtual
-  register's home holding its value (`HomeIn`, as `HomeVal`), the frames
+  register's home holding its value (`HomeIn`, as `HomeVal`; at
+  `EntryAt` and `ContAt`, every home but a pending destination's: a
+  call's or a volatile load's result is in its register, still to be
+  stored into its home by `callRet`, if it has a destination), the frames
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),

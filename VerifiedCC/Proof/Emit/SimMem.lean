@@ -127,7 +127,8 @@ theorem ofBytes_toNat {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.byte
   simp only [Mx.ofBytes, Bridge.Flat.ofBytes, BitVec.toNat_ofNat]
   exact Nat.mod_eq_of_lt (by omega)
 
-/-- The bytes of a stack argument read at its width are its value's. -/
+/-- A width's worth of bytes are recovered from the ABI value made of
+them (a stack argument's, a volatile load's from any operand). -/
 theorem valBytes_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
     Abi.valBytes (.mk w.n ((Mx.ofBytes bs).setWidth w.n)) = bs := by
   have hlt := natOfBytes_lt bs
@@ -654,9 +655,11 @@ theorem seq_storePre {I : Image} {F : Fault → Prop} {Q : MachineData → Prop}
     fun d ⟨h1, h2⟩ hS2 => seq_addr hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) fun e he heA =>
       hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
 
-/-- **`vstore` at a body position**: the store's code, whose last
-instruction's step, labelled (`.mem`) by its one write, matches the
-source's volatile store event (`Abi.AccsMatch.vol`). -/
+/-- **`vstore` at a body position**: when the source's `vexec`
+succeeds, the store's code, whose last instruction's step, labelled
+(`.mem`) by its one write, matches the source's volatile store event
+(`Abi.AccsMatch.vol`); when it fails, the source goes wrong
+(`Step.volWrong`) and nothing is matched. -/
 theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {is : List Mx.Instr} {term : Mx.Term}
@@ -812,9 +815,10 @@ theorem vexec_vload_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat �
       · cases hl
       · split at hl <;> cases hl
 
-/-- **`vload` at a body position**: its address and its access, whose
-step, labelled (`.mem`) by its one read, matches the source's volatile
-load event (`Abi.AccsMatch.vol`); the
+/-- **`vload` at a body position**: when the source's `vexec`
+succeeds, its address and its access, whose step, labelled (`.mem`) by
+its one read, matches the source's volatile load event
+(`Abi.AccsMatch.vol`; when it fails, the source goes wrong); the
 code after it, a call's `callRet`, is the continuation (`ContAt`, through
 `ContSite`). -/
 theorem simAt_vload {E : ECtx} (hP : Placed E)

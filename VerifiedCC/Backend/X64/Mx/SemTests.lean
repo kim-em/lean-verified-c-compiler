@@ -30,8 +30,15 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   bytes, labelled, the next byte and the source kept),
   `vload_unmapped_wrong`, `vload_wide_unmapped_wrong` (only its second
   byte unmapped), `vstore_readonly_wrong`, `vstore_wide_retaddr_wrong`
-  (only its second byte the return address's), `exec_vol_stuck` (`exec`
-  has no step for one);
+  (only its second byte the return address's), `vload_narrow_mapped_ok`,
+  `vstore_mem_src` (a memory source, read before the overlapping write),
+  `vstore_mem_src_unmapped_wrong`, `vload_wide_retaddr_wrong`,
+  `vstore_wide_unmapped_wrong`, `vstore_wide_readonly_wrong`,
+  `vstore_narrow_heap_ok` (each byte of a wide access checked),
+  `vol_slots_checked` (`Func.check` sees their slots), `exec_vol_stuck`
+  (`exec` has no step for one); at the boundary, `volStep` (a successful
+  access's step is labelled with its event, a failed one's silent),
+  `vload_unmapped_step`, `vstore_readonly_step`;
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -243,14 +250,20 @@ theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2
 /-! ### Volatile accesses
 
 `vexec` runs a volatile access as one access of its width (the load's
-read of its address, the store's write of it), and labels the step with
-it; `exec` has no step for one. -/
+read of its address, the store's write of it), and on success labels
+the step with it (`Step.vol`); a failed one goes wrong silently
+(`Step.volWrong`); `exec` has no step for one. -/
 
 /-- `mem0`, with slot 0's first bytes `0x12, 0x93`. -/
 def memV : FMem := fun x => if x = 0x3F0 then some 0x12 else if x = 0x3F1 then some 0x93 else mem0 x
 
-def vrun (ρ : Regs) (i : Instr) : Res (C.Event × Regs × FMem) :=
-  vexec [U] FL (act0 ρ).reserved (act0 ρ) memV i
+/-- `memV` with a hole at `0x3F1`, slot 0's second byte. -/
+def memHole : FMem := fun x => if x = 0x3F1 then none else memV x
+
+def vrunM (m : FMem) (ρ : Regs) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  vexec [U] FL (act0 ρ).reserved (act0 ρ) m i
+
+def vrun := vrunM memV
 
 /-- The event of a volatile access (write, address, width, value), the
 register `d`'s value and the memory's bytes at `x` and `x + 1` after it. -/
@@ -279,9 +292,14 @@ theorem vstore_event :
 theorem vload_unmapped_wrong :
     isWrong (vrun (regs2 0x400 0) (.vload .b8 (r 1) { base := .reg (r 0) })) = true := by decide
 
-/-- A 16-bit load at `0x3FF`: its first byte is mapped, its second not. -/
+/-- `vload_event`'s 16-bit load of slot 0 with its second byte unmapped
+(its first mapped, neither reserved) ... -/
 theorem vload_wide_unmapped_wrong :
-    isWrong (vrun (regs2 0x3FF 0) (.vload .b16 (r 1) { base := .reg (r 0) })) = true := by decide
+    isWrong (vrunM memHole (regs2 0 0) (.vload .b16 (r 1) { base := .slot 0 })) = true := by decide
+
+/-- ... and its first byte alone, mapped, is read. -/
+theorem vload_narrow_mapped_ok :
+    isWrong (vrunM memHole (regs2 0 0) (.vload .b8 (r 1) { base := .slot 0 })) = false := by decide
 
 theorem vstore_readonly_wrong :
     isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .sym { name := "k" } } (.imm 0))) = true := by decide
@@ -290,6 +308,58 @@ theorem vstore_readonly_wrong :
 return address's (reserved). -/
 theorem vstore_wide_retaddr_wrong :
     isWrong (vrun (regs2 0 0) (.vstore .b16 { base := .slot 0, disp := 7 } (.imm 0))) = true := by decide
+
+/-- A 16-bit store of the 16 bits at slot 0 (`0x12, 0x93`) to slot 0 + 1:
+the source is read before the write, which overlaps it; one write event. -/
+theorem vstore_mem_src :
+    volAfter (regs2 0 0) (.vstore .b16 { base := .slot 0, disp := 1 } (.mem { base := .slot 0 })) (r 0) 0x3F1 =
+      some ((true, 0x3F1, 16, 0x9312), 0, some 0x12, some 0x93) := by
+  decide
+
+/-- The same with the source's second byte unmapped (the destination,
+slot 0 + 2, valid). -/
+theorem vstore_mem_src_unmapped_wrong :
+    isWrong (vrunM memHole (regs2 0 0) (.vstore .b16 { base := .slot 0, disp := 2 } (.mem { base := .slot 0 }))) =
+      true := by decide
+
+/-- A 16-bit load whose first byte is slot 0's and second the return
+address's (mapped, reserved). -/
+theorem vload_wide_retaddr_wrong :
+    isWrong (vrun (regs2 0 0) (.vload .b16 (r 1) { base := .slot 0, disp := 7 })) = true := by decide
+
+/-- A 16-bit store to slot 0 whose second byte is unmapped (writable
+stack, not reserved). -/
+theorem vstore_wide_unmapped_wrong :
+    isWrong (vrunM memHole (regs2 0 0) (.vstore .b16 { base := .slot 0 } (.imm 0))) = true := by decide
+
+/-- A 16-bit store at `0x1FFF`: its first byte a live allocation's
+(writable), its second the read-only `k`'s (mapped). -/
+theorem vstore_wide_readonly_wrong :
+    isWrong (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
+      (fun x => if 0x1FF0 ≤ x ∧ x < 0x2000 then some 0 else memW x)
+      (.vstore .b16 { base := .reg (r 0) } (.imm 0))) = true := by decide
+
+/-- ... and its first byte alone is written. -/
+theorem vstore_narrow_heap_ok :
+    isWrong (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
+      (fun x => if 0x1FF0 ≤ x ∧ x < 0x2000 then some 0 else memW x)
+      (.vstore .b8 { base := .reg (r 0) } (.imm 0))) = false := by decide
+
+/-- A function of the one instruction `i`, with slot 0 declared. -/
+def oneF (i : Instr) : Func :=
+  { name := { name := "one" }, sig := { params := [], ret := none },
+    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [i], term := .ret none })] }
+
+/-- A volatile access may name only declared slots (`Instr.slots`): its
+address, and a store's memory source, each checked (slot 1 is not
+declared). -/
+theorem vol_slots_checked :
+    (oneF (.vload .b8 (r 0) { base := .slot 1 })).check = false ∧
+    (oneF (.vstore .b8 { base := .slot 1 } (.imm 0))).check = false ∧
+    (oneF (.vstore .b8 { base := .slot 0 } (.mem { base := .slot 1 }))).check = false ∧
+    (oneF (.vstore .b8 { base := .slot 0 } (.mem { base := .slot 0 }))).check = true := by
+  decide
 
 /-- A failed volatile access (`vexec` is `.wrong`) steps silently to
 `.wrong` (`Step.volWrong`), a successful one with its event
@@ -303,6 +373,35 @@ theorem exec_vol_stuck :
 /-! ### The boundary -/
 
 def L := lts [U] FL (.below FL)
+
+theorem eq_wrong_of_isWrong {α : Type} {x : Res α} (h : isWrong x = true) : x = .wrong := by
+  cases x <;> simp_all [isWrong]
+
+/-- The volatile steps' labels (`Step.vol`, `Step.volWrong`): a successful access's step is labelled
+with `vexec`'s event (`vload_event`, `vstore_event` give it), a failed
+one's is silent, to `.wrong`. -/
+def volStepOk (a : Act) (i : Instr) (m : FMem) : Prop :=
+  match vexec [U] FL (fun x => a.reserved x || stkReserved [] x) a m i with
+  | .ok (ev, ρ, m') => L.step (.run a [i] (.ret none) [] m) (some ev) (.run { a with regs := ρ } [] (.ret none) [] m')
+  | .wrong => L.step (.run a [i] (.ret none) [] m) none .wrong
+  | .stuck => True
+
+theorem volStep (a : Act) (i : Instr) (m : FMem) : volStepOk a i m := by
+  unfold volStepOk
+  split
+  · exact Step.vol ‹_›
+  · exact Step.volWrong ‹_›
+  · trivial
+
+theorem vload_unmapped_step :
+    L.step (.run (act0 (regs2 0 0)) [.vload .b16 (r 1) { base := .slot 0 }] (.ret none) [] memHole) none .wrong :=
+  Step.volWrong (eq_wrong_of_isWrong (by decide))
+
+theorem vstore_readonly_step :
+    L.step (.run (act0 (regs2 0 0)) [.vstore .b8 { base := .sym { name := "k" } } (.imm 0)] (.ret none) [] memV)
+      none .wrong :=
+  Step.volWrong (eq_wrong_of_isWrong (by decide))
+
 
 theorem scr {Pv F : Nat → Prop} {m : FMem} : Flat.Scribble Pv F m m :=
   fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩

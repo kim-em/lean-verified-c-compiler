@@ -31,7 +31,7 @@ namespace Rules
 open Select
 
 /-- An instruction as a straight-line one (`rfl` for every instruction
-but a call). -/
+but a call or a volatile access). -/
 abbrev sx (i : Mx.Instr) (h : i.straight = true := by rfl) : Mx.Straight := ⟨i, h⟩
 
 /-- The type of a rule's code. -/

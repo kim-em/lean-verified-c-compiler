@@ -177,7 +177,8 @@ def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.
 stack arguments and the INTEGER argument moves, for an indirect call the
 target into `r10`, the SSE argument moves, then `%al` (`alSet`) and the
 `call`, in that order. For a volatile load (`vload`), its address and
-its access, after which its code is a call's `callRet` (`instr_vload`).
+its access, after which its code is a call's `callRet` (`instr_vload`):
+the store of a result into its destination's home, when there is one.
 Empty for other instructions. -/
 def callPre (c : SCtx) : Mx.Instr → Code
   | .call f args _ =>

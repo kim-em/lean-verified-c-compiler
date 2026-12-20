@@ -14,7 +14,8 @@ import VerifiedCC.Proof.Emit.SimEnv
   the entry block's first body position (`BodyAt`).
 * **The result's store** (`cont_reach`): just after a call's `call`
   instruction or a volatile load's access (`ContAt`), `callRet` stores
-  the result into its home and reaches the next body position.
+  the result, if it has a destination, into its home (every other home
+  already holds its value) and reaches the next body position.
 * **`EntryCont`** (`entryCont_of_body`): both runs keep the source state,
   so the body position's simulation (`BodySim`) gives the start's
   (`evI_of_oreach`).

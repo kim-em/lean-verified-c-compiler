@@ -27,7 +27,7 @@ open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Em
   VerifiedCC.Proof.Emit.FrameGolden
 
 /-- The golden of the emission tests' `unit1` (`spillAll`): slots, a call of an internal function, calls out.
-`volx` (volatile accesses) was added after the golden was taken: the other functions' lines are unchanged. -/
+`volx` (volatile accesses) and its datum `vcount` were added after the golden was taken: the other lines are unchanged. -/
 def golden_unit1 : String := r#"	.globl add3
 	.type add3, @function
 	.type u1.twice, @function
@@ -42,6 +42,7 @@ def golden_unit1 : String := r#"	.globl add3
 	.type table, @object
 	.globl zeros
 	.type zeros, @object
+	.type u1.vcount, @object
 	.globl ext_check
 	.globl ext_small
 	.section .text,"ax",@progbits
@@ -305,7 +306,7 @@ volx:
 	movq 48(%rsp), %rcx
 	movq (%rcx), %rax
 	movq %rax, 32(%rsp)
-	lea u1.counter(%rip), %rcx
+	lea u1.vcount(%rip), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 24(%rsp)
@@ -335,6 +336,9 @@ table:
 	.quad u1.counter+0
 	.quad sumto+0
 	.ascii "\210wfUD3\"\021"
+	.p2align 2,0
+u1.vcount:
+	.byte 0xef, 0xcd, 0xab, 0x89
 	.section .bss,"aw",@nobits
 __vcc_bss.Lvu1:
 	.p2align 4
@@ -348,6 +352,7 @@ zeros:
 	.size u1.counter, 4
 	.size table, 24
 	.size zeros, 64
+	.size u1.vcount, 4
 	.size __vcc_text.Lvu1, 0
 	.size __vcc_data.Lvu1, 0
 	.size __vcc_bss.Lvu1, 0

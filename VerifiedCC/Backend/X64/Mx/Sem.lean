@@ -518,8 +518,10 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
 /-- **A volatile access** (volatile part (c)), in activation `a` with
 the reserved bytes `R`: its event, and the new registers and memory. A
 `vload` reads as `mov` from memory and a `vstore` writes as `store`,
-with the same checks; the event is the access's (`C.Event.vol`: the
-address, and the bits read or written at the access's width, as `.mk`).
+with the same checks; when they pass, the event is the access's
+(`C.Event.vol`: the address, and the bits read or written at the
+access's width, as `.mk`), and when one fails the result is `.wrong`,
+with no event (`Step.volWrong`, silent).
 Every other instruction has none (`.stuck`). -/
 def vexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)
   | .vload w dst x => do

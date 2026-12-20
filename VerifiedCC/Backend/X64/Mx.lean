@@ -192,8 +192,9 @@ inductive Instr where
   (zero-extended, as `mov` from memory), and a volatile store, `*a := src`
   at width `w` (`src` a register, an immediate or a memory operand, as
   `store`; a memory source is an ordinary read, before the store). The
-  volatile access (the load's read of `a`, the store's write of `a`) is
-  one access of exactly its width, with an event (`Mx.vexec`): it is
+  volatile access (the load's read of `a`, the store's write of `a`) is,
+  when it succeeds, one access of exactly its width, with an event
+  (`Mx.vexec`; a failed one goes wrong silently, `Step.volWrong`): it is
   not `Straight`, so no rule's code contains one, and emission makes it
   one machine access (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
   | vload (w : Bits) (dst : VReg) (a : Addr)
