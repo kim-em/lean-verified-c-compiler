@@ -164,10 +164,12 @@ abbrev castB (l : List SrcPos) (f₁ f₂ : Bool) : Expr :=
 /-- An `unsigned` operation. -/
 abbrev opU (o : ArithOp) (a b : Expr) (l : SrcPos) : Expr := .mk (.arith o (.unsigned 32) a b false) tU .rvalue l
 
-/-- The `int` constant `v`. -/
+/-- The `int` constant `v`, for `v` in `int`'s range (`-2 ^ 31 ≤ v < 2 ^ 31` on
+this target), the range of the AST nodes the frontend gives an `int`
+constant (C17 6.4.4.1p5). -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tI .rvalue l
 
-/-- The `unsigned` constant `v`. -/
+/-- The `unsigned` constant `v`, for `0 ≤ v < 2 ^ 32` on this target. -/
 abbrev cU (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tU .rvalue l
 
 /-- `r->j`, member `j` of `*r`, read. -/

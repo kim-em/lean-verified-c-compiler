@@ -23,7 +23,8 @@ write nothing, C17 7.21.7.3p3, 7.21.7.8p2), most significant digit first, from t
 
 (`hxLoop`: the `for` node with `ForInit.expr`, its first clause the
 statement before it in its block, as the frontend gives it; a loop
-written `for (; …)` has `ForInit.none` and is not covered), with `n`
+written `for (; …)` has `ForInit.none`, one written `for (int i = …; …)`
+has `ForInit.decl`, and neither is covered), with `n`
 read as an `int` with `0 <= n && n <= 8` (an `n` whose type promotes to
 an unsigned type, such as a `size_t n = 0`, `unsigned long` on this
 target, would make `4 * (n - 1)` unsigned arithmetic, C17 6.2.5p9; an
@@ -115,8 +116,9 @@ abbrev hxDigit (x iv : String) (l : List SrcPos) : Expr :=
 as the frontend leaves it after it extracts the expression first clause
 `i = …` into the statement before the loop in its block: the `for` node
 with `ForInit.expr` (C17 6.8.5.3p1). A source loop with no first clause,
-`for (; i >= 0; i -= 4)`, is given `ForInit.none` instead and is not
-this node. -/
+`for (; i >= 0; i -= 4)`, is given `ForInit.none` instead, and one whose
+first clause declares the counter, `for (int i = 28; i >= 0; i -= 4)`,
+`ForInit.decl`; neither is this node. -/
 abbrev hxLoop (x iv : String) (gnT gT : QualType) (lc ls ld : List SrcPos) (d e f : SrcPos) : Stmt :=
   .for (some (hxCond iv lc)) (some (hxStep iv ls))
     (.expr (call1E (.global "putchar" none) gnT d gT e (hxDigit x iv ld) hxPcFty false hxI .rvalue f)) .expr

@@ -588,8 +588,10 @@ theorem le_slotSize (n : Nat) : n ≤ slotSize n := by unfold slotSize; omega
 
 /-- **An allocation of any object, placed at `X` rounded up to its
 alignment** (`alignUp`): of `n` bytes aligned to `al`, an alignment that
-divides 8 (a scalar's) or that 8 divides (an array of 16 bytes or more,
-aligned to at least 16 on x86-64, `localAlign`), with room for it
+divides 8 or that 8 divides (conditions on `al`, not object kinds: a
+scalar's natural alignment is an example of the first, an array of 16
+bytes or more, aligned to at least 16 on x86-64, `localAlign`, of the
+second), with room for it
 from its alignment (`al + n ≤ addrBound`), its volatile ranges,
 kind, owner and register-likeness any. The next slot is `slotSize n`
 bytes on. The placement is a `Mem.Consistent` one (`CallSlot` asks no

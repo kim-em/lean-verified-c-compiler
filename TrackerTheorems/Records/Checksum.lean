@@ -297,13 +297,16 @@ end
 section
 variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {u bb : Nat}
 
-/-- **`checksum(recs, 6)` returns `sumTo 6`**: from its entry, with the
-caller's memory `m` sound, `bytes_of`'s block live and `recs` the start
-of the caller's 6 records with the contents `main` writes (`RecBlock`: with other
-contents, all zeros say, the body returns another sum), the body returns `sumTo 6` (C17 6.8.6.4p3),
-silently, the caller's memory kept once the frame dies (C17 6.2.4p2;
-the model frees the body's locals `s` and `i` first, then the two
-parameters' blocks). -/
+/-- **`checksum(recs, 6)` reaches its return of `sumTo 6`**: from its
+entry, with the caller's memory `m` sound, `bytes_of`'s block live and
+`recs` the start of the caller's 6 records with the contents `main`
+writes (`RecBlock`, which the proof assumes; other contents, all zeros
+say, can give another sum), the body reaches its `return` of `sumTo 6`
+(C17 6.8.6.4p3), silently, and the continuation `hk` is given that
+return state, with the memory after its scopes are freed sound and
+keeping the caller's (C17 6.2.4p2; the model frees the body's locals
+`s` and `i` first, then the two parameters' blocks); `ckCallee` resumes
+the caller from it (`exec_retInternal`). -/
 theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hbo : BoBlock u bb m)
     (hD : RecBlock bd m) {stk : List Frame}
     (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = ckDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →

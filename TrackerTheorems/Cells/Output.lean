@@ -29,9 +29,6 @@ specification (`output_line0`).
 
 namespace TrackerTheorems.Cells
 
-/-- The number of cells in the pool, `N`. -/
-abbrev N : Nat := 64
-
 /-- **The value `sum_chain` returns for the chain from cell `i`**
 (`i < 64`): 1000 for each of its `63 - i` links, and the 42 in its last
 cell. -/

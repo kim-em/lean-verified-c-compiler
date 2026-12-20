@@ -290,7 +290,8 @@ include hT hC hA
 `o` bytes into a live object block (`ptrCellAt`) with the 8 bytes of a
 record from there: the member's location is `o` plus its offset (C17
 6.5.2.3p4), and its value is what reading the `unsigned` there gives
-(`cellValAt`, 6.3.2.1p2; `none` unless those bytes are integer bytes). -/
+(`cellValAt`, 6.3.2.1p2; `none` unless the read passes `ReadOK`'s checks,
+alignment included, and those bytes are integer bytes). -/
 theorem pureVal_rMem {j : Nat} {mb : Member} (hmb : memberOf program.composites 10 j = some mb)
     (hvm : mb.type.quals.volatile = false) (hle : mb.offset ≤ 8) {bd : BlockId} {o : Nat} {blk : Block}
     (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o)) (hblk : M.blocks bd = some blk) (hal : blk.alive = true)
@@ -350,7 +351,10 @@ theorem pureVal_stepE {s k v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s 
 omit hC in
 /-- **`&recs[i]`**, the argument of `bytes_of`, is the pointer `8 i`
 bytes into the array's block, for `recs`'s cell holding the fragments
-of a pointer to the array's start (`ptrCellAt`) and `i`'s holding `i < 6`. -/
+of a pointer to the array's start (`ptrCellAt`), `i`'s holding `i < 6`,
+and the array's block a live, writable object of at least 48 bytes, its
+recorded alignment a multiple of 16 (`CellAt`; a read-only array is not
+covered). -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi6 : i < 6) (hD : CellAt M bd 48 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (8 * i))] := by
@@ -368,8 +372,10 @@ theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.
 
 omit hC in
 /-- **`(const struct rec *)b`**, for `b`'s cell holding the fragments of
-the pointer `8 i` bytes into the array's block (`ptrCellAt`), is the same pointer: it is aligned for
-`struct rec` (C17 6.3.2.3p7). -/
+the pointer `8 i` bytes into the array's block (`ptrCellAt`), the
+array's block a live, writable object of at least 48 bytes, its recorded
+alignment a multiple of 16 (`CellAt`; a read-only array is not covered),
+is the same pointer: it is aligned for `struct rec` (C17 6.3.2.3p7). -/
 theorem ptrVal_castB (hP : L.prog u = program) {bd : BlockId} {i : Nat}
     (hb : ptrCellAt M c 0 8 = some (.blk bd (8 * i))) (hD : CellAt M bd 48 16) (l : List SrcPos) (f₁ f₂ : Bool) :
     ptrVal ⟨L, ckIAct A c⟩ M (castB l f₁ f₂) = some (.blk bd (8 * i)) := by

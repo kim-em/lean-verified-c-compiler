@@ -12,8 +12,10 @@ What `main`'s proof uses of its call `s = checksum(data, 8);`.
 * `checksum`'s two parameters, bound to the pointer to the start of
   `data` and to `8`, are `ckEntry`'s cells (`bindParams_ck`), and only
   those (`bindParams_ck_inv`).
-* A ready call of `checksum`'s block with those values has a silent step
-  into the body (`callStep_ck`): the designator and arguments are
+* A ready call of `checksum`'s block with those values, under `CkLink`,
+  from an activation of unit `u` and a memory with a stack slot
+  (`CallSlot`) and `CkInv`, has a silent step into the body
+  (`callStep_ck`): the designator and arguments are
   evaluated with read-only footprints (C17 6.5p2, 6.5.2.2p10), and the
   pointer is to a live block, so the arguments are passable (C17 6.5.2.2p4, 6.2.4p2).
 * With `ckSpec`, the call meets the generic callee interface
@@ -69,8 +71,10 @@ theorem bindParams_ck_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' :
   have := bindParams_args_inv (ckArgs_fit hT bd) h
   rwa [ckBody_names] at this
 
-/-- **A ready call of `checksum` has a step**: into the body, from a
-memory with a stack slot (`CallSlot`), `checksum`'s block live, its
+/-- **A ready call of `checksum` has a step**: into the body, from an
+activation of unit `u` (`a.unit = u`) and a memory with a stack slot
+(`CallSlot`) and the whole call invariant `CkInv` (`checksum`'s block
+live among it), its
 designator and arguments already evaluated with read-only footprints
 (`Reads`, so with no conflicting write, C17 6.5p2), the arguments the
 pointer to the start of `data`'s live block and `8`, of types `const unsigned *` and `int`. -/

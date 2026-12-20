@@ -58,7 +58,9 @@ abbrev lvI (l : SrcPos) : Expr := .mk (.var (.local "i")) tI .lvalue l
 /-- The rvalue of `i`. -/
 abbrev rdI (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvI l₁) false false) tI .rvalue l₂
 
-/-- The `int` constant `v`. -/
+/-- The `int` constant `v`, for `v` in `int`'s range (`-2 ^ 31 ≤ v < 2 ^ 31` on
+this target), the range of the AST nodes the frontend gives an `int`
+constant (C17 6.4.4.1p5). -/
 abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tI .rvalue l
 
 /-- `N - 1`, as the frontend keeps it: `64 - 1`. -/

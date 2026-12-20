@@ -24,8 +24,8 @@ digits of the low 32 bits of `v`, most significant first (of a 32-bit
 
 passes to `putchar` (`i` signed: an `unsigned` counter would wrap after
 `0` and the next shift be undefined, C17 6.2.5p9, 6.5.7p3). `u32` and `rotl32` are the arithmetic of a 32-bit
-`unsigned` (modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,
-for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
+`unsigned` (modulo `2 ^ 32`, C17 6.2.5p9) of the rotation `s << k | s >> (32 - k)`
+used within a checksum's step (6.5.7, 6.5.12), for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
 -/
 
 namespace TrackerTheorems.Common

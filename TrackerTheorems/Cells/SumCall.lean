@@ -15,9 +15,10 @@ of its call of `print_long`.
 * `sum_chain`'s parameter, bound to the pointer `16 * i` bytes into the
   pool's block, is `sEntry`'s cell (`bindParams_sum`), and only that
   (`bindParams_sum_inv`).
-* A ready call of `sum_chain`'s block with that pointer, from an
-  activation of unit `u` and a memory with `SumInv` (whose `Chain` part
-  the step does not use), has a silent
+* A ready call of `sum_chain`'s block with that pointer, under
+  `SumLink`, from an activation of unit `u` and a memory with a stack
+  slot (`CallSlot`) and `SumInv` (whose `Chain` part the step does not
+  use), has a silent
   step into the body (`callStep_sum`): the designator and argument,
   already evaluated with read-only footprints (no conflicting write,
   C17 6.5p2, 6.5.2.2p10), the argument a pointer backed by the pool's

@@ -85,8 +85,10 @@ theorem PoolBlock.storeMem (h : PoolBlock bp m) (b : BlockId) (n : Nat) (v : Int
   rw [storeMem_eq_setMem]; exact h.setMem _ _ _
 
 /-- **A slot of the pool**: a nonempty writable range of `n` bytes at
-`off` within the pool's 1024 (`0 < n`, `off + n ≤ 1024`), read at a
-positive alignment dividing 16 and `off`. -/
+`off` within the pool's 1024 (`0 < n`, `off + n ≤ 1024`), meeting the
+extent and alignment checks for a positive alignment dividing 16 and
+`off` (`SlotAt`); its contents are unconstrained (a pointer slot not yet
+assigned qualifies). -/
 theorem PoolBlock.slot (h : PoolBlock bp m) {off n al : Nat} (hn : 0 < n) (hal : al ∣ 16) (hoff : al ∣ off)
     (hal0 : 0 < al) (hle : off + n ≤ 1024) : SlotAt m bp off n al := by
   obtain ⟨blk, hb, hok⟩ := h

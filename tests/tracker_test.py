@@ -2239,8 +2239,11 @@ try:
           and all(r_ == (None, None) for r_ in good_sums_)
           and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
-    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
-          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
+    check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
+          and sums0_.get("cells") == "First chain sums to 63042"
+          and sums0_.get("words") == "Word checksum is 45442d69"
+          and sums0_.get("records") == "Record checksum is a0ac0164")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")

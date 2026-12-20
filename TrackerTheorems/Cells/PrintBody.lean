@@ -25,7 +25,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 abbrev rdL (l₁ l₂ : SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local "v")) tL .lvalue l₁) false false) tL .rvalue l₂
 
-/-- The `int` constant `k`, converted to `long`. -/
+/-- The `int` constant `k`, converted to `long` by the usual arithmetic
+conversions (C17 6.3.1.8p1), for `k` in `int`'s range (`-2 ^ 31 ≤ k < 2 ^ 31`
+on this target, as `pv_cvL` asks). -/
 abbrev cL (k : Int) (l₁ l₂ : SrcPos) : Expr :=
   .mk (.conv .usualArith (.mk (.intConst k) tI .rvalue l₁) false false) tL .rvalue l₂
 

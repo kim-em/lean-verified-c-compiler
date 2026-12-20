@@ -13,7 +13,9 @@ The linked unit's symbols are `pool` (block 0, the unit's
 `print_long` and `main` (blocks 1 to 4), and it has no string literals.
 In a startup memory (`C.InitMem`) `pool`'s block is the unit's private,
 writable, 1024-byte object (64 cells of 16 bytes) aligned to 16, holding
-zeros (a static with no initialiser, C17 6.7.9p10: `init_pool`), by the
+zeros (a static with no initialiser has its members initialized to
+zero, C17 6.7.9p10, 6.9.2p2; that this is 1,024 zero bytes is this
+x86-64 layout's representation, `initBytes_pool`, `init_pool`), by the
 generic lemmas of `TrackerTheorems/Logic/InitStatic.lean`.
 -/
 

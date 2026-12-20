@@ -9,8 +9,11 @@ import VerifiedCCLogic.Pure
 
 (Sketch; the definition is normative.) `locVal` (`Pure`) computes the runtime designator of an lvalue without
 evaluating it against `C.Step`: a variable's block at offset 0, `*p` the
-pointer `p` evaluates to (which may be null or otherwise not designate
-an object: C17 6.5.3.2p3 permits `&*p` then, p4 forbids the access), and
+pointer `p` evaluates to (which, for a `p` whose evaluation is defined,
+may be null or otherwise not designate an object: C17 6.5.3.2p3 permits
+`&*p` then, p4 forbids the access; a pointer stored before its object's
+lifetime ended is indeterminate under 6.2.4p2, but the model reads its
+fragments back as the same `Ptr`, to a dead block), and
 the member `e.i` (and `p->i`, which the frontend gives as `(*p).i`) the
 location of `e` moved by the member's offset (`memberPtr`, C17
 6.5.2.3p3, p4, 6.7.2.1p15, p16). Whether the designator can be accessed
@@ -31,8 +34,9 @@ chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
 `&s.a[0]`, whose subscript needs the decay of the member array `s.a`,
 which `decayPtr` does not cover), and a conversion between object pointer types,
 to and from `void *` included (6.3.2.3p1), that the frontend elaborates
-as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`,
-6.3.2.3p2, p7) in the cases `castPtr`
+as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`;
+keeping the same `Ptr` is the model's choice of a converted value that
+meets 6.3.2.3p2 and p7's guarantees) in the cases `castPtr`
 supports. An identity cast (`(unsigned *)p` for `unsigned *p`, kept by
 6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and is not covered.
 
@@ -82,9 +86,10 @@ theorem locVal_var {r : VarRef} {t : QualType} {l : SrcPos} {b : BlockId} (hb : 
     locVal X m (.mk (.var r) t .lvalue l) = some (.blk b 0) := by
   simp [locVal, hb]
 
-/-- The designator `*p` computes: the value of `p` (C17 6.5.3.2p4), which
-need not designate an object (it may be null); the reads and stores
-check access separately. -/
+/-- The designator `*p` computes: the value of `p` (`Red.deref`), which
+need not designate an object (it may be null, as in `&*p`, which C17
+6.5.3.2p3 permits; p4 forbids the access); the reads and stores check
+access separately. -/
 theorem locVal_deref {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} :
     locVal X m (.mk (.deref p sb) t .lvalue l) = ptrVal X m p := by
   simp [locVal]

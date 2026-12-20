@@ -196,8 +196,10 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
     rw [staticScalars_hex hi] at he; cases he
 
 /-- **The unit links** (`C.Linked.WF`): it defines `hex`,
-`bytes_of`, `checksum` and `main` once each, declares `putchar`, and has no
-attributes. -/
+`bytes_of`, `checksum` and `main` once each, declares `putchar`, and its modeled declarations
+of `L.syms` carry no symbol attributes but a visibility (`noObjAttrs`,
+`noFunAttrs`; the system headers' declarations of other names, such as
+glibc's `__nothrow__`, are not among them). -/
 theorem linked_wf : (linked o).WF where
   target := by
     intro P hP; rw [linked_units] at hP; simp only [List.mem_singleton] at hP; subst hP; rfl
@@ -332,11 +334,13 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
   ExtInv (linked o) (Common.env A) 0 hxPcFty m ∧ BoBlock 0 2 m ∧ CkBlock 0 3 m ∧ PcBlock 1 m ∧ hxTable 0 m ∧
     5 ≤ m.next
 
-/-- **`hex`'s block at `main`'s entry**: as at startup (`init_hex`),
-since the environment's operations before the call in, which make no
-reads of modeled memory (`Libc.NoReads`), keep a block that is neither writable nor shared (no
-environment write) and that the unit owns (no environment free); so it holds
-the digits. -/
+/-- **`hex`'s block at `main`'s entry** holds the digits (`hxTable`,
+which constrains the block's reads and its 16 digit bytes, not the
+terminating null `hex[16]`): the proof shows the block is the startup one
+(`init_hex`), kept whole, since the environment's operations before the
+call in, which make no reads of modeled memory (`Libc.NoReads`), keep a
+block that is neither writable nor shared (no environment write) and
+that the unit owns (no environment free; `Top.keep_after`). -/
 theorem hexTable_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : hxTable 0 m₁ := by

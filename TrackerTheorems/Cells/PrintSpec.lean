@@ -39,9 +39,10 @@ is.
 
 What the proof may assume: of the link, `PlLink` (unit `u` defines
 `print_long`, whose block is `bp`; `putchar` resolves to `bc`, with its
-contract); of the entry memory, `MemOK`, any definition of `putchar`
-already fixed one the calls agree with (`ExtInv`), and the live blocks of
-`print_long` and `putchar` (`PlBlocks`).
+contract); of the caller's memory before the parameter is pushed,
+`MemOK`, any definition of `putchar` already fixed one the calls agree
+with (`ExtInv`), and the live blocks of `print_long` and `putchar`
+(`PlBlocks`).
 -/
 
 namespace TrackerTheorems.Cells

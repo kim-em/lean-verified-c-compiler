@@ -26,9 +26,10 @@ by.
   `none` if `e` is of no such form, if an operation in it is undefined
   (`intArith`), or if a premise of these proof helpers fails though the
   model's load is defined: a read of bytes that are not integer bytes
-  already present (`cellValAt`), such as a character read of an
-  indeterminate byte, which `Mem.LoadChar.pick` supplies and records
-  (C17 6.3.2.1p2, 6.2.6.1p4-5). (Sketch; the definition is normative.)
+  already present (`cellValAt`), such as a character read of a byte
+  stored as `.undef` in an object that is not `register`-like, whose
+  value `Mem.LoadChar.pick` supplies and records (C17 6.3.2.1p2,
+  6.2.6.1p4-5). (Sketch; the definition is normative.)
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
@@ -384,8 +385,11 @@ def ptrVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | _ => none
 
 /-- **The runtime designator of an lvalue** (module documentation): a
-variable's block, the value of `p` for `*p` (possibly null or otherwise
-not an object: C17 6.5.3.2p3 permits `&*p`, p4 forbids the access), a
+variable's block, the value of `p` for `*p` (for a `p` whose evaluation
+is defined, possibly null or otherwise not an object: C17 6.5.3.2p3
+permits `&*p`, p4 forbids the access; the model reads a pointer stored
+before its object's lifetime ended, indeterminate under 6.2.4p2, back as
+the same `Ptr`), a
 member of the structure or union such an lvalue designates
 (`memberPtr`, which checks the composite fits). Loads and stores check
 access separately: a load by `ReadOK`, a store by `SlotAt` (`ReadOK` and

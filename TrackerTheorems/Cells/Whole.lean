@@ -227,8 +227,10 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
     exact not_staticExprUB_intConst (List.all_eq_true.1 (staticScalars_pool hi) e he)
 
 /-- **The unit links** (`C.Linked.WF`): it defines `pool`, `sum_chain`,
-`print_long` and `main` once each, declares `putchar`, and has no
-attributes. -/
+`print_long` and `main` once each, declares `putchar`, and its modeled declarations
+of `L.syms` carry no symbol attributes but a visibility (`noObjAttrs`,
+`noFunAttrs`; the system headers' declarations of other names, such as
+glibc's `__nothrow__`, are not among them). -/
 theorem linked_wf : (linked o).WF where
   target := by
     intro P hP; rw [linked_units] at hP; simp only [List.mem_singleton] at hP; subst hP; rfl
@@ -367,7 +369,9 @@ proof), and the next block id past the symbols'. -/
 def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
   ExtInv (linked o) (Common.env A) 0 pcFty m ∧ PlBlocks 0 3 1 m ∧ SumBlock 0 2 m ∧ PoolBlock 0 m ∧ 5 ≤ m.next
 
-/-- **`pool`'s block at `main`'s entry**: as at startup (`init_pool`),
+/-- **`pool`'s block at `main`'s entry** has `PoolBlock`'s shape (its
+bytes not constrained by the conclusion); the proof shows the block is
+the startup one (`init_pool`), kept by `Top.keep_after`,
 since the environment's operations before the call in, which make no
 reads of modeled memory (`Libc.NoReads`), keep a block that is not
 shared (so the environment writes none of it) and that the unit owns

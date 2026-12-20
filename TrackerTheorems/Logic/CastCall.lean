@@ -96,7 +96,10 @@ abbrev castRetS (pn : String) (tP tR : QualType) (l₁ l₂ l₃ : SrcPos) (f₁
 type `tR (tP)` with a prototype, not `noreturn`, its one parameter
 `pn` an unqualified pointer of type `tP` (to `q₀`, which may be
 qualified; `PtrParam`), not `volatile`, its body
-`{ return (tR) pn; }` with `tR` a pointer to `q`; its type and parameter
+`{ return (tR) pn; }` with `tR` a pointer to `q`, the cast's type the
+return type itself (`castRetS`: a cast to another type, which the
+`return` then converts as if by assignment, C17 6.8.6.4p3, is not
+covered); its type and parameter
 type compatible with themselves (what a call checks). -/
 structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body : FunctionBody) (pn : String)
     (tP tR q₀ q : QualType) : Prop where
@@ -122,7 +125,9 @@ live block of the function `sym` defined in unit `u`
 `o` and the block's recorded alignment multiples of the alignment
 `ptrAlign` gives for `q`, the result's pointee type. No size or bounds
 check: callers establish what a later access needs (C17 6.5.3.2p4,
-6.5.6p8). (Sketch; the definition is normative.) -/
+6.5.6p8). A null argument (`.addr 0`), whose conversion is defined
+(6.3.2.3p2, p4), is not a block pointer and not covered. (Sketch; the
+definition is normative.) -/
 def CastArg (L : Linked) (u : Nat) (sym : String) (bf b o : Nat) (q : QualType) (m : Mem) : Prop :=
   (∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) sym) ∧
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ ptrAlign L.target (L.prog u) q ∣ o ∧

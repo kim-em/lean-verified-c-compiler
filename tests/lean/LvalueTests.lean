@@ -412,6 +412,19 @@ example {a : Act} {m : Mem} :
       some (.addr 0) :=
   castPtr_addsQuals (by decide)
 
+/-- The implicit removal of `const` the frontend makes for an operand of
+a comparison (`p == q` for `unsigned *p` and `const unsigned *q`, C17
+6.5.9p2, p6: a `.pointerToPointer` node, `Red.convQualImplicit` in the
+semantics) gets `castPtr`'s ordinary checks: offset 0 of a live block of
+recorded alignment 4 is kept. -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hal : blk.alive = true) (hba : blk.align = 4) :
+    castPtr ⟨L, a⟩ m (.pointer (.mk (.int .uint) { const := true } none)) tPUInt.ty (.blk b 0) =
+      some (.blk b 0) := by
+  have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
+  exact castPtr_aligned (q := tUInt) hblk hal (by rw [h4]; exact Nat.dvd_zero _)
+    (by rw [h4, hba]; exact Nat.dvd_refl 4)
+
 /-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` there (its
 offset check fails; whether the resulting address can be aligned

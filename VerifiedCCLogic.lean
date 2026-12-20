@@ -50,8 +50,8 @@ only.
   member array `s.a`, which `decayPtr` does not cover); and the frontend's
   `.conv .pointerToPointer` conversions between object pointer types,
   to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
-  null and foreign ones included, or otherwise a pointer into a live
-  block whose offset and block's recorded alignment suit the target;
+  null and foreign ones included, or otherwise a block pointer of a live
+  block, one past its end included, whose offset and block's recorded alignment suit the target;
   other pointers, null among them, are not covered when the conversion
   does more than add qualifiers). An identity cast such as
   `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
