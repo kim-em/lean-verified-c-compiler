@@ -2398,8 +2398,9 @@ has a volatile member. -/
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`). The read must leave the memory as it
-  is (`m₁ = m`: it exposes no object, commits no ambiguous pointer and
-  picks no byte, `Mem.LoadChar.pick`); a
+  is (`m₁ = m`: it exposes no object, records no dead block's address,
+  `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
+  `Mem.LoadChar.pick`); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
   character read of an indeterminate (`.undef`) byte is not held as `.undef` while

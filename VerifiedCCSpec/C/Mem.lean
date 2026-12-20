@@ -817,11 +817,13 @@ def fragAddr (m : Mem) : Ptr → Option Nat
 revealed: an integer byte's own value, and a pointer fragment's byte of
 its pointer's address (`fragAddr`), whether the object it points into or
 just past is alive or dead, the same byte across the end of its lifetime.
-For a byte copied while the pointee lived that is C17's (6.2.6.1p4,
-7.24.1p3: a copy of a representation's byte keeps its value; 6.2.4p2
-makes the pointer's value indeterminate, not a byte copied from it);
-for the pointer object's own byte, or a copy of it made after the death,
-it is one of the bytes C17 allows, kept stable, more defined than this
+For a byte copied while the pointee lived into storage that does not
+then represent a pointer to the pointee (a detached copy), that is
+C17's (6.2.6.1p4, 7.24.1p3: a copy of a representation's byte keeps its
+value; 6.2.4p2 makes the pointer's value indeterminate, not a byte copied
+from it); for a byte of a pointer object whose represented pointer is
+to the dead pointee (its own, or a copy into another pointer object, made
+before or after the death), it is one of the bytes C17 allows, kept stable, more defined than this
 repository's reading of DR 451 (docs/C-SEMANTICS.md, `c17-145`). Part C2 of the indeterminate-read fix
 (docs/design/CHOICE-ORACLE.md, section 9). An indeterminate byte, and a
 fragment whose block is not revealed, has none. -/

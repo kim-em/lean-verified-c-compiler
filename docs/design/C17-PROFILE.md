@@ -1175,7 +1175,10 @@ each:
   view (`SharedView.byte`) for a dead pointee that still has no
   recorded address when they look, and on the aggregate argument's view
   (`byteView`), which gives a dead block's fragment no address
-  (`snap_unplaced_any` pins the snapshot gap until then). PR 4 carries C2's fixed byte forward on all of them:
+  (`snap_unplaced_any` pins the snapshot gap until then; for
+  `byteView`, C2b must give the view the resolved byte and keep the dead
+  block out of its pointer provenance, a projection requirement of its
+  own). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load (its dead fragment
   "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
@@ -1187,8 +1190,10 @@ each:
   with `.indet` bits, oracle-readable against genuinely indeterminate
   bytes, `ReprSame` and the write-back's copy relation
   tested directly);
-- when a dead, never-placed block's address used by `ReprSame` becomes
-  fixed, consistent with `Mem.Consistent`;
+- carrying `ReprSame`'s reveal of a dead, never-placed block's address
+  (section 5.2: recorded at the comparison, `Mem.RevealDead`) through
+  both the success and the failure outcome, so that a retry after a
+  failed strong compare-exchange reuses it;
 - mask-preserving `Decode` and `encode`, and fresh identities at every
   direct reset;
 - drawing the valuations through #267's `Choice`, read antitonically;
@@ -1288,7 +1293,7 @@ when they look, and an aggregate argument's view loses for any dead
 pointee), blocked on C2b of #267's indeterminate-read fix, whose result
 PR 4 keeps; within the same entry, the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
-represent a determinate pointer lacks that pointer's provenance,
+represent a determinate pointer can lose or change that pointer's provenance,
 blocked on #514 (*Deferred to PR 4*); and its sibling `c17-144` (the
 same snapshot and view cases for a pointer object's own byte, or a copy
 of it made after the pointee's lifetime ends), on C2b. The driver test
