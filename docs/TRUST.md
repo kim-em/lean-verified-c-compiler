@@ -320,9 +320,10 @@ read from separate headers: the unit's header and its line program's
 header. The rest of the sections is unread. When a unit being checked
 expects a compilation unit, an image without debug sections gets a note,
 not a verdict, and an input of the checked link without them is refused.
-The verdict covers the compilation units that carry a checked unit's
-name and directory; in an input with several records, or an image,
-others are not looked at. Compressed sections are refused, not read
+Every root entry and the line program headers they name must be
+readable. Only the compilation units that carry a checked unit's name
+and directory are compared with records; in an input with several
+records, or in an image, others are not compared. Compressed sections are refused, not read
 (#990). This reader is trusted (docs/DRIVER.md, *The debug-section
 read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,

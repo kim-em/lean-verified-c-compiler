@@ -696,6 +696,14 @@ ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
 grep -q "^lean-cc: rb-app: discarded unit u.c " rb.std rb.err \
   && echo "PASS readback: the --gc-sections control's u.c is listed as discarded" \
   || echo "FAIL readback: the --gc-sections control did not discard u.c"
+# A foreign unit whose name is not UTF-8 (GNU as writes the bytes as
+# given): no lean-cc unit's name, so not a match, and not a reason to
+# refuse, beside the units or in an ld -r object of two records.
+printf '\t.file 1 "caf\\351.c"\n\t.text\n\t.globl lat\nlat:\n\t.loc 1 1 0\n\tret\n' > lat.s
+if as --gdwarf-4 lat.s -o lat.o 2> rb.err && ld -r lat.o c4.o m4.o -o rL.o 2>> rb.err; then
+  ctl "a foreign unit named in Latin-1" c4.o m4.o lat.o
+  ctl "an ld -r object with a foreign unit named in Latin-1" rL.o
+else echo "FAIL readback: the Latin-1 unit's setup: $(head -2 rb.err)"; fi
 if command -v clang > /dev/null; then
   # A foreign clang -g object: its DWARF 5 forms are not read at the
   # checked link (the output is probed by section headers only).

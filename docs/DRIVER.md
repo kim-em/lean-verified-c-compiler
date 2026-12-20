@@ -1510,8 +1510,8 @@ per occurrence):
   unit of its pair.
 - An input with exactly one unit record is read as holding only that
   unit's debug information. If the unit expects none, a `.debug_info` or
-  `.debug_line` section is refused (other debug sections are not
-  looked at): this catches a level-0 unit's `-S` output assembled with
+  `.debug_line` section is refused (other debug sections only go through
+  the compression and duplicate-name checks): this catches a level-0 unit's `-S` output assembled with
   `--gdwarf-5`, in an input of its own. If it expects one, every
   compilation unit must be its own, so an `ld -r` object of one lean-cc
   unit and a foreign unit is refused.
@@ -1523,12 +1523,15 @@ per occurrence):
   unit (`ld -r --gc-sections` may) is refused too: link its objects
   directly.
 - What this establishes is a property of the compilation units with
-  each unit's pair: they exist, in the number of units, with the
-  recorded versions. In an input with several records, and in an image,
-  a compilation unit with another pair is not looked at, so a unit's
-  assembly assembled otherwise there is caught only if its compilation
-  unit keeps the pair (and only in an input of its own when it does
-  not).
+  each group's pair: there are at least as many as the group has units
+  (exactly as many in an input of one record), and every one of them
+  has the recorded versions. Every root entry and every line program
+  header a root names must be readable, but in an input with several
+  records, and in an image, only the compilation units with a checked
+  pair are compared with records. A unit's assembly assembled otherwise
+  there, under another pair, therefore escapes only if enough other
+  compilation units still satisfy its group; an input of its own
+  refuses it.
 - An image without them, though a unit expected them, gets the note
   "no debug information" and no version verdict. So does the output of
   a link under `-Wl,--strip-debug`, whose inputs were checked.
@@ -1567,7 +1570,7 @@ compilation unit's name (`CUnit.file0Asm`): before it, because with
 `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
 their directory entries. With chained maps GCC's own directory 0 and
 file entry 0 differ from lean-cc's, which maps each name once
-(docs/design/HARDENING.md, D1b3b). GNU `as` 2.41 drops one trailing `/` from
+(docs/design/HARDENING.md, D1b3b). GNU `as` 2.41 drops one trailing `/`, except from `/` itself, from
 the directory in the line table's directory 0 and keeps it in
 `DW_AT_comp_dir` (a map to `/logical/` gives `/logical` and
 `/logical/`), for GCC's `.file 0` as for this one (tests/debug/run.sh).

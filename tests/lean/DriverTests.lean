@@ -5098,7 +5098,8 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 #guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "is version 4" &&
   errHas (verdict "i" (dbgOf [cuA 5 (some 4)]) [eA] false false) "line table of version 4" &&
   errHas (verdict "i" (dbgOf [cuA 5 none]) [eA] false false) "line table of version none" &&
-  errV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false)
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "is version 3" &&
+  okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] false false)
 -- No compilation unit of the name and directory, or one in another directory.
 #guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
   errHas (verdict "i" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [eA] false false) "has 0 compilation units"

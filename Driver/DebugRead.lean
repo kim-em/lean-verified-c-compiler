@@ -51,16 +51,16 @@ structure Section where
 /-- `SHF_COMPRESSED` (gABI). -/
 def shfCompressed : Nat := 0x800
 
-/-- The NUL-terminated UTF-8 string at `off` of `d`, if it ends in `d`. -/
-def strAt (d : ByteArray) (off : Nat) : Except String String := do
+/-- The NUL-terminated string at `off` of `d`, if it ends in `d`: as a
+string, or `none` if its bytes are not UTF-8 (a name another producer
+wrote in another encoding, which no lean-cc unit's name equals, since
+those are strings), with its length in bytes. -/
+def strAt (d : ByteArray) (off : Nat) : Except String (Option String × Nat) := do
   let mut i := off
-  let mut out : Array UInt8 := #[]
   while i < d.size && d.get! i != 0 do
-    out := out.push (d.get! i); i := i + 1
+    i := i + 1
   unless i < d.size do throw "a string that is not terminated in its section"
-  match String.fromUTF8? ⟨out⟩ with
-  | some s => pure s
-  | none => throw "a string that is not UTF-8"
+  return (String.fromUTF8? (d.extract off i), i - off)
 
 /-- Whether this reader copies a section of name `n` and type `ty`: a
 debug section, a relocation table (`SHT_RELA`, `SHT_REL`) or a symbol
@@ -116,8 +116,9 @@ def sections (b : ByteArray) (payloads : Bool := true) : Except String (Array Se
     if i == 0 then
       out := out.push { name := "", type := 0, flags := 0, link := 0, info := 0, entsize := 0, data := .empty }
       continue
+    -- A name that is not UTF-8 is none this reader looks for.
     let name ← match strAt strtab nm with
-      | .ok n => pure n
+      | .ok (n, _) => pure (n.getD "")
       | .error e => throw s!"section {i}'s name: {e}"
     let data ← if !payloads || ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
       if off + sz > b.size then throw s!"the section {name} is outside the file"
@@ -151,7 +152,8 @@ def lebEnd (d : ByteArray) (off : Nat) : Except String Nat := do
   throw "a LEB128 number longer than ten bytes"
 
 /-- A compilation unit of `.debug_info`: its header version, its root
-entry's name and compilation directory (`none` without the attribute),
+entry's name and compilation directory (`none` without the attribute, or
+when its bytes are not UTF-8),
 and the version of its line program's header (`none` without
 `DW_AT_stmt_list`). -/
 structure CU where
@@ -264,6 +266,11 @@ def fieldAt (d : ByteArray) (r : Relocs) (off n : Nat) (into : String) : Except 
     if x.addend ≥ 2 ^ 63 then throw "a negative addend in a debug section's relocation"
     let some sv := readLE r.symtab (x.sym * 24 + 8) 8 | throw "a relocation's symbol is outside its symbol table"
     let some shndx := readLE r.symtab (x.sym * 24 + 6) 2 | throw "a relocation's symbol is outside its symbol table"
+    -- A local section symbol (`STT_SECTION`, `STB_LOCAL`), as GNU `as`
+    -- writes for these offsets: its value is fixed, where another
+    -- symbol's could be bound elsewhere by the link.
+    let some stInfo := readLE r.symtab (x.sym * 24 + 4) 1 | throw "a relocation's symbol is outside its symbol table"
+    unless stInfo == 3 do throw "a relocation of a debug section's offset against a symbol that is not a local section symbol"
     -- A reserved index (`SHN_XINDEX` among them, whose index is in
     -- `SHT_SYMTAB_SHNDX`) is not read.
     if shndx ≥ 0xff00 then throw "a relocation's symbol has a reserved section index, which this reader does not read"
@@ -344,34 +351,41 @@ def rootEntry (info abv str lineStr : ByteArray) (r : Relocs) (off : Nat) :
     if atr == 0 && fm == 0 then break
     -- The value's size and, for the attributes read, the value.
     let isStmt := atr == atStmtList
-    let (sz, val) : Nat × Option (Except String (Sum Nat String)) ← match fm with
+    let (sz, val) : Nat × Option (Except String (Sum Nat (Option String))) ← match fm with
       | 0x01 => pure (asz, none)                                   -- addr
       | 0x0b => pure (1, none) | 0x05 => pure (2, none)              -- data1, data2
       -- data4 and data8: a DWARF 2 or 3 statement list offset, of the
       -- unit's offset size (DWARF 4 and 5 give it `sec_offset`).
       | 0x06 => pure (4, if isStmt then some (if v ≤ 3 && !w64 then .inl <$> fieldAt info r p 4 ".debug_line" else .error "a data4 statement list outside 32-bit DWARF 2 or 3") else none)
       | 0x07 => pure (8, if isStmt then some (if v ≤ 3 && w64 then .inl <$> fieldAt info r p 8 ".debug_line" else .error "a data8 statement list outside 64-bit DWARF 2 or 3") else none)
-      | 0x0c => pure (1, none) | 0x19 => pure (0, none)              -- flag, flag_present
+      | 0x0c => pure (1, none)                                     -- flag
+      | 0x19 => do                                                 -- flag_present (DWARF 4 and 5)
+        unless v ≥ 4 do throw s!"a DW_FORM_flag_present attribute in a DWARF {v} unit"
+        pure (0, none)
       | 0x0f | 0x0d => do                                          -- udata, sdata
         let p' ← lebEnd info p
         pure (p' - p, none)
       | 0x08 => do                                                 -- string
-        let s ← strAt info p
-        pure (s.utf8ByteSize + 1, some (.ok (.inr s)))
+        let (s, n) ← strAt info p
+        pure (n + 1, some (.ok (.inr s)))
       | 0x0e => pure (osz, some (do                                -- strp
           let o ← fieldAt info r p osz ".debug_str"
-          return .inr (← strAt str o)))
-      | 0x1f => pure (osz, some (do                                -- line_strp
+          return .inr (← strAt str o).1))
+      | 0x1f => do                                                 -- line_strp (DWARF 5)
+        unless v ≥ 5 do throw s!"a DW_FORM_line_strp attribute in a DWARF {v} unit"
+        pure (osz, some (do
           let o ← fieldAt info r p osz ".debug_line_str"
-          return .inr (← strAt lineStr o)))
-      | 0x17 => pure (osz, some (.inl <$> fieldAt info r p osz ".debug_line"))   -- sec_offset
+          return .inr (← strAt lineStr o).1))
+      | 0x17 => do                                                 -- sec_offset (DWARF 4 and 5)
+        unless v ≥ 4 do throw s!"a DW_FORM_sec_offset attribute in a DWARF {v} unit"
+        pure (osz, some (.inl <$> fieldAt info r p osz ".debug_line"))
       | _ => throw s!"the root entry of a compilation unit has an attribute of form {fm}, which this reader does not read"
     if p + sz > next then throw "the root entry overruns its compilation unit"
     if atr == atName || atr == atCompDir || isStmt then
       if let some x := val then
         match ← x, atr with
-        | .inr s, 0x03 => name := some s
-        | .inr s, 0x1b => dir := some s
+        | .inr s, 0x03 => name := s
+        | .inr s, 0x1b => dir := s
         | .inl n, 0x10 => stmt := some n
         | _, _ => throw s!"the root entry's attribute {atr} has a form of the wrong class"
       else throw s!"the root entry's attribute {atr} has form {fm}, which this reader does not read for it"
