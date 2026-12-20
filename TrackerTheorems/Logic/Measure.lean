@@ -28,6 +28,8 @@ def esz : Ast.Expr → Nat
   | .mk (.cmp _ _ a b _) _ _ _ => esz a + esz b + 2
   | .mk (.ptrAdd a i _ _) _ _ _ => esz a + esz i + 2
   | .mk (.deref e _) _ _ _ => esz e + 2
+  | .mk (.unary _ _ e) _ _ _ => esz e + 2
+  | .mk (.logNot e) _ _ _ => esz e + 2
   | .mk (.cond c t e) _ _ _ => esz c + esz t + esz e + 3
   | .mk (.call f args _ _) _ _ _ => esz f + (args.toList.map ew).sum + 3
   | _ => 1
@@ -50,7 +52,7 @@ end
 theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
     (∀ e, (pureVal X m e).isSome → esz e = ew e) ∧ ∀ e, (ptrVal X m e).isSome → esz e = ew e := by
   refine pureVal.mutual_induct X m (fun e => (pureVal X m e).isSome → esz e = ew e)
-    (fun e => (ptrVal X m e).isSome → esz e = ew e) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (fun e => (ptrVal X m e).isSome → esz e = ew e) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   all_goals intros
   all_goals rename_i hv
   all_goals first
@@ -59,7 +61,8 @@ theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, hta, htb, hk, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hta, htb, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ <;>
@@ -95,6 +98,8 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | deref _ _ ih => simp [μ, μl, W, Wl, ih]
   | dload _ _ ih => simp [μ, μl, W, Wl, ih]
   | ptrAdd _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
+  | unary _ _ ih => simp [μ, μl, W, Wl, ih]
+  | logNot _ _ ih => simp [μ, μl, W, Wl, ih]
 
 theorem μl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : μ k' < μ k) :
     μl (kids.set i k') < μl kids := by
@@ -168,5 +173,7 @@ theorem PE.alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) {e : Ast.Expr} {
   | dloc hp hr => exact .dloc (by rw [hq]; exact hp) hr
   | deref hp _ ih => exact .deref (by rw [hq]; exact hp) ih
   | dload hp _ ih => exact .dload (by rw [hv]; exact hp) ih
+  | unary hp _ ih => exact .unary (by rw [hv]; exact hp) ih
+  | logNot hp _ ih => exact .logNot (by rw [hv]; exact hp) ih
 
 end VerifiedCC.Logic

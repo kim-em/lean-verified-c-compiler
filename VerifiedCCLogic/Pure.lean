@@ -17,7 +17,8 @@ by.
   cell, `cellVal`, of a variable declared without `volatile`), or an
   integer arithmetic operation, comparison or conversion between
   integer types other than `_Bool` (`intConvKind`, `intTy`) of such, whose operands have integer
-  types, or the read of an integer through a pointer, `*p` (the
+  types, unary minus and complement (`intUnary`: `-INT_MIN` has no value)
+  and logical negation of such, or the read of an integer through a pointer, `*p` (the
   frontend's `a[k]` is `*(a + k)`), at any offset of a live object,
   read-only ones included (`cellValAt`); `none` if `e` is of no such
   form or an operation in it is undefined (`intArith`).
@@ -219,6 +220,14 @@ def pureVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
       | some x, some y => some (if cmpNum o x y then 1 else 0)
       | _, _ => none
     else none
+  | .mk (.unary op k a) _ _ _ =>
+    if intTy a.ty then
+      match arithIntOf k, pureVal X m a with
+      | some (s, w), some x => intUnary op s w x
+      | _, _ => none
+    else none
+  | .mk (.logNot a) _ _ _ =>
+    if intTy a.ty then (pureVal X m a).map fun x => if x = 0 then 1 else 0 else none
   | _ => none
 
 /-- **The value of a pure pointer expression** (module documentation).
@@ -240,6 +249,8 @@ def ew : Ast.Expr → Nat
   | .mk (.cmp _ _ a b _) _ _ _ => ew a + ew b + 2
   | .mk (.ptrAdd a i _ _) _ _ _ => ew a + ew i + 2
   | .mk (.deref e _) _ _ _ => ew e + 2
+  | .mk (.unary _ _ e) _ _ _ => ew e + 2
+  | .mk (.logNot e) _ _ _ => ew e + 2
   | _ => 1
 
 mutual
@@ -303,6 +314,12 @@ inductive PE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
       PE X m (.mk (.deref p sb) t .lvalue l) k →
       PE X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty cat loc)
         (.op (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty [k])
+  /-- Unary minus or complement. -/
+  | unary {op k a ty cat loc ka} : (pureVal X m (.mk (.unary op k a) ty cat loc)).isSome → PE X m a ka →
+      PE X m (.mk (.unary op k a) ty cat loc) (.op (.unary op k a) ty [ka])
+  /-- Logical negation. -/
+  | logNot {a ty cat loc ka} : (pureVal X m (.mk (.logNot a) ty cat loc)).isSome → PE X m a ka →
+      PE X m (.mk (.logNot a) ty cat loc) (.op (.logNot a) ty [ka])
 
 /-! ### The shapes of pure expressions -/
 
@@ -338,7 +355,11 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     (∃ p sb t l cst fe ty cat loc b off n s al,
       e = .mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty cat loc ∧ intTy t = true ∧
       volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ptrVal X m p = some (.blk b off) ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) := by
+      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+    (∃ op k a ty cat loc s w x, e = .mk (.unary op k a) ty cat loc ∧ intTy a.ty = true ∧
+      arithIntOf k = some (s, w) ∧ pureVal X m a = some x ∧ intUnary op s w x = some v) ∨
+    (∃ a ty cat loc x, e = .mk (.logNot a) ty cat loc ∧ intTy a.ty = true ∧ pureVal X m a = some x ∧
+      v = if x = 0 then 1 else 0) := by
   unfold pureVal at h
   split at h
   · cases h; exact .inl ⟨_, _, _, rfl⟩
@@ -349,8 +370,8 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
       simp only [Bool.and_eq_true] at hc
       split at h
       · rename_i b off n s al hp ha
-        exact .inr (.inr (.inr (.inr (.inr ⟨p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hc.1, hc.2,
-          hp, ha, h⟩))))
+        exact .inr (.inr (.inr (.inr (.inr (.inl ⟨p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hc.1, hc.2,
+          hp, ha, h⟩)))))
       · cases h
     · cases h
   · rename_i k e₁ cst fe ty cat loc _ _
@@ -382,6 +403,111 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
         exact .inr (.inr (.inr (.inl ⟨o, k, a, b, fe, ty, cat, loc, x, y, rfl, hc.1.1, hc.1.2, hc.2, hx, hy, rfl⟩)))
       · cases h
     · cases h
+  · rename_i op k a ty cat loc
+    split at h
+    · rename_i hc
+      split at h
+      · rename_i s w x hk hx
+        exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨op, k, a, ty, cat, loc, s, w, x, rfl, hc, hk, hx, h⟩))))))
+      · cases h
+    · cases h
+  · rename_i a ty cat loc
+    split at h
+    · rename_i hc
+      obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨a, ty, cat, loc, x, rfl, hc, hx, rfl⟩))))))
+    · cases h
+  · cases h
+
+/-! #### Inversions, one per form
+
+Each states what a value of one form of `pureVal` gives, so that a proof
+about a form need not take apart every case of `pureVal_cases`. -/
+
+/-- An integer operation with a value. -/
+theorem pureVal_arith_inv {X : Ctx} {m : Mem} {o : ArithOp} {k : ArithKind} {a b : Ast.Expr} {fe : Bool}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {v : Int}
+    (h : pureVal X m (.mk (.arith o k a b fe) ty cat loc) = some v) :
+    intTy a.ty = true ∧ intTy b.ty = true ∧ ∃ s w x y, arithIntOf k = some (s, w) ∧ pureVal X m a = some x ∧
+      pureVal X m b = some y ∧ intArith o s w x y = some v := by
+  simp only [pureVal] at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    split at h
+    · rename_i s w x y hk hx hy
+      exact ⟨hc.1, hc.2, s, w, x, y, hk, hx, hy, h⟩
+    · cases h
+  · cases h
+
+/-- An integer comparison with a value. -/
+theorem pureVal_cmp_inv {X : Ctx} {m : Mem} {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {v : Int}
+    (h : pureVal X m (.mk (.cmp o k a b fe) ty cat loc) = some v) :
+    cmpIsInt k = true ∧ intTy a.ty = true ∧ intTy b.ty = true ∧ ∃ x y, pureVal X m a = some x ∧
+      pureVal X m b = some y ∧ v = if cmpNum o x y then 1 else 0 := by
+  simp only [pureVal] at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    split at h
+    · rename_i x y hx hy
+      cases h
+      exact ⟨hc.1.1, hc.1.2, hc.2, x, y, hx, hy, rfl⟩
+    · cases h
+  · cases h
+
+/-- A conversion between integer types with a value. -/
+theorem pureVal_conv_inv {X : Ctx} {m : Mem} {k : ConvKind} {e₁ : Ast.Expr} {cst fe : Bool} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {v : Int} (hk : intConvKind k = true)
+    (h : pureVal X m (.mk (.conv k e₁ cst fe) ty cat loc) = some v) :
+    intTy e₁.ty = true ∧ ∃ k₂ x, ty.ty = .int k₂ ∧ pureVal X m e₁ = some x ∧ v = convInt X.L.target k₂ x := by
+  rcases pureVal_cases h with ⟨_, _, _, h'⟩ | ⟨_, _, _, _, _, _, _, _, h', -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h', -⟩ |
+    ⟨k', e', cst', fe', ty', cat', loc', k₂, x, h', -, hte, htk, hx, hvx⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', -⟩ |
+    ⟨_, _, _, _, _, h', -⟩ <;> cases h' <;> try (simp [intConvKind] at hk; done)
+  exact ⟨hte, k₂, x, htk, hx, hvx⟩
+
+/-- A read through a pointer with a value. -/
+theorem pureVal_dload_inv {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos}
+    {cst fe : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {v : Int}
+    (h : pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty cat loc) = some v) :
+    intTy t = true ∧ volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ∃ b off n s al,
+      ptrVal X m p = some (.blk b off) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      cellValAt m b off n s al = some v := by
+  simp only [pureVal] at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    split at h
+    · rename_i b off n s al hp ha
+      exact ⟨hc.1, hc.2, b, off, n, s, al, hp, ha, h⟩
+    · cases h
+  · cases h
+
+/-- Unary minus or complement with a value. -/
+theorem pureVal_unary_inv {X : Ctx} {m : Mem} {op : UnaryArith} {k : ArithKind} {a : Ast.Expr} {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {v : Int} (h : pureVal X m (.mk (.unary op k a) ty cat loc) = some v) :
+    intTy a.ty = true ∧ ∃ s w x, arithIntOf k = some (s, w) ∧ pureVal X m a = some x ∧ intUnary op s w x = some v := by
+  simp only [pureVal] at h
+  split at h
+  · rename_i hc
+    split at h
+    · rename_i s w x hk hx
+      exact ⟨hc, s, w, x, hk, hx, h⟩
+    · cases h
+  · cases h
+
+/-- Logical negation with a value. -/
+theorem pureVal_logNot_inv {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {v : Int} (h : pureVal X m (.mk (.logNot a) ty cat loc) = some v) :
+    intTy a.ty = true ∧ ∃ x, pureVal X m a = some x ∧ v = if x = 0 then 1 else 0 := by
+  simp only [pureVal] at h
+  split at h
+  · rename_i hc
+    obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨hc, x, hx, rfl⟩
   · cases h
 
 /-- The facts of a read through a pointer with a value. -/
@@ -392,12 +518,8 @@ theorem dload_facts {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType
       ptrVal X m p = some (.blk b off) ∧ accessOf X.L.target t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
-  rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-    ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, ha, hc⟩ <;> cases h
-  · simp [intConvKind] at hk₁
-  · exact ⟨hit, hvf, b, off, n, s, al, v, hp, ha, hc⟩
+  obtain ⟨hit, hvf, b, off, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
+  exact ⟨hit, hvf, b, off, n, s, al, v, hp, ha, hc⟩
 
 /-- The forms of a pure pointer expression with a value. -/
 theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X m e = some p) :
@@ -464,7 +586,7 @@ theorem ptrVal_add_inv {X : Ctx} {m : Mem} {a i : Ast.Expr} {sz : Nat} {sub : Bo
 theorem ptrVal_blk {X : Ctx} {m : Mem} :
     ∀ (e : Ast.Expr) (p : Ptr), ptrVal X m e = some p → ∃ r b off, refBlock X r = some b ∧ p = .blk b off := by
   refine (pureVal.mutual_induct X m (fun _ => True)
-    (fun e => ∀ p, ptrVal X m e = some p → ∃ r b off, refBlock X r = some b ∧ p = .blk b off) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_).2
+    (fun e => ∀ p, ptrVal X m e = some p → ∃ r b off, refBlock X r = some b ∧ p = .blk b off) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_).2
   all_goals intros
   all_goals first | trivial | skip
   · rename_i p h
@@ -564,6 +686,18 @@ theorem plug_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r'
         simp at hk; subst hk
         obtain ⟨e₀, h1, h2⟩ := ih hk₀
         exact ⟨e₀, h1, fun hx => by simpa using PE.dload hv (h2 hx)⟩
+    | unary hv hk₀ =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, h1, h2⟩ := ih hk₀
+        exact ⟨e₀, h1, fun hx => by simpa using PE.unary hv (h2 hx)⟩
+    | logNot hv hk₀ =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, h1, h2⟩ := ih hk₀
+        exact ⟨e₀, h1, fun hx => by simpa using PE.logNot hv (h2 hx)⟩
     | ptrAdd hv ha hb =>
       match i, hk with
       | 0, hk =>
@@ -600,10 +734,7 @@ theorem isSome_iff' {α} {o : Option α} : o.isSome ↔ ∃ v, o = some v := by
 theorem pureVal_ptrVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} {p : Ptr} (hv : pureVal X m e = some v)
     (hp : ptrVal X m e = some p) : False := by
   rcases ptrVal_cases hp with ⟨a, cst, fe, ty, cat, loc, rfl, -⟩ | ⟨a, i, sz, sub, ty, cat, loc, -, -, rfl, -⟩
-  · rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, hk, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h
-    simp [intConvKind] at hk
+  · simp [pureVal, intConvKind] at hv
   · simp [pureVal] at hv
 
 theorem ptrVal_var {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {c : ValueCat} {l : SrcPos} :
@@ -632,7 +763,8 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
       ⟨o, k, a, b, fe, ty, cat, loc, s, w, x, y, rfl, hta, htb, hk, hx, hy, hxy⟩ |
       ⟨o, k, a, b, fe, ty, cat, loc, x, y, rfl, hk, hta, htb, hx, hy, rfl⟩ |
       ⟨k, e₁, cst, fe, ty, cat, loc, k₂, x, rfl, hk, hte, htk, hx, rfl⟩ |
-      ⟨p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hit, hvf, hp, ha, hc⟩
+      ⟨p, sb, t, l, cst, fe, ty, cat, loc, b, off, n, s, al, rfl, hit, hvf, hp, ha, hc⟩ |
+      ⟨op, k, a, ty, cat, loc, s, w, x, rfl, hta, hk, hx, hxv⟩ | ⟨a, ty, cat, loc, x, rfl, hta, hx, rfl⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
       exact ⟨.val hv reads_nil, by simp [W, ew]⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
@@ -651,6 +783,12 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
     · cases hr <;> simp_all [kidsOf, vmKids]
       rename_i es h; subst h
       exact ⟨.dload (by simp [hv]) (.src (.inr (.inr (.inr ⟨_, _, _, _, rfl, by simp [hp]⟩)))), by simp [W, Wl, ew]⟩
+    · cases hr <;> simp_all [kidsOf, vmKids]
+      rename_i es h; subst h
+      exact ⟨.unary (by simp [hv]) (.src (good_of_pureVal hx)), by simp [W, Wl, ew]⟩
+    · cases hr <;> simp_all [kidsOf, vmKids]
+      rename_i es h; subst h
+      exact ⟨.logNot (by simp [hv]) (.src (good_of_pureVal hx)), by simp [W, Wl, ew]⟩
   · cases r with
     | «local» x =>
       cases hr <;> simp_all [kidsOf, vmKids, refBlock]
@@ -784,10 +922,7 @@ theorem red_dload {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} 
     m' = m ∧ PE X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty cat loc) r' ∧
       W r' < W (.op (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe) ty [k]) := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
-  rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-      ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, ha, hc⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+  obtain ⟨hit, hvf, b, off, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
   obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
   rcases hk.deref_cases with rfl | ⟨kp, rfl, hkp⟩ | ⟨q, fp, hq, hf, rfl⟩
   · cases hr <;> simp_all [liftThrough]
@@ -830,11 +965,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
       rename_i h; cases (getElem_singleton_pend h)
   | @arith o k a b fe ty cat loc ka kb hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨o', k', a', b', fe', ty', cat', loc', s, w, x, y, h, hta, htb, hk, hx, hy, hxy⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;>
-      cases h
+    obtain ⟨hta, htb, s, w, x, y, hk, hx, hy, hxy⟩ := pureVal_arith_inv hv
     cases hr
     case arith =>
       cases ha with | val hx' hfa => cases hb with | val hy' hfb =>
@@ -850,11 +981,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
     exact (getElem_pair_pend ha hb ‹_›).elim
   | @cmp o k a b fe ty cat loc ka kb hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨o', k', a', b', fe', ty', cat', loc', x, y, h, hk, hta, htb, hx, hy, hxy⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;>
-      cases h
+    obtain ⟨hk, hta, htb, x, y, hx, hy, hxy⟩ := pureVal_cmp_inv hv
     subst hxy
     obtain ⟨ia, hia, -, -⟩ := intTy_ty hta
     obtain ⟨ib, hib, -, -⟩ := intTy_ty htb
@@ -869,11 +996,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
     exact (getElem_pair_pend ha hb ‹_›).elim
   | @conv k e₁ cst fe ty cat loc ke hk₁ hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨k', e', cst', fe', ty', cat', loc', k₂, x, h, -, hte, htk, hx, hvx⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;>
-      cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hte, k₂, x, htk, hx, hvx⟩ := pureVal_conv_inv hk₁ hv
     subst hvx
     obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
     cases hr
@@ -894,6 +1017,37 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
   | ptrAdd hv ha hi => exact red_ptrAdd hv ha hi hr
   | deref _ hk => exact red_deref hk hr
   | dload hv hk => exact red_dload hv hk hr
+  | @unary op k a ty cat loc ka hv hk =>
+    obtain ⟨v, hv⟩ := isSome_iff.mp hv
+    obtain ⟨hta, s, w, x, hk', hx, hxv⟩ := pureVal_unary_inv hv
+    obtain ⟨ia, hia, -, -⟩ := intTy_ty hta
+    cases hr
+    case unary =>
+      cases hk with | val hx' hf =>
+      rw [hx] at hx'; cases hx'
+      rename_i hk'' hxv'
+      rw [hk'] at hk''; cases hk''
+      rw [hxv] at hxv'; cases hxv'
+      exact ⟨rfl, .val hv hf, by simp [W, Wl]⟩
+    case fneg => cases k <;> simp_all [arithIntOf, arithFltOf]
+    case cneg => cases k <;> simp_all [arithIntOf, cplxArithOf]
+    all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+    all_goals (rename_i h; have := getElem_singleton_pend h; subst this; exact hk.not_pend.elim)
+  | @logNot a ty cat loc ka hv hk =>
+    obtain ⟨v, hv⟩ := isSome_iff.mp hv
+    obtain ⟨hta, x, hx, hxv⟩ := pureVal_logNot_inv hv
+    subst hxv
+    cases hr
+    case logNot =>
+      cases hk with
+      | ptr hp => exact (pureVal_ptrVal hx hp).elim
+      | val hx' hf =>
+      rw [hx] at hx'; cases hx'
+      rename_i ht
+      simp only [truth, Option.some.injEq] at ht; subst ht
+      refine ⟨rfl, .val (by rw [hv]; by_cases h0 : x = 0 <;> simp [h0]) hf, by simp [W, Wl]⟩
+    all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+    all_goals (rename_i h; have := getElem_singleton_pend h; subst this; exact hk.not_pend.elim)
 
 /-- **The steps of a partly evaluated subexpression**: each leaves the
 memory as it is, keeps the invariant and decreases the work. -/
@@ -913,6 +1067,8 @@ theorem red_PE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {
   | ptrAdd hv ha hi => exact red_op (.ptrAdd hv ha hi) hr
   | deref hv hk => exact red_op (.deref hv hk) hr
   | dload hv hk => exact red_op (.dload hv hk) hr
+  | unary hv hk => exact red_op (.unary hv hk) hr
+  | logNot hv hk => exact red_op (.logNot hv hk) hr
 
 /-! ### Memories whose variables read alike -/
 
@@ -970,7 +1126,7 @@ values.** -/
 theorem vals_varsAlike {X : Ctx} {m₁ m : Mem} (h : VarsAlike X m₁ m) :
     (∀ e, pureVal X m₁ e = pureVal X m e) ∧ ∀ e, ptrVal X m₁ e = ptrVal X m e := by
   refine pureVal.mutual_induct X m (fun e => pureVal X m₁ e = pureVal X m e) (fun e => ptrVal X m₁ e = ptrVal X m e)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
   all_goals intros
   all_goals first
     | (simp only [pureVal, ptrVal, readVal_varsAlike h, decayPtr_varsAlike h, *]; done)
@@ -980,6 +1136,7 @@ theorem vals_varsAlike {X : Ctx} {m₁ m : Mem} (h : VarsAlike X m₁ m) :
     | (rw [pureVal.eq_5, pureVal.eq_5, ite_eq_right ‹_›, ite_eq_right ‹_›]; done)
     | (rw [pureVal.eq_6, pureVal.eq_6, ite_eq_right ‹_›, ite_eq_right ‹_›]; done)
     | (rw [pureVal.eq_3, pureVal.eq_3, ite_eq_right ‹_›, ite_eq_right ‹_›]; done)
+    | (simp only [pureVal, ‹¬ intTy _ = true›, Bool.false_eq_true, ↓reduceIte]; done)
     | skip
   case refine_3 =>
     rename_i hc b off n s al ha hp ih
@@ -987,7 +1144,7 @@ theorem vals_varsAlike {X : Ctx} {m₁ m : Mem} (h : VarsAlike X m₁ m) :
     obtain ⟨r, b', off', hb, he⟩ := ptrVal_blk _ _ hp
     cases he
     exact cellValAt_congr (h r _ hb) _ _ _ _
-  case refine_17 =>
+  case refine_22 =>
     rename_i q n hn hq ih₂ ih₁
     rw [ptrVal.eq_2, ptrVal.eq_2, ih₂, ih₁, hq, hn]
     obtain ⟨r, b, off, hb, rfl⟩ := ptrVal_blk _ _ hq
@@ -1088,31 +1245,20 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     exact ⟨_, _, .load htv ha (loadV_cell hc) (not_writeClash_reads reads_nil _)⟩
   | arith hv ha hb =>
     obtain ⟨v, hv'⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv' with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨o', k', a', b', fe', ty', cat', loc', s, w, x, y, h, hta, htb, hk, hx, hy, hxy⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;>
-      cases h
+    obtain ⟨hta, htb, s, w, x, y, hk, hx, hy, hxy⟩ := pureVal_arith_inv hv'
     obtain ⟨x', fa, hx', hfa, rfl⟩ := ha.done_val (hs.1 _ (by simp)) (by simp [hx])
     obtain ⟨y', fb, hy', hfb, rfl⟩ := hb.done_val (hs.1 _ (by simp)) (by simp [hy])
     rw [hx] at hx'; cases hx'; rw [hy] at hy'; cases hy'
     exact ⟨_, _, .arith hk (noConflict_reads (by simp [hfa, hfb])) hxy⟩
   | cmp hv ha hb =>
     obtain ⟨v, hv'⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv' with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨o', k', a', b', fe', ty', cat', loc', x, y, h, hk, hta, htb, hx, hy, hxy⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;>
-      cases h
+    obtain ⟨hk, hta, htb, x, y, hx, hy, hxy⟩ := pureVal_cmp_inv hv'
     obtain ⟨x', fa, hx', hfa, rfl⟩ := ha.done_val (hs.1 _ (by simp)) (by simp [hx])
     obtain ⟨y', fb, hy', hfb, rfl⟩ := hb.done_val (hs.1 _ (by simp)) (by simp [hy])
     exact ⟨_, _, .cmpInt hk (noConflict_reads (by simp [hfa, hfb]))⟩
   | @conv k e₁ cst fe ty cat loc ke hk₁ hv he =>
     obtain ⟨v, hv'⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv' with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨k', e', cst', fe', ty', cat', loc', k₂, x, h, -, hte, htk, hx, hvx⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hte, k₂, x, htk, hx, hvx⟩ := pureVal_conv_inv hk₁ hv'
     obtain ⟨x', fx, hx', hfx, rfl⟩ := he.done_val (hs.1 _ (by simp)) (by simp [hx])
     obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
     exact ⟨_, _, .conv (.int (by revert hk₁; cases k <;> simp [intConvKind]) hie htk)⟩
@@ -1140,10 +1286,7 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     exact ⟨_, _, .deref⟩
   | @dload p sb t l cst fe ty cat loc k hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-      ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, ha, hc⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hit, hvf, b, off, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
     obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
     have hdk := hs.1 k (by simp)
     rcases hk.deref_cases with rfl | ⟨kp, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
@@ -1152,6 +1295,17 @@ theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.
     · rw [hp] at hq; cases hq
       rw [← cellValAt_congr (hce b)] at hc
       exact ⟨_, _, .load htv ha (loadV_cellAt hc) (not_writeClash_reads hf _)⟩
+  | unary hv he =>
+    obtain ⟨v, hv'⟩ := isSome_iff.mp hv
+    obtain ⟨hta, s, w, x, hk, hx, hxv⟩ := pureVal_unary_inv hv'
+    obtain ⟨x', fx, hx', hfx, rfl⟩ := he.done_val (hs.1 _ (by simp)) (by simp [hx])
+    rw [hx] at hx'; cases hx'
+    exact ⟨_, _, .unary hk hxv⟩
+  | logNot hv he =>
+    obtain ⟨v, hv'⟩ := isSome_iff.mp hv
+    obtain ⟨hta, x, hx, -⟩ := pureVal_logNot_inv hv'
+    obtain ⟨x', fx, hx', hfx, rfl⟩ := he.done_val (hs.1 _ (by simp)) (by simp [hx])
+    exact ⟨_, _, .logNot rfl⟩
 
 theorem cellsEq_refl (m : Mem) : CellsEq m m := fun _ => rfl
 
@@ -1162,13 +1316,10 @@ theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', R
   · obtain ⟨v, hv⟩ := isSome_iff.mp hv
     rcases pureVal_cases hv with ⟨ty, cat, loc, rfl⟩ | ⟨r, t, l, cst, fe, ty, cat, loc, rfl, -⟩ |
       ⟨o, k, a, b, fe, ty, cat, loc, -, -, -, -, rfl, -⟩ | ⟨o, k, a, b, fe, ty, cat, loc, -, -, rfl, -⟩ |
-      ⟨k, e₁, cst, fe, ty, cat, loc, -, -, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, -⟩
+      ⟨k, e₁, cst, fe, ty, cat, loc, -, -, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, -⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, rfl, -⟩
     · exact ⟨_, .intConst⟩
-    · exact ⟨_, .unfold rfl⟩
-    · exact ⟨_, .unfold rfl⟩
-    · exact ⟨_, .unfold rfl⟩
-    · exact ⟨_, .unfold rfl⟩
-    · exact ⟨_, .unfold rfl⟩
+    all_goals exact ⟨_, .unfold rfl⟩
   · obtain ⟨b, hb⟩ := isSome_iff'.mp hb
     cases r with
     | «local» x => exact ⟨_, .localVar hb⟩
@@ -1192,24 +1343,14 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
   | arith hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, s, w, _, _, h, -, -, hk, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h
+    obtain ⟨-, -, s, w, -, -, hk, -⟩ := pureVal_arith_inv hv
     exact .inl (by simp [hk])
   | cmp hv ha hb =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, hk, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h
-    exact .inl hk
+    exact .inl (pureVal_cmp_inv hv).1
   | @conv k e₁ cst fe ty cat loc ke hk₁ hv he =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨k', e', cst', fe', ty', cat', loc', k₂, x, h, -, hte, htk, hx, hvx⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hte, k₂, x, htk, hx, hvx⟩ := pureVal_conv_inv hk₁ hv
     obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
     revert hk₁; cases k <;> simp [intConvKind, NodeInSlice, ConvInSlice, hie, htk]
   | decay => simp [NodeInSlice]
@@ -1217,12 +1358,14 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
   | deref => simp [NodeInSlice]
   | dload hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-      ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, ha, hc⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hit, hvf, b, off, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
     obtain ⟨_, _, _, htv⟩ := intTy_ty hit
     exact ⟨by simpa [Ast.Expr.ty] using htv, by simp [Ast.Expr.ty, ha]⟩
+  | unary hv =>
+    obtain ⟨v, hv⟩ := isSome_iff.mp hv
+    obtain ⟨-, s, w, -, hk, -⟩ := pureVal_unary_inv hv
+    exact .inl (by simp [hk])
+  | logNot => simp [NodeInSlice]
 
 theorem PE.not_builtin {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : r.isBuiltin = false := by
   cases h <;> rfl
@@ -1340,6 +1483,28 @@ theorem exists_red {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e 
         exact ⟨_, _, _, .here, ⟨_, hpe⟩, hr⟩
   | ptr => simp [RExpr.done] at hd
   | dloc => simp [RExpr.done] at hd
+  | @unary op k a ty cat loc ka hv hk ih =>
+    cases hdk : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', hp, he₀, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, .kid (i := 0) rfl hp, he₀, hr⟩
+    | some fp =>
+      have hpe := PE.unary hv hk
+      obtain ⟨r', m', hr⟩ := progress_slice (cellsEq_refl m) hpe
+        ⟨fun k' hk' => by simp at hk'; subst hk'; simp [hdk], hpe.slice⟩
+      obtain ⟨rfl, -⟩ := red_PE hpe hr
+      exact ⟨_, _, _, .here, ⟨_, hpe⟩, hr⟩
+  | @logNot a ty cat loc ka hv hk ih =>
+    cases hdk : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', hp, he₀, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, .kid (i := 0) rfl hp, he₀, hr⟩
+    | some fp =>
+      have hpe := PE.logNot hv hk
+      obtain ⟨r', m', hr⟩ := progress_slice (cellsEq_refl m) hpe
+        ⟨fun k' hk' => by simp at hk'; subst hk'; simp [hdk], hpe.slice⟩
+      obtain ⟨rfl, -⟩ := red_PE hpe hr
+      exact ⟨_, _, _, .here, ⟨_, hpe⟩, hr⟩
 
 /-! ### No conflicts: a partly evaluated expression has only read -/
 
@@ -1358,6 +1523,8 @@ theorem PE.reads {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | deref _ _ ih => simpa [RExpr.touched, touchedList] using ih
   | dload _ _ ih => simpa [RExpr.touched, touchedList] using ih
   | ptrAdd _ _ _ iha ihb => simpa [RExpr.touched, touchedList] using reads_append iha ihb
+  | unary _ _ ih => simpa [RExpr.touched, touchedList] using ih
+  | logNot _ _ ih => simpa [RExpr.touched, touchedList] using ih
 
 theorem PE.kids_reads {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType} {kids : List RExpr}
     (h : PE X m e (.op n ty kids)) : ∀ k ∈ kids, Reads k.touched := by
@@ -1379,6 +1546,8 @@ theorem PE.kids_reads {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : Qu
     intro k h; simp at h; rcases h with rfl | rfl
     · exact ha.reads
     · exact hb.reads
+  | unary _ hk => intro k h; simp at h; subst h; exact hk.reads
+  | logNot _ hk => intro k h; simp at h; subst h; exact hk.reads
 
 theorem PE.not_exprConflict {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : ¬ ExprConflict r := by
   rintro ⟨n, ty, kids, r', e', hp, hc⟩
@@ -1437,10 +1606,7 @@ theorem conv_facts {X : Ctx} {m : Mem} {k : ConvKind} {e₁ : Ast.Expr} {cst fe 
     {loc : SrcPos} (hk : intConvKind k = true) (hv : (pureVal X m (.mk (.conv k e₁ cst fe) ty cat loc)).isSome) :
     (∃ ie, e₁.ty.ty = .int ie) ∧ (∃ k₂, ty.ty = .int k₂) ∧ (pureVal X m e₁).isSome := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
-  rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨k', e', cst', fe', ty', cat', loc', k₂, x, h, -, hte, htk, hx, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ <;> cases h <;> try (simp [intConvKind] at hk; done)
+  obtain ⟨hte, k₂, x, htk, hx, -⟩ := pureVal_conv_inv hk hv
   obtain ⟨ie, hie, -, -⟩ := intTy_ty hte
   exact ⟨⟨ie, hie⟩, ⟨k₂, htk⟩, by simp [hx]⟩
 
@@ -1468,10 +1634,7 @@ theorem PE.accessed_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X 
       exact .inl ⟨_, _, b, v, rfl, rfl, hb, hpv⟩
   | dload hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
-    rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-      ⟨p', sb', t', l', cst', fe', ty', cat', loc', b, off, n, s, al, h, hit, hvf, hp, hac, hc⟩ <;> cases h <;> try (simp [intConvKind] at hk₁; done)
+    obtain ⟨hit, hvf, b, off, n, s, al, hp, hac, hc⟩ := pureVal_dload_inv hv
     rcases hk.deref_cases with rfl | ⟨kp, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
     · simp [accessed] at ha
     · simp [accessed] at ha
@@ -1514,11 +1677,7 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       | mk hb₀ _ _ hu => rw [hblk] at hb₀; cases hb₀; rw [hx'] at hu; cases hu
     | dload hv hk =>
       obtain ⟨v, hv⟩ := isSome_iff.mp hv
-      rcases pureVal_cases hv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-        ⟨p', sb', t', l', cst', fe', ty', cat', loc', b', off', n, s', al', h, hit, hvf, hp, hac, hc⟩ <;> cases h
-      · simp [intConvKind] at hk₁
+      obtain ⟨hit, hvf, b', off', n, s', al', hp, hac, hc⟩ := pureVal_dload_inv hv
       rcases hk.deref_cases with rfl | ⟨kp, rfl, -⟩ | ⟨q, fp, hq, hf, rfl⟩
       · simp [readTarget] at hrt
       · simp [readTarget] at hrt
@@ -1553,12 +1712,7 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       simp [Ast.Expr.ty, htv] at hv
     | conv hk₁ => simp [intConvKind] at hk₁
     | dload hpv =>
-      obtain ⟨v, hpv⟩ := isSome_iff.mp hpv
-      rcases pureVal_cases hpv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-        ⟨p', sb', t', l', cst', fe', ty', cat', loc', b', off', n, s', al', h, hit, -⟩ <;> cases h
-      · simp [intConvKind] at hk₁
+      obtain ⟨hit, -⟩ := dload_facts hpv
       obtain ⟨_, _, _, htv⟩ := intTy_ty hit
       simp [Ast.Expr.ty, htv] at hv
   | nullptrAccess hn =>
@@ -1572,12 +1726,7 @@ theorem PE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m 
       obtain ⟨⟨ie, hie⟩, -, -⟩ := conv_facts hk₁ hv
       revert hn hk₁; cases k <;> simp [NullptrRedex, intConvKind]
     | dload hpv hk =>
-      obtain ⟨v, hpv⟩ := isSome_iff.mp hpv
-      rcases pureVal_cases hpv with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h, -⟩ |
-        ⟨_, _, _, _, _, _, _, _, _, h, hk₁, -⟩ |
-        ⟨p', sb', t', l', cst', fe', ty', cat', loc', b', off', n, s', al', h, hit, -⟩ <;> cases h
-      · simp [intConvKind] at hk₁
+      obtain ⟨hit, -⟩ := dload_facts hpv
       obtain ⟨_, htk, _⟩ := intTy_ty hit
       rcases hk.deref_cases with rfl | ⟨_, rfl, -⟩ | ⟨_, _, _, _, rfl⟩ <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn
     | _ => simp [NullptrRedex] at hn
