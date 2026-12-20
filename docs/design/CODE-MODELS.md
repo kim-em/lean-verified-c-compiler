@@ -1385,7 +1385,9 @@ names another, and that PR may refine, merge or replace them.
   coverage by the theorem comes with #645's PR C.
   PR C2b-i proves the refinements below the C level over the
   argument windows; of the caller-side rules above it uses only the
-  shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`), and the linked
+  shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`, and the
+  environment's area `C.EnvSpec.area`, which keeps an announcement off
+  the held stack while a call is suspended), and the linked
   footprint still reserves the whole stack. The
   flat and `Mx` semantics give the environment the free stack and every
   pending call's argument window, outside the live allocations
@@ -1400,7 +1402,8 @@ names another, and that PR may refine, merge or replace them.
   the source's later snapshot and environment reads would disagree with
   the machine's. At the C level the drop loses nothing: `C.RetBreach`
   refuses a return that leaves an announcement in `[lo, sp)`, the C
-  state's own stack above the witness holds none (`StackOwn`), and
+  state's own stack above the witness holds none (the environment's
+  area excludes it, `C.EnvSpec.area`, and `StackOwn`), and
   `C.Mem.EnvMeets` refuses a call in after which one meets `[lo, top)`.
   The machine keeps the forgotten records; emission relates the source's
   allocations to a sublist of the target's.

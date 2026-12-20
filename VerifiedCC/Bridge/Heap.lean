@@ -135,7 +135,9 @@ theorem HeapInv.blocks {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m
     fun b blk h' => h.revealed b blk (hb ▸ h')⟩
 
 /-- Forgetting the recorded allocations that meet `[lo, hi)` keeps the
-heap invariant when no live allocation of the environment meets it. -/
+heap invariant when every live allocation of the environment of
+positive size lies outside `[lo, hi)` (wholly below `lo` or at or above
+`hi`; for an empty range this asks more than missing it). -/
 theorem HeapInv.drop {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) {lo hi : Nat}
     (hno : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
       0 < blk.size → x + blk.size ≤ lo ∨ hi ≤ x) :

@@ -20,8 +20,8 @@ constrains the environment only where the back end needs it to:
   not slots, a pending call's pad; the predicate `R`, `Cfg.envReserved`,
   which leaves out the pending calls' argument windows) breaks the
   environment's contract (as in the spike);
-* allocating an object over memory the units own (their static objects
-  with an initializer, their functions and the 16 bytes below the stack;
+* allocating an object over memory the units own (their defined static
+  objects, tentative definitions included, their functions and the 16 bytes below the stack;
   the predicate `O`, `Cfg.Owned`) breaks it too; the stack itself is not
   owned, so the environment may announce a stack buffer in its free
   stack or a pending call's argument window:
@@ -108,10 +108,14 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, _ :: ops => heapAfter h ops
 
 /-- The live allocations `h` without those meeting `[lo, hi)` (both
-nonempty; an empty range drops nothing): the environment's stack buffers where the units' frames go
-when they resume (`Cfg.FStep.extRet`, `Cfg.FStep.callIn`). The block
-semantics makes a live one there the environment's violation
-(`C.RetBreach`, `C.Mem.EnvMeets`); the flat machine forgets it. -/
+nonempty; an empty range drops nothing): the environment's stack buffers
+where the units' frames go when they resume (`Cfg.FStep.extRet`,
+`Cfg.FStep.callIn`). In the block semantics none is live there: at a
+return one below the call out's witness is the environment's violation
+(`C.RetBreach`) and the stack the chain holds above it is outside the
+environment's area (`C.EnvSpec.area`); at a call in one meeting the
+callee's range is a violation (`C.Mem.EnvMeets`). The flat machine
+forgets them. -/
 def heapDrop (lo hi : Nat) (h : Heap) : Heap :=
   h.filter fun r => !(decide (lo < hi) && decide (lo < r.2) && decide (r.1 < hi) && decide (r.1 < r.2))
 

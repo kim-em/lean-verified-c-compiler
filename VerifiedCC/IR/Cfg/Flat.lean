@@ -34,7 +34,10 @@ promoted:
   external call's alignment pad, are the back end's (return address,
   spills, saved registers). A program access to one is undefined
   (`wrong`), an environment access to one breaks the environment's
-  contract (`envWrong`), as in the spike. A returning activation's frame
+  contract (`envWrong`), as in the spike, but for a pending call's
+  argument window: the environment may use it (`envReserved`), and the
+  program may access a stack buffer the environment announced there
+  (`accReserved`). A returning activation's frame
   may hold anything afterwards (`FrameMem`).
 * **The stack is finite.** A call whose frame would reach below
   `FL.stackLo` faults (`fault`, the spike's `callFault`): the back end
@@ -56,7 +59,8 @@ promoted:
   on the block side, `Cfg.Step.envIdle`, whatever the contracts'
   `diverge`); and whenever it
   has control it may use the free stack below the stack pointer, as a
-  System V process does, and change its private bytes
+  System V process does, and the pending calls' argument windows,
+  outside its live allocations (`EnvFree`), and change its private bytes
   (`FlatLayout.Private`: outside the stack, the units' symbols and its
   live allocations) without listing it (`Flat.Scribble`, as
   `Target.Open`). Its live allocations are recorded (`FAct.heap`, the
@@ -633,8 +637,10 @@ inductive FStep : FState → Option C.Event → FState → Prop
   -- The environment.
   /-- The innermost external call returns. The environment's stack
   buffers below the stack its chain holds (`chainBase`) are forgotten
-  (`heapDrop`): the chain's frames grow there (in the block semantics
-  a live one is the environment's violation, `C.RetBreach`). -/
+  (`heapDrop`): the chain's frames grow there. In the block semantics
+  none is live: one below the call out's witness is the environment's
+  violation (`C.RetBreach`), and none lies above it, in the stack the
+  chain holds (the environment's area excludes it, `C.EnvSpec.area`). -/
   | extRet {a dst ret f rest term stk m sp h r ops m' res temps} :
       EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m h ops m' → ofAbiRet ret r = some res →
       setDst a.temps dst res = some temps →

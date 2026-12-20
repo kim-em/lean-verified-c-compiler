@@ -68,7 +68,8 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
   assigned simultaneously);
-* the snapshot at a return to the environment (`SnapAt`) agrees with
+* the snapshot at a return to the environment (`SnapAt`), at bytes
+  outside the argument windows (the windows are not tested here), agrees with
   the memory outside the environment's stack (the free stack
   `[stackLo, sp)` and the pending calls' argument windows, outside the
   live allocations) and the reserved bytes outside a live allocation in

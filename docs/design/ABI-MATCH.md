@@ -545,9 +545,14 @@ Notes:
   the suspended frames read nothing there, so rebuilding them asks
   nothing of those bytes (`Proof/Emit/ArgWindow.lean`:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
-  `envBound_window`, `Pend.congrW`), but a stack buffer the environment
-  announces there is a live allocation, whose bytes the relation keeps
-  equal (`Mx.accReserved`, `MemAgree`, the snapshot `SnapAt`). The compiler's bound follows: at
+  `envBound_window`, `SimMem`'s `Pend.congrW`). A stack buffer the
+  environment announces there that `Mx` still records is a live
+  allocation, whose bytes the relation keeps equal (`Mx.accReserved`,
+  `MemAgree` while the program runs, `WaitAgree` outside `E.O.free`
+  while the environment has control, the snapshot `SnapAt`); one the
+  source forgot at a return to the chain or a call in
+  (`Bridge.Flat.heapDrop`) is reserved again, and the machine's bytes
+  there may differ. The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types

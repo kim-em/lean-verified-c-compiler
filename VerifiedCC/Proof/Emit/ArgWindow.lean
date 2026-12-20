@@ -13,9 +13,13 @@ the callee owns its stack arguments, psABI §3.2.3). A function that may
 call out (`callsOut`) has its outgoing argument area there: the frame's
 bottom, `[sp, sp + outAreaOf f)`, below the edge buffer
 (`Layout.outEnd`). This file shows that the frames emission's simulation
-relation rebuilds read none of those bytes (a stack buffer the
-environment announces there is a live allocation, whose bytes
-`MemAgree` and `WaitAgree` keep equal, `Mx.accReserved`):
+relation rebuilds read none of those bytes. A stack buffer the
+environment announces there that the source still records is a live
+allocation: `MemAgree` keeps its bytes equal while the program runs
+(`Mx.accReserved`), and `WaitAgree` while the environment has control
+(outside `E.O.free`, which leaves out the live allocations); one the
+source forgot (`Bridge.Flat.heapDrop`) is reserved again, and neither
+asks anything of it:
 
 * they are the activation's reserved bytes (`reserved_of_window`);
 * the homes, the save slots and the return address of the frame lie
