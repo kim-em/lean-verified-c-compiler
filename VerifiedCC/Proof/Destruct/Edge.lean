@@ -59,10 +59,10 @@ theorem exec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
   have := exec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv) (fun _ _ _ _ hne he => hne he.symm)
   rwa [rename_id_instr] at this
 
-theorem vexec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
+theorem vexec_agree {R Ro : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
     {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
-    VExecRel id i.defs a'.regs a.regs (vexec P FL R a' m i) (vexec P FL R a m i) := by
-  have := vexec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv)
+    VExecRel id i.defs a'.regs a.regs (vexec P FL R Ro a' m i) (vexec P FL R Ro a m i) := by
+  have := vexec_rename (σ := id) P FL R Ro hs m i (fun v hv => hu v hv)
   rwa [rename_id_instr] at this
 
 /-! ### Edges -/

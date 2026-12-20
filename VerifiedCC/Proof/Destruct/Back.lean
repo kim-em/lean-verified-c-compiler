@@ -183,10 +183,10 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @vol _ _ _ _ _ _ ev ρ' m' h =>
-    rw [vexec_unit, accReserved_rel hs hstk] at h
-    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
     | ok p =>
       rcases p with ⟨ev', ρ, m''⟩
       rw [hsrc] at hrel
@@ -195,10 +195,10 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | volWrong h =>
-    rw [vexec_unit, accReserved_rel hs hstk] at h
-    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim

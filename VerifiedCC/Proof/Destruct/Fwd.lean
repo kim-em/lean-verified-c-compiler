@@ -149,22 +149,22 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | vol h =>
-      have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m i with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
       | ok p =>
         rcases p with ⟨ev', ρ', m''⟩
         refine ⟨_, _, Step.vol (ev := ev') (ρ := ρ') (m' := m'') ?_⟩
-        rw [vexec_unit, hV]; exact ht
+        rw [vexec_unit, hV, hR]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | volWrong h =>
-      have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      have hrel := vexec_agree P FL (R := accReserved FL a stk) (Ro := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
-      cases ht : vexec P FL (accReserved FL a stk) a' m i with
+      cases ht : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a' m i with
       | wrong =>
         refine ⟨_, _, Step.volWrong ?_⟩
-        rw [vexec_unit, hV]; exact ht
+        rw [vexec_unit, hV, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | callInt h1 h2 h3 h4 h5 h6 =>

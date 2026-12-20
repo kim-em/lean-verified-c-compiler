@@ -244,9 +244,13 @@ theorem vrsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {
 
 /-- Selection's ordinary accesses refuse the flat ones' bytes: those of
 `vrsv_eq`, and the same volatile bytes (`FlatLayout.volB`; volatile part
-(c), c-1c-ii-b). The tiles' accesses are the flat instruction's, at its
-address and width (`selInstr_on`), so an `Mx` access to a volatile byte
-is one the flat instruction makes too. -/
+(c), c-1c-ii-b). `selInstr_on` runs a defined flat instruction's tile
+under this same predicate: the tile succeeds under the flat
+instruction's `ordReserved`, so its accesses avoid every byte that
+predicate refuses, volatile bytes included. (It does not say the tile
+accesses the flat instruction's bytes at its width; the current tiles
+do, e.g. `Rules.loadCode`'s one load of the type's width, and a tile
+widening that load fails `load_sound`.) -/
 theorem rsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
     {fstk : List Cfg.FFrame} (ha : ARel gs opt FL fa a) (hs : StkRel gs FL stk fstk) :
     rsv FL a stk = Cfg.ordReserved FL fa fstk := by

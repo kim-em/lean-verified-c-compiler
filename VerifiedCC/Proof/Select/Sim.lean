@@ -161,9 +161,9 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | vol h | volWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) a m i with h' | h'
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · rw [he] at h'; cases h'
-      · have : vexec P FL (vrsv FL a stk) a m i = _ := h
+      · have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
   | _ => simp [exec] at he
 

@@ -72,15 +72,15 @@ theorem back_execWrong (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : 
 /-- A renamed volatile access is the original's, with its event. -/
 theorem back_vol (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
     {ev : C.Event} {ρ' : Regs} {m' : FMem} (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
-    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .ok (ev, ρ', m')) :
+    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') (ordReserved FL a' stk') a' m i' = .ok (ev, ρ', m')) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some ev) s1 ∧
       SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
-  rw [vexec_renU, accReserved_rel hrun.same hstk] at hex
-  have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+  rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk] at hex
+  have hrel := vexec_rename P FL (accReserved FL a stk) (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
   rw [hex] at hrel
-  cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+  cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
   | ok p =>
     rcases p with ⟨ev₀, ρ, m''⟩
     rw [hsrc] at hrel
@@ -95,13 +95,13 @@ theorem back_vol (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Ins
 
 theorem back_volWrong {i' : Mx.Instr} {is' : List Mx.Instr}
     (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
-    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .wrong) :
+    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') (ordReserved FL a' stk') a' m i' = .wrong) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
-  rw [vexec_renU, accReserved_rel hrun.same hstk] at hex
-  have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+  rw [vexec_renU, accReserved_rel hrun.same hstk, ordReserved_rel hrun.same hstk] at hex
+  have hrel := vexec_rename P FL (accReserved FL a stk) (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
   rw [hex] at hrel
-  cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+  cases hsrc : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i with
   | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
   | wrong => exact ⟨_, Step.volWrong hsrc, .wrong⟩
   | stuck => rw [hsrc] at hrel; exact (hrel : False).elim

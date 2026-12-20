@@ -98,7 +98,9 @@ structure FlatLayout where
   storage duration, as ranges `[lo, hi)` of flat addresses (volatile part
   (c), c-1c-ii-b; the target's `Target.Open.volRangesOf`). An ordinary
   access to one of them is undefined in the flat semantics and in `Mx`
-  (`Cfg.ordReserved`, `Mx.ordReserved`); a volatile access is not. -/
+  (`Cfg.ordReserved`, `Mx.ordReserved`), a volatile store's memory
+  source in `Mx` included (`Mx.vexec`); the volatile access itself is
+  not. -/
   vols : List (Nat × Nat)
 
 /-- The byte at `x` lies in one of the layout's volatile ranges
@@ -210,8 +212,11 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
   /-- Every volatile byte of the layout lies in the extent of a symbol of
-  the units (so outside the stack and the 16 bytes below it, `sym`, and
-  outside the environment's allocations). -/
+  the units (so, by `sym`, outside the stack and the 16 bytes below it).
+  This does not keep the environment's allocations off volatile bytes:
+  `EnvResp` accepts an allocation over mapped bytes of a symbol; the
+  Bridge excludes them by a separate invariant of the environment
+  (`ImageAreaOK`, maintained as `HeapInv`). -/
   vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
 
 /-- No volatile byte of the layout is in the stack or the 16 bytes below it. -/

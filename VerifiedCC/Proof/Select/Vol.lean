@@ -63,11 +63,13 @@ variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {opt
 code before the access (its operands') runs to the same memory, and the
 access's `vexec` gives the flat event and memory, with the registers
 holding the new temporaries. The operands' code makes no memory access,
-so it runs whatever the reserved bytes `R'` of its ordinary steps. -/
-theorem selVol_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr) {ev : C.Event} {temps : FTemps}
+so it runs whatever the reserved bytes `R'` of its ordinary steps; a
+`vstore`'s source is a register or an immediate, so the access runs
+whatever the reserved bytes `Ro` of its ordinary read. -/
+theorem selVol_flat {R' Ro : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr) {ev : C.Event} {temps : FTemps}
     {m' : FMem} (hi : fa.vinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
     ∃ pre vi ρs ρ', (selInstr opt i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
-      vexec P FL R { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
+      vexec P FL R Ro { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | @vload t x p al q =>
     simp only [Cfg.FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -144,13 +146,13 @@ theorem vinstr_congr {S : List (Nat × Sty)} {fa : Cfg.FAct} {e₂ : FTemps} (hA
 
 /-- `selVol_flat`, for registers related on a set `S` of temporaries
 holding every one the access mentions. -/
-theorem selVol_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr)
+theorem selVol_on {R' Ro : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr)
     (hS : ∀ p ∈ i.temps, p ∈ S) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.vinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
     ∃ pre vi ρs ρ', (selInstr opt i k).1 = pre ++ [vi] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
-      vexec P FL R { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+      vexec P FL R Ro { a with regs := ρs } m vi = .ok (ev, ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := vinstr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨pre, vi, ρs, ρ', hc, he, hv, hh⟩ := selVol_flat (R' := R') (opt := opt) h.merged i hi' k
+  obtain ⟨pre, vi, ρs, ρ', hc, he, hv, hh⟩ := selVol_flat (R' := R') (Ro := Ro) (opt := opt) h.merged i hi' k
   exact ⟨pre, vi, ρs, ρ', hc, he, hv, hh.regsOn_of_agree hA⟩
 
 end Flat
@@ -160,17 +162,17 @@ labelled `Step.vol`. -/
 theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Instr} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {ev : C.Event} {ρ : Regs} {m' : Mx.FMem}
     {l : Option C.Event} {t' : Mx.State}
-    (he : vexec P FL (vrsv FL a stk) a m i = .ok (ev, ρ, m')) (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
+    (he : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = .ok (ev, ρ, m')) (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
     l = some ev ∧ t' = .run { a with regs := ρ } is t stk m' := by
   cases hs with
   | vol h =>
-      have : vexec P FL (vrsv FL a stk) a m i = _ := h
+      have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this; exact ⟨rfl, rfl⟩
   | volWrong h =>
-      have : vexec P FL (vrsv FL a stk) a m i = _ := h
+      have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | exec h | execWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) a m i with h' | h'
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · have : exec P FL (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
       · rw [he] at h'; cases h'
@@ -197,7 +199,7 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
   have hfi' : fa.vinstr FL (vrsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
-  obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
+  obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
   have hstut : stut opt k (.op i :: b) fterm = pre := by simp only [stut, hc, List.dropLast_concat]
   refine .inr ⟨ρs, m, vi :: selRest opt (selInstr opt i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]
