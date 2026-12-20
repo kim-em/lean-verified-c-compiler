@@ -73,7 +73,7 @@ theorem entry_consistent (hp : Pre u bf N m pl X) (v : Int) :
     Consistent (entryMem L u m v) (plAt m pl X) ∧ Below (entryMem L u m v) (plAt m pl X) (X + 4) := by
   obtain ⟨hc, hb⟩ := consistent_allocAt (size := 4) (align := fibParam.var.align)
     (vr := volRanges L.target (L.comps (Act.start u fibDecl fibBody).unit) 4 fibParam.var.type)
-    (k := localKind fibParam.var.type) (o := .unit) (rl := false)
+    (k := .object true) (o := .unit) (rl := false)
     hp.cons hp.fresh hp.clocked hp.below hp.consBelow (Nat.le_refl _)
     (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)
   exact ⟨consistent_storeMem hc _ _ _, below_storeMem hb _ _ _⟩

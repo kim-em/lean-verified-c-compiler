@@ -51,10 +51,6 @@ theorem initBytes_static (name : String) (h : name = "moves" ∨ name = "check")
 theorem staticDef_align (name : String) (h : name = "moves" ∨ name = "check") : (staticDef name).align = 8 := by
   rcases h with rfl | rfl <;> rfl
 
-theorem objKind_static (name : String) (h : name = "moves" ∨ name = "check") :
-    objKind (staticDef name).type = .object true := by
-  rcases h with rfl | rfl <;> rfl
-
 theorem volRanges_static (name : String) (h : name = "moves" ∨ name = "check") :
     volRanges (linked o).target ((linked o).comps 0) 8 (staticDef name).type = [] := by
   rcases h with rfl | rfl <;> rfl
@@ -109,7 +105,7 @@ theorem init_static (hm : InitMem (linked o) m) {b : Nat} (hb : b < 2) :
     rw [hd] at hd'; cases hd'
     rw [objSize_static o _ hn] at hsz; cases hsz
     rw [initBytes_static o _ hn] at hbs; cases hbs
-    refine ⟨hsz', by rw [hal', staticDef_align _ hn], by rw [hk, objKind_static _ hn], ho, ?_,
+    refine ⟨hsz', by rw [hal', staticDef_align _ hn], hk, ho, ?_,
       by rw [hv, volRanges_static o _ hn], hal, hdied⟩
     intro i
     rw [hc i]

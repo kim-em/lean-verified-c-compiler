@@ -87,17 +87,19 @@ theorem push1_cellVal_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (x : Int) (
     cellVal (push1 ty m x) b n s al = cellVal m b n s al := by
   simp only [cellVal, push1_blocks_ne hb]
 
-theorem push1_cellAt (m : Mem) : CellAt (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 4 :=
-  cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+theorem push1_cellAt (m : Mem) (hty : tyConstFree ty = true) :
+    CellAt (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 4 :=
+  cellAt_alloc (by decide) (by decide) (by decide) (by decide) hty
 
-theorem push1_cell (m : Mem) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
+theorem push1_cell (m : Mem) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) (hty : tyConstFree ty = true) :
     cellVal (push1 ty m x) m.next 4 true 4 = some x := by
-  rw [push1, cellVal_storeMem' (push1_cellAt (ty := ty) m), wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)]
+  rw [push1, cellVal_storeMem' (push1_cellAt (ty := ty) m hty), wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)]
 
 theorem hEntry_next (m : Mem) (x₀ x₁ x₂ x₃ : Int) : (hEntry ty m x₀ x₁ x₂ x₃).next = m.next + 4 := by
   simp only [hEntry, push1_next]
 
-theorem hEntry_cell {m : Mem} {x₀ x₁ x₂ x₃ : Int} (h : ∀ x ∈ [x₀, x₁, x₂, x₃], -2 ^ 31 ≤ x ∧ x < 2 ^ 31) :
+theorem hEntry_cell {m : Mem} {x₀ x₁ x₂ x₃ : Int} (h : ∀ x ∈ [x₀, x₁, x₂, x₃], -2 ^ 31 ≤ x ∧ x < 2 ^ 31)
+    (hty : tyConstFree ty = true := by exact tyConstFree_declared rfl rfl) :
     cellVal (hEntry ty m x₀ x₁ x₂ x₃) m.next 4 true 4 = some x₀ ∧
       cellVal (hEntry ty m x₀ x₁ x₂ x₃) (m.next + 1) 4 true 4 = some x₁ ∧
       cellVal (hEntry ty m x₀ x₁ x₂ x₃) (m.next + 2) 4 true 4 = some x₂ ∧
@@ -109,12 +111,12 @@ theorem hEntry_cell {m : Mem} {x₀ x₁ x₂ x₃ : Int} (h : ∀ x ∈ [x₀, 
   have n3 := push1_next (ty := ty) (push1 ty (push1 ty m x₀) x₁) x₂
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [hEntry, push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega),
-      push1_cell m a0 a1]
+      push1_cell m a0 a1 hty]
   · rw [hEntry, push1_cellVal_ne (by bomega), push1_cellVal_ne (by bomega), show m.next + 1 = (push1 ty m x₀).next by
-      bomega, push1_cell _ b0 b1]
+      bomega, push1_cell _ b0 b1 hty]
   · rw [hEntry, push1_cellVal_ne (by bomega), show m.next + 2 = (push1 ty (push1 ty m x₀) x₁).next by bomega,
-      push1_cell _ c0 c1]
-  · rw [hEntry, show m.next + 3 = (push1 ty (push1 ty (push1 ty m x₀) x₁) x₂).next by bomega, push1_cell _ d0 d1]
+      push1_cell _ c0 c1 hty]
+  · rw [hEntry, show m.next + 3 = (push1 ty (push1 ty (push1 ty m x₀) x₁) x₂).next by bomega, push1_cell _ d0 d1 hty]
 
 theorem hEntry_blocks_lt {m : Mem} {b : BlockId} (hb : b < m.next) (x₀ x₁ x₂ x₃ : Int) :
     (hEntry ty m x₀ x₁ x₂ x₃).blocks b = m.blocks b := by
@@ -144,7 +146,7 @@ include hT
 
 theorem paramAlloc_hP (a : Act) (m : Mem) {i : Nat} (hi : i < 4) :
     paramAlloc L a m (hP i) 4 = m.alloc 4 4 (L.declTy a.unit tInt) [] (.object true) .unit false := by
-  simp only [paramAlloc, hP_type i hi, hP_align i hi, volRanges_int hT]; rfl
+  simp only [paramAlloc, hP_type i hi, hP_align i hi, volRanges_int hT]
 
 theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
     entryVal L.target (hP i).incoming.ty (hP i).var.type.ty (.int x) = .int x := by
@@ -158,7 +160,7 @@ theorem bindParams_step {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4) (hu
     (hrest : BindParams L (a.bind (hP i).var.name m.next) (push1 (L.declTy u tInt) m x) ps vs a' m' bs) :
     BindParams L a m (hP i :: ps) (.int x :: vs) a' m' (m.next :: bs) :=
   bindParams_cons_int_exists (by rw [hP_type i hi]; exact size_int hT) (by rw [hP_type i hi]; exact access_int hT)
-    (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m)
+    (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m (tyConstFree_declared rfl rfl))
     (by rw [paramAlloc_hP hT a m hi, hu]; exact hpl) (by rw [paramAlloc_hP hT a m hi, hu]; exact hrest)
 
 theorem bindParams_step_inv {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4) (hu : a.unit = u) {x : Int} (h0 : -2 ^ 31 ≤ x)
@@ -166,7 +168,7 @@ theorem bindParams_step_inv {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4)
     (h : BindParams L a m (hP i :: ps) (.int x :: vs) a' m' bs) :
     ∃ bs', bs = m.next :: bs' ∧ BindParams L (a.bind (hP i).var.name m.next) (push1 (L.declTy u tInt) m x) ps vs a' m' bs' := by
   have := bindParams_cons_int h (by rw [hP_type i hi]; exact size_int hT) (by rw [hP_type i hi]; exact access_int hT)
-    (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m)
+    (entryVal_hP hT hi h0 h1) (by rw [paramAlloc_hP hT a m hi]; exact push1_cellAt m (tyConstFree_declared rfl rfl))
   rwa [paramAlloc_hP hT a m hi, hu] at this
 end
 

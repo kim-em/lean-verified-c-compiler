@@ -61,8 +61,6 @@ end
 
 theorem staticDef_pool_align : (staticDef "pool").align = 16 := by rfl
 
-theorem objKind_pool : objKind (staticDef "pool").type = .object true := by rfl
-
 /-- **`pool` at startup**: block 0 is the unit's private, writable,
 live 1024-byte object aligned to 16, with no volatile bytes, holding
 zeros. -/
@@ -73,7 +71,7 @@ theorem init_pool {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_pool o) (funDecls_pool o) (objSize_pool o)
     (initBytes_pool o) (volRanges_pool o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
-  exact ⟨blk, hb, hi, by rw [hi.kind, objKind_pool], by rw [hi.align, staticDef_pool_align], hsh, hex⟩
+  exact ⟨blk, hb, hi, hi.kind, by rw [hi.align, staticDef_pool_align], hsh, hex⟩
 
 /-- **The scalars of `pool`'s initialiser are integer constants**
 (vacuously: it has none). -/

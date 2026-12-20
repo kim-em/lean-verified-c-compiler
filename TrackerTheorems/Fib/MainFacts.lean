@@ -32,7 +32,7 @@ theorem mainAct_locals (u : Nat) (bi : BlockId) : (mainAct u bi).locals "i" = so
 /-- `i`'s block, allocated in `m`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (m : Mem) : Mem × BlockId :=
   m.alloc 4 (localAlign L.target (L.comps u) mainLV) (L.declTy u mainLV.type) (volRanges L.target (L.comps u) 4 mainLV.type)
-    (localKind mainLV.type) .unit (regLikeIn mainBody mainLV)
+    (.object true) .unit (regLikeIn mainBody mainLV)
 
 theorem iAlloc_snd {L : Linked} {u : Nat} (m : Mem) : (iAlloc L u m).2 = m.next := by simp [Mem.alloc]
 

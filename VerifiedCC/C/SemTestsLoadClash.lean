@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsSmallGapsFrontend
@@ -331,7 +332,7 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) ?_),
@@ -382,7 +383,7 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (kc := .int) rfl rfl rfl rfl rfl
         (.ofLoad (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
         (by simp [WriteClash])),
     .exprStep (nc_wrap (nc_one nc_val))
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))

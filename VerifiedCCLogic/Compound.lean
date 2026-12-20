@@ -98,7 +98,7 @@ theorem update_setBytes_getBytes {m : Mem} {b : BlockId} {blk : Block} (hb : m.b
 theorem cellVal_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {n : Nat} {s : Bool} {al : Nat}
     (hok : CellOK blk n al) {bs : List AByte} (hl : bs.length = n) :
     cellVal (m.update b (Mem.setBytes blk 0 bs)) b n s al = (intsOf bs).map (intOfBytes s) := by
-  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, Mem.setBytes] using hok
+  have hok' : CellOK (Mem.setBytes blk 0 bs) n al := by simpa [CellOK, Mem.setBytes, blockConstFree] using hok
   have hg := getBytes_setBytes blk bs
   rw [hl] at hg
   simp [cellVal, Mem.update, hok', hg]
@@ -470,7 +470,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | fcompoundBack hfs =>
     obtain ⟨-, ⟨fk, f, hct', -⟩, -⟩ := hfs
     rw [hct] at hct'; cases hct'
@@ -497,7 +497,7 @@ theorem Cpd.not_redUB (h : Cpd X m lhs rhs o k ct tc fc b n s al x y z kl) {fe :
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_inv hcell hload
     obtain ⟨blk', hbk, hok'⟩ := cellAt_of_cellVal hcell
     rw [hbk] at hblk; cases hblk
-    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok'.2.2.2.2.2.2.1 hvt
   | volAgg hacc _ _ htc =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩
     · simp [accessed] at hacc

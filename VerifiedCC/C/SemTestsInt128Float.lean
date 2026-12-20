@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFloatFrontend
 
@@ -226,7 +227,7 @@ theorem fcompound_int128_step :
   refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_x)
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl rfl (by decide) al16) rfl rfl rfl) (noClash _), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) al16) rfl (by writable_bytes) rfl) (noClash _), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16))) rfl
     (.int (ints := [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
       (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) rfl)⟩

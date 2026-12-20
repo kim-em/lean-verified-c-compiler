@@ -13,8 +13,9 @@ The facts a proof needs of a static object of a unit in a startup memory
 
 * `init_obj`: the block of a symbol whose one definition is the unit
   object `g` (and no function) is that object's startup block
-  (`InitObj`): of its size and alignment, of its kind (`objKind`:
-  read-only for a `const` object, writable otherwise), the unit's,
+  (`InitObj`): of its size and alignment, of its kind (`object true`:
+  writable storage, a `const` object's bits read-only by its declared
+  type, `Block.ConstAt`), the unit's,
   alive, never dead, with no volatile bytes when its type has none, and
   holding its initial bytes (`initBytes`: zeros for a tentative
   definition or a `DataItem.zeros`, the little-endian bytes of a
@@ -56,7 +57,7 @@ bytes `bs` (module documentation). -/
 structure InitObj (g : GlobalVar) (n : Nat) (bs : List AByte) (blk : Block) : Prop where
   size : blk.size = n
   align : blk.align = g.align
-  kind : blk.kind = objKind g.type
+  kind : blk.kind = .object true
   owner : blk.owner = .unit
   contents : ∀ i, blk.contents i = bs.getD i .undef
   vol : blk.volatile = []
@@ -215,7 +216,7 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
       have hf := (List.all_eq_true.mp ((List.all_eq_true.mp hna) s' hsm)) (u, g) hdm
       exact (intCase bs (initBytes_int hf hbs) (hc i)).elim
     | objEnv _ _ _ _ _ _ hk hown =>
-      exact envCase hown (by simp [Block.isObject, hk, objKind])
+      exact envCase hown (by simp [Block.isObject, hk])
   by_cases h2 : b' < L.syms.length + L.strs.length
   · obtain ⟨x, hx⟩ : ∃ x, L.strs[b' - L.syms.length]? = some x :=
       ⟨_, List.getElem?_eq_getElem (by omega)⟩

@@ -29,7 +29,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- The block of `main`'s local `x`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
   M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type) (volRanges L.target (L.comps u) 4 (mLV x).type)
-    (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
