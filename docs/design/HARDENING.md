@@ -875,10 +875,11 @@ design note before its first PR*.
   later TRUSTED 7c admits `alloca` (the frontend's `__builtin_alloca`
   node), with no further change to the emitter or the premises. The refusal of a unit with a dynamic allocation
   under `-fstack-clash-protection` landed before it in milestone 9's
-  TRUSTED 7a (#879), vacuous for every compiled body (an unchecked
-  inline definition in `sharedFunctions`, #880, which frozen
-  compilation and a supplied AST record of either producer can carry,
-  is the one case it refuses today); it is what establishes the static
+  TRUSTED 7a (#879), vacuous for every compiled body (what it refuses
+  today is an unchecked inline body in `sharedFunctions`, #880, which
+  frozen compilation and a supplied AST record of either producer can
+  carry, holding a VLA allocation or an embedder `__builtin_alloca`
+  call with `allocaDecl`); it is what establishes the static
   premise below for every unit the flag covers. The refusal is a driver
   gate (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from
   the recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`
