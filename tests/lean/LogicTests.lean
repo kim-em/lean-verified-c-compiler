@@ -387,6 +387,91 @@ theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : 
   exec_ret (digit_val hT hr h0 h1) (.done rfl)
 
 
+/-! ### A read through a pointer
+
+`int a[3] = {1, 2, 3}; int f(void) { return a[2]; }`, as the frontend
+gives it: `a[2]` is `*(a + 2)`, the decay of the global `a` (`decayPtr`),
+pointer arithmetic within it (`addPtr`), and an integer read at byte
+offset 8 of its block (`cellValAt`). -/
+
+def posA (c : Nat) : SrcPos := { file := "a.c", line := 1, col := c, offset := c - 1 }
+def tArr3 : QualType := .mk (.array tInt (.fixed 3)) {} none
+def tPInt : QualType := .mk (.pointer tInt) {} none
+/-- The global `a`, as an lvalue. -/
+def aV : Expr := .mk (.var (.global "a" none)) tArr3 .lvalue (posA 44)
+def a2E : Expr :=
+  .mk (.conv .lvalue
+    (.mk (.deref
+      (.mk (.ptrAdd
+        (.mk (.conv .arrayDecay aV false false) tPInt .rvalue
+          (posA 44))
+        (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45))
+    false false) tInt .rvalue (posA 45)
+
+def a2Body? : Option Stmt :=
+  match parse' "a.c" "int a[3] = {1, 2, 3}; int f(void) { return a[2]; }" with
+  | .ok p => ((p.functions.toList.find? (·.name == "f")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard a2Body? == some (.block #[] #[.ret (some a2E)])
+
+/-- `a[2]` reads the integer at offset 8 of `a`'s block: the hypotheses
+are the unit's declaration of `a` (for `volFree`), its block, which
+decays (`DecayOK`, at `int[3]`'s 12 bytes and alignment 4), and the
+integer there. -/
+theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {P : Program}
+    {g : GlobalVar} {b : BlockId} {blk : Block} (hu : L.units[a.unit]? = some P)
+    (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    pureVal ⟨L, a⟩ m a2E = some v := by
+  have hx : decayExtent L a m aV = (12, 4) := by
+    simp [decayExtent, aV, derefAddr, tArr3, tInt, QualType.ty, QualType.quals, Ast.Expr.ty, Ast.Expr.node,
+      runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
+    exact ⟨rfl, rfl⟩
+  simp only [aV] at hx
+  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
+    simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
+    rfl
+  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
+    have := hok.2.2.1
+    simp [ptrVal.eq_2, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    omega
+  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+      (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
+    simp [volFree, namedObj, ptrObj, constOff, aV, hu, hg, hgt, pendAcc, constVal, subscriptObj, natIdx, tArr3,
+      QualType.quals]
+    rfl
+  rw [a2E, pureVal.eq_3]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  simp [hv, hp, ha, hc]
+  rfl
+
+/-- `return a[2];` returns the integer at offset 8 of `a`'s block. -/
+theorem a2_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {P : Program} {g : GlobalVar} {b : BlockId} {blk : Block}
+    (hu : L.units[a.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) :=
+  exec_ret (a2_val hT hu hg hgt hres hb hok hc) (.done rfl)
+
+/-- `return a[2];` with `c_exec`: the read through the pointer is a
+shape its screening admits (`readShape`), so it applies `exec_ret_auto`
+and stops at the return. -/
+theorem a2_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {P : Program} {g : GlobalVar} {b : BlockId} {blk : Block}
+    (hu : L.units[a.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) := by
+  have hv := a2_val hT hu hg hgt hres hb hok hc
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+
 /-! ### A `for` loop
 
 `int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,
@@ -697,6 +782,33 @@ example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some stepC)) k a 
   c_exec
   exact h
 
+/-- `return v[0];` for a variable length array `v` is outside `pureVal`
+(`decayPtr` refuses a runtime bound): `c_exec` leaves the goal as it is
+(`decayShape`). So does `return a[0][1];`, whose decay is of `a[0]`, no
+variable. -/
+def tVla : QualType := .mk (.array tInt (.variable "n")) {} none
+def vla0E : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false) tPInt .rvalue (pos 1))
+      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m) := by
+  c_exec
+  exact h
+
+def tArr23 : QualType := .mk (.array tArr3 (.fixed 2)) {} none
+def tPArr3 : QualType := .mk (.pointer tArr3) {} none
+def a01E : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+      (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "a" none)) tArr23 .lvalue (pos 1))
+        false false) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
+      false false) tPInt .rvalue (pos 1))
+      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
+  c_exec
+  exact h
+
 /-- A `for` step that is not a constructor: no rule, and the goal left. -/
 example {Q : State → Prop} {st : Option Expr}
     (h : Exec L E log Q (.stmt .null (.loopFor none st .null .none k) a stk m)) :
@@ -872,6 +984,26 @@ example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.loca
       (.stmt (.init "x" #[]) (.seq [.label "l" (.while (lit 0 1) .null)] k) a stk m) := by
   c_exec using loop "l" (inv := fun mm => J m' mm) (variant := fun _ => 0)
   all_goals first | exact hJ _ | (intro _ _; exact .done (.inl trivial))
+
+/-- `n -= 4;` is a compound assignment of a pure value: `c_exec` runs it
+by `exec_compoundStmt_auto`, leaving the stored value's computation and
+the absence of overflow. -/
+example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "n") = false) (hc : cellVal m b 4 true 4 = some 7) :
+    Exec L E log (fun st => st = .stmt .null k a stk (storeMem m b 4 3))
+      (.stmt (.expr (.mk (.compoundAssign .sub (.signed 32) (var "n" 1) (lit 4 1) tInt .usualArith .assign false)
+        tInt .rvalue (pos 1))) k a stk m) := by
+  have hA := hacc (L := L) hT
+  have hb' : refBlock ⟨L, a⟩ (.local "n") = some b := hb
+  have h7 : convInt L.target .int 7 = 7 := by rw [hT]; decide
+  have h3 : convInt L.target .int 3 = 3 := by rw [hT]; decide
+  have hv : cellOf m b 4 true 4 = 7 := by simp [cellOf, hc]
+  have h4 : valOf L a m (lit 4 1) = 4 := rfl
+  have hs : intArith .sub true 32 7 4 = some 3 := by decide
+  c_exec
+  · simp only [cpdOf, hv, h4, h7, hs, Option.getD_some, h3]
+    exact .done rfl
+  · simp [hv, h4, h7, hs]
 
 end Edges
 

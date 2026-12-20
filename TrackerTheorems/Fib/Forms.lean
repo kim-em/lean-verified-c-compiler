@@ -403,18 +403,23 @@ end
 section
 variable {L : Linked} {u : Nat} {b bf : BlockId} {n : Nat} {fnT pT : QualType} {m m' : Mem} {ls₁ ls₂ l : List SrcPos}
 
-theorem _root_.VerifiedCC.Logic.PE.int_of_val {X : Ctx} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) :
-    ∀ v fp, k = .val v fp → ∃ x, v = .int x := by
-  intro v fp he; cases h <;> cases he; exact ⟨_, rfl⟩
+theorem _root_.VerifiedCC.Logic.PE.int_of_val {X : Ctx} {e : Ast.Expr} {k : RExpr} (h : PE X m e k)
+    (hp : ptrVal X m e = none) : ∀ v fp, k = .val v fp → ∃ x, v = .int x := by
+  intro v fp he; cases h <;> cases he
+  · exact ⟨_, rfl⟩
+  · simp_all
 
-theorem _root_.VerifiedCC.Logic.PE.not_loc' {X : Ctx} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (he : ∀ r t l, e ≠ .mk (.var r) t .lvalue l) :
-    ∀ p fp, k ≠ .loc p fp := by
-  rintro p fp rfl; cases h; exact he _ _ _ rfl
+theorem _root_.VerifiedCC.Logic.PE.not_loc' {X : Ctx} {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (he : ∀ r t l, e ≠ .mk (.var r) t .lvalue l)
+    (hd : ∀ p sb t l, e ≠ .mk (.deref p sb) t .lvalue l) : ∀ p fp, k ≠ .loc p fp := by
+  rintro p fp rfl; cases h
+  · exact he _ _ _ rfl
+  · exact hd _ _ _ _ rfl
 
 theorem _root_.VerifiedCC.Logic.PE.val_inv {X : Ctx} {e : Ast.Expr} {v : Val} {fp : Footprint} {x : Int} (h : PE X m e (.val v fp))
     (hv : pureVal X m e = some x) : v = .int x ∧ Reads fp := by
   cases h with
   | val hv' hr => rw [hv] at hv'; cases hv'; exact ⟨rfl, hr⟩
+  | ptr hp => exact (pureVal_ptrVal hv hp).elim
 
 theorem FibS.step {r r₀ x r' : RExpr} (h : FibS L u b bf n fnT pT ls₁ ls₂ l m r)
     (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 4 true 4 = some (n : Int)) (hn : n < 63)
@@ -465,11 +470,11 @@ theorem FibS.redexes {r : RExpr} (h : FibS L u b bf n fnT pT ls₁ ls₂ l m r) 
   cases h with
   | src => exact .src (by intros; simp)
   | cnd hk =>
-    refine .op (.inl (inert_cond_op (fun st r he => by subst he; exact hk.not_pend) hk.int_of_val
-      (hk.not_loc' (by intros; simp)))) (fun k hk' => ?_)
+    refine .op (.inl (inert_cond_op (fun st r he => by subst he; exact hk.not_pend) (hk.int_of_val (by simp [ptrVal]))
+      (hk.not_loc' (by intros; simp) (by intros; simp)))) (fun k hk' => ?_)
     simp at hk'; subst hk'; exact .pe hk
   | lo _ hk _ =>
-    exact .seqd (.inl (inert_cond_seqd (fun st r he => by subst he; exact hk.not_pend) (hk.not_loc' (by intros; simp))))
+    exact .seqd (.inl (inert_cond_seqd (fun st r he => by subst he; exact hk.not_pend) (hk.not_loc' (by intros; simp) (by intros; simp))))
       (.pe hk)
   | hi h2 hk _ => exact .seqd (.inl (inert_cond_seqd hk.not_pend hk.not_loc)) (hk.redexes h2 hn)
   | fin => exact .val
