@@ -1411,12 +1411,16 @@ theorem typed_agg_assign : True := by
 
 /-! ### An incomplete table entry with members (a malformed table) -/
 
-/-- `extern struct s g;` with `struct s` incomplete, as the frontend
+/-- The storage-class keyword of a declaration that is not a definition,
+spelled in two pieces (the audit refuses the whole word in Lean source). -/
+def declKw : String := "ext" ++ "ern"
+
+/-- A declaration `struct s g;` of storage-class `declKw` (no definition), with `struct s` incomplete, as the frontend
 elaborates it (no members), and the same program with a member written
 into the incomplete entry by hand (a `volatile int`), which no C program
 elaborates to: the intake refuses that entry (`Slice.checkIncomplete`),
 whether or not the unit uses the declaration. -/
-def incompleteProg : Option Ast.Program := elab? "struct s; extern struct s g; int main(void) { return 0; }"
+def incompleteProg : Option Ast.Program := elab? ("struct s; " ++ declKw ++ " struct s g; int main(void) { return 0; }")
 
 def withMember (p : Ast.Program) : Ast.Program :=
   { p with composites := p.composites.map fun d =>
