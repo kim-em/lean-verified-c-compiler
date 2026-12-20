@@ -263,7 +263,6 @@ contract installs the home unit's own spelling of the checked type
 libraries rebase), not the library's indices. A positive fixture puts
 `_IO_FILE` at different indices in the library and in the home unit.
 Section 8.4's `extDefs` record uses the same installed pair.
-The `extDefs` records of section 8.4 use the same home.
 
 ### 3.2 Symbol addresses
 
@@ -461,10 +460,10 @@ labelled sketch: the exact conditions are settled by PRs 3 and 4 under
 their own review. A response that breaks its contract can still be
 matched exactly, its operations included. The facts (`Says.envBad`,
 section 5) are about what was written before it, so the guarantee ends
-before the violating response. Which responses do this, and which have
-no source step at all, follows `C.EnvViolation` and `C.AsmViolation`
-exactly, and nothing in this note restates or narrows them (section 4.1,
-rule 1). Two consequences the proofs keep:
+before the violating response. Whether a response has a source step at
+all, and which step, is decided by `C.Step` (`VerifiedCCSpec/C/Step.lean`),
+whose breach steps use `C.EnvViolation` and `C.AsmViolation`; nothing in
+this note restates or narrows them (section 4.1, rule 1). Two consequences the proofs keep:
 
 - An unsolicited assembly response at a pending library call (an
   `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
@@ -871,15 +870,13 @@ The rules every contract follows:
      real run into `envBad` where it is a breach (or leaves it with no
      source step, below); at a breach the guarantee ends before the
      response, with `Says` still holding of the output before it and
-     `Leaves` of a completed return (sections 3.4, 8.2). The verdict
-     follows `C.EnvViolation` (and, for assembly events,
-     `C.AsmViolation`) exactly, event by event ("rule 1's order"); this
-     is a labelled sketch, and the exact conditions are settled by PRs 3
-     and 4 under their own review. The verdict is decided by
-     `EnvViolation`, `EnvRespOK` and `AsmViolation` in
-     `VerifiedCCSpec/C/Step.lean` (with `Step.envBad`, `Step.envPlaceUB`
-     and the ordinary steps); this note does not restate their arms or
-     guards. Sketch: the implementing PRs fix the exact fixtures against
+     `Leaves` of a completed return (sections 3.4, 8.2). The verdict,
+     event by event ("rule 1's verdict"), is decided by `C.Step` in
+     `VerifiedCCSpec/C/Step.lean`: its constructors and the predicates
+     they use (`EnvViolation`, `AsmViolation`, `EnvRespOK`); this note
+     does not restate their arms or guards. This is a labelled sketch,
+     and the exact conditions are settled by PRs 3 and 4 under their
+     own review. Sketch: the implementing PRs fix the exact fixtures against
      those definitions.
 
      So each
@@ -964,8 +961,10 @@ The rules every contract follows:
    that decision 52's subobject provenance will tighten. The contracts
    follow the semantics: bounded by the block now, and by the designated
    subobject when decision 52 records it. A program pointer does not
-   carry its designation in the current semantics, so no contract or
-   `CallsOK` clause can check it before then. No tracker row's call
+   carry its designation in the current semantics, so in general no
+   contract or `CallsOK` clause can check it before then (a direct
+   argument expression such as `x.a` can sometimes be recovered, as
+   section 4.10 does for volatility). No tracker row's call
    crosses a member boundary.
 5. **The I/O operations denote the stream's bytes.** `EnvOp.output 1 v`
    in a stdio response is the byte the call delivered to the stream
@@ -1110,7 +1109,7 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   needs 64 bits, C17 7.21.6.1p9) admits no
   response: `allowed` is `False`, so rules 6 and 8 and the no-write
   guarantee hold for it too; a response's step verdict is rule 1's
-  (decided by `EnvViolation`/`EnvRespOK` in Step.lean). `CallsOK`
+  (decided by `C.Step` in Step.lean). `CallsOK`
   excludes such a call from a proved sample. Sketch: the implementing PR
   fixes the exact fixtures; the rule they test is `allowed` on such a
   call directly. Otherwise the
@@ -1223,7 +1222,7 @@ operation, then `EOF` with none; C17 7.21.7.1p2), the last byte, and
 repeated `EOF`.
 
 The statement is "on this input". A response that differs from this
-contract is outside it, and is a breach or impossible by rule 1's order
+contract is outside it, and is a breach or impossible by rule 1's verdict
 (section 4.1; the shape is an `int` result, C17 7.21.7.6): another
 byte, or `EOF` before the end. After the last byte, a read error returns the same `EOF` as the
 end of the file, and the trace cannot tell them apart. The contract
@@ -1393,7 +1392,7 @@ The contracts treat failures in two ways:
   other than the fixed input's, and `malloc` returning null for `n > 0`,
   change what the program computes. A fact covering them would need
   per-program disjuncts. The contracts exclude them, so such a run is
-  `envBad` where rule 1's order makes the response a breach, and the statement reads
+  `envBad` where rule 1's verdict makes the response a breach, and the statement reads
   "on this input, with memory enough". A separate premise, not about
   memory: `malloc(0)` returns null (C17 7.22.3p1 lets the
   implementation choose); its non-null result is excluded the same way.
@@ -2461,6 +2460,7 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
    (PR 2) and `callTop` (PR 10) share. `VerifiedCCSpec` cannot import
    `TrackerTheorems`, so the descriptor lives upstream, in `Libc.lean`.
    About 150 lines.
+
 2. **The statement generalisation** (`TrackerTheorems` and `scripts/tracker`;
    not trusted spec). About 800 lines of Lean and 1200 of Python and
    tests:
