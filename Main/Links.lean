@@ -602,6 +602,8 @@ theorem LocalLbl.tail_us (x : LocalLbl) : '_' ∉ x.tail := by
   · exact Nat.underscore_not_in_toDigits
   · simp only [List.mem_cons, not_or]; exact ⟨by decide, Nat.underscore_not_in_toDigits⟩
   · decide
+  · simp only [List.mem_cons, List.mem_append, not_or]
+    exact ⟨by decide, Nat.underscore_not_in_toDigits, by decide, Nat.underscore_not_in_toDigits⟩
 
 /-- Local labels of two tags agree only for one tag. -/
 theorem LocalLbl.tag_eq {o o' : Opts} {x y : LocalLbl} (h : x.str o = y.str o') : o.unitTag = o'.unitTag := by
