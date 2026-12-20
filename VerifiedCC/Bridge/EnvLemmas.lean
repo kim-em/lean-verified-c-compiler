@@ -79,7 +79,10 @@ theorem NewIn.mono {ta : TA} {m m' : Mem} {O O' : Nat → Prop} (h : NewIn ta m 
 
 variable {ta : TA} {m : Mem} {f : FMem}
 
-/-- **The environment's operations, in full.** -/
+/-- **The environment's operations, in full.** The source's area `A`
+contains `Q`, the bytes whose live objects are covered (`Covered`), and
+the objects the operations announce lie outside `A` and the flat
+environment's owned bytes `O` (`NewIn`). -/
 theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
     (hc : Covered ta m Q) (hQ : ∀ x, Q x → A x) {ops : List EnvOp}
     {f' : FMem} (hops : Flat.EnvOps R O W f ops f') :

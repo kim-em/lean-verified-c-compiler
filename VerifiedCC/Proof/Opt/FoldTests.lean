@@ -235,6 +235,31 @@ def withBlocks (bs : List (IR.Label × Cfg.Block)) : Cfg.Unit :=
         .op (.set (⟨2⟩ : Temp .cint) (.fcmp .lt (.fconst 0x3FF0000000000000#64 : Expr (.flt .f64)) (.fconst 0x4000000000000000#64)))] })]
   (fold.apply g).2 == ("fold", 0, 1, 0) && sets (fold.unit g) == sets g && (sets g).length == 2
 
+-- Volatile accesses' operands fold (built by hand: the lowering emits
+-- none yet), the access itself kept, its alignment and read kind too:
+-- the stored `2 * 3` is `6` in the output, and the function counts as
+-- changed (`instrSize` counts the stored value).
+#guard
+  let p : Expr .ptr := .temp ⟨5⟩
+  let g := withBlocks [(0, { params := [], term := .ret none, body := [
+        .op (.vstore p (.bin .mul (ci 2) (ci 3)) 1), .op (.vload (⟨1⟩ : Temp .cint) p 2 .char)] })]
+  let want := withBlocks [(0, { params := [], term := .ret none, body := [
+        .op (.vstore p (ci 6) 1), .op (.vload (⟨1⟩ : Temp .cint) p 2 .char)] })]
+  (fold.apply g).2 == ("fold", 1, 0, 0) && reprStr (fold.unit g).funcs == reprStr want.funcs &&
+    instrSize (.vstore p (.bin .mul (ci 2) (ci 3)) 1) == 4
+
+-- `mapInstr` rewrites every operand of a volatile access, the addresses
+-- included (`foldE` leaves pointers alone, so a rewrite that changes
+-- them, every pointer to `null`).
+#guard
+  let k : (t : Sty) → Expr t → Expr t := fun t e => match t, e with
+    | .ptr, _ => .null
+    | _, e => e
+  let p : Expr .ptr := .temp ⟨5⟩
+  reprStr (mapInstr k (.vload (⟨1⟩ : Temp .cint) p 2 .char)) == reprStr (Instr.vload (⟨1⟩ : Temp .cint) .null 2 .char) &&
+    reprStr (mapInstr k (.vstore p p 1)) == reprStr (Instr.vstore (t := .ptr) .null .null 1) &&
+    reprStr (mapInstr k (.vstore p (ci 7) 1)) == reprStr (Instr.vstore .null (ci 7) 1)
+
 -- Terminators fold too: a branch condition, an edge argument and a
 -- returned value, each an operator on literals (built by hand), each a
 -- literal in the output; the function counts as changed.

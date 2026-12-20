@@ -338,6 +338,8 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (by omega)⟩
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+        | vol hv _ => cases hv
+        | volWrong hv _ => cases hv
       | @external p vs b blk x m₁ abis m₂ _ hc hev hn hb hal hk hx hT hlen hX =>
         obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
@@ -360,6 +362,8 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
         | instr h => simp [FAct.instr] at h
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+        | vol hv _ => cases hv
+        | volWrong hv _ => cases hv
     · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩
   | _ => exact hI.rel.elim
 

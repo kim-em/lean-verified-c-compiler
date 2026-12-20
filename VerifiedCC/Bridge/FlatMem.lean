@@ -116,8 +116,8 @@ instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidab
 
 /-- The capacity of a pending call out's argument window: the bytes
 above the call's return slot that the environment may use while the
-call is pending (`Target.Open.argWindow`; the emission proof checks the
-two agree). -/
+call is pending (`Target.Open.argWindow`; `Proof.Emit.argWindow_eq`
+checks the two agree). -/
 def argWindow : Nat := 128
 
 /-- `x` lies in the argument window of a pending call out made with

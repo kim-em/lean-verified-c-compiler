@@ -121,6 +121,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
+  | .vload x p al ch => .vload (renT d x) (renE u p) al ch
+  | .vstore p v al => .vstore (renE u p) (renE u v) al
 
 /-! ### Versions and environments -/
 

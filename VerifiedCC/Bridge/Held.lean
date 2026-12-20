@@ -246,6 +246,12 @@ theorem activeCalls_snoc (log : List Event) (e : Event) :
     activeCalls (log ++ [e]) = ActiveCall.next (activeCalls log) e := by
   simp [activeCalls, List.foldl_append]
 
+/-- A volatile access's event changes no call in progress. -/
+theorem _root_.VerifiedCC.IR.VolInstrStep.next_eq {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : IR.Instr} {m : Mem}
+    {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') (cs : List ActiveCall) :
+    ActiveCall.next cs ev = cs := by
+  cases h <;> rfl
+
 /-- Between calls of the units (`Flat.NotInternal`), a call in's chain
 adds one call to the wait state's. -/
 theorem callsOf_none_of_notInternal {b : Nat} {stk : List FFrame} (hni : NotInternal stk) :

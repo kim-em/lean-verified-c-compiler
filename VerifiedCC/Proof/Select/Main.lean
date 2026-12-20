@@ -30,7 +30,7 @@ Proved:
   baseline rules) and `ScratchSsa` (`Proof/Select/Scratch.lean`).
 * `Expr.flat_eq_flatVal`: lane C's flat evaluation `Expr.feval`, where
   defined, is `flatVal` (`Proof/Select/Flat.lean`).
-* `selInstr_flat`: for every instruction but a call, a flat step
+* `selInstr_flat`: for every instruction but a call or a volatile access, a flat step
   `Cfg.FAct.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')` is matched
   by its tile, run in a related activation (`ActRel`), to the same memory
   with registers holding `temps` (`Proof/Select/Tiler.lean`), from the

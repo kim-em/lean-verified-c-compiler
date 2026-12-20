@@ -111,9 +111,15 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callWrong h⟩
     · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
-      cases h : a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
-      | none => exact ⟨_, _, .instrWrong hc' h⟩
-      | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
+      cases hv : isVol i with
+      | true =>
+        cases h : a.vinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .volWrong hv h⟩
+        | some r => obtain ⟨ev, temps, f'⟩ := r; exact ⟨_, _, .vol hv h⟩
+      | false =>
+        cases h : a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .instrWrong hc' hv h⟩
+        | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
     match term with
     | .jump e =>
