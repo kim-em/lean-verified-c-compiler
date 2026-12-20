@@ -1258,9 +1258,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No common symbol is weak: GCC would emit both `.comm c` and
   `.weak c`, which GNU as refuses. The frontend's typed check refuses
   such an entry, but its elaboration can merge an alternate name's
-  `weak` (`int c __attribute__((common)); extern int wc __asm__("c")
-  __attribute__((weak)); int f(void) { return wc; }`, where the
-  reference makes the merge) onto the common entry, and resolution would
+  `weak` onto the common entry (`int c __attribute__((common));`, a
+  declaration of `wc` with `__asm__("c")` and the `weak` attribute, and
+  `int f(void) { return wc; }`, whose reference makes the merge), and resolution would
   then erase the attribute and keep the common. Every object: a
   block-scope `static` is never common. -/
   commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false

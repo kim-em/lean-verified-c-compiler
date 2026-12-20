@@ -10633,70 +10633,48 @@ too (`ArgsOK`).
 of one unit into one zero-initialised definition (6.9.2p2). Two units
 that each have a tentative (or any) definition of the same symbol do not
 link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
-too), so they have no semantics, with two exceptions applied in order:
-resolution first drops the weak definitions a strong (or common) one
-overrides (*Linkage attributes and inline definitions*), and then
-`Linked.WF.oneDef` counts the surviving common definitions of a name
-as one (*Common symbols*, J.5.11).
+too), so they have no semantics. The exceptions are those of
+`Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
+definitions: *Linkage attributes and inline definitions*; common
+symbols: below).
 
 **Common symbols** (C17 J.5.11, an extension; GCC's `-fcommon` and
-`common` attribute). A common symbol is a tentative definition the
-frontend marks `GlobalVar.common`, by the eligibility rules of
-lean-c-frontend `docs/AST.md`, *Objects*: at the pinned frontend, an
-external tentative definition whose last tentative definition carries
-the `common` attribute (so not `int c __attribute__((common)); int
-c;`, nor a `static`, weak, sectioned or thread-local one; GCC's
-`-fcommon` marks every eligible one, which the frontend does not
-elaborate yet). The common definitions of a name in several units are
-one object, as the linker merges them: only the first in link order is
-its definition, and each later one is a declaration of it
-(`Linked.objDefs`, `keepFirstCommon`). In a well-formed link the choice
-does not matter (`Linked.WF.commons`, `sameSize`): the definition not
-kept would give the same startup block (`Linked.commonDefs_agree`,
-`common_choice_irrelevant`, `common_block`). Units with one go through
-resolution (they are not `Linked.plain`), which keeps them common (it
-may erase their visibility, *`common`* below; `common_resolves`), so
-its checks apply to them; and one prevails over
-a weak definition of its name, as a strong definition does (`defsExt`,
-`common_drops_weak`). Refused
-(**model restriction**): a common definition together with a definition
-of its name that is not common and that resolution keeps
-(`Linked.WF.oneDef`: two definitions; the linker would let the other
-prevail; `common_strong_refused`); common definitions that do not meet
-`Linked.WF.commons`, such as two of different alignments (the linker
-would take the largest, `common_align_refused`) or of different volatile
-bytes (a flexible array member against an array of one element,
-`common_vol_refused`); storage the environment gives a common symbol of
-the units (`LinkEnv.overrides`: another component's common symbol of
-the name, which the linker merges in, or a shared library's definition
-that prevails over it, whose initial bytes the program then sees;
-`ResolveOK.envStrong`, `common_env_refused`); a common symbol in units
-with a non-empty assembler template, which may enlarge or define it
-(`ResolveOK.asmPlain`, `common_asm_refused`); one named by an
-assembler name GNU ld's script assigns, such as `_edata`
-(`ResolveOK.ldAssign`, `common_ld_name_refused`); and a weak one
-(`ResolveOK.commonWeak`, `common_weak_refused`: GNU as refuses `.comm`
-with `.weak`). The semantics without attributes (`openInit`,
-`closedInit`, with `Linked.WF` alone) does not check the units'
-assembler text or the environment's storage for a common symbol: it
-takes them as premises. The attribute-aware semantics (`openInitA`,
-`closedInitA`) checks what it can see: it refuses the units' assembler
-templates (`asmPlain`) and the storage the supplied `LinkEnv` reports
-(`envStrong`); that the `LinkEnv` is the link's is its premise. On the main theorems' path, the compiled code carries no
-assembler template of the units (the intake refuses every `asm` in the
-bodies it compiles, and it compiles no other C name's inline definition
-in `sharedFunctions`, *Names sharing a symbol*), and the linked-image
-check is to refuse the environment's storage for a unit's common
-symbol before the intake admits commons (issue #960). Alignments are
-the AST's (`GlobalVar.align`), the ones the compiler is to emit for its
-common symbols: GCC emits some with a stronger alignment than the AST
-records (`.comm c,32,32` for `char c[32]`, recorded with 16), which
-this model does not describe (an object GCC compiles is the
-environment's, not a unit). That is not less defined than C17: `char
-c[32]` is guaranteed only the alignment of `char`, 1 (6.2.8), so a
-conversion relying on more (to a pointer to a 32-aligned type) is
-undefined in C17 too (6.3.2.3p7). Tests:
-`VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
+`common` attribute). Which tentative definitions are common
+(`GlobalVar.common`) is the frontend's rule: lean-c-frontend
+`docs/AST.md`, *Objects* (the pinned frontend does not elaborate
+`-fcommon` yet). The definitions: `Linked.objDefs` and
+`keepFirstCommon` (which definition is kept), `Linked.WF.commons` and
+`sameSize` (what the common definitions of a name must agree on),
+`Linked.commonDefs_agree` (VerifiedCC/C/ObjDefs.lean: why the choice
+does not matter), `Linked.plain`, `defsExt`, and the `ResolveOK` fields
+`commonWeak`, `asmPlain`, `ldAssign`, `envStrong` with
+`LinkEnv.overrides` (VerifiedCCSpec/C/LinkAttrs.lean, its overview's
+common-symbol item). *Sketch; the definitions are normative:* the
+common definitions of a name in several units are one object, the
+first in link order being its definition, the others declarations of
+it; a link with a common symbol is resolved, and refused if a common
+symbol meets a non-common definition that survives resolution,
+disagrees with another common definition, is weak, has a name GNU ld
+assigns, shares the link with an assembler template, or is given
+storage by the environment (all **model restrictions**).
+
+The semantics without attributes (`openInit`, `closedInit`, with
+`Linked.WF`) takes the units' assembler text and the environment's
+storage for a common symbol as premises; the attribute-aware semantics
+checks the templates it sees and the storage its `LinkEnv` reports. On
+the main theorems' path, the compiled code carries no assembler template
+of the units (the intake refuses every `asm` in the bodies it compiles,
+and compiles no `sharedFunctions` body, *Names sharing a symbol*),
+and the linked-image check is to refuse the environment's storage for a
+unit's common symbol before the intake admits commons (issue #960).
+Alignments are the AST's (`GlobalVar.align`), the ones the compiler is
+to emit for its common symbols; GCC's stronger alignment of its own
+(`.comm c,32,32` for `char c[32]`, recorded with 16) is not modelled, an
+object GCC compiles being the environment's. That is not less defined
+than C17: `char c[32]` is guaranteed only the alignment of `char`
+(6.2.8), so a conversion relying on more is undefined in C17 too
+(6.3.2.3p7). Tests: `VerifiedCC/C/SemTestsCommon.lean`,
+`SemTestsCommonAgree.lean`.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object, of compatible types (6.2.7p2), that
@@ -10803,13 +10781,9 @@ The frontend's units record GCC's symbol attributes (`SymbolAttrs`:
 (`GlobalVar.common`) and whether a function definition is only an
 inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
-the attributes and inline-only definitions (`Linked.WF`). It merges the
-common definitions of a name (`GlobalVar.common`, `Linked.objDefs`,
-*Common symbols*) in both semantics: the one without attributes takes
-their assembler text and the environment's storage for them as
-premises, and the attribute-aware one (`openInitA`, `closedInitA`)
-also requires resolution, which keeps them common and checks the link
-(units with one are not `Linked.plain`); the intake rejects them.
+the attributes and inline-only definitions (`Linked.WF`). Common
+symbols (`GlobalVar.common`): *Common symbols*, under *Linking*; the
+intake rejects them.
 Units that have the attributes get their meaning from **symbol
 resolution** (`Linked.Resolves LE L L'`), which does what the static
 linker does and maps them to units without attributes. Those units then
@@ -10888,14 +10862,11 @@ with the units' external symbols, as far as resolution sees it.
   reference does not link).
 * `overrides s`: a foreign object file linked into the executable has a
   strong definition of `s`, which prevails over a weak definition in
-  the units, or over a common one (GNU ld uses the regular definition's
-  storage; resolution counts a common definition as strong, `defsExt`,
-  so `envStrong` refuses this, a model restriction). A shared library's definition prevails over no other
+  the units. A shared library's definition prevails over no other
   definition of the executable (the dynamic linker searches the
-  executable first) but a common one, over which GNU ld may let a
-  library's definition prevail: `overrides` covers that case, and any
-  other storage the environment gives a common symbol of the units
-  (`LinkEnv`). Such
+  executable first). For a common symbol of the units, `overrides` also
+  records the storage the environment gives it (the `LinkEnv`
+  docstring). Such
   a definition must not meet a strong definition of the units
   (`ResolveOK.envStrong`: two strong definitions do not link), and the
   environment does not both define a symbol and leave it undefined
@@ -11394,22 +11365,19 @@ section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
 `env_bounds_refused`). It could reach the section's contents through
 them, which the semantics does not model.
 
-**`common`**: a tentative definition that the frontend marks
-`GlobalVar.common` (by the rule in *Common symbols*, under *Linking*: the
-attribute must be on the last tentative definition) is a common symbol, which resolution leaves common (it may erase its
-visibility, as any other's) and linking merges. Separately, the
-attribute on a definition with an initialiser (`int x
-__attribute__((common)) = 1;`) makes no common symbol (GCC emits an
-ordinary definition); the frontend records `common = false`, and it is
-an ordinary definition. The AST records which tentative definitions are
-common, not the compiler flag that made them so. The pinned frontend
-elaborates units as under GCC's default `-fno-common`, where an ordinary
-`int x;` is an ordinary zero-initialised definition (6.9.2p2), and two
-of them in two units do not link (*Tentative definitions*). `lean-cc`
-accepts only `-fno-common`, refusing `-fcommon` (docs/DRIVER.md), so its
-units are elaborated as their objects are compiled; that units given to
-the semantics otherwise are elaborated so is a requirement on the
-inputs, not a check.
+**`common`**: `GlobalVar.common` (which tentative definitions the
+frontend marks: lean-c-frontend `docs/AST.md`, *Objects*); its semantics
+is in *Common symbols*, under *Linking*. *Sketch; the definitions are
+normative:* resolution keeps a common symbol common (it may erase its
+visibility, as any other's), and the `common` attribute on a definition
+with an initialiser (`int x __attribute__((common)) = 1;`) makes no
+common symbol. The AST records which tentative definitions are common,
+not the compiler flag that made them so: the pinned frontend elaborates
+units as under GCC's default `-fno-common`, and `lean-cc` accepts only
+`-fno-common`, refusing `-fcommon` (docs/DRIVER.md), so its units are
+elaborated as their objects are compiled; that units given to the
+semantics otherwise are elaborated so is a requirement on the inputs,
+not a check.
 
 **Inline-only definitions** (6.7.4p7). By 6.7.4p7, a definition of a
 function with external linkage is an inline definition when every
