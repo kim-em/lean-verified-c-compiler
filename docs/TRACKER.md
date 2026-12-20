@@ -17,7 +17,7 @@ holds those lean-cc `-O1` compiles, with their sample theorems (*Theorems*),
 their compile-time ratios and their runtime ratios (*Runtime and code
 size*); it has no *Blocked by* column. *Refused* holds the rest, those
 refused, ordered by their observed blockers, then those not collected or
-failed otherwise (a failed link, an error), with the observed refusal
+failed otherwise (a failed link, an error; a lean-cc link whose last line is a coded driver refusal, the non-PIE guard's `[driver.fn-addr-nopie]`, is a refusal, credited by its code), with the observed refusal
 blockers of each (*Unblockers*; a program that failed otherwise has none
 there, and its page says what failed); it has no *Theorem*, compile-time or runtime column, so a
 program not collected shows no benchmark ratio on the index, only on its

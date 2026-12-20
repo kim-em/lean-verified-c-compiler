@@ -663,7 +663,9 @@ or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
 operand's conversion needs an object pointer), so the intake refuses
 them first: the variadic argument with a message naming F3b, the memcpy
 operand with one giving J.5.7's extension and suggesting `&fp` (routed
-to gnu-ext) when its outermost conversion, implicit or explicit, is
+to gnu-ext) when the operand reaches the slice check (under `-std=c17`
+the frontend rejects an implicit conversion, `[conv.incompatible-pointer]`,
+C17 6.5.2.2p2, 6.5.16.1p1, before it can) and its outermost conversion, implicit or explicit, is
 from the function pointer (`__builtin_memcpy(b, fp, 8)`,
 `__builtin_memcpy((void *)fp, b, 8)`, `__builtin_memcpy(b, (const void
 *)fp, 8)`). When the function pointer's conversion is inside another,

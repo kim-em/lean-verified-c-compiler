@@ -327,8 +327,12 @@ if [ "$real_slice" -eq 1 ]; then
   # The cause checked too: the F3b refusal of dt_apply's parameter.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
   py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
-  "$root/.lake/build/bin/lean-cc" -fsyntax-only "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
+  # The diagnostic from the checker `dt slice` used (harness.slice_argv:
+  # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one checker's.
+  py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
+v, msg = harness.slice_check(harness.slice_argv(), sys.argv[2]); print(v); print(msg)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
   if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
+     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] \
      && grep -q "dt_apply.*function-pointer parameters and results are outside the slice until fn-ptr F3b \[slice.type\]" "$out/fnptr3.err"
   then pass "the real slice check rejects the opt-in function pointers where dt_apply is called, for its function-pointer parameter (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi

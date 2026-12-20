@@ -192,7 +192,8 @@ also `compoundLit` and `stmtExpr`, with the refusals of *Compound
 literals and statement expressions* (the intake still rejects both
 nodes), and structure and union values (lvalue conversion, assignment,
 arguments and results: *Structures and unions as values*; the intake
-does not accept them yet).
+accepts only a structure assignment whose value is discarded, since
+#771).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, zero steps, arrays initialised from a string
 literal, and stores of structure and union values), `block`, `ite`,
@@ -211,8 +212,9 @@ initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
 initialiser), function pointers as parameters, results or members
 and conversions between function pointer types (fn-ptr F3b's), a pointer-to-integer conversion
-retained in a static initializer (the other conversions between pointers
-and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and
+retained in a static initializer (the other conversions between object
+pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
+by #440 PR 3b*; those of a function pointer are fn-ptr F5's) and
 subtraction of `void *` pointers). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -12676,7 +12678,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `grab`; its consumer making the call is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub` |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5); c17-147's function-pointer counterpart; only a function pointer object with an uninitialised byte copied in reaches it, never ordinary use) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a, reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step` |
+| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5); c17-147's function-pointer counterpart; only an uninitialised function pointer object whose address is taken, or one into which a write brought an uninitialised byte, reaches it, never ordinary use) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a, reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only a function pointer object whose bytes a copy overwrote reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
@@ -13484,8 +13486,9 @@ empty provenance.
 6.5.9p6): not yet kept out* (*The decision-72 refusals*, *Not yet kept
 out*, *A function pointer holding an indeterminate byte*;
 [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)).
-It needs a function pointer object into which a byte copy brought an
-uninitialised byte. Ordinary use (initialising, assigning, passing, returning, comparing or calling a function pointer) never reaches it.
+It needs an uninitialised function pointer object whose address is
+taken (`F p; F *q = &p; return *q == 0;`), or one into which a write
+brought an uninitialised byte. Ordinary use (initialising, assigning, passing, returning, comparing or calling a function pointer) never reaches it.
 Since fn-ptr F3a, a function pointer object any of whose bytes is
 indeterminate loads as `mixed` (`Mem.Decode.fnIndet`), and a use that
 needs a determinate value (`==`, `!=`, a truth test, a conversion to
@@ -14105,8 +14108,10 @@ profile refusal):
   another (CODE-MODELS.md section 10, *Function pointers passed into the
   library*). Keeping it out means refusing every call through a function
   pointer that the units did not form themselves: a load from memory the
-  environment can write, a parameter, or an external call's result. That
-  is every callback interface. The fix for a function the units neither
+  environment can write, a parameter, or an external call's result: the
+  conservative option, which costs every interface whose units call a
+  function pointer the environment hands them (a callback the units only
+  pass out, for foreign code to call, is not one). The fix for a function the units neither
   refer to nor were given is milestone 14's callback
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
@@ -14164,8 +14169,9 @@ profile refusal):
 * *A function pointer holding an indeterminate byte*
   ([c17-155](#c17-155),
   [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)):
-  only a function pointer object into which an uninitialised byte was
-  copied reaches it, never ordinary use: `F p = 0; unsigned char byte;
+  only an uninitialised function pointer object whose address is taken
+  (`F p; F *q = &p; return *q == 0;`), or one into which a write brought
+  an uninitialised byte, reaches it, never ordinary use: `F p = 0; unsigned char byte;
   __builtin_memcpy(&p, &byte, 1); return p == 0;` loads `p` as `mixed` (`Mem.Decode.fnIndet`), and the
   comparison goes `wrong`, where C17, `byte`'s address being taken,
   defines it when the copy leaves a valid (non-trap) representation,

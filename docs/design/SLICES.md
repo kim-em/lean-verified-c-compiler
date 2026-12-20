@@ -1394,7 +1394,9 @@ Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
 result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
 union member holding one (`Slice.memberOk`), a pointer conversion
-between function pointer types (`Slice.ptrToPtrConv`), and `&f` (a
+between distinct function pointer types (`Slice.ptrToPtrConv`, C17
+6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
+pointer cast is, #808's, and F3b leaves it so), and `&f` (a
 designator decays without it). Refused, and not lifted by F3b
 (`slice.conv`, routed to gnu-ext): a conversion between a function
 pointer and an object pointer or `void *`, other than of `(void *)0`

@@ -5055,6 +5055,22 @@ try:
     check("collect: a lean-cc link that reports a panic has failed, even with an executable; the panic is kept",
           r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
           and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
+    # A lean-cc link refused by the non-PIE guard (Driver/FnAddr.lean,
+    # linkNoPieRefusal): a refusal with its code, credited to pic.
+    nopie_ = ("lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage no lean-cc C unit of "
+              "the link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
+              "subset (...) a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
+              "emit yet (#859) [driver.fn-addr-nopie]")
+    _, c41 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "{nopie_}" >&2; exit 1\n', "c41.json")
+    p41 = c41["programs"][0]
+    r41 = p41["results"]["lean-cc"]["-O1"]
+    d41 = [d for d in p41.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to pic",
+          r41["link"] == "failed" and r41["status"] == "refused" and len(d41) == 1 and d41[0].get("line") == 5
+          and not any(nopie_ in x for x in p41.get("other_errors", []))
+          and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
+          == {"pic"})
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'

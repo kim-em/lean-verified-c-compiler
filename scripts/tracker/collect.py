@@ -1183,9 +1183,26 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         if not written:
             exe = None
             res["status"] = "link-failed"
+            # lean-cc's link refusing the program with a coded driver
+            # refusal as its last line, with no failure: the non-PIE guard
+            # on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).
+            # It is a refusal, as a unit's is, credited by its code.
+            refusal = None
+            if lean and rc == 1 and not failure_in(lines_of(err)):
+                last = [x for x in join_refusals(lines_of(err)) if x.strip()][-1:]
+                if last and DRIVER_CODED_LINE.match(last[0]) and not SUMMARY.match(last[0]):
+                    refusal = last[0]
+                    res["status"] = "refused"
             if keep_diags:
+                if refusal is not None:
+                    x = driver_refusal(refusal)
+                    if "file" in x:
+                        x["file"] = display_path(x["file"], prog.roots)
+                    x["message"] = strip_paths(x["message"], prog.roots)
+                    x["unit"] = "link"
+                    diags.append(x)
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
-                          for line in lines_of(err) if line.strip()]
+                          for line in lines_of(err) if line.strip() and line != refusal]
     return res, exe, diags, other
 
 
