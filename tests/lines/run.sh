@@ -85,6 +85,14 @@ if "$tool" -O0 -fno-pie "$src/empty.c" "$o.s" 2> "$o.err" && as "$o.s" -o "$o.o"
   else fail "empty.c: rows $(tr '\n' ';' < "$o.rows"), files '$files'"; fi
 else fail "empty.c: $(head -3 "$o.err")"; fi
 
+# The tool does not write over its input, through the same path or a
+# hard link to it.
+cp "$src/two.c" "$out/self.c"; ln -f "$out/self.c" "$out/self.s"
+if ! "$tool" -O0 "$out/self.c" "$out/self.c" 2> /dev/null && ! "$tool" -O0 "$out/self.c" "$out/self.s" 2> /dev/null \
+   && cmp -s "$src/two.c" "$out/self.c"; then
+  pass "vcc-line-rows refuses an output that is its input (the same path, or a hard link), and the input is kept"
+else fail "vcc-line-rows wrote over its input, or did not refuse it"; fi
+
 # The intake's accepted programs (tests/intake/accept and accept-libc),
 # at -O0 and -O1: vcc-line-rows succeeds, so its checks hold (the
 # assembly without its rows is compileUnit's and the sections' model the

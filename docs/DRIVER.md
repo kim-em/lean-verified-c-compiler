@@ -1423,8 +1423,9 @@ one row per pass its level ran, in pass order; rows are grouped by
 
 ### Line tables
 
-C code generation with `-g` at a level above 0 is refused (above); D1b3 (docs/design/HARDENING.md,
-*D: debug information*) accepts it. The verified backend can already
+C code generation with `-g` at a level above 0 is refused (above); D1b3
+(docs/design/HARDENING.md, *D: debug information*) accepts levels 1 and
+2 (`-g3` stays refused). The verified backend can already
 write line rows (`.loc file line 0`) and their file table (`.file N
 "name"`), from each function's presumed source positions, when a unit
 asks for them (`Mx.Unit.lines`); nothing in `lean-cc` does yet, and the

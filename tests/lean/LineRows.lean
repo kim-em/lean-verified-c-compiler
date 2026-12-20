@@ -115,6 +115,11 @@ def main (args : List String) : IO UInt32 := do
   let i ← match o.inputs.toList with
     | [i] => if i.lang == .c && i.path == path then pure i else throw (IO.userError s!"vcc-line-rows: {i.path}: not a C file")
     | _ => throw (IO.userError usage)
+  -- The output is not the input (the same real path, or a hard link).
+  if ← Driver.isOneOf out [path] then throw (IO.userError s!"vcc-line-rows: {out}: the input file")
+  -- The frontend's refusals (such as `-std=c2x`) before the host's PIE
+  -- probe, as `lean-cc`'s; its options are then read with the probe's level.
+  if let .error e := Driver.frontendOptions o then throw (IO.userError e)
   let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o
   if let some e := Driver.verifiedRefusal o.codegen i then throw (IO.userError e)
   let fo ← match Driver.frontendOptions o with
@@ -151,8 +156,6 @@ def main (args : List String) : IO UInt32 := do
       throw (IO.userError s!"vcc-line-rows: {f.name.name}: its position table is not the shape of its blocks")
     unless (X64.codePos opts fns fi f (X64.place f)).length == (X64.emitFunc opts fns fi f (X64.place f)).length do
       throw (IO.userError s!"vcc-line-rows: {f.name.name}: not one position per directive of its code")
-  if (← IO.FS.realPath path) == (← IO.FS.realPath out <|> pure (out : System.FilePath)) then
-    throw (IO.userError s!"vcc-line-rows: {out}: the input file")
   Driver.CUnit.writeFileChecked out asm.toUTF8
   return 0
 

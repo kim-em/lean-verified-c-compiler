@@ -279,8 +279,9 @@ them (`Mx.Unit.lines`), each function's items get their `.loc` rows
 its `Mx` instruction's position (`Mx.Func.pos`), a terminator's code
 has the terminator's, and the rest (the entry labels, the prologue, the
 jump to the entry block, the block labels, the trampolines, the end
-label) has none. A function whose table is not the shape of its blocks
-(`Mx.Func.posAligned`) has no positions at all. -/
+label) has none, for a function whose blocks have distinct labels (as
+a well-formed one's do). A function whose table is not the shape of its
+blocks (`Mx.Func.posAligned`) has no positions at all. -/
 def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : List (Option LinePos) :=
   if f.posAligned then
     let c := SCtx.ofFunc o fns fi f a

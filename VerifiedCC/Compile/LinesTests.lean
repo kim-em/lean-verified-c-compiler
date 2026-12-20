@@ -91,14 +91,17 @@ def checkLocate : IO Unit := do
 /-- A function's rows, read off printed assembly: for each function label
 (`names` lists the ones to check), the rows `(file, line)` of its instructions, in order, each
 with the instruction's text (`.loc` sets the current row; an instruction
-is a line starting with a tab and no `.`). -/
+is a line starting with a tab and no `.`). An instruction before the
+function's first `.loc` has row `(0, 0)`. -/
 def rowsOf (asm : String) (names : List String) : List (String × List ((Nat × Nat) × String)) := Id.run do
   let mut out : Array (String × Array ((Nat × Nat) × String)) := #[]
   let mut cur : Nat × Nat := (0, 0)
   for l in asm.splitOn "\n" do
     if l.endsWith ":" && !l.startsWith "." && !l.startsWith "\t" && !l.startsWith "__vcc_" then
-      -- A function's label (no other symbol label is in `.text`).
+      -- A function's label (no other symbol label is in `.text`): no row
+      -- yet in it, `(0, 0)`.
       out := out.push ((l.dropEnd 1).toString, #[])
+      cur := (0, 0)
     else if l.startsWith "\t.loc " then
       match ((l.drop 6).toString.splitOn " ").map String.toNat? with
       | [some f, some n, some _] => cur := (f, n)
@@ -107,7 +110,7 @@ def rowsOf (asm : String) (names : List String) : List (String × List ((Nat × 
       out := out.modify (out.size - 1) fun (n, rs) => (n, rs.push (cur, (l.drop 1).toString))
   return ((out.filter (names.contains ·.1)).map fun (n, rs) => (n, rs.toList)).toList
 
-/-- The `.loc` lines of printed assembly, with the row before each. -/
+/-- The `.loc` lines of printed assembly. -/
 def locLines (asm : String) : List String := (asm.splitOn "\n").filter (·.startsWith "\t.loc ")
 
 /-- Each `.loc` changes the current row (coalescing), within a function. -/
@@ -136,6 +139,17 @@ def getObj (what : String) : Except CompileError X64.Obj → IO X64.Obj
 /-- The printed assembly without its `.file` and `.loc` lines. -/
 def dropRows (s : String) : String :=
   "\n".intercalate ((s.splitOn "\n").filter fun l => !(l.startsWith "\t.file " || l.startsWith "\t.loc "))
+
+/-- The `.loc` lines of function `fn`'s code in printed assembly (from
+its label to the next function's). -/
+def funcLocs (asm : String) (fn : String) : List String := Id.run do
+  let mut inF := false
+  let mut out : Array String := #[]
+  for l in asm.splitOn "\n" do
+    if l.endsWith ":" && !l.startsWith "." && !l.startsWith "\t" && !l.startsWith "__vcc_" then
+      inF := l == fn ++ ":"
+    else if inF && l.startsWith "\t.loc " then out := out.push l
+  return out.toList
 
 def lineSet (rs : List ((Nat × Nat) × String)) : List Nat := (rs.map (·.1.2)).eraseDups.mergeSort
 
@@ -234,10 +248,12 @@ def checkFixture3 : IO Unit := do
   let obj ← emitChanged (· ++ [(1000000, default)]) id
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 3: no f")
   check (!fr.isEmpty && fr.all (·.1 == (1, 3))) s!"fixture 3: misaligned f's rows {fr}"
+  check (funcLocs obj.asm.print "f" == ["\t.loc 1 3 0"]) s!"fixture 3: misaligned f's rows {funcLocs obj.asm.print "f"}"
   -- A short body: likewise.
   let obj ← emitChanged (fun t => t.map fun lb => (lb.1, { lb.2 with body := lb.2.body.drop 1 })) id
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 3: no f")
   check (!fr.isEmpty && fr.all (·.1 == (1, 3))) s!"fixture 3: short-bodied f's rows {fr}"
+  check (funcLocs obj.asm.print "f" == ["\t.loc 1 3 0"]) s!"fixture 3: short-bodied f's rows {funcLocs obj.asm.print "f"}"
   -- No definition position: the rows before the first positioned code are
   -- the placeholder's.
   let obj ← emitChanged id (fun _ => none)
@@ -249,6 +265,7 @@ def checkFixture3 : IO Unit := do
   let obj ← emitChanged (· ++ [(1000000, default)]) (fun _ => none)
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 3: no f")
   check (!fr.isEmpty && fr.all (·.1 == (2, X64.placeholderLine))) s!"fixture 3: f's rows {fr}"
+  check (funcLocs obj.asm.print "f" == ["\t.loc 2 1 0"]) s!"fixture 3: f's rows {funcLocs obj.asm.print "f"}"
 
 /-! ### Fixture 4: terminators, several files, one line -/
 
@@ -265,7 +282,7 @@ def checkFixture4 : IO Unit := do
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 4: no f")
   let rets := fr.filter (·.2 == "ret")
   check (rets.length == 2 && rets.all (·.1 == (1, 77))) s!"fixture 4: the returns' rows {fr}"
-  check (fr.any (·.1 == (1, 5))) s!"fixture 4: the call's row {fr}"
+  check ((fr.filter (·.2.startsWith "call")).map (·.1) == [(1, 5)]) s!"fixture 4: the call's row {fr}"
   -- The definition in `d.c`, the bodies in `b.h`, the terminators in a
   -- name the table cannot hold: the table is `d.c`, `b.h`, then `h`'s
   -- `test.c`, then the placeholder.
@@ -276,7 +293,8 @@ def checkFixture4 : IO Unit := do
   let some hr := rows.lookup "h" | throw (IO.userError "fixture 4: no h")
   check (fr.head?.map (·.1) == some (1, 3)) s!"fixture 4: f's first row {fr.head?}"
   check ((fr.filter (·.2.startsWith "call")).map (·.1) == [(2, 5)]) s!"fixture 4: the call's row {fr}"
-  check ((fr.filter (·.2 == "ret")).all (·.1 == (4, X64.placeholderLine))) s!"fixture 4: the returns' rows {fr}"
+  check ((fr.filter (·.2 == "ret")).map (·.1) == [(4, X64.placeholderLine), (4, X64.placeholderLine)])
+    s!"fixture 4: the returns' rows {fr}"
   check (hr.all (·.1 == (3, 12))) s!"fixture 4: h's rows {hr}"
   -- The same table not used (misaligned): the bodies' file is not in the
   -- table, the definition's is.
@@ -284,6 +302,7 @@ def checkFixture4 : IO Unit := do
   check (obj.asm.files == ["d.c", "test.c"]) s!"fixture 4: misaligned files {obj.asm.files}"
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 4: no f")
   check (!fr.isEmpty && fr.all (·.1 == (1, 3))) s!"fixture 4: misaligned f's rows {fr}"
+  check (funcLocs obj.asm.print "f" == ["\t.loc 1 3 0"]) s!"fixture 4: misaligned f's rows {funcLocs obj.asm.print "f"}"
   -- Two functions on one line: the second's first instruction has its
   -- own row, though it is the first's last.
   let p ← get "fixture 4" (parse "int p(void) { return 1; } int q(void) { return 2; }\n")

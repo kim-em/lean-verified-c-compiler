@@ -14,8 +14,8 @@ A row is its file and line:
 * each function's first row is its definition's (the declarator's line:
   GCC gives the prologue the opening brace's line instead);
 * lean-cc's calls are FIXTURES' (each callee, its calls' count and their
-  rows), and each callee GCC calls too has GCC's rows (GCC inlines a
-  static callee at -O1);
+  rows), GCC calls the same callees but those FIXTURES says it inlines
+  at -O1, and each has GCC's rows;
 * at -O0, every line lean-cc has a row for is one GCC has a row for, or
   a definition's line; every line GCC has a row for that lean-cc has none
   for is a line FIXTURES lists (an opening or closing brace, or a
@@ -30,13 +30,14 @@ import sys
 
 # For each fixture: its file, the functions with their definitions' lines,
 # each callee with its calls' lines (in address order, as lean-cc lays
-# them out), and the lines only GCC has a row for at -O0.
+# them out), the lines only GCC has a row for at -O0, and the callees GCC
+# inlines at -O1 (it calls every other one).
 FIXTURES = {
     "two": {"file": "two.c", "funcs": {"f": 3, "h": 12}, "calls": {"g": [5]},
             "gcc_only": {4, 10}},
     "multi": {"file": "multi.c", "funcs": {"sum": 5, "twice": 26, "use": 32},
               "calls": {"g": [11], "h": [13], "k": [17], "twice": [35]},
-              "gcc_only": {6, 18, 23, 27, 29, 33, 38}},
+              "gcc_only": {6, 18, 23, 27, 29, 33, 38}, "gcc_inlined_O1": {"twice"}},
 }
 
 
@@ -74,7 +75,9 @@ def base(name):
 
 
 def symbols(obj):
-    """Function symbols defined in .text: name (without a tag) -> address."""
+    """Symbols defined in .text (functions, and the section's start
+    label): name (without a tag) -> address. Callers look up the fixture's
+    functions."""
     out = {}
     for l in run(["nm", obj]).splitlines():
         p = l.split()
@@ -137,6 +140,9 @@ def main(argv):
     want = {c: [(fx["file"], l) for l in ls] for c, ls in fx["calls"].items()}
     if lc != want:
         bad.append(f"lean-cc's calls {lc}, expected {want}")
+    inlined = fx.get("gcc_inlined_O1", set()) if level == "-O1" else set()
+    if set(gc) != set(want) - inlined:
+        bad.append(f"GCC's callees {sorted(gc)}, expected {sorted(set(want) - inlined)}")
     for callee in sorted(gc):
         if callee not in want:
             bad.append(f"GCC calls {callee}, which the fixture does not list")
