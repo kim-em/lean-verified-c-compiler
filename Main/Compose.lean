@@ -366,11 +366,14 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
 
-/-- The bytes the bridge owns under the layout (the 16 bytes below the
-stack, the units' defined objects and functions, and every symbol's
-extent) lie in the loaded image's footprint, for either profile: none
-lies in the stack itself (`Cfg.Owned`, `Bridge.FlatLayout.WF.sym`), which
-a shared object's footprint leaves out. -/
+/-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
+the loaded image's footprint, for either profile: the bytes the flat
+machine owns (`Cfg.Owned`: the 16 bytes below the stack, the units'
+initialised objects and functions), and every placed symbol's extent
+(`Bridge.InSym`, which includes the foreign objects the units declare,
+outside `Owned`). For the linked layout none lies in the stack above
+the margin (`Bridge.FlatLayout.WF.sym`), the stack term a shared
+object's footprint leaves out. -/
 def SymsInFootprint (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) : Prop :=
   ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → Open.footprint L st F x

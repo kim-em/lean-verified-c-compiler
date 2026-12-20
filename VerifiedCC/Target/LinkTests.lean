@@ -849,6 +849,11 @@ reads, `Open.footprint`). -/
 theorem link_records_profile : libL.profile = .lib ∧ fixtureL.profile = .exe := by
   constructor <;> decide +kernel
 
+/-- The milestone-2 single-unit link is an executable's. -/
+theorem single_records_exe (code : Program) [Kraken.WellFormedLayout code] (externs : List (Label × Nat))
+    (exported : List Label) (envRet : Label) : (Linked.single code externs exported envRet).profile = .exe :=
+  rfl
+
 theorem libL_eq : libL = { fixtureL with envRet := libL.envRet, profile := .lib } := by
   have h : ∀ L : Linked, L = { L with } := fun _ => rfl
   rw [h libL]

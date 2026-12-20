@@ -878,9 +878,11 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (sâ‚
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. For an
 executable, the stack with the 16 bytes below it (`[stackLo - 16,
-top)`: a modelled margin below the units' stack, which the environment
-may not allocate over while the units run on it); for a shared object
-(`Link.Linked.profile`), only the margin (`[stackLo - 16, stackLo)`): it
+top)`: a modelled margin below the units' stack, which, under the
+statements' premise, the environment may not allocate over at any point
+of the execution); for a shared object (`Link.Linked.profile`), of the
+stack term only the margin (`[stackLo - 16, stackLo)`; the other terms,
+symbol extents among them, count wherever they lie): it
 runs on its caller's stack, whose objects the caller may announce. That
 leaves its frames to the block semantics. Between calls into it, it has
 no live frame. While a call into it runs, or waits on a call out, the

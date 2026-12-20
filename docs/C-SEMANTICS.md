@@ -8562,8 +8562,9 @@ environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
 area and the stack the calls in progress hold, `activeCalls`: the
 image's part in `env_alloc_area_violation`, the held stack's in
 `SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
-addresses the program occupies once linked and loaded, its stack and the
-static storage and code of the image (the units' objects and functions,
+addresses the program occupies once linked and loaded, its stack (an
+executable's; of a shared object's, only the 16 bytes below it, since
+#645's PR C2b) and the static storage and code of the image (the units' objects and functions,
 and those of the environment they declare), fixed for the whole
 execution at the chosen load addresses and stack bounds, and given with
 the environment's contracts. The main theorems assume an
@@ -8593,9 +8594,9 @@ hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the
-environment's allocations), with one exception, a known restriction: an
-object the environment places on its own part of the stack and shares
-(*Restrictions*, 6). The alternatives were weaker or not
+environment's allocations), with one exception, a known restriction for
+an executable: an object the environment places on its own part of the
+stack and shares (*Restrictions*, 6; lifted for a shared object). The alternatives were weaker or not
 faithful: excluding every placement some consistent placement could
 give an unrevealed block would make almost every allocation a violation
 (the placement is the implementation's, so the environment's choice
@@ -12735,7 +12736,9 @@ justified*):
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (the image's, and since #645's PR C2a the
-   stack the calls in progress hold) is a contract violation. For an
+   stack the calls in progress hold) is a bad operation where the
+   response's operations reach it, and the response, of an admissible
+   shape, is then a contract violation (`EnvViolation`). For an
    executable the main theorems' premise asks the image's fixed area,
    `E.imageArea`, to cover the whole stack (`Open.footprint`), so a
    foreign function's automatic object that it shares with the units

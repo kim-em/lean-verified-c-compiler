@@ -2489,6 +2489,12 @@ MUTATIONS += [
          hunks=[("      relro := []\n      profile := prof }\n",
                  "      relro := []\n      profile := .exe }\n")],
          test=("VerifiedCC/Target/LinkTests.lean", "link_records_profile")),
+    dict(id="c2b-single-profile",
+         what="Linked.single: the milestone-2 single-unit link records the shared-object profile (its footprint drops the stack)",
+         file="VerifiedCCSpec/Target/X64/Link.lean",
+         hunks=[("  relro := []\n  profile := .exe\n",
+                 "  relro := []\n  profile := .lib\n")],
+         test=("VerifiedCC/Target/LinkTests.lean", "single_records_exe")),
 ]
 
 # The linked-image check of a linked file (m3-elf): the ELF reader's

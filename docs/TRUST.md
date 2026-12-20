@@ -3184,8 +3184,7 @@ refused). The statements cover a shared object as the profile `lib`
 *Executables and shared objects*); since #645's PR C2b a shared
 object's caller may announce its own stack's objects: its footprint
 keeps only the 16 bytes below its stack (`Link.Linked.profile`), and
-the held ranges keep our frames (*caller-side stack witnesses*,
-above).
+the held ranges keep our frames (*The layout witness*, above).
 The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
 objects*), and checks it with this reader and check (the checker's
 shared-object profile) and with the checks on its link below;

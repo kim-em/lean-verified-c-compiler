@@ -1128,7 +1128,7 @@ names another, and that PR may refine, merge or replace them.
   for a live automatic object `x` of its own, to an export such as
   `void increment(int *p) { ++*p; }`. `x` lies on the stack our code
   runs on. Before PR C2b, `Open.footprint` reserved the whole modelled
-  stack, so the environment could not announce `x` (`C.EnvOps.alloc`),
+  stack, so the environment could not announce `x` (`C.Mem.EnvOps.alloc`),
   and the argument had no provenance in the source; since PR C2b a
   shared object's footprint keeps only the 16 bytes below its stack. A smaller fixed stack does
   not help: a shallow call can need a stack top above a later, deeper
@@ -1149,7 +1149,7 @@ names another, and that PR may refine, merge or replace them.
   to a host function, and `x` lives on while the host calls a second
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
-  may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
+  may announce them (`C.Mem.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block, so in the first slice the
   environment announces only storage its own C program may modify.
   The R3 premise (docs/TRUST.md, *The environment announces no
@@ -1247,7 +1247,11 @@ names another, and that PR may refine, merge or replace them.
   and the contracts see the same log whatever the witness. In the
   draft the machine checks frame ranges too, its `alloc` and `Scribble`
   guards testing the same ranges, read off the machine's state at each
-  event; as shipped only the source does (above). The
+  event. As shipped, the source checks announcements against its
+  witnessed held ranges; the target bounds the environment's unlisted
+  changes geometrically (`Open.Scribble`, below `Open.envBound`) and
+  spares the live recorded allocations, and its allocation step
+  (`Open.Ops.alloc`) checks no held range. The
   simulation relates the two through the witness, and it shows that
   the machine's frames stay within the witnessed ranges. The witness
   stays out of `Contract.pre` and `Contract.allowed`, but refinement
@@ -1277,7 +1281,9 @@ names another, and that PR may refine, merge or replace them.
   outside the live recorded allocations (`Open.FreeStack`), so an
   announced stack buffer keeps its bytes but for listed writes, as the
   draft above asks. The footprint then still reserved the whole stack,
-  so no announcement could meet it; PR C2 permits announcements in the
+  so under the linked theorem's premise a stack announcement was a bad
+  operation on the source side (the target's `Open.Ops.alloc` never
+  consults the footprint); PR C2 permits announcements in the
   caller-owned ranges of a shared object's stack (PR C2b-ii), under the
   state-dependent check (a suspended frame of ours stays the units' and
   cannot be announced).
@@ -1331,7 +1337,8 @@ names another, and that PR may refine, merge or replace them.
   area's end, not the pre-call `%rsp`. As shipped, `C.Mem.EnvMeets`
   checks only `[lo, top)`, up to the pre-call `%rsp`; the arguments are
   read at the call in (`Abi.ArgsInAt`), and the callee's prologue moves
-  them into their homes, inside its frame. The other direction is a different extent:
+  them into their assigned homes (registers, or spill slots inside its
+  frame). The other direction is a different extent:
   a pending call out from our code (stack arguments since
   call-stack-args) gives the environment the fixed 128-byte outgoing
   window `Open.argWindow` from the caller's body `%rsp` (its
@@ -1421,7 +1428,8 @@ names another, and that PR may refine, merge or replace them.
   `C.Mem.EnvMeets` refuses a call in after which one meets `[lo, top)`.
   The machine keeps the forgotten records; emission relates the source's
   allocations to a sublist of the target's.
-  PR C2b-ii drops the stack from a shared object's footprint. The link
+  PR C2b-ii drops the stack term, above the 16-byte margin, from a
+  shared object's footprint (its symbol extents still count). The link
   records its profile (`Link.Linked.profile`, `LibLink.link_profile`), and
   `Open.footprint` keeps, of the stack, `[stackLo - 16, top)` for an
   executable and only `[stackLo - 16, stackLo)` for a shared object; the
@@ -2054,7 +2062,7 @@ Each PR is reported before it starts.
    buffer) may touch them either, so a trace that changes them, by a
    listed write or an unlisted one, is outside the guarantee. They are
    reserved against announcements too, on both sides of the allocation
-   contract. The source's `C.EnvOps.alloc` and the machine's
+   contract. The source's `C.Mem.EnvOps.alloc` and the machine's
    `Mem.EnvOps.alloc` refuse an announced buffer that meets them, as
    they refuse one in our image. Otherwise a host could announce the
    bytes of a read-only `.dynsym` outside RELRO, which

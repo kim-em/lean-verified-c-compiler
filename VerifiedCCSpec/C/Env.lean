@@ -812,7 +812,8 @@ structure EnvSpec where
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates: the
-  stack, and the static storage and code of the image (the units' objects
+  stack (an executable's; of a shared object's, only the 16 bytes below
+  it, `Target.Open.footprint`), and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
@@ -870,8 +871,8 @@ whole modelled stack (`Target.Open.footprint`), which its environment's
 `EnvSpec.imageArea` covers, so no caller may announce storage of its
 stack (as before: the stack is the process's own from startup, and the
 planned closed corollary calls `main` silently, a call no held range
-records). A shared object's footprint leaves the stack out but for the
-16 bytes below it, so its caller may announce storage of its own stack
+records). A shared object's footprint drops the stack term but for the
+16 bytes below it (symbol extents still count wherever they lie), so its caller may announce storage of its own stack
 outside its own `imageArea`, and these rules are what keep the
 announcements off our frames: between calls into the library it has
 no live frame; while a call into it runs or waits on a call out, the

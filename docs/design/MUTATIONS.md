@@ -1708,15 +1708,16 @@ cover (decision 12, `Target/X64/Open.lean`).
 
 ### #645 PR C2b-ii, a shared object's footprint
 
-A shared object's footprint keeps only the 16 bytes below the stack, an
-executable's the whole stack (`Link.Linked.profile`,
-`Target/X64/Open.lean`).
+The stack part of the footprint: a shared object's keeps only the 16
+bytes below the stack, an executable's the whole stack
+(`Link.Linked.profile`, `Target/X64/Open.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `c2b-footprint-lib-stack` | Target/X64/Open | Open.footprint: a shared object's keeps its whole stack | OpenTests `footprint_lib_stack` | not measured |
-| `c2b-footprint-exe-stack` | Target/X64/Open | Open.footprint: an executable's drops its stack | OpenTests `footprint_exe_stack` | not measured |
+| `c2b-footprint-lib-stack` | Target/X64/Open | Open.footprint: the shared object's footprint keeps its whole stack | OpenTests `footprint_lib_stack` | not measured |
+| `c2b-footprint-exe-stack` | Target/X64/Open | Open.footprint: the executable's footprint drops its stack | OpenTests `footprint_exe_stack` | not measured |
 | `c2b-link-profile` | Target/X64/Link | link: a shared object's link records `.exe` | LinkTests `link_records_profile` | not measured |
+| `c2b-single-profile` | Target/X64/Link | Linked.single: the single-unit link records `.lib` | LinkTests `single_records_exe` | not measured |
 
 ## Milestone 3, lane A15: the facts of the first slice
 
