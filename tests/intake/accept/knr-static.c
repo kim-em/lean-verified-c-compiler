@@ -24,6 +24,14 @@ static int deref(p)
   return *p;
 }
 
+/* An array parameter, adjusted to 'int *' (C17 6.7.6.3p7), passed an
+   array, which decays (6.3.2.1p3). */
+static int first(a)
+  int a[3];
+{
+  return a[0];
+}
+
 static int isnull(p)
   int *p;
 {
@@ -36,6 +44,7 @@ static int late();
 
 int main(void) {
   int v = 3;
+  int arr[3] = {5, 6, 7};
   signed char c = -2;
   /* c is promoted to int (6.3.1.1p2); sub's result needs 64 bits, and
      swapped parameters would negate it. */
@@ -43,7 +52,7 @@ int main(void) {
   /* A typed null pointer is an int *, as the parameter (f(0) would pass
      an int: knr-int-zero.c). */
   return twice(c) != -4 || seven() != 7 || d != 0x4ffffffffL || deref(&v) != 3 || !isnull((int *)0)
-    || late(3) != 3;
+    || late(3) != 3 || first(arr) != 5;
 }
 
 static int late(x)

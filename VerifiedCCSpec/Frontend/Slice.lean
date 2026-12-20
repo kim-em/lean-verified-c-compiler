@@ -516,9 +516,12 @@ def callType (fty : FunType) (args : Array Expr) : FunType :=
 /-- **The type a definition is entered at**: its function type, or, for
 a definition without a prototype (a K&R definition, or `T f() { ... }`,
 C17 6.9.1p7: neither gives one), its result and the types its
-parameters are declared with, as a prototype. A call reaches it through
-`callType`, at the arguments' types, which `unprotoCallOk` asks to be
-compatible with these. The lowering gives the definition its signature
+parameters are declared with, as a prototype. A call without a
+prototype reaches it through `callType`, at the arguments' types, which
+`unprotoCallOk` asks to be compatible with these; when the call's type
+and the definition's both have a prototype, `unprotoCallOk` compares no
+entry types (`Typed.calleeCompat` checks the call's type against the
+declaration). The lowering gives the definition its signature
 (`Lower.func`). -/
 def defType (f : FunctionDecl) (b : FunctionBody) : FunType :=
   if f.type.prototyped then f.type else .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true
@@ -2958,9 +2961,13 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
       s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
-/-- **A call without a prototype** (C17 6.5.2.2p6): a call through a
-function type that is not prototyped, or of a function whose type is not
-(a K&R definition, or `T f() { ... }`). Such a call must be direct, of a
+/-- **A call without a prototype** (C17 6.5.2.2p6, for a call whose
+expression type has none): a call through a function type that is not
+prototyped, or of a function whose type is not (a K&R definition, or
+`T f() { ... }`). The two are different conditions: a call through a
+prototype, `int (*)(int)` pointing to `int f(x) int x;`, converts its
+arguments by the prototype (6.5.2.2p7) and must be compatible with the
+definition (p9); the slice refuses that indirect call. Such a call must be direct, of a
 function the unit defines without a prototype (`fs`, its functions,
 whose merged type `d.type` is not prototyped; the slice keeps an
 unprototyped function to a static definition of the unit,
@@ -3024,7 +3031,7 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
         | some d =>
           if d.type.prototyped && !fty.prototyped then
             let knr := match d.body with | some b => b.knr | none => false
-            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument must convert to its parameter's type as by assignment (C17 6.5.2.2p2 and p7: an argument C17 6.5.2.2p6 admits only by an exception, such as a 'char *' for an 'unsigned char *', needs a cast)" ++
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument converts to its parameter's type as by assignment (C17 6.5.2.2p2 and p7), so an argument C17 6.5.2.2p6 admits only by an exception needs a cast where that assignment is not allowed (a 'char *' for an 'unsigned char *'; an 'int' for an 'unsigned int', or a 'char *' for a 'void *', converts implicitly)" ++
               (if knr then ", and write the K&R definition in prototype form too, its parameters at their promoted types and each converted to its declared type in the body, as on entry (C17 6.9.1p10; the slice refuses a K&R definition of a function with a prototype)" else "")
           else unprotoMsg
         | none => unprotoMsg

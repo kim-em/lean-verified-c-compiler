@@ -4220,7 +4220,8 @@ for f in "$root"/tests/intake/reject/*.c; do
 done
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
-if [ -f "$e" ] && has -F -- "a call without a prototype of 'f', whose merged type has one" < "$e" \
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "knr-later-proto\.c:4:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*\[slice\.call\]$" < "$e" \
    && ! has -F -- "write the K&R definition in prototype form" < "$e"; then
   pass "intake: knr-later-proto.c's refusal names the merged prototype"
 else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(head -3 "$e" 2>/dev/null)"; fi
@@ -4239,9 +4240,22 @@ else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
 printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
 "$cc" -fsyntax-only "$out/knr-merged-cp.c" 2>"$out/s1.err"; rc=$?
 if [ "$rc" -ne 1 ]; then fail "intake: knr-merged-cp.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
-elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*such as a 'char \*' for an 'unsigned char \*', needs a cast.*, and write the K&R definition in prototype form too, its parameters at their promoted types .*\[slice\.call\]$" < "$out/s1.err"; then
+elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*needs a cast where that assignment is not allowed \(a 'char \*' for an 'unsigned char \*'; .*, and write the K&R definition in prototype form too, its parameters at their promoted types .*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
 else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
+# The advised rewrites: with the prototype first and the definition in
+# prototype form, the character-pointer call needs its cast (without it
+# the frontend refuses the conversion) and the signed-for-unsigned call
+# does not; both rewrites, with the cast where needed, compile and run.
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
+printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
+rm -f "$out/knr-rw"
+if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
+   && ! "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>/dev/null; then
+  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast"
+else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser

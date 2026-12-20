@@ -21,7 +21,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 * `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
   way (the converse of the step lemmas): the callee block is the same,
   the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
-  call's signature (`call_sig`), the arguments are not indeterminate
+  call's signature (`call_sig` for a prototyped definition,
+  `call_sig_def` through `Slice.CallDefOK` for a static K&R one), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); an external call has the same ABI values
   (`toAbiList_c`) and sharing. `Lc` checks no precondition of a library

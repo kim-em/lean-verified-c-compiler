@@ -25,7 +25,10 @@ only the two prototype flags. For a definition with a prototype, in this
 unit or another, the call's compatibility with it comes from C itself
 (`C.CallStep.internal`'s check, `Linked.CompatTy`, C17 6.5.2.2p9; used
 by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`. A call
-reaching the environment is through a prototype (`callTarget`).
+reaching the environment is through a prototype: `callTarget` gives
+that an environment block means the declaration has no body, and
+`SimCall.call_reach` combines that with `CallDefOK` to get
+`fty.prototyped = true`.
 -/
 
 namespace VerifiedCC.Proof.Lower

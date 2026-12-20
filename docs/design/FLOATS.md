@@ -710,7 +710,11 @@ default argument promotions to the arguments (C17 6.5.2.2p6, a `float`
 argument passed as `double`); the C semantics' `ArgsOK` checks the
 promoted argument types against the types the parameters come in at
 (`Param.incoming`, the promoted parameter types for a K&R definition,
-`double` for a `float` one; with the exceptions of 6.5.2.2p6), the
+`double` for a `float` one; with the exceptions of 6.5.2.2p6 only for
+a call without a prototype of a K&R definition, `!fty.prototyped &&
+knr` (the definition's old-style flag) in the C semantics' call check
+(`ArgsOK`'s exceptions flag, `VerifiedCCSpec/C/Step.lean`), as 6.5.2.2p6 gives them only when
+the definition's type does not include a prototype), the
 6.5.2.2p6 compatibility check; and `BindParams` converts each value
 to its parameter's declared type on entry (6.9.1p10, `double` to a
 declared `float`, `C.BindParams.consFlt`; C-SEMANTICS.md,

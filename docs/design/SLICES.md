@@ -1322,7 +1322,9 @@ Refused, with their C17 status:
   definition with an empty list, `unproto.c`);
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
-  (6.5.2.2p6, the definition's type including a prototype), a slice
+  when the promoted arguments are compatible with the parameters
+  (6.5.2.2p6, the definition's type including a prototype, so neither
+  exception applies; `f(1L)` is undefined), refused either way, a slice
   restriction (`knr-later-proto.c`);
 * a parameter the promotions change (`static int f(x) char x; { ... }`,
   `short`, `float`): a call whose promoted argument matches the

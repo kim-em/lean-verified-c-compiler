@@ -193,16 +193,18 @@ def knrSigsAt (src : String) : Option (List (List IR.Sty × Option IR.Sty)) :=
     | .error _ => none
   | .error _ => none
 
-/-- The calls of a statement: each one's signature (its parameters and
-result) and its arguments' types. -/
-def knrCalls : Lc.Stmt → List ((List IR.Sty × Option IR.Sty) × List IR.Sty)
-  | .instr (.call _ _ sig args) => [((sig.params, sig.ret), args.map (·.1))]
+/-- The calls of a statement: each one's direct callee's name (`none`
+for an indirect call), signature (its parameters and result) and
+arguments' types. -/
+def knrCalls : Lc.Stmt → List (Option String × (List IR.Sty × Option IR.Sty) × List IR.Sty)
+  | .instr (.call _ f sig args) =>
+    [((match f with | .direct r => some r.name | .indirect _ => none), (sig.params, sig.ret), args.map (·.1))]
   | .seq a b | .ite _ a b => knrCalls a ++ knrCalls b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => knrCalls b
   | _ => []
 
 /-- The calls in function `f` of a unit lowered at the flag. -/
-def knrCallsAt (src f : String) : Option (List ((List IR.Sty × Option IR.Sty) × List IR.Sty)) :=
+def knrCallsAt (src f : String) : Option (List (Option String × (List IR.Sty × Option IR.Sty) × List IR.Sty)) :=
   match parse src with
   | .ok p => match lowerAt true p with
     | .ok U => (U.funcs.find? (·.name.name == f)).map (knrCalls ·.body)
@@ -256,7 +258,7 @@ another `float` local, fails it). -/
 #guard knrSigsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
   some [([.flt .f64], some (.flt .f64)), ([.flt .f32], some (.flt .f64))]
 #guard knrCallsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g" =
-  some [(([.flt .f64], some (.flt .f64)), [.flt .f64])]
+  some [(some "f", ([.flt .f64], some (.flt .f64)), [.flt .f64])]
 #guard knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g"
 #guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(1.0); }" "g"
 #guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { float y = 1.0f; return f(y); }" "g"
@@ -271,8 +273,21 @@ another `float` local, fails it). -/
   String.join ((List.range 8).map (s!"double a{·}; ")) ++ "{ return a7; } double g(double x) { return f(" ++
   ",".intercalate ((List.range 8).map fun _ => "x") ++ "); }") = some (true, false)
 #guard StepAtTests.rejectsAt ("static double f(" ++ ",".intercalate ((List.range 9).map (s!"a{·}")) ++ ") " ++
-  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; } double g(double x) { return f(" ++
+  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; }\ndouble g(double x) { return f(" ++
   ",".intercalate ((List.range 9).map fun _ => "x") ++ "); }") = some #["bounds.params", "bounds.params"]
+
+/-- The intake's refusals at the flag, each with its line. -/
+def rejectLinesAt (src : String) : Option (Array (String × Option Nat)) :=
+  match parse src with
+  | .ok p => some ((sourceRejectionsAt true p).map fun r => (r.id, r.loc.map (·.line)))
+  | .error _ => none
+
+/- The nine-SSE refusals are one at the definition (line 1) and one at
+the call (line 2). -/
+#guard (rejectLinesAt ("static double f(" ++ ",".intercalate ((List.range 9).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; }\ndouble g(double x) { return f(" ++
+  ",".intercalate ((List.range 9).map fun _ => "x") ++ "); }")).map (·.qsort (fun a b => a.2.getD 0 < b.2.getD 0)) =
+  some #[("bounds.params", some 1), ("bounds.params", some 2)]
 
 /-! ### The definitions' facts at the flag -/
 
