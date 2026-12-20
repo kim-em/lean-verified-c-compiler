@@ -3955,8 +3955,9 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
 the unit's globals and functions in their order, after those of its
 file-scope `asm` statements and its `_Noreturn` functions
 (`checkNoreturn`, which sees every function of the unit given, its
-entries and `sharedFunctions`, used or not). Definitions are checked
-whole; a declaration only when the unit refers to it, and a function with
+entries and `sharedFunctions`, used or not). The definitions among the
+entries (`functions`) are checked whole (a body only in
+`sharedFunctions` gets only `checkNoreturn`); a declaration only when the unit refers to it, and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is not yet the

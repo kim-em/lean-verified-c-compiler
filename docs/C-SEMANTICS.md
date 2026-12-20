@@ -12226,7 +12226,10 @@ marked *(choice)*.
   `_Noreturn` has one C name there (`Linked.noreturnNamesOK`, the field
   `Linked.WF.noreturnNames`, so the source semantics' start, `openInit`,
   and the refinement theorem's premise exclude the link, and the
-  driver's link check refuses it; `noreturn_two_names_refused`; **model
+  driver's link check refuses it on a checked link (a hosted link it
+  reports unchecked, as with `-Wl,-z,lazy`, skips the check;
+  `-fvcc-require-image-check` makes such a link fail);
+  `noreturn_two_names_refused`; **model
   restriction**, issue #875). With `__attribute__((noreturn)) int f(int);`
   in one unit and `int r(int) __asm__("f"); int r(int n) { ... return 7; }`
   in another, 6.2.2p2 makes one function only of the declarations of the
@@ -12248,20 +12251,28 @@ marked *(choice)*.
   `noreturn_alias_shared`), which is a second C name of the target's
   symbol unless it is spelled as the target's own identifier (then
   the same function by 6.2.2p2, whose own promise applies). A
-  `noreturn` that GCC can ignore (with a possibly conflicting attribute,
-  `pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
-  `alloc_size` or `alloc_align`, in the same declaration or one naming
-  the function, structure bodies, initialisers, and braces inside
-  parentheses or brackets in it included; in
-  a possible type position; or on a name whose GCC built-in declaration
-  carries such an attribute, `abs`, `strlen` or `__builtin_abs`, with nothing in the
-  source to say so, a table probed from GCC 11.5 and 14) is still a
-  promise in the pinned frontend's AST, so the driver refuses those
+  `noreturn` that GCC can ignore is still a promise in the pinned
+  frontend's AST, so the driver refuses, conservatively, among others
+  (docs/design/SLICES.md, *`_Noreturn` functions*, has the full list):
+  a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
+  `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`, or
+  `copy`) in the same declaration or one naming the function, structure
+  bodies, initialisers, and braces inside parentheses or brackets in it
+  included; a possible type position; a name whose GCC built-in
+  declaration carries such an attribute (`abs`, `strlen`, `realloc` or
+  `__builtin_abs`, with nothing in the source to say so, a table probed
+  from GCC 11.5 and 14); the name of a function with the promise not
+  followed by `(` (a declaration through a typedef name or
+  `__typeof__` can carry a conflict, so `typedef void Fn(void);
+  _Noreturn Fn stop;` is refused too); and a feature query whose answer
+  can differ from GCC's (any on `noreturn`); these it refuses
   conservatively when it reads C source (`Driver.NoreturnAttr`,
   `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
   `Driver.FrozenIntake`) until the frontend records only the effective
-  promise (lean-c-frontend #379, which deletes this refusal when pinned).
-  The intake admits the rest, except on `main` (6.7.4p4) and on a
+  promise (lean-c-frontend #379, which deletes this refusal when pinned;
+  temporary until the frontend pin reaches lean-c-frontend d2e1ee74
+  (#379)).
+  Outside those refusals, the intake admits the promise, except on `main` (6.7.4p4) and on a
   function whose symbol is not its C name or is shared with another name
   of its unit (docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute

@@ -1376,9 +1376,10 @@ check whose refusals the driver lists after the intake's
 (`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`; a frozen unit's
 AST, `Driver.FrozenIntake`, is taken as given), conservatively, until
 the frontend records only the effective promise (lean-c-frontend #379;
-the rules are then deleted): a `noreturn` that GCC can ignore, and then
-compile the function's return. Three rules, over the preprocessed
-tokens cut into pieces at `;`, `{` and `}` at depth zero: outside
+the rules are then deleted; temporary until the frontend pin reaches
+lean-c-frontend d2e1ee74 (#379)): a `noreturn` that GCC can ignore, and then
+compile the function's return. Five checks. The first two are over the
+preprocessed tokens cut into pieces at `;`, `{` and `}` at depth zero: outside
 parentheses and brackets (a statement expression, or a compound literal
 under `sizeof` or `__typeof__` or in an array bound), a structure,
 union or enumeration body, and, for a `{`, after an `=` in the piece
@@ -1396,8 +1397,8 @@ refusals:
   counts too);
 * a GNU `noreturn` in a piece with `typedef` or a parenthesised pointer
   declarator, where it can be in a type position;
-* a function with the flag whose name GCC declares as a built-in with a
-  conflicting attribute, with nothing in the source to say so
+* (over the elaborated unit's names) a function with the flag whose name
+  GCC declares as a built-in with a conflicting attribute, with nothing in the source to say so
   (`__attribute__((noreturn)) int abs(int);`, `abs` being `const`; the
   explicit spelling `__builtin_abs` too), the
   union of the names probed from GCC 11.5 and 14
@@ -1408,28 +1409,46 @@ refusals:
   GCC's warning in its built-in form and, for the built-in candidates,
   its plain conflict form (`realloc` and `__builtin_realloc`, with
   `alloc_size` and `warn_unused_result`), and fails, writing nothing,
-  on a compiler failure or a missing control;
-* the name of a function with the flag not followed by `(`, anywhere:
+  on a compile exit status above 1 under `-pass-exit-codes`, a fatal
+  diagnostic, a pass that stops before its end marker, a missing
+  control or an empty version, staging both files before renaming
+  them;
+* (over the tokens) the name of a function with the flag not followed
+  by `(`, anywhere:
   its type can come from a typedef name or `__typeof__` carrying a
   conflicting attribute the pieces do not show (`typedef int Fn(void)
   __attribute__((warn_unused_result)); Fn f __attribute__((noreturn));`,
   or `__typeof__(realloc) f`), so a declaration through a typedef name or
   `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
-  the name used as a value are all refused, conservatively.
+  the name used as a value are all refused, conservatively, the scan
+  not telling these forms apart;
+* (over the built-in preprocessor's feature queries) a query whose
+  answer can differ from GCC's and select a promise or a conflict GCC
+  does not see the same way: every `__has_attribute`,
+  `__has_c_attribute` or `__has_cpp_attribute` query on `noreturn` (or
+  `_Noreturn`), and a scoped (`gnu::`, `__gnu__::`) or
+  `__has_cpp_attribute` query on a conflicting attribute
+  (`NoreturnAttr.queryRefused`). A plain `__has_attribute` on a
+  conflicting attribute, which GCC 11.5 and 14 answer 1 in every
+  dialect and the frontend 0, is answered 1 by the driver
+  (`NoreturnAttr.queryAnswer?`), so the unit (glibc's `<sys/cdefs.h>`
+  among them) selects GCC's declarations and the piece check sees their
+  attributes; a plain `__has_c_attribute` on one is 0 for both.
 
 Tests: `tests/run.sh` (each attribute but `copy`, which the pinned
 frontend refuses first, in both orders, a redeclaration, a
 type position, a structure body in the declaration, `abs`, `strlen`,
 `realloc` and `__builtin_realloc`, a typedef name and `__typeof__`
-carrying a conflict, GCC's returning compilation of the structure,
-built-in, `realloc` and typedef cases, and the controls, `exit` among
-them) and `DriverTests.noreturn_attrs` (`copy`
+carrying a conflict, feature queries selecting a conflict or a promise,
+GCC's returning compilation of the structure, built-in, `realloc`,
+typedef and query cases, and the controls, `exit` among them) and `DriverTests.noreturn_attrs` (`copy`
 in both orders, an initialiser's braces and a compound literal in one,
 compound literals and a statement expression inside parentheses) and
 `noreturn_builtins` (the refused names, `__builtin_abs` and `realloc`
 among them) and `noreturn_bare_name` (the name without a `(`: typedef
 and `__typeof__` declarations, `__typeof__(g)`, `(h)`, a value use; and
-calls, which are not refused). The driver is untrusted, so these rules have no
+calls, which are not refused) and `noreturn_queries` (which queries are
+refused and which answered). The driver is untrusted, so these rules have no
 mutations.
 
 Refused at the link, which no unit's intake can see when the marked
@@ -1439,8 +1458,11 @@ there, over the entries and `sharedFunctions` of every unit
 (`Linked.noreturnNamesOK`, the field `Linked.WF.noreturnNames`: the
 refinement theorem's premise `(srcOf T units).WF` and the source
 semantics' start, `openInit`, exclude such a link, and the driver's link
-check, `CLinkCheck.wfCore`, refuses it, when linking and when replaying an
-image, `tests/run.sh`; **model restriction**, issue #875 would admit it
+check, `CLinkCheck.wfCore`, refuses it on a checked link (one the driver
+checks; a hosted link it reports as unchecked, such as one with
+`-Wl,-z,lazy`, skips it, and `-fvcc-require-image-check` makes such a
+link fail instead) and when replaying an image of C units only (a replay
+mixing a registry unit skips the C well-formedness check), `tests/run.sh`; **model restriction**, issue #875 would admit it
 by matching the promise by identifier). An
 example is `__attribute__((noreturn)) int f(int);` in one unit and
 `int r(int) __asm__("f"); int r(int n) { ... }` in another, in either

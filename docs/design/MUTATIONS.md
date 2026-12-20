@@ -7730,8 +7730,10 @@ shared with another C name (`Slice.checkNoreturn`). The driver's
 refusal of promises GCC ignores (`Driver.NoreturnAttr`) is untrusted
 code, so it has no mutations here: its tests are `DriverTests
 noreturn_attrs` (the scanner), `DriverTests noreturn_builtins` (the
-built-in table, explicit spellings included) and the `tests/run.sh`
-intake cases.
+built-in table, explicit spellings included), `DriverTests
+noreturn_bare_name` (names without a following `(`), `DriverTests
+noreturn_queries` (feature queries) and the `tests/run.sh` intake
+cases.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

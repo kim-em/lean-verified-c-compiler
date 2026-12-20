@@ -2393,6 +2393,42 @@ theorem noreturn_alias_resolved :
     ((LOf [unitOf #[] #[nrDeclF], unitOf #[] #[rAsmF]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = false := by
   decide
 
+/-- The plain alias's resolved link is well formed (`Linked.WF`), not
+only through the name guard. -/
+theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).WF := by
+  have ho : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
+      ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDecls s = [] := by
+    have : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
+        (((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDecls s).isEmpty = true := by
+      decide
+    exact fun s hs => List.isEmpty_iff.1 (this s hs)
+  have hod : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
+      ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDefs s = [] := by
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  · decide
+  · decide
+  · intro s hs d hd; rw [ho s hs] at hd; cases hd
+  · have : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
+        ∀ d ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).funDecls s,
+        ∀ d' ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).funDecls s,
+        tyCompatIn (fun _ _ => false)
+          (((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).enumRel d.1 d'.1)
+          (.function d.2.type) (.function d'.2.type) = true := by
+      decide
+    exact fun s hs d hd d' hd' => Linked.compatTy_none (this s hs d hd d' hd')
+  · have : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
+        ∀ d ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).funDefs s,
+        (d.2.2.knr = false ∧ d.2.1.type.prototyped = true) := by
+      decide
+    intro s hs d hd h; have := this s hs d hd; rcases h with h | h <;> simp [h] at this
+  · decide
+  all_goals first
+    | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
+    | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
+    | decide
+    | (apply tlsNoRef_of; decide)
+
 /-- `int stop_alias(void);`, an ordinary prototype of the alias. -/
 def stopAliasDecl : FunctionDecl :=
   { stopDef with name := "stop_alias", symbol := "stop_alias", noreturn := false, body := none, definition := .none }

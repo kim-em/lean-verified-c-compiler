@@ -4285,14 +4285,34 @@ nr_refused "noreturn through a typedef name with warn_unused_result" "typedef in
 nr_refused "a typedef-declared function marked _Noreturn later" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f;\n_Noreturn int f(void);\nint f(void) { return 7; }\n"
 nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __attribute__((pure));\n__typeof__(orig) f __attribute__((noreturn));\nint f(void) { return 7; }\n"
 nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
+# Feature queries on noreturn or a conflicting attribute: the frontend's
+# answer can differ from GCC's, hiding a conflict or adding a promise.
+nr_refused "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_refused "a conflict selected by __has_c_attribute(gnu::pure)" "#if __has_c_attribute(gnu::pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_refused "a promise selected by __has_c_attribute(noreturn)" "#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a promise selected by __has_attribute(noreturn) == 1" "#if __has_attribute(noreturn) == 1\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\n"
 nr_admitted "noreturn on exit" "__attribute__((noreturn)) void exit(int);\nint main(void) { exit(0); }\n"
+# GCC's side of the queries: both reference compilers answer
+# __has_attribute(pure) 1, ignore the promise and return; GCC 11.5 answers
+# __has_c_attribute(noreturn) 0 in GNU17, so its program has no promise
+# and returns.
+printf '#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-q1.c"
+printf '#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-q2.c"
+for qc in "gcc nr-q1" "gcc14-gcc nr-q1" "gcc nr-q2"; do
+  qcc=${qc% *}; qf=${qc#* }
+  command -v "$qcc" >/dev/null 2>&1 || continue
+  if LC_ALL=C "$qcc" -std=gnu17 -O0 -o "$out/nr-q" "$out/$qf.c" 2>"$out/s1.err" && "$out/nr-q"; then
+    pass "intake: $qcc compiles $qf.c (a feature query) to a returning program (the refusal's reason)"
+  else fail "intake: $qcc on $qf.c: expected a returning program; $(head -3 "$out/s1.err")"; fi
+done
 # GCC's side of the cases without a written conflict next to the
 # promise: GCC says it ignores the promise (the refusal's reason), and
 # the program, at -O0, returns 0.
 if command -v gcc >/dev/null 2>&1; then
   for t in struct builtin explicit realloc typedef; do
     case $t in
-      realloc) printf '__attribute__((noreturn)) void *realloc(void *, unsigned long);\nint main(void) { void *p = realloc(0, 1); return p == 0; }\n' > "$out/nr-gcc.c" ;;
+      realloc) printf '__attribute__((noreturn)) void *realloc(void *, unsigned long);\nint main(void) { void *p = realloc(0, 1); (void)p; return 0; }\n' > "$out/nr-gcc.c" ;;
       typedef) printf 'typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-gcc.c" ;;
       struct) printf '__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\nstruct S *f(void) { return 0; }\nint main(void) { return f() != 0; }\n' > "$out/nr-gcc.c" ;;
       builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(int argc, char **argv) { return abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;

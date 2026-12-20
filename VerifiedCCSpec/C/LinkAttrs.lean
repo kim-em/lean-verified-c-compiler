@@ -575,7 +575,8 @@ def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : Fu
 its symbol rewritten as an entry's (`resolveFun`), so that
 `Linked.noreturnNamesOK` compares it with the declarations of the symbol
 it denotes. Its C name stays: it is not the entry's, so it is a second C
-name of that symbol either way. -/
+name of that symbol unless it is spelled as the target's resolved C name
+(then the same identifier, C17 6.2.2p2, `noreturn_alias_target_spelling`). -/
 def Linked.resolveShared (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
   { f with symbol := r.ren f.symbol }
 

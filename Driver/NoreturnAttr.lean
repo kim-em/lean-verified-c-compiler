@@ -33,7 +33,8 @@ model could be less defined than GCC. The driver refuses them,
 conservatively, when it reads C source (the preprocessed unit; a frozen
 unit's AST, `Driver.FrozenIntake`, is taken as given), until the
 frontend records only the effective promise (lean-c-frontend #379; then
-this module and `NoreturnBuiltins` are deleted).
+this module and `NoreturnBuiltins` are deleted: temporary until the
+frontend pin reaches lean-c-frontend d2e1ee74 (#379)).
 `[slice.noreturn-attribute]`.
 
 The scan reads the tokens as `Driver.PlacementAttr` does (after
@@ -214,7 +215,7 @@ def scan (toks : Array Token) (nr : List String) : List (SrcPos × String) :=
     match toks[i]!.kind with
     | .ident n =>
       if nr.contains n && kindAt toks (i + 1) != .punct .lparen then
-        some (i, s!"the function '{n}', which has a noreturn promise, is named here without a following '(': a declaration of it through a typedef name or '__typeof__' (or a use of it as a value) can give it an attribute that conflicts with 'noreturn' from a type the scan does not see (GCC ignores 'noreturn' then, and may compile the function's return), refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
+        some (i, s!"the function '{n}', which has a noreturn promise, is named here without a following '(': a declaration of it through a typedef name or '__typeof__' can give it an attribute that conflicts with 'noreturn' from a type the scan does not see (GCC ignores 'noreturn' then, and may compile the function's return), and the scan does not tell such a declaration from other uses of the name (a value use, as '&f', cannot add one but is refused too), so it is refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
       else none
     | _ => none
   let hits := hits ++ bare
@@ -234,6 +235,35 @@ def builtinRefusals (fs : List (String × SrcPos)) : List (SrcPos × String) :=
     if NoreturnBuiltins.names.contains n then
       some (p, s!"the function '{n}' has a noreturn promise, and GCC's built-in declaration of '{n}' carries an attribute that conflicts with it (scripts/noreturn-builtins.txt, probed from GCC 11.5 and 14): GCC may ignore the promise and compile the function's return, which lean-c-frontend keeps as a promise, so lean-cc's semantics would make that return undefined")
     else none
+
+/-- The answer the driver gives a feature query `q` in place of the
+built-in preprocessor's: 1 for a plain `__has_attribute(a)` (any `__a__`
+spelling, unscoped) on an attribute of `conflicting`, which GCC 11.5 and
+14 answer 1 in every dialect, where the frontend answers 0 (it ignores
+the attribute). So a unit (glibc's `<sys/cdefs.h>` among them) selects
+the declarations GCC does, and the scan sees their conflicting
+attributes. -/
+def queryAnswer? (q : String) : Option Int :=
+  match PlacementAttr.queryParts? q with
+  | some (op, _, false, n) => if op == "__has_attribute" && conflicting.contains n then some 1 else none
+  | _ => none
+
+/-- The attribute that a recorded feature query `q` asks about, when the
+driver refuses it: any query on `noreturn` (or `_Noreturn`), whose
+answers differ between the frontend and GCC (`__has_attribute(noreturn)`
+1, GCC 14 202311; `__has_c_attribute(noreturn)` 202311, GCC 11.5 0), so
+a unit could select a promise GCC does not see; and a query on an
+attribute of `conflicting` other than a plain `__has_attribute`
+(answered by `queryAnswer?`) or a plain `__has_c_attribute` (0 from the
+frontend and GCC alike): one under `gnu::` or `__gnu__::`, which GCC
+answers by version and dialect, or a `__has_cpp_attribute`. -/
+def queryRefused (q : String) : Option String :=
+  match PlacementAttr.queryParts? q with
+  | some (op, _, isScoped, n) =>
+    if n == "noreturn" || n == "_Noreturn" then some n
+    else if conflicting.contains n && (isScoped || op == "__has_cpp_attribute") then some n
+    else none
+  | none => none
 
 /-- `scan` of the preprocessed `text` of `file`, as
 `PlacementAttr.placementAttrsIn` lexes it. -/

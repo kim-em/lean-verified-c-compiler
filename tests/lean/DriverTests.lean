@@ -1352,6 +1352,27 @@ int orig(void);
 __typeof__(orig) *p;" ["f"]) []
   trivial
 
+/-- The queries of `noreturn_queries`. -/
+def noreturnQueries : List String :=
+  ["__has_attribute(pure)", "__has_attribute(__pure__)", "__has_c_attribute(gnu::pure)",
+    "__has_c_attribute(noreturn)", "__has_attribute(noreturn)", "__has_cpp_attribute(__gnu__::__const__)",
+    "__has_attribute( warn_unused_result )", "__has_c_attribute(_Noreturn)", "__has_attribute(gnu::copy)",
+    "__has_cpp_attribute(malloc)", "__has_c_attribute(pure)", "__has_attribute(cold)",
+    "__has_attribute(format)", "__has_c_attribute(clang::pure)", "defined(pure)"]
+
+/-- A feature query on `noreturn` is refused, in any form; one on a
+conflicting attribute is answered 1 as a plain `__has_attribute` (as
+GCC answers it), admitted as a plain `__has_c_attribute` (0 from both),
+and refused scoped or as `__has_cpp_attribute`; a query on another
+attribute, and a scope other than GNU's, are neither. -/
+theorem noreturn_queries : True := by
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryRefused) [none, none, some "pure",
+    some "noreturn", some "noreturn", some "const", none, some "_Noreturn", some "copy",
+    some "malloc", none, none, none, none, none]
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryAnswer?) [some 1, some 1, none,
+    none, none, none, some 1, none, none, none, none, none, none, none, none]
+  trivial
+
 /-- A function with the flag whose name GCC declares as a built-in with a
 conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
 `malloc`, and `__builtin_abs`, the explicit spelling, `const`) is

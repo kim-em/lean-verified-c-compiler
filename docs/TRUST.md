@@ -576,8 +576,8 @@ conditions, a premise, are the model's well-formedness check
 types of a name's declarations only among the symbols the units define
 or use (`Linked.syms`), so `extern int x;` in one unit and `extern long
 x;` in another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
-compatible types. Its name guard (`Linked.WF.noreturnNames`) reads every
-function declaration, used or not: an unused `_Noreturn int f(void);`
+compatible types. Its name guard (`Linked.WF.noreturnNames`) compares
+every function declaration with external linkage, used or not: an unused `_Noreturn int f(void);`
 in one unit and an unused `int r(void) __asm__("f");` in another fail
 it. And it compares alignments by divisibility
 (`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be

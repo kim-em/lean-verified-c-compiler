@@ -30,9 +30,12 @@
 # `alloc_size` and `warn_unused_result`). In the header probe the plain
 # warning (a conflict with an attribute of a header's declaration) adds
 # no name, the declaration being in the source the driver scans. A
-# compile that exits other than 0 or 1 (errors), or a list that lacks one of the controls
-# (`abs`, `__builtin_abs`, `strlen`, `realloc`, `__builtin_realloc`),
-# fails the probe and writes nothing.
+# compile that exits other than 0 or 1 (errors) under -pass-exit-codes,
+# reports a fatal diagnostic or stops before its end marker, a list that
+# lacks one of the controls (`abs`, `__builtin_abs`, `strlen`, `realloc`,
+# `__builtin_realloc`), or a compiler whose --version gives nothing,
+# fails the probe and writes nothing; both files are staged and then
+# renamed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -81,9 +84,9 @@ case "${1:-}" in
   --render) render "$lean"; exit 0 ;;
   --check)
     tmp=$(mktemp -d)
+    trap 'rm -r "$tmp"' EXIT
     render "$tmp/t.lean"
     if cmp -s "$tmp/t.lean" "$lean"; then rc=0; else echo "Driver/NoreturnBuiltins.lean is not the rendering of scripts/noreturn-builtins.txt" >&2; rc=1; fi
-    rm -r "$tmp"
     exit $rc ;;
   "") ;;
   *) echo "usage: $0 [--render|--check]" >&2; exit 2 ;;
@@ -111,25 +114,40 @@ probe() {
   { for h in $headers; do echo "#include <$h>"; done; } > "$work/$tag.h.c"
   "$cc" -std=gnu17 -D_GNU_SOURCE -E -P "$work/$tag.h.c" |
     grep -oE '\b[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(' | sed -E 's/[[:space:]]*\($//' | sort -u > "$work/$tag.hd"
+  # Each probe ends with a `#warning` line, the end marker: the compiler
+  # proper reads the file in order, so a log with the marker is that of
+  # a complete pass.
   { echo '#pragma GCC diagnostic warning "-Wattributes"'
     while read -r n; do echo "__attribute__((noreturn)) __typeof__(__builtin_$n) $n;"; done < "$work/$tag.bi"
+    echo '#warning "noreturn-probe-end"'
   } > "$work/$tag.p1.c"
   { cat "$work/$tag.h.c"
     while read -r n; do echo "__attribute__((noreturn)) __typeof__($n) $n;"; done < "$work/$tag.hd"
+    echo '#warning "noreturn-probe-end"'
   } > "$work/$tag.p2.c"
   # The explicit spelling, `__builtin_X` itself.
   { echo '#pragma GCC diagnostic warning "-Wattributes"'
     while read -r n; do echo "__attribute__((noreturn)) __typeof__($n) $n;"; done < "$work/$tag.ex"
+    echo '#warning "noreturn-probe-end"'
   } > "$work/$tag.p3.c"
   # Each probe is a syntax check; some candidates are not functions
-  # (`__builtin_va_list`) and give errors, exit status 1. Any other
-  # status (an internal error, or the compiler killed) fails the probe
-  # rather than giving a partial list.
+  # (`__builtin_va_list`) and give errors, exit status 1 under
+  # `-pass-exit-codes` (which reports a failing phase's own status, so a
+  # crashed or killed `cc1` is not 1). A probe fails, rather than give a
+  # partial list, on any other status, on a fatal diagnostic in its log
+  # (an internal compiler error, a fatal error, a killed or terminated
+  # phase), or without its end marker.
   for p in p1 p2 p3; do
     rc=0
-    LC_ALL=C "$cc" -std=gnu17 -D_GNU_SOURCE -fmax-errors=0 -fsyntax-only "$work/$tag.$p.c" > "$work/$tag.$p.log" 2>&1 || rc=$?
+    LC_ALL=C "$cc" -pass-exit-codes -std=gnu17 -D_GNU_SOURCE -fmax-errors=0 -fsyntax-only "$work/$tag.$p.c" > "$work/$tag.$p.log" 2>&1 || rc=$?
     if [ "$rc" -gt 1 ]; then
       echo "$cc: probe $p exited $rc" >&2; tail -5 "$work/$tag.$p.log" >&2; exit 1
+    fi
+    if grep -qE 'internal compiler error|fatal error|terminated|[Kk]illed|Segmentation fault|signal [0-9]' "$work/$tag.$p.log"; then
+      echo "$cc: probe $p reported a fatal diagnostic" >&2; tail -5 "$work/$tag.$p.log" >&2; exit 1
+    fi
+    if ! grep -qF 'warning: #warning "noreturn-probe-end"' "$work/$tag.$p.log"; then
+      echo "$cc: probe $p did not reach its end marker" >&2; tail -5 "$work/$tag.$p.log" >&2; exit 1
     fi
   done
   {
@@ -154,13 +172,22 @@ probe() {
 }
 probe "$CC_A" a
 probe "$CC_B" b
-# Write both files only once both probes succeeded, each by a rename.
+# The versions, checked before anything is written.
+va=$("$CC_A" --version | head -1); vb=$("$CC_B" --version | head -1)
+[ -n "$va" ] && [ -n "$vb" ] || { echo "a compiler's --version gave nothing" >&2; exit 1; }
+# Both files are staged in the scratch directory, the Lean table rendered
+# from the staged list, and only then both renamed into place (each
+# rename atomic; a failure between the two leaves the pair for --check to
+# flag).
 {
-  echo "# $("$CC_A" --version | head -1) ($CC_A): $(wc -l < "$work/a.out") names"
-  echo "# $("$CC_B" --version | head -1) ($CC_B): $(wc -l < "$work/b.out") names"
+  echo "# $va ($CC_A): $(wc -l < "$work/a.out") names"
+  echo "# $vb ($CC_B): $(wc -l < "$work/b.out") names"
   echo "# the union, $(sort -u "$work/a.out" "$work/b.out" | wc -l) names, follows"
   LC_ALL=C sort -u "$work/a.out" "$work/b.out"
-} > "$list.new"
+} > "$work/list.new"
+list_final=$list; list=$work/list.new
+render "$work/lean.new"
+list=$list_final
+cp "$work/list.new" "$list.new" && cp "$work/lean.new" "$lean.new"
 mv "$list.new" "$list"
-render "$lean.new"
 mv "$lean.new" "$lean"
