@@ -248,7 +248,7 @@ def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run [] (.branch c t f) a _ m => ExprUB (a.ctx gs) a.temps c ∨
       ∃ v b, c.eval (a.ctx gs) a.temps = some v ∧ C.truth m v = some b ∧
         ∃ x ∈ (if b then t else f).args, ExprUB (a.ctx gs) a.temps x.2
-  | .run [] (.ret (some v)) a _ _ => ExprUB (a.ctx gs) a.temps v.2
+  | .run [] (.ret (some v) []) a _ _ => ExprUB (a.ctx gs) a.temps v.2
   | _ => False
 
 /-- **The model-only failures** of `Cfg.lts gs E`, as the states their
@@ -289,7 +289,7 @@ theorem volInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
     | (rcases he with rfl | rfl <;> simp_all)
 
 theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {a : Act} {stk : List Frame} {m : C.Mem}
-    (hg : Genuine gs (.run [] (.ret r) a stk m)) : retVal instrSem gs a r = none := by
+    (hg : Genuine gs (.run [] (.ret r []) a stk m)) : retVal instrSem gs a r = none := by
   cases r with
   | none => exact hg.elim
   | some e => exact ExprUB.eval_none (e := e.2) hg

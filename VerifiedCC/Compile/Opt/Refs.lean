@@ -84,8 +84,8 @@ edge arguments. -/
 def termRefs (fn : SymRef) : Term → List RefKey
   | .jump e => edgeRefs fn e
   | .branch c t f => exprRefs fn c ++ edgeRefs fn t ++ edgeRefs fn f
-  | .ret (some v) => exprRefs fn v.2
-  | .ret none => []
+  | .ret (some v) _ => exprRefs fn v.2
+  | .ret none _ => []
   | .trap => []
 
 /-- The references of a function's blocks. -/

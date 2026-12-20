@@ -502,7 +502,9 @@ provenance; the stack-clash setting, which the record and the note name
 and under which the check re-runs the dynamic-allocation gate; and
 `-fvisibility=default` only.
 
-**The classification** (the interim classification, `FrozenIntake.systemFiles`),
+**The classification** (the interim classification, the trusted
+`VerifiedCC.Frontend.SystemFiles.systemFiles`, which the frozen path,
+`Driver.FrozenIntake`, runs as it is; docs/TRUST.md),
 a function of the manifest and the pinned record only, so that a check
 replays it exactly. A location's file is the lookup path the
 preprocessor used (`sys/./h.h` for `<./h.h>` found in the root `sys`),

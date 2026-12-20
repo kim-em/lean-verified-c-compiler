@@ -74,7 +74,8 @@ def systemFilesKind : String := "system-files"
 /-- The kind of intake inputs a record of a frozen unit carries: the
 canonical text of the manifest (`FrozenIntake.manifestText`) and of the
 pinned record (`Pinned.Record.render`) of its elaboration, from which the
-interim classification is computed (`FrozenIntake.systemFiles`). -/
+interim classification is computed (`SystemFiles.systemFiles`, through
+`FrozenIntake.pruned`). -/
 def pinnedRecordKind : String := "pinned-record"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made

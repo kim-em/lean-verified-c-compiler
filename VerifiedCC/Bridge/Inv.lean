@@ -242,7 +242,7 @@ def CallTyped : Inst → Prop
 
 /-- A returned value has the function's result type. -/
 def RetTyped (fn : Func) : Term → Prop
-  | .ret (some e) => some e.1 = fn.sig.ret
+  | .ret (some e) _ => some e.1 = fn.sig.ret
   | _ => True
 
 /-- What the bridge needs of the units beyond `Cfg.Ok`: the flat machine

@@ -71,8 +71,8 @@ the code of its body. -/
 theorem lineariseFunc_spec {f : Lc.Func} (h : f.check = true) :
     Labels (lineariseFunc f) ∧ Cfg.FuncOk (lineariseFunc f) ∧
       (lineariseFunc f).block (lineariseFunc f).entry =
-        some (blkOf (go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩).1) ∧
-      Built (lineariseFunc f) (go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩).2 := by
+        some (blkOf (go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩).1) ∧
+      Built (lineariseFunc f) (go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩).2 := by
   have hp := Proof.Lower.funcPre_of_check h
   obtain ⟨hi, hm⟩ := body_spec _ f.body hp.scopes hp.gotos hp.labels hp.labelsLt hp.labelsAll
   refine ⟨hi.nodup, lineariseFunc_ok f hp, lookup_of_mem hi.nodup hm, fun lb hlb => ?_⟩
