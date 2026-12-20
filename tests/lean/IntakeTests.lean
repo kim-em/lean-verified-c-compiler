@@ -2731,15 +2731,25 @@ theorem range_float_op_rejected : True := by
 #guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(const volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }").map (·.contains "slice.type") == some true
--- Each of the four type messages names the aligned-typedef restriction,
--- the cause of these refusals: an object of the typedef (`checkObjTy`)
--- and a pointer to it (`checkTy`), at both flags.
+-- Each of the four type messages names the GNU type-alignment
+-- restriction, the cause of these refusals, for an aligned typedef and
+-- for an alignment at a pointer declarator: an object of the type
+-- (`checkObjTy`, whose message also lists the structures and their
+-- arrays) and a pointer to it as a parameter's type (`checkTy`), each
+-- checker at both flags.
 #guard ["typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }",
-    "typedef double ad __attribute__((aligned(16))); int f(ad *p) { return p != 0; }"].all fun src =>
+    "typedef double ad __attribute__((aligned(16))); int f(ad *p) { return p != 0; }",
+    "double * __attribute__((aligned(16))) q; int f(void) { return 0; }",
+    "int f(double * __attribute__((aligned(16))) *p) { return p != 0; }"].all fun src =>
   [true, false].all fun fl => match elab? src with
     | some p => let rs := (checkAt fl p).toList.filter (·.id == "slice.type")
-        !rs.isEmpty && rs.all (·.message.endsWith "not volatile, of no aligned typedef)")
+        !rs.isEmpty && rs.all (·.message.endsWith "not volatile, without GNU type alignment)")
     | none => false
+#guard [true, false].all fun fl =>
+  match elab? "typedef double ad __attribute__((aligned(16))); int f(ad *p) { ad *q = p; return q != 0; }" with
+  | some p => let ms := ((checkAt fl p).toList.filter (·.id == "slice.type")).map (·.message)
+      ms.any (·.contains "one-dimensional arrays of them") && ms.any (!·.contains "one-dimensional arrays of them")
+  | none => false
 -- Off the floats slice, qualified floating arrays and pointees are
 -- storage and addresses as the unqualified ones are (#869's Q1), and a
 -- floating element's designator is refused even under `&`.
@@ -3028,14 +3038,18 @@ theorem flt_quals_slice :
       (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) ∧
     (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { align := 16 } none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { align := 16 } none) (.fixed 2)) {} none)) =
+      (some (.ptr (.flt .double)), none, none, none) ∧
+    (VerifiedCC.Frontend.Slice.QualType.object?
         (.mk (.array (.mk (.float .float) { const := true } none) (.fixed 3)) {} none),
       VerifiedCC.Frontend.Slice.QualType.object?
         (.mk (.array (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 3)) {} none) (.fixed 2)) {} none),
       VerifiedCC.Frontend.Slice.QualType.object?
         (.mk (.array (.mk (.float .float) { align := 16 } none) (.fixed 2)) {} none)) =
-      (some (.ptr (.flt .double)), none, some (.flt .float, 3), some (.flt .double, 6), none) := by
-  exact ⟨by decide, by decide, by decide⟩
+      (some (.flt .float, 3), some (.flt .double, 6), none) := by
+  exact ⟨by decide, by decide, by decide, by decide⟩
 
 /-- An array object of a floating type (a global or a standalone local,
 whose alignment `checkAlign` checks) has its element's alignment, or 16

@@ -22,6 +22,7 @@ void env_set(double *p, int i, double v);
 double unit_head(const double *p) { return *p; }
 float unit_twice(const float x) { return x + x; }
 const double *unit_tail(const double *p, int n) { return p + n - 1; }
+double unit_half(const double x) { const double h = x * 0.5; return h; }
 
 static const double cg[4] = {0.5, 1.25, -2.0, 4.0};
 const float cf[3] = {1.5f, -0.25f, 2.75f};
@@ -71,6 +72,8 @@ int main(void) {
   const double k = cg[2] * 2.5;
   const float kf = cf[0] / 4.0f;
   hex(dbits(k), 16);
+  const double ka[2] = {k, k + 1.0};
+  hex(dbits(ka[1]), 16);
   hex(fbits(kf), 8);
   double *back = (double *)cw;
   back[3] = -0.5;
