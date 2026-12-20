@@ -26,7 +26,7 @@ Any input that is not exactly what the writer produces falls back to `git merge-
 
 * an empty base, as in an add/add merge;
 * text that is not UTF-8, or that holds a control character;
-* a header that is not the writer's for the statement line below it;
+* a header that is not the writer's for the statement line below it (the header spells the statement as its list does, so «» quotes may differ), or that differs between the three versions;
 * a kind the writer does not emit, `theorem` among them, since the writer skips theorems;
 * an extra or doubled space;
 * rows out of order;

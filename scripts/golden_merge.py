@@ -8,7 +8,8 @@ Usage: python3 -I scripts/golden_merge.py BASE OURS THEIRS [MARKER-SIZE]   (git'
 
 A golden file tests/statement-deps/<S>.txt (scripts/statement-deps.sh) is
 exactly what scripts/StatementDeps.lean writes:
-- its three header lines, which name the statement S;
+- its three header lines, which name the statement S as its list spells
+  it (the file's name; «» quotes may differ from line 4's);
 - the statement's own line, `S statement FINGERPRINT MODULE`;
 - one line `NAME KIND FINGERPRINT MODULE` per constant, in strictly
   increasing order of NAME (Lean's `String.<`, code-point order, which is
@@ -79,6 +80,13 @@ def header_of(s):
             "# Changes need human review (PLAN.md, *Ground rules*)."]
 
 
+HEADER1 = re.compile(r"^# Constants the statement of (.+) depends on \(scripts/StatementDeps\.lean\)\.$")
+
+
+def unquote(name):
+    return name.replace("«", "").replace("»", "")
+
+
 def fields(line):
     """LINE's space-separated fields; a space inside «» belongs to its field."""
     out, cur, quoted = [], [], False
@@ -118,7 +126,10 @@ def parse(text):
     s, kind = row(lines[3], 4)[:2]
     if kind != "statement":
         raise Malformed("line 4 is not the statement's line")
-    if lines[:3] != header_of(s):
+    # The header names the statement as its list spells it (the file's
+    # name), line 4 as Lean prints it: «» quotes may differ.
+    m = HEADER1.match(lines[0])
+    if not m or lines[:3] != header_of(m.group(1)) or unquote(m.group(1)) != unquote(s):
         raise Malformed("the header is not StatementDeps.lean's for %s" % s)
     body, prev = {}, None
     for n in range(4, len(lines)):
@@ -131,7 +142,7 @@ def parse(text):
             raise Malformed("line %d: %s is not after %s" % (n + 1, name, prev))
         body[name] = lines[n]
         prev = name
-    return lines[3], body
+    return lines[:3], lines[3], body
 
 
 def pick(b, o, t):
@@ -160,13 +171,13 @@ def conflict(o, t, size):
 def merge_text(base, ours, theirs, size=7):
     """(merged text, number of conflicting keys) of three goldens, or
     Malformed when the per-constant merge does not apply."""
-    sb, bb = parse(base)
-    so, bo = parse(ours)
-    st, bt = parse(theirs)
+    hb, sb, bb = parse(base)
+    ho, so, bo = parse(ours)
+    ht, st, bt = parse(theirs)
     stmt = fields(so)[0]
-    if fields(sb)[0] != stmt or fields(st)[0] != stmt:
+    if fields(sb)[0] != stmt or fields(st)[0] != stmt or hb != ho or ht != ho:
         raise Malformed("the three versions are of different statements")
-    out = header_of(stmt)
+    out = list(ho)
     conflicts = 0
     s = pick(sb, so, st)
     if s is None:
@@ -252,8 +263,8 @@ def drive(base, ours, theirs, size=7):
 
 # --- Self-test -------------------------------------------------------------
 
-def golden(stmt_fp, *rows, stmt="T"):
-    lines = header_of(stmt) + ["%s statement %s M" % (stmt, stmt_fp * 64)]
+def golden(stmt_fp, *rows, stmt="T", listed=None):
+    lines = header_of(listed or stmt) + ["%s statement %s M" % (stmt, stmt_fp * 64)]
     lines += ["%s %s %s %s" % (n, k, fp * 64, m) for n, k, fp, m in rows]
     return "\n".join(lines) + "\n"
 
@@ -395,6 +406,11 @@ def selftest():
                lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======", "T statement %s M" % ("2" * 64),
                      ">>>>>>> theirs", r("a.x", "def", "1"), r("a.y", "def", "5"), r("a.z", "def", "3")))
         merges("the statement's line changed on one side merges", base, golden("1", A, B, C), theirs, 0, golden("1", A, y5, C))
+        merges("a golden with no constants merges (a statement change on one side)",
+               golden("0"), golden("1"), golden("0"), 0, golden("1"))
+        merges("a header spelling the statement with «» quotes, as its list may, merges",
+               golden("0", A, B, C, listed="«T»"), golden("0", x4, B, C, listed="«T»"),
+               golden("0", A, y5, C, listed="«T»"), 0, golden("0", x4, y5, C, listed="«T»"))
         merges("the marker size git passes (%L) sizes the markers", base, ours, golden("0", x5, B, C), 1,
                lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"), ">" * 11 + " theirs",
                      r("a.y", "def", "2"), r("a.z", "def", "3")), ["11"])
@@ -427,9 +443,14 @@ def selftest():
         falls_back("an unknown kind", base, golden("0", ("a.x", "deff", "1", "M"), B, C), golden("0", A, y5, C))
         falls_back("a doubled space", base, base.replace("a.x def", "a.x  def"), golden("0", A, y5, C))
         falls_back("an empty last field", base, base.replace(" M\na.y", " \na.y"), golden("0", A, B, z6))
-        falls_back("a tab in the statement line's field", base, base.replace("T statement", "T\tstatement"),
+        falls_back("a tab in the statement line's module field", base,
+                   base.replace("0" * 64 + " M\n", "0" * 64 + " M\t\n", 1), golden("0", A, y5, C))
+        falls_back("a tab in a row's module field", base, base.replace("1" * 64 + " M\n", "1" * 64 + " M\t\n"),
                    golden("0", A, y5, C))
-        falls_back("a tab in a row's field", base, base.replace("a.x def", "a.x\tdef"), golden("0", A, y5, C))
+        falls_back("the third header line's text changed", base,
+                   base.replace("*Ground rules*", "*Ground rule*"), golden("0", A, y5, C))
+        falls_back("a header that names another statement", base,
+                   base.replace("statement of T depends", "statement of U depends"), golden("0", A, y5, C))
         falls_back("a fifth field", base, base.replace("a.x def " + "1" * 64 + " M", "a.x def " + "1" * 64 + " M extra"),
                    golden("0", A, y5, C))
         falls_back("rows out of order", base, golden("0", B, A, C), golden("0", A, B, z6))
@@ -472,6 +493,23 @@ def selftest():
         trc, _ = text_merge(base, nul, golden("0", A, y5, C))
         check("a NUL, which git merge-file refuses (exit %d), leaves ours as it is, a conflict (exit 1)" % trc,
               not 0 <= trc <= 127 and rc == 1 and got == b(nul) and fell)
+        # A write that fails leaves ours as it was: the result goes to a
+        # sibling file first, and that cannot be made in a read-only directory.
+        ro = os.path.join(tmp, "ro")
+        os.makedirs(ro)
+        pa = os.path.join(ro, "A")
+        with open(pa, "wb") as f:
+            f.write(b(ours))
+        po, pb = put("O", base), put("B", theirs)
+        os.chmod(ro, 0o500)
+        try:
+            r_ = subprocess.run([sys.executable, "-I", me, po, pa, pb], env=env, cwd=tmp,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            can_write = os.access(ro, os.W_OK)
+        finally:
+            os.chmod(ro, 0o700)
+        check("a result that cannot be written leaves ours as it is, a conflict (exit 1)",
+              can_write or (r_.returncode == 1 and get(pa) == b(ours)))
         # Every golden of the tree reads back to itself, and merges with
         # itself to itself: the driver's order is the tool's.
         gdir = os.path.join(root, "tests", "statement-deps")
@@ -481,8 +519,13 @@ def selftest():
             try:
                 t = read(os.path.join(gdir, n))
                 m, c = merge_text(t, t, t)
-                ok = c == 0 and m == t and n == fields(parse(t)[0])[0] + ".txt"
-            except (Malformed, UnicodeDecodeError, OSError) as e:
+                ok = c == 0 and m == t and n == HEADER1.match(t.split("\n")[0]).group(1) + ".txt"
+            except Malformed as e:
+                # A name may hold a control character (a tab in «»): such a
+                # golden is the writer's, and merges by the text fallback.
+                ok = "control character" in str(e)
+                out_.write("  %s: %s (falls back to git merge-file)\n" % (n, e))
+            except (UnicodeDecodeError, OSError) as e:
                 ok = False
                 out_.write("  %s: %s\n" % (n, e))
             check("%s parses and is written back byte for byte" % n, ok)
@@ -584,6 +627,28 @@ def selftest():
                       m2.returncode == 1 and u.stdout.strip() == "tests/statement-deps/T.txt"
                       and read(g) == lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"),
                                            ">" * 11 + " theirs", r("a.y", "def", "5"), r("a.z", "def", "3")))
+                # An add/add merge: a conflict reaches the index.
+                git("merge", "--abort")
+                gu = os.path.join(rep, "tests", "statement-deps", "U.txt")
+                steps = [("checkout", "-qb", "add1", "base")]
+                err = None
+                for br, t in (("add1", golden("0", A, stmt="U")), ("add2", golden("0", x4, stmt="U"))):
+                    if br == "add2":
+                        r_ = git("checkout", "-qb", "add2", "base")
+                        err = err or (r_.returncode and r_.stderr.strip()) or None
+                    elif git(*steps[0]).returncode:
+                        err = "git checkout add1"
+                    with open(gu, "w", encoding="utf-8") as f:
+                        f.write(t)
+                    r_ = git("add", "-A")
+                    r2 = git("commit", "-qm", br)
+                    err = err or (r_.returncode and r_.stderr.strip()) or (r2.returncode and r2.stderr.strip()) or None
+                m3 = git("merge", "-q", "--no-edit", "add1") if err is None else None
+                u = git("diff", "--name-only", "--diff-filter=U")
+                check("through git: an add/add of a golden is a conflict in the index"
+                      + ("" if err is None else " (%s)" % err),
+                      err is None and m3.returncode == 1 and u.stdout.strip() == "tests/statement-deps/U.txt"
+                      and "<<<<<<< " in read(gu))
     except OSError as e:
         print("golden_merge: --selftest cannot set up or run a case: %s" % e, file=sys.stderr)
         return 2
