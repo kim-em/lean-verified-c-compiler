@@ -1,0 +1,48 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Common
+
+/-!
+# Hexadecimal text
+
+The characters a hexadecimal printer over the table
+`static const char hex[] = "0123456789abcdef";` passes to `putchar`:
+`hexDigit d`, the character `hex[d]` for `d < 16`, and `hexText ss v`,
+the digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss` in order, so
+that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8 digits of a
+32-bit `unsigned`, most significant first, which
+
+    for (i = 28; i >= 0; i -= 4)
+      putchar(hex[(s >> i) & 15u]);
+
+passes to `putchar`. `u32` and `rotl32` are the `unsigned` arithmetic
+(modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`.
+-/
+
+namespace TrackerTheorems.Common
+
+/-- The table `hex`, `"0123456789abcdef"`. -/
+def hexChars : List Char := "0123456789abcdef".toList
+
+/-- The hexadecimal digit `hex[d]`, for `d < 16`. -/
+def hexDigit (d : Nat) : Char := hexChars.getD d '0'
+
+/-- The digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss`, in order. -/
+def hexText (ss : List Nat) (v : Nat) : List Char := ss.map fun s => hexDigit ((v >>> s) &&& 15)
+
+/-- The shifts `28, 24, …, 0` of an 8-digit printer's loop. -/
+def shifts8 : List Nat := (List.range 8).reverse.map (· * 4)
+
+/-- **The 8 hexadecimal digits of `v`**, most significant first. -/
+def hex8 (v : Nat) : List Char := hexText shifts8 v
+
+/-- `v` modulo `2 ^ 32`: the value of an `unsigned` operation (C17 6.2.5p9). -/
+abbrev u32 (v : Nat) : Nat := v % 2 ^ 32
+
+/-- `s << k | s >> (32 - k)` for an `unsigned` `s < 2 ^ 32` and `0 < k < 32`:
+`s` rotated left by `k` bits. -/
+def rotl32 (k s : Nat) : Nat := u32 (s <<< k) ||| (s >>> (32 - k))
+
+end TrackerTheorems.Common
