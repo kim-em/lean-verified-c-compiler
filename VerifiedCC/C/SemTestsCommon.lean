@@ -323,8 +323,8 @@ theorem common_ld_name_refused :
     (by simp [unitOf]) (by decide)
   exact absurd this (by decide)
 
-/-- **Refused**: a common symbol that is also weak (an AST only the
-frontend's unchecked paths give; GNU as refuses `.comm c` with
+/-- **Refused**: a common symbol that is also weak (only in an AST that
+has not passed the frontend's typed check; GNU as refuses `.comm c` with
 `.weak c`), by `ResolveOK.commonWeak`. -/
 theorem common_weak_refused :
     ¬ ∃ ch, (LOf [unitOf #[{ gc with attrs := { weak := true } }] #[]]).ResolveOK LinkEnv.plain ch := by

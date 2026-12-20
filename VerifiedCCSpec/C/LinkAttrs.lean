@@ -1240,11 +1240,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No common symbol is weak (a conservative refusal of the merged
   AST: where GCC emits both `.comm c` and `.weak c`, GNU as refuses the
   pair, though GCC may omit `.weak c` when the weak name's reference is
-  dead). The frontend's checks refuse such an entry
-  (`unsupported.common-symbol`, its typed check), so it arises only on
-  its unchecked paths (an AST decoded without the check, or returned with
-  errors), and resolution would then erase the attribute and keep the
-  common. Nor has a common symbol
+  dead). The frontend's typed check refuses such an entry, so it
+  arises only in an AST that has not passed that check, and resolution
+  would then erase the attribute and keep the common. Nor has a common
+  symbol
   a weak alternate name in its unit (`sharedGlobals`, whether or not a
   reference merges it: an inline definition's copy may make the
   reference, as with `inline int r(void) { return wc; }` called from

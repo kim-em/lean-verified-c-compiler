@@ -10993,8 +10993,9 @@ with the units' external symbols, as far as resolution sees it.
   the static and shared libraries) defines `s`. Only a weak reference
   may stay undefined (`ResolveOK.weakRefs`: an undefined strong
   reference does not link).
-* `overrides s`: the definition the link selects for `s` is a foreign
-  one: a foreign object file's strong definition, or its common one
+* `overrides s` (the `LinkEnv` docstring is normative): a foreign
+  object file's strong definition, whether or not the units have a
+  strong one (with which the link does not succeed), or its common one
   where the units have only weak definitions of `s`, which then
   prevails over them. A foreign common symbol that meets an ordinary
   definition of the units does not override: the unit's definition
@@ -11308,12 +11309,10 @@ or not (**model restriction**).
 
 When any unit of the link has attributes or inline-only definitions
 (`L.plain = false`), no entity of any unit, attributed or not, may
-have a symbol that GNU ld gives its own value over any definition
-(`ldAssigned`: `__bss_start`, `_edata`, `_end`, which its default script
-assigns, and `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, which it makes for a
-dynamically linked executable, and `__GNU_EH_FRAME_HDR`, which it makes
-with `--eh-frame-hdr`, which GCC passes, when the link has frame entries;
-`ResolveOK.ldAssign`,
+have a symbol the model reserves because GNU ld can assign it or make
+it itself (`ldAssigned`, whose docstring gives GNU ld's conditions:
+`__bss_start`, `_edata`, `_end`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
+`__GNU_EH_FRAME_HDR`; `ResolveOK.ldAssign`,
 `ld_assign_refused`, `ld_dynamic_refused`): with `extern int _end __attribute__((alias("t")));`
 in a unit defining `t`, ld gives `_end` the end of `.bss`, so another
 unit's `&_end` is not `&t` as resolution would make it (**model
@@ -11944,7 +11943,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
-| a common symbol that is weak (an AST only the frontend's unchecked paths give), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
+| a common symbol that is weak (only in an AST that has not passed the frontend's typed check), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |
