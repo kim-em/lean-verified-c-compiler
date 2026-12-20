@@ -32,7 +32,8 @@ Inputs:
   `restrict` in the intake), #212 (initialiser store order) and #229
   (evaluation orders: deferred stores, `PendStore`) and #636 (decision
   49:d's one list of static objects, `Linked.statics`, each placed at
-  its label); and the work still open: #149 (the concurrency note) and
+  its label's link address where the image gives one, `pins`); and the
+  work still open: #149 (the concurrency note) and
   decision 49:d's mergeable storage (strings PR-A, not yet open).
 
 Queued items this design absorbs (not to be done separately):
@@ -256,8 +257,10 @@ of `Value.lean`, `Float.lean`, `Complex.lean` and `Mem.lean` (`objSize`,
 `fltFmt`, `cplxFmt` and their helpers; the list is under *Deferred to PR
 3*) into a new module `VerifiedCCSpec/C/Layout.lean` (imports
 `LeanCFrontend.Ast.Program` only), unrenamed and with their behaviour
-unchanged; `Mem.lean` imports it, and PR 3b adds the new definitions
-below to it. The typed attributes size
+unchanged; `Mem.lean` imports it. PR 3b adds to it `ObjType`,
+`DeclTy`, the enum-aware layout, `Sub`, `Leaf` and the type-level
+attributes below; the block-level forms (`Block.ConstAt` and the
+others) depend on `Block` and go with it in `Mem.lean`. The typed attributes size
 an enumerated member through a new enum-aware layout that reads
 `ObjType.enums` (the compatible integer type, 6.7.2.2p4); `layoutSize`
 keeps giving no size for `.enum`. `Subobject.lean` keeps its computable `subobject` and
@@ -329,12 +332,13 @@ structure Block where
 ```
 
 `Mem.alloc m size align ty kind owner` takes all of them, with no
-defaults (the existing defaults of `kind` and `owner` go too). Until
-PR 3d it also keeps taking #162's `volatile` ranges and, with no
-default either, `regLike` (#532, `Block.regLike`, C17 6.3.2.1p2), so
-PR 3b's signature is `Mem.alloc m size align ty volatile kind owner
-regLike`; PR 3d removes `volatile`, and #162's `Block.volatile : List
-(Nat × Nat)` disappears (section 4.4).
+defaults (the existing defaults of `kind` and `owner` go too), and so
+does `regLike` (#532, `Block.regLike`, C17 6.3.2.1p2): the signature
+after PR 3 is `Mem.alloc m size align ty kind owner regLike`. Until PR
+3d it also takes #162's `volatile` ranges (PR 3b's signature is
+`Mem.alloc m size align ty volatile kind owner regLike`); PR 3d removes
+only that argument, and #162's `Block.volatile : List (Nat × Nat)`
+disappears (section 4.4).
 
 Read-only-ness of literals and mergeability are properties of the
 storage, not of the type (for two `static const int` objects `a` and
@@ -367,8 +371,9 @@ least one leaf (6.2.6.1p4, p6, p7) and no universal qualifier check
 holds vacuously inside the object:
 
 ```lean
-/-- `Sub O n o t q`: the object of type `O.type` and size `n` has a
-subobject of type `t` at offset `o` with inherited qualifiers `q`: the
+/-- `Sub O n path o t q`: the object of type `O.type` and size `n` has,
+at designation `path`, a subobject of type `t` at offset `o` with
+inherited qualifiers `q`: the
 object itself, every member and element of a structure, union or array
 subobject (each union member an alternative), recursively, so an
 intermediate aggregate (`a[1]` of type `struct Inner` in `struct Outer
@@ -398,7 +403,12 @@ Both relations are indexed by the designation, the path of members
 and indices (the frontend's `SubobjectStep`s, outermost first), so a
 path selects its witness even where two subobjects share an offset, a
 type and qualifiers (`union { struct S a; struct S b; }`); decision 52's
-designation is that path (section 8).
+designation is that path (section 8). A path's composite indices are
+those of the block's own unit (`ObjType.comps`): a designation formed
+in another unit, through a compatible declaration of the type (6.2.7p1,
+6.5.2.3p3: it designates the same member), is translated through the
+linked compatibility of the two units' entries (`Linked.CompatBy`)
+before it is looked up, which is decision 52's to define.
 
 The attributes are what holds **of every leaf covering a bit** (the
 same reading as `PadAt`: in a union, a byte of a `const` member is also
@@ -644,7 +654,7 @@ other than the one last stored) waits for a further rule (section 8):
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
 | an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
-| a variadic call's register save and overflow areas (`CallStep.internalVa`, until the abi-match task removes them) | `untyped` | `object true` |
+| a variadic call's register save and overflow areas (`CallStep.internalVa`, kept by Quake's variadic definitions, section 9) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`) and IR parameters (both IRs' `BindParams`) | the source object's type, copied by lowering (replaces `SlotDecl.writable`), with `ObjType.unit` the unit of the function owning the storage: for a parameter, the resolved callee's, passed into parameter binding, since a call binds parameters before it builds the activation; so the C/IR memory equality holds at any link index | `object true` |
@@ -1023,7 +1033,11 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   not designate one (in `union { const int c; int i; } u` both members
   have the same extent), so decision 52 carries a designation that
   tells overlapping members apart (the path that indexes `Sub` and
-  `Leaf`, section 4.3), mapped to its extent and type by `Sub`. With it, an access's attributes
+  `Leaf`, section 4.3), mapped to its type and storage extent by `Sub`.
+  The designated object is not the bound of pointer arithmetic: for
+  `int a[3]; int *p = &a[1];`, `p + 1` reaches `a[2]` (6.5.6p8), so an
+  element pointer keeps the extent of the array it moves within beside
+  the element's designation, as for a widening cast. With it, an access's attributes
   become those of the designated subobject (an aggregate's through its
   `Sub` witness and the leaves beneath it), which removes section 4.3's
   every-leaf cases with a member designation; where 52 widens a
@@ -1079,11 +1093,11 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3a | `Layout.lean`: the layout definitions moved unchanged (section 4.1) | approval | none: no definition changes, only its module; the mutants and docs that name the old files are repointed |
-| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` taking `ty`, `kind` and `owner` with no defaults, every allocation site setting `ty` as section 4.5 says; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
-| 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes and in the permission checks; `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
+| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` taking `ty`, `kind` and `owner` with no defaults, every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
+| 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes and in the permission checks; `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule; the contract view of a block (`Block.shKind`, `SharedView.blocks`) projected so that a block `const` by its declared type is still read-only to a contract once its kind is `object true` | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
 | 3d | volatility per bit: `Block.VolatileAt` replaces #162's `Block.volatile` ranges in `VolTouch`, `BFTouch`, the asm write-back, the `va_list` accesses and the allocation premises; separately, the aggregate rule replacing `RedUB.volAgg`, judged by the designated object's qualifiers and, with the designation lost, over the typed `Sub` candidates (section 4.4), not by `VolatileAt`; the field goes; the latent over-strict cases listed by rule and fixture | PR 3b | medium: the range users and the allocation premises (`InitBlock`, `StrBlock`, `EnvStatic`) |
 | 3e | inherited qualifiers in initialisation (section 4.4: `pathQuals`, the volatile prefill mask and the fresh flag, re-entry, `initZeroSplit` over structures and unions, `Step.initAggV`), the intake's masked-initialiser refusal | PR 3d | medium: `C.initPre`, `Lower.initPreL` and `SimStmtMain` |
-| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice record `C.Choice` (#267's PR 3), threaded through the semantics by #267's PR 4, through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
+| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; #599's separation of `Ptr` and `AByte` from the spike; the choice record `C.Choice` (#267's PR 3), threaded through the semantics by #267's PR 4, through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in docs/design/CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
 
@@ -1401,16 +1415,17 @@ batches, without a review cycle of their own (coordinator, 2026-12-17).
 
 ### Other in-flight work on `Mem`
 
-The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
-and the System V `va_list` layout; this task never touches them, but
-two of its PRs pass through the transitions: PR 3b gives the save and
-overflow areas' allocations (`CallStep.internalVa`) a declared type
-(`untyped`, section 4.5), and PR 3d moves the `va_list` accesses off
-the volatile ranges. Quake's variadic definitions build on the
-existing layout (coordinator, 2026-12-20). PR 4
-adds one `Mem` field (`undefNext`); whichever lands second reconciles
-the fields and the transitions both touch (`Red.vaEnd`, the save-area
-allocations).
+Quake's variadic definitions (Q4, coordinator 2026-12-20) build on the
+existing concrete System V `va_list` layout, `Mem.vaSlots`, `Mem.vaLive`
+and the save and overflow areas, the overflow on the caller's argument
+area, which supersedes the abstract cursor of docs/design/ABI-MATCH.md
+section 8 (PR F). This task keeps that layout; two of its PRs pass
+through the transitions: PR 3b gives the save and overflow areas'
+allocations (`CallStep.internalVa`) `DeclTy.untyped` (section 4.5), and
+PR 3d moves the `va_list` accesses off the volatile ranges. Each rebases
+on whichever version of the allocation and access rules lands first, as
+does PR 4, which adds one `Mem` field (`undefNext`) and touches the same
+transitions (`Red.vaEnd`, the save-area allocations).
 
 ## 10. Rulings
 

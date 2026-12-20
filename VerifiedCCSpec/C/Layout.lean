@@ -8,10 +8,12 @@ import LeanCFrontend.Ast.Program
 # Layout of object types
 
 The sizes, alignments and padding of the object types: the scalar
-layouts of the frontend's `Target` record and the composite layouts of
-the unit's composite table are read, never recomputed here
-(lean-c-frontend `docs/INTERFACE.md`); array extents and padding bytes
-are derived from them. They sit below
+layouts of the frontend's `Target` record, the size and alignment an
+atomic type records (`CType.atomic`) and the composite layouts of the
+unit's composite table are read, never recomputed here
+(lean-c-frontend `docs/INTERFACE.md`); array extents, the storage of a
+complex type for padding (two parts of its real type, C17 6.2.5p13) and
+padding bytes are derived from them. They sit below
 the memory model (`VerifiedCCSpec/C/Mem.lean` imports this module), so
 that the per-byte attributes of a typed block can be stated there
 (docs/design/C17-PROFILE.md, section 4.1). The definitions were moved
