@@ -1210,7 +1210,7 @@ theorem agg_assign_source : True := by
   -- float and double members, at any depth and in arrays (a Quake vertex)
   run_tac expectEq (accepted "typedef float vec3_t[3]; struct v { vec3_t p; }; struct w { int f[6]; int k; float r; }; struct d { double a; struct v v[2]; long n; } x, y; struct v a[4]; struct w b[2]; void f(int i) { a[i] = a[0]; b[1] = b[0]; x = y; }") true
   run_tac expectEq (accepted "struct s { double a[2]; } x, y; void f(void) { x = y; }") true
-  -- the size bound at floating arrays: 4096 bytes copied, 4100 refused
+  -- the size bound at floating arrays: 4096 bytes admitted; 4100 (`float[1025]`) and 4104 (`double[513]`) refused
   run_tac expectEq (accepted "struct s { float a[1024]; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (accepted "struct s { double a[512]; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (ids? "struct s { float a[1025]; } x, y; void f(void) { x = y; }") (some ["slice.type"])

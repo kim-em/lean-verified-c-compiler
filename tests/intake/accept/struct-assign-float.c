@@ -5,7 +5,7 @@
    two vertices, a two-double array and a long, and structures of one
    float and of three, of 4 and 12 bytes; copied between globals, locals,
    array elements and through pointers. Each copy is checked to keep the
-   object's bytes, read through character views of the structures (the
+   object's bytes (the chain through g element by element), read through character views of the structures (the
    pinned profile's byte copy, docs/PROFILE.md; C17 6.2.6.1p4 lets the
    bytes be read so), a negative zero and a quiet NaN of a nondefault
    payload included (a float array's elements are compared through these
@@ -50,9 +50,14 @@ int main(void) {
   q = (unsigned char *)&v;
   q[20] = 0x01; q[21] = 0x00; q[22] = 0xc0; q[23] = 0x7f;
   g[0] = v;
-  for (i = 1; i < 4; i++) { g[i] = g[i - 1]; g[i - 1].p.x = (float)i; }
-  /* each element was copied from the one before it, then changed */
-  putchar(g[0].p.x == 1.0f && g[1].p.x == 2.0f && g[2].p.x == 3.0f && g[3].p.x == 1.5f ? 'b' : '?');
+  /* each element differs from v before it is copied, and is compared
+     with its destination before the next changes it back */
+  for (i = 1; i < 4; i++) {
+    g[i - 1].p.x = (float)(10 * i);
+    g[i] = g[i - 1];
+    putchar(same((unsigned char *)&g[i], (unsigned char *)&g[i - 1], (int)sizeof v) && g[i].p.x == (float)(10 * i) ? 'b' : '?');
+    g[i].p.x = 1.5f;
+  }
   copy(&w, &g[3]);
   putchar(same((unsigned char *)&w, (unsigned char *)&v, (int)sizeof v) ? 'b' : '?');
   q = (unsigned char *)&w;
