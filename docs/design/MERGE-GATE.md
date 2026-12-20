@@ -22,7 +22,7 @@ A pull request changes a constant's line in every golden that reaches it wheneve
   The driver writes the conflict at the constant's sorted place, with the marker size git passes it, and git reports the file as conflicted.
 * The statement's own line merges the same way.
 
-Any input that is not exactly what the writer produces falls back to `git merge-file`, git's own text merge, with its status. If `git merge-file` refuses the input, as it refuses a NUL byte as binary, the driver leaves ours as it is and reports a conflict. The fallback cases include:
+Any input that is not exactly what the writer produces falls back to `git merge-file`, git's own text merge, with its status. If `git merge-file` refuses the input as binary, as it does a NUL byte near the start of a file, the driver leaves ours as it is and reports a conflict. The fallback cases include:
 
 * an empty base, as in an add/add merge;
 * text that is not UTF-8, or that holds a control character (C0, DEL or C1, U+0080 to U+009F);
@@ -61,7 +61,7 @@ git runs the driver from the top of the worktree being merged, so the relative p
 The driver's self-test, `python3 -I scripts/golden_merge.py --selftest`, runs in `tests/run.sh`'s `scripts` area. It covers:
 
 * the per-constant cases above, with exact results;
-* each fallback case, against `git merge-file`'s exact status and result, except a NUL byte, which `git merge-file` refuses, so the driver must leave ours as it is with status 1;
+* each fallback case, against `git merge-file`'s exact status and result, except a NUL byte near the start of a file, which `git merge-file` refuses as binary, so the driver must leave ours as it is with status 1;
 * a result that cannot be written, on both paths, leaving ours as it is with status 1;
 * merging every golden on the tree with itself, which must give it back byte for byte. A golden the driver parses is merged per constant, which shows that its order is the tool's. One it does not parse (the writer can emit a control character in a «» name, or an unquoted name with a space such as `#two words`) goes through the driver and must take the fallback;
 * that `.gitattributes` routes the golden of every name in `scripts/main-theorems.txt` and `scripts/main-statements.txt` to the driver, sends `elided.txt` back to the text merge, and leaves nearby paths and the specification's root alone;

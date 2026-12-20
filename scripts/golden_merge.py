@@ -33,14 +33,13 @@ constant instead, keyed by NAME:
 The statement's own line is merged the same way.
 
 The result is advisory. When the merge gate requires statement-deps, it
-regenerates the goldens on the merged tree, and the regenerated files must
-equal this driver's result. If they differ, the generated listing of the
-merged tree is not the union of the two sides' changes, and it needs
-review like any golden change. See docs/design/MERGE-GATE.md.
+regenerates the goldens on the merged tree and compares them with this
+driver's result. Any difference is a golden change of the merged tree
+itself, and it needs review like any golden change. See docs/design/MERGE-GATE.md.
 
 Any input that is not such a golden falls back to `git merge-file`, git's
 own text merge, with its exit status (or, when git merge-file refuses
-the input, as it does a NUL byte, OURS as it is and status 1). That covers an empty base (an
+the input as binary, as it can a NUL byte, OURS as it is and status 1). That covers an empty base (an
 add/add merge), text that is not UTF-8 or holds a control character
 (C0, DEL or C1), a
 header that is not the writer's for the statement line below it, a
@@ -179,7 +178,7 @@ def merge_text(base, ours, theirs, size=7):
     ht, st, bt = parse(theirs)
     stmt = fields(so)[0]
     if fields(sb)[0] != stmt or fields(st)[0] != stmt:
-        raise Malformed("the three versions' statement lines name different statements")
+        raise Malformed("the three versions' statement lines spell the statement differently")
     if hb != ho or ht != ho:
         raise Malformed("the three versions' headers differ")
     out = list(ho)
@@ -261,7 +260,8 @@ def drive(base, ours, theirs, size=7):
         print("golden_merge: cannot write %s: %s" % (ours, e), file=sys.stderr)
         return 1
     if n:
-        print("golden_merge: %s: %d constant(s) changed differently on both sides" % (ours, n), file=sys.stderr)
+        print("golden_merge: %s: %d line(s), the statement's or constants', changed differently on both sides"
+              % (ours, n), file=sys.stderr)
         return 1
     return 0
 
@@ -499,7 +499,8 @@ def selftest():
                    b(base).replace(b"3" * 64 + b" M\n", b"3" * 64 + b" M\xff\n"), golden("0", A, y5, C))
         falls_back("an unclosed « (in the module field: the four fields stay)", base,
                    golden("0", ("a.x", "def", "1", "«M"), B, C), golden("0", A, y5, C))
-        # git merge-file refuses a NUL as binary (exit 255): ours is kept,
+        # git merge-file refuses a NUL near a file's start as binary (exit
+        # 255): ours is kept,
         # and the status is a conflict (1), not a failure of the merge.
         nul = base.replace("a.x def", "a.x\x00 def")
         rc, got, fell = run(base, nul, golden("0", A, y5, C))
@@ -515,10 +516,19 @@ def selftest():
         for what, o_ in (("a per-constant merge", ours), ("a fallback", ours.replace("(its type)", "(edited)"))):
             po, pa, pb = put("O", base), put("A", o_), put("B", theirs)
             real_write, real_err, err_ = g_["write"], sys.stderr, io.StringIO()
+            # The fallback's git merge-file runs with the self-test's git
+            # environment, in its scratch directory.
+            real_env, real_cwd = dict(os.environ), os.getcwd()
             try:
                 g_["write"], sys.stderr = no_write, err_
+                os.environ.clear()
+                os.environ.update(env)
+                os.chdir(tmp)
                 rc_ = drive(po, pa, pb)
             finally:
+                os.chdir(real_cwd)
+                os.environ.clear()
+                os.environ.update(real_env)
                 g_["write"], sys.stderr = real_write, real_err
             check("a result that cannot be written leaves ours as it is, a conflict (exit 1), on %s" % what,
                   rc_ == 1 and get(pa) == b(o_) and "injected write failure" in err_.getvalue()
@@ -532,6 +542,13 @@ def selftest():
         gdir = os.path.join(root, "tests", "statement-deps")
         names = sorted(n for n in os.listdir(gdir) if n.endswith(".txt") and n != "elided.txt")
         check("the tree has goldens to check (%d)" % len(names), len(names) > 0)
+        # The header the self-test's fixtures share with the driver is the
+        # one in the writer's source.
+        h_ = header_of("{s}")
+        src = read(os.path.join(root, "scripts", "StatementDeps.lean"))
+        check("the header is StatementDeps.lean's, as its source spells it",
+              ('s!"%s\\n\\\n        %s\\n\\\n        %s\\n"' % tuple(h_)) in src)
+        parsed = 0
         for n in names:
             try:
                 t = read(os.path.join(gdir, n))
@@ -544,10 +561,12 @@ def selftest():
                 m, c = merge_text(t, t, t)
                 check("%s parses, merges with itself to itself byte for byte, and its header names its file" % n,
                       named and c == 0 and m == t)
+                parsed += 1
             except Malformed as e:
                 rc, got, fell = run(t, t, t)
                 check("%s does not parse (%s); the driver falls back on it and gives it back byte for byte (exit 0), "
                       "and its header names its file" % (n, e), named and rc == 0 and got == b(t) and fell)
+        check("the driver parses goldens of the tree (%d of %d)" % (parsed, len(names)), parsed > 0)
         # The goldens statement-deps.sh writes: its two lists, read by its
         # own parser, each with mt_list set explicitly.
         sh = ('cd "$1" && mt_stmt=0 && mt_list=scripts/main-theorems.txt && . scripts/main-theorems.sh && a=("${mt_names[@]}") && '
@@ -601,6 +620,7 @@ def selftest():
             want["tests/VerifiedCC.A.txt"] = "unspecified"
             want["VerifiedCC.lean"] = "union"
             want["TrackerTheorems.lean"] = "union"
+            want["TrackerTheorems/TrackerTheorems.lean"] = "unspecified"
             want["VerifiedCCSpec.lean"] = "unspecified"
             want["VerifiedCC/VerifiedCC.lean"] = "unspecified"
             r_ = subprocess.run([b"git", b"check-attr", b"-z", b"merge", b"--"] + [p.encode("utf-8") for p in sorted(want)],
