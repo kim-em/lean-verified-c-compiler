@@ -22,12 +22,12 @@ A pull request changes a constant's line in every golden that reaches it wheneve
   The driver writes the conflict at the constant's sorted place, with the marker size git passes it, and git reports the file as conflicted.
 * The statement's own line merges the same way.
 
-Any input that is not exactly what the writer produces falls back to `git merge-file`, git's own text merge, with its status. This includes:
+Any input that is not exactly what the writer produces falls back to `git merge-file`, git's own text merge, with its status. If `git merge-file` refuses the input, as it refuses a NUL byte as binary, the driver leaves ours as it is and reports a conflict. The fallback cases include:
 
 * an empty base, as in an add/add merge;
 * text that is not UTF-8, or that holds a control character;
 * a header that is not the writer's for the statement line below it;
-* an unknown kind;
+* a kind the writer does not emit, `theorem` among them, since the writer skips theorems;
 * an extra or doubled space;
 * rows out of order;
 * a name listed twice, or a constant named as the statement.

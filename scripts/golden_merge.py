@@ -38,10 +38,11 @@ merged tree is not the union of the two sides' changes, and it needs
 review like any golden change. See docs/design/MERGE-GATE.md.
 
 Any input that is not such a golden falls back to `git merge-file`, git's
-own text merge, with its exit status. That covers an empty base (an
+own text merge, with its exit status (or, when git merge-file refuses
+the input, as it does a NUL byte, OURS as it is and status 1). That covers an empty base (an
 add/add merge), text that is not UTF-8 or holds a control character, a
-header that is not the writer's for the statement line below it, an
-unknown kind, an extra or doubled space, rows out of order, and a name
+header that is not the writer's for the statement line below it, a
+kind the writer does not emit (theorem among them), an extra or doubled space, rows out of order, and a name
 listed twice or equal to the statement's.
 
 The driver writes the merged text into OURS, as git requires, replacing
@@ -61,8 +62,8 @@ import sys
 import tempfile
 
 FP_RE = re.compile(r'^[0-9a-f]{64}$')
-# scripts/StatementDeps.lean: kindOf, and the "elided" rows.
-KINDS = frozenset(("def", "theorem", "opaque", "axiom", "quot", "inductive", "ctor", "rec", "elided"))
+# scripts/StatementDeps.lean: kindOf, less "theorem" (depsOf skips theorems), and "elided".
+KINDS = frozenset(("def", "opaque", "axiom", "quot", "inductive", "ctor", "rec", "elided"))
 BAD_CHAR = re.compile(r'[\x00-\x1f\x7f]')
 
 
@@ -189,19 +190,37 @@ def read(path):
 
 
 def fallback(base, ours, theirs, size):
-    """git's text merge of the three files, into OURS; its exit status."""
-    r = subprocess.run(["git", "merge-file", "--marker-size=%d" % size,
-                        "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs])
+    """git's text merge of the three files, into OURS. Its status when it
+    merges (0, or the number of conflicts); when it cannot (`git
+    merge-file` refuses binary input, or does not run), OURS is left as it
+    is and the status is 1, a conflict for git to report, not a failure of
+    the whole merge."""
+    try:
+        r = subprocess.run(["git", "merge-file", "-p", "--marker-size=%d" % size,
+                            "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs],
+                           stdout=subprocess.PIPE)
+    except OSError as e:
+        print("golden_merge: cannot run git merge-file: %s; %s left as ours" % (e, ours), file=sys.stderr)
+        return 1
+    if not 0 <= r.returncode <= 127:
+        print("golden_merge: git merge-file cannot merge %s (exit %d); left as ours" % (ours, r.returncode),
+              file=sys.stderr)
+        return 1
+    try:
+        write(ours, r.stdout)
+    except OSError as e:
+        print("golden_merge: cannot write %s: %s" % (ours, e), file=sys.stderr)
+        return 1
     return r.returncode
 
 
-def write(path, text):
-    """TEXT into PATH, replacing it only once the whole of TEXT is written."""
+def write(path, data):
+    """DATA (bytes) into PATH, replacing it only once all of DATA is written."""
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".golden-merge-", dir=d)
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(text.encode("utf-8"))
+            f.write(data)
         shutil.copymode(path, tmp)
         os.replace(tmp, path)
     except BaseException:
@@ -220,10 +239,10 @@ def drive(base, ours, theirs, size=7):
         print("golden_merge: %s: %s; using git merge-file" % (ours, e), file=sys.stderr)
         return fallback(base, ours, theirs, size)
     try:
-        write(ours, merged)
+        write(ours, merged.encode("utf-8"))
     except OSError as e:
         print("golden_merge: cannot write %s: %s" % (ours, e), file=sys.stderr)
-        return 2
+        return 1
     if n:
         print("golden_merge: %s: %d constant(s) changed differently on both sides" % (ours, n), file=sys.stderr)
         return 1
@@ -236,6 +255,16 @@ def golden(stmt_fp, *rows, stmt="T"):
     lines = header_of(stmt) + ["%s statement %s M" % (stmt, stmt_fp * 64)]
     lines += ["%s %s %s %s" % (n, k, fp * 64, m) for n, k, fp, m in rows]
     return "\n".join(lines) + "\n"
+
+
+def clean_git_env(home):
+    """An environment for the self-test's own git commands: no repository
+    variables a caller (a hook, say) may have set, no system, global or
+    user config or attributes, and no templates."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_TEMPLATE_DIR="")
+    return env
 
 
 def selftest():
@@ -254,6 +283,8 @@ def selftest():
         print("golden_merge: --selftest cannot create its scratch directory: %s" % e, file=sys.stderr)
         return 2
     try:
+        env = clean_git_env(tmp)
+
         def put(name, text):
             p = os.path.join(tmp, name)
             with open(p, "wb") as f:
@@ -265,67 +296,46 @@ def selftest():
                 return f.read()
 
         def run(base, ours, theirs, extra=()):
+            """The driver's status, its result (bytes), and whether it said it fell back."""
             ps = [put("O", base), put("A", ours), put("B", theirs)]
-            r = subprocess.run([sys.executable, "-I", me] + ps + list(extra),
+            r = subprocess.run([sys.executable, "-I", me] + ps + list(extra), env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            return r.returncode, get(ps[1]).decode("utf-8", "replace"), r.stderr
+            return r.returncode, get(ps[1]), "using git merge-file" in r.stderr
 
         def text_merge(base, ours, theirs, size=7):
             ps = [put("tO", base), put("tA", ours), put("tB", theirs)]
-            r = subprocess.run(["git", "merge-file", "--marker-size=%d" % size, "-L", "ours", "-L", "base", "-L", "theirs",
-                                ps[1], ps[0], ps[2]], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            return r.returncode, get(ps[1]).decode("utf-8", "replace")
+            r = subprocess.run(["git", "merge-file", "-p", "--marker-size=%d" % size, "-L", "ours", "-L", "base",
+                                "-L", "theirs", ps[1], ps[0], ps[2]], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            return r.returncode, r.stdout
+
+        def b(t):
+            return t.encode("utf-8")
+
+        def merges(name, base, ours, theirs, rc_want, want, extra=()):
+            """The driver merges per constant (it does not fall back): status
+            and bytes exactly."""
+            rc, got, fell = run(base, ours, theirs, extra)
+            check(name, rc == rc_want and got == b(want) and not fell)
 
         def falls_back(name, base, ours, theirs):
             """The driver takes git merge-file's path: its status and bytes
             exactly, with the fallback said on stderr."""
-            rc, got, err = run(base, ours, theirs)
+            rc, got, fell = run(base, ours, theirs)
             trc, want = text_merge(base, ours, theirs)
             check(name + " falls back to git merge-file (status %d, its exact result)" % trc,
-                  rc == trc and got == want and "using git merge-file" in err)
+                  0 <= trc <= 127 and rc == trc and got == want and fell)
 
         A = ("a.x", "def", "1", "M")
         B = ("a.y", "def", "2", "M")
         C = ("a.z", "def", "3", "M")
         base = golden("0", A, B, C)
         x4 = ("a.x", "def", "4", "M")
+        x5 = ("a.x", "def", "5", "M")
         y5 = ("a.y", "def", "5", "M")
+        z6 = ("a.z", "def", "6", "M")
         ours = golden("0", x4, B, C)
         theirs = golden("0", A, y5, C)
-        trc, _ = text_merge(base, ours, theirs)
-        rc, got, _ = run(base, ours, theirs)
-        check("adjacent constants changed on each side merge cleanly (git's text merge stops: %d)" % trc,
-              trc != 0 and rc == 0 and got == golden("0", x4, y5, C))
-        rc, got, _ = run(base, ours, base)
-        check("a change on our side only is kept", rc == 0 and got == ours)
-        rc, got, _ = run(base, base, theirs)
-        check("a change on their side only is taken", rc == 0 and got == theirs)
-        rc, got, _ = run(base, ours, ours)
-        check("the same change on both sides is taken once", rc == 0 and got == ours)
-        rc, got, _ = run(base, golden("0", ("a.x", "def", "1", "N"), B, C), golden("0", A, B, ("a.z", "theorem", "3", "M")))
-        check("module and kind changes merge per constant",
-              rc == 0 and got == golden("0", ("a.x", "def", "1", "N"), B, ("a.z", "theorem", "3", "M")))
-        w6 = ("a.w", "ctor", "6", "M")
-        b7 = ("b.a", "def", "7", "M")
-        rc, got, _ = run(base, golden("0", w6, A, B, C), golden("0", A, B))
-        check("an addition on ours and a removal on theirs merge, in name order",
-              rc == 0 and got == golden("0", w6, A, B))
-        rc, got, _ = run(base, golden("0", A, C), golden("0", A, B, C, b7))
-        check("a removal on ours and an addition on theirs merge, in name order",
-              rc == 0 and got == golden("0", A, C, b7))
-        rc, got, _ = run(base, golden("0", A, C), golden("0", A, C))
-        check("the same removal on both sides is taken once", rc == 0 and got == golden("0", A, C))
-        rc, got, _ = run(base, golden("0", A, B, C, b7), golden("0", A, B, C, b7))
-        check("the same addition on both sides is taken once", rc == 0 and got == golden("0", A, B, C, b7))
-        # Code-point order ("Z" < "a" < "«"), and «» names with spaces, two
-        # of which differ only after the space, one changed on each side.
-        q1, q2 = ("«x w».z", "def", "8", "M"), ("«x y».z", "def", "9", "M")
-        qb = golden("0", A, q1, q2)
-        rc, got, _ = run(qb, golden("0", ("Z.q", "def", "8", "M"), A, ("«x w».z", "def", "a", "M"), q2),
-                         golden("0", A, q1, ("«x y».z", "def", "b", "«M N»")))
-        check("names sort by code point, and names with spaces in «» key their own lines",
-              rc == 0 and got == golden("0", ("Z.q", "def", "8", "M"), A, ("«x w».z", "def", "a", "M"),
-                                        ("«x y».z", "def", "b", "«M N»")))
 
         def lines(*ls):
             return "\n".join(header_of("T") + list(ls)) + "\n"
@@ -333,61 +343,103 @@ def selftest():
 
         def r(n, k, fp, m="M"):
             return "%s %s %s %s" % (n, k, fp * 64, m)
-        rc, got, _ = run(base, golden("0", x4, B, ("a.z", "def", "6", "M")), golden("0", ("a.x", "def", "5", "M"), B, C))
-        check("a constant changed differently on both sides is a conflict on its line only (exit 1)",
-              rc == 1 and got == lines(S0, "<<<<<<< ours", r("a.x", "def", "4"), "=======", r("a.x", "def", "5"),
-                                       ">>>>>>> theirs", r("a.y", "def", "2"), r("a.z", "def", "6")))
-        rc, got, _ = run(base, golden("0", A, ("a.y", "def", "4", "M"), C), golden("0", A, C))
-        check("a change on ours against a removal on theirs is a conflict (exit 1)",
-              rc == 1 and got == lines(S0, r("a.x", "def", "1"), "<<<<<<< ours", r("a.y", "def", "4"), "=======",
-                                       ">>>>>>> theirs", r("a.z", "def", "3")))
-        rc, got, _ = run(base, golden("0", A, C), golden("0", A, ("a.y", "def", "4", "M"), C))
-        check("a removal on ours against a change on theirs is a conflict (exit 1)",
-              rc == 1 and got == lines(S0, r("a.x", "def", "1"), "<<<<<<< ours", "=======", r("a.y", "def", "4"),
-                                       ">>>>>>> theirs", r("a.z", "def", "3")))
-        rc, got, _ = run(base, golden("0", A, B, C, b7), golden("0", A, B, C, ("b.a", "def", "8", "M")))
-        check("two different additions of one name are a conflict (exit 1)",
-              rc == 1 and got == lines(S0, r("a.x", "def", "1"), r("a.y", "def", "2"), r("a.z", "def", "3"),
-                                       "<<<<<<< ours", r("b.a", "def", "7"), "=======", r("b.a", "def", "8"),
-                                       ">>>>>>> theirs"))
-        rc, got, _ = run(base, golden("1", A, B, C), golden("2", A, y5, C))
-        check("the statement's line changed differently on both sides is a conflict, the rest merged (exit 1)",
-              rc == 1 and got == lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======",
-                                       "T statement %s M" % ("2" * 64), ">>>>>>> theirs",
-                                       r("a.x", "def", "1"), r("a.y", "def", "5"), r("a.z", "def", "3")))
-        rc, got, _ = run(base, golden("1", A, B, C), golden("0", A, y5, C))
-        check("the statement's line changed on one side merges", rc == 0 and got == golden("1", A, y5, C))
-        rc, got, _ = run(base, ours, golden("0", ("a.x", "def", "5", "M"), B, C), ["11"])
-        check("the marker size git passes (%L) sizes the markers",
-              rc == 1 and got == lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"),
-                                       ">" * 11 + " theirs", r("a.y", "def", "2"), r("a.z", "def", "3")))
-        trc, want = text_merge(base, base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)"), 11)
-        rc, got, _ = run(base, base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)"), ["11"])
-        check("the marker size reaches git merge-file on a fallback", rc == trc and got == want and "=" * 11 + "\n" in got)
-        # Inputs that are not the writer's: git's text merge, exactly.
+
+        trc, tout = text_merge(base, ours, theirs)
+        check("git's text merge stops on adjacent changes (the case the driver is for: status %d)" % trc,
+              trc == 1 and tout.count(b"<<<<<<< ours\n") == 1)
+        merges("adjacent constants changed on each side merge cleanly", base, ours, theirs, 0, golden("0", x4, y5, C))
+        merges("a change on our side only is kept", base, ours, base, 0, ours)
+        merges("a change on their side only is taken", base, base, theirs, 0, theirs)
+        merges("the same change on both sides is taken once", base, ours, ours, 0, ours)
+        merges("module and kind changes merge per constant", base, golden("0", ("a.x", "def", "1", "N"), B, C),
+               golden("0", A, B, ("a.z", "opaque", "3", "M")),
+               0, golden("0", ("a.x", "def", "1", "N"), B, ("a.z", "opaque", "3", "M")))
+        w6 = ("a.w", "ctor", "6", "M")
+        b7 = ("b.a", "def", "7", "M")
+        merges("an addition on ours and a removal on theirs merge, in name order",
+               base, golden("0", w6, A, B, C), golden("0", A, B), 0, golden("0", w6, A, B))
+        merges("a removal on ours and an addition on theirs merge, in name order",
+               base, golden("0", A, C), golden("0", A, B, C, b7), 0, golden("0", A, C, b7))
+        merges("the same removal on both sides is taken once", base, golden("0", A, C), golden("0", A, C), 0, golden("0", A, C))
+        merges("the same addition on both sides is taken once",
+               base, golden("0", A, B, C, b7), golden("0", A, B, C, b7), 0, golden("0", A, B, C, b7))
+        # Code-point order ("Z" < "a" < "«"), and «» names with spaces, two
+        # of which differ only after the space, one changed on each side.
+        q1, q2 = ("«x w».z", "def", "8", "M"), ("«x y».z", "def", "9", "M")
+        merges("names sort by code point, and names with spaces in «» key their own lines",
+               golden("0", A, q1, q2), golden("0", ("Z.q", "def", "8", "M"), A, ("«x w».z", "def", "a", "M"), q2),
+               golden("0", A, q1, ("«x y».z", "def", "b", "«M N»")),
+               0, golden("0", ("Z.q", "def", "8", "M"), A, ("«x w».z", "def", "a", "M"), ("«x y».z", "def", "b", "«M N»")))
+        merges("a constant changed differently on both sides is a conflict on its line only (exit 1)",
+               base, golden("0", x4, B, z6), golden("0", x5, B, C), 1,
+               lines(S0, "<<<<<<< ours", r("a.x", "def", "4"), "=======", r("a.x", "def", "5"), ">>>>>>> theirs",
+                     r("a.y", "def", "2"), r("a.z", "def", "6")))
+        merges("a change on ours against a removal on theirs is a conflict (exit 1)",
+               base, golden("0", A, ("a.y", "def", "4", "M"), C), golden("0", A, C), 1,
+               lines(S0, r("a.x", "def", "1"), "<<<<<<< ours", r("a.y", "def", "4"), "=======", ">>>>>>> theirs",
+                     r("a.z", "def", "3")))
+        merges("a removal on ours against a change on theirs is a conflict (exit 1)",
+               base, golden("0", A, C), golden("0", A, ("a.y", "def", "4", "M"), C), 1,
+               lines(S0, r("a.x", "def", "1"), "<<<<<<< ours", "=======", r("a.y", "def", "4"), ">>>>>>> theirs",
+                     r("a.z", "def", "3")))
+        merges("two different additions of one name are a conflict (exit 1)",
+               base, golden("0", A, B, C, b7), golden("0", A, B, C, ("b.a", "def", "8", "M")), 1,
+               lines(S0, r("a.x", "def", "1"), r("a.y", "def", "2"), r("a.z", "def", "3"),
+                     "<<<<<<< ours", r("b.a", "def", "7"), "=======", r("b.a", "def", "8"), ">>>>>>> theirs"))
+        merges("the statement's line changed differently on both sides is a conflict, the rest merged (exit 1)",
+               base, golden("1", A, B, C), golden("2", A, y5, C), 1,
+               lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======", "T statement %s M" % ("2" * 64),
+                     ">>>>>>> theirs", r("a.x", "def", "1"), r("a.y", "def", "5"), r("a.z", "def", "3")))
+        merges("the statement's line changed on one side merges", base, golden("1", A, B, C), theirs, 0, golden("1", A, y5, C))
+        merges("the marker size git passes (%L) sizes the markers", base, ours, golden("0", x5, B, C), 1,
+               lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"), ">" * 11 + " theirs",
+                     r("a.y", "def", "2"), r("a.z", "def", "3")), ["11"])
+        e1, e2 = base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)")
+        trc, want = text_merge(base, e1, e2, 11)
+        rc, got, fell = run(base, e1, e2, ["11"])
+        check("the marker size reaches git merge-file on a fallback",
+              trc == 1 and rc == 1 and got == want and fell and b"=" * 11 + b"\n" in got)
+        # Inputs that are not the writer's: git's text merge, exactly. Each
+        # fixture breaks one rule and is otherwise a golden.
         falls_back("a fingerprint that is not 64 hex digits",
-                   base, base.replace("a.y def " + "2" * 64, "a.y def 22"), golden("0", A, B, ("a.z", "def", "6", "M")))
+                   base, base.replace("a.y def " + "2" * 64, "a.y def 22"), golden("0", A, B, z6))
+        falls_back("a 64-character fingerprint that is not hex",
+                   base, base.replace("a.y def " + "2" * 64, "a.y def " + "g" * 64), golden("0", A, B, z6))
+        falls_back("a theorem row (the writer skips theorems)", base, golden("0", ("a.x", "theorem", "1", "M"), B, C),
+                   golden("0", A, y5, C))
         falls_back("an unknown kind", base, golden("0", ("a.x", "deff", "1", "M"), B, C), golden("0", A, y5, C))
         falls_back("a doubled space", base, base.replace("a.x def", "a.x  def"), golden("0", A, y5, C))
+        falls_back("an empty last field", base, base.replace(" M\na.y", " \na.y"), golden("0", A, B, z6))
         falls_back("a tab in a field", base, base.replace(" M\n", " \t\n", 2), golden("0", A, y5, C))
-        falls_back("a NUL in a field", base, base.replace("a.x def", "a.x\x00 def"), golden("0", A, y5, C))
         falls_back("a fifth field", base, base.replace("a.x def " + "1" * 64 + " M", "a.x def " + "1" * 64 + " M extra"),
                    golden("0", A, y5, C))
-        falls_back("rows out of order", base, golden("0", B, A, C), golden("0", A, B, ("a.z", "def", "6", "M")))
-        falls_back("a name listed twice", base, golden("0", A, A, B, C), golden("0", A, B, ("a.z", "def", "6", "M")))
-        falls_back("a constant named as the statement", base, golden("0", A, B, C, ("T", "def", "5", "M")),
-                   golden("0", A, y5, C))
+        falls_back("rows out of order", base, golden("0", B, A, C), golden("0", A, B, z6))
+        falls_back("a name listed twice", base, golden("0", A, A, B, C), golden("0", A, B, z6))
+        # "Q" < "T" < "a": the row named as the statement is in order.
+        falls_back("a constant named as the statement", golden("0", ("Q", "def", "9", "M"), A, B, C),
+                   golden("0", ("Q", "def", "9", "M"), ("T", "def", "5", "M"), A, B, C),
+                   golden("0", ("Q", "def", "9", "M"), A, y5, C))
         falls_back("a header that is not the writer's", base, base.replace("(its type)", "(its type, edited)"),
                    golden("0", A, y5, C))
         falls_back("a header line missing", base, base.replace("# Changes need human review (PLAN.md, *Ground rules*).\n", ""),
                    golden("1", A, B, C))
         falls_back("a statement line that is not the header's statement", base,
                    base.replace("T statement", "U statement"), golden("0", A, y5, C))
-        falls_back("a missing final newline", base, base.rstrip("\n"), golden("0", A, B, ("a.z", "def", "6", "M")))
+        falls_back("a fourth line that is not the statement's kind", base,
+                   base.replace("T statement", "T def"), golden("0", A, y5, C))
+        falls_back("three versions of different statements", base, golden("0", A, B, C, stmt="U"), golden("0", A, y5, C))
+        falls_back("a missing final newline", base, base.rstrip("\n"), golden("0", A, B, z6))
         falls_back("no statement line", base, "\n".join(header_of("T")) + "\n", golden("0", A, y5, C))
         falls_back("an empty base (an add/add merge)", "", ours, theirs)
-        falls_back("text that is not UTF-8", base, base.encode("utf-8") + b"\xff\n", golden("0", A, y5, C))
-        falls_back("an unclosed «", base, golden("0", ("«a.x", "def", "1", "M"), B, C), golden("0", A, y5, C))
+        falls_back("text that is not UTF-8", base, b(base) + b"\xff\n", golden("0", A, y5, C))
+        falls_back("an unclosed « (in the module field: the four fields stay)", base,
+                   golden("0", ("a.x", "def", "1", "«M"), B, C), golden("0", A, y5, C))
+        # git merge-file refuses a NUL as binary (exit 255): ours is kept,
+        # and the status is a conflict (1), not a failure of the merge.
+        nul = base.replace("a.x def", "a.x\x00 def")
+        rc, got, fell = run(base, nul, golden("0", A, y5, C))
+        check("a NUL, which git merge-file refuses, leaves ours as it is, a conflict (exit 1)",
+              rc == 1 and got == b(nul) and fell)
         # Every golden of the tree reads back to itself, and merges with
         # itself to itself: the driver's order is the tool's.
         gdir = os.path.join(root, "tests", "statement-deps")
@@ -402,73 +454,104 @@ def selftest():
                 ok = False
                 print("  %s: %s" % (n, e))
             check("%s is written back byte for byte (its order is the tool's)" % n, ok)
-        # .gitattributes sends every golden statement-deps.sh writes (its
-        # two lists, read by its own parser) to this driver, elided.txt and
-        # other paths near the pattern not, and the root import lists to union.
-        sh = ('cd "$1" && . scripts/main-theorems.sh && a=("${mt_names[@]}") && '
+        # The goldens statement-deps.sh writes: its two lists, read by its
+        # own parser, each with mt_list set explicitly.
+        sh = ('cd "$1" && mt_stmt=0 && mt_list=scripts/main-theorems.txt && . scripts/main-theorems.sh && a=("${mt_names[@]}") && '
               'mt_list=scripts/main-statements.txt && . scripts/main-theorems.sh && '
               'printf "%s\\n" "${#a[@]}" "${#mt_names[@]}" "${a[@]}" "${mt_names[@]}"')
         r_ = subprocess.run(["bash", "-c", sh, "sh", root], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             universal_newlines=True)
         out = r_.stdout.split("\n")
-        ok = r_.returncode == 0 and len(out) > 2 and out[0].isdigit() and out[1].isdigit()
+        ok = r_.returncode == 0 and len(out) > 2 and re.match(r"^[0-9]+$", out[0]) and re.match(r"^[0-9]+$", out[1])
         na, ns = (int(out[0]), int(out[1])) if ok else (0, 0)
         listed = out[2:2 + na + ns] if ok else []
         check("main-theorems.txt and main-statements.txt each list theorems (%d, %d)" % (na, ns),
-              ok and na > 0 and ns > 0 and len(listed) == na + ns)
-        want = {"tests/statement-deps/%s.txt" % n: "stmtdeps" for n in listed}
-        want.update({"tests/statement-deps/" + n: "stmtdeps" for n in names})
-        want["tests/statement-deps/VerifiedCC.Main.\u03c0Statement.txt"] = "stmtdeps"
-        want["tests/statement-deps/Other.Main.SomeStatement.txt"] = "stmtdeps"
-        want["tests/statement-deps/elided.txt"] = "text"
-        want["tests/statement-deps/x.csv"] = "unspecified"
-        want["tests/statement-deps/sub/VerifiedCC.A.txt"] = "unspecified"
-        want["tests/VerifiedCC.A.txt"] = "unspecified"
-        want["VerifiedCC.lean"] = "union"
-        want["TrackerTheorems.lean"] = "union"
-        want["VerifiedCCSpec.lean"] = "unspecified"
-        want["VerifiedCC/VerifiedCC.lean"] = "unspecified"
-        r_ = subprocess.run(["git", "-C", root, "check-attr", "-z", "merge", "--"] + sorted(want),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        parts = r_.stdout.decode("utf-8").split("\0")
-        got = {parts[i]: parts[i + 2] for i in range(0, len(parts) - 2, 3)}
-        for p in sorted(want):
-            check(".gitattributes: %s merges as %s" % (p, want[p]), r_.returncode == 0 and got.get(p) == want[p])
-        # End to end: a scratch repository with the documented config, a
-        # clean merge and a conflicting one through git itself, run from a
-        # subdirectory (git runs the driver from the worktree's top).
+              bool(ok) and na > 0 and ns > 0 and len(listed) == na + ns and not set(listed[:na]) & set(listed[na:]))
+        # A scratch repository with this tree's .gitattributes and no other
+        # attribute source, and a git with no config of the caller's.
         rep = os.path.join(tmp, "repo")
         os.makedirs(os.path.join(rep, "scripts"))
         os.makedirs(os.path.join(rep, "tests", "statement-deps"))
         os.makedirs(os.path.join(rep, "sub"))
         shutil.copy(me, os.path.join(rep, "scripts", "golden_merge.py"))
         shutil.copy(os.path.join(root, ".gitattributes"), os.path.join(rep, ".gitattributes"))
-        g = os.path.join(rep, "tests", "statement-deps", "T.txt")
 
         def git(*a, cwd=rep):
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + list(a),
-                                  cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-        steps = [git("init", "-q", "-b", "m"),
-                 git("config", "merge.stmtdeps.driver", "python3 -I scripts/golden_merge.py %O %A %B %L")]
-        put_g = lambda t: open(g, "w", encoding="utf-8").write(t)
-        put_g(base)
-        steps += [git("add", "-A"), git("commit", "-qm", "base"), git("checkout", "-qb", "side")]
-        put_g(theirs)
-        steps += [git("commit", "-qam", "side"), git("checkout", "-qb", "side2", "m")]
-        put_g(golden("0", ("a.x", "def", "5", "M"), B, C))
-        steps += [git("commit", "-qam", "side2"), git("checkout", "-q", "m")]
-        put_g(ours)
-        steps += [git("commit", "-qam", "ours")]
-        ok = all(s.returncode == 0 for s in steps)
-        m1 = git("merge", "-q", "--no-edit", "side", cwd=os.path.join(rep, "sub"))
-        check("through git: adjacent changes merge cleanly with the documented config",
-              ok and m1.returncode == 0 and read(g) == golden("0", x4, y5, C))
-        m2 = git("merge", "-q", "--no-edit", "side2", cwd=os.path.join(rep, "sub"))
-        u = git("diff", "--name-only", "--diff-filter=U")
-        check("through git: a constant changed differently on both sides is a conflict on its line",
-              ok and m2.returncode != 0 and u.stdout.strip() == "tests/statement-deps/T.txt"
-              and read(g) == lines(S0, "<<<<<<< ours", r("a.x", "def", "4"), "=======", r("a.x", "def", "5"),
-                                   ">>>>>>> theirs", r("a.y", "def", "5"), r("a.z", "def", "3")))
+            return subprocess.run(["git"] + list(a), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  universal_newlines=True)
+        setup = [("init", "-q"), ("config", "user.name", "t"), ("config", "user.email", "t@t"),
+                 ("config", "commit.gpgsign", "false"), ("config", "core.hooksPath", os.devnull),
+                 ("config", "merge.stmtdeps.driver", "python3 -I scripts/golden_merge.py %O %A %B %L")]
+        err = None
+        for s_ in setup:
+            r_ = git(*s_)
+            if r_.returncode:
+                err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
+                break
+        check("the scratch repository is set up" + ("" if err is None else " (%s)" % err), err is None)
+        if err is None:
+            # .gitattributes routes every golden statement-deps.sh writes,
+            # and only the goldens; the root import lists merge by union.
+            want = {"tests/statement-deps/%s.txt" % n: "stmtdeps" for n in listed}
+            want.update({"tests/statement-deps/" + n: "stmtdeps" for n in names})
+            want["tests/statement-deps/VerifiedCC.Main.\u03c0Statement.txt"] = "stmtdeps"
+            want["tests/statement-deps/Other.Main.SomeStatement.txt"] = "stmtdeps"
+            want["tests/statement-deps/elided.txt"] = "text"
+            want["tests/statement-deps/x.csv"] = "unspecified"
+            want["tests/statement-deps/sub/VerifiedCC.A.txt"] = "unspecified"
+            want["tests/VerifiedCC.A.txt"] = "unspecified"
+            want["VerifiedCC.lean"] = "union"
+            want["TrackerTheorems.lean"] = "union"
+            want["VerifiedCCSpec.lean"] = "unspecified"
+            want["VerifiedCC/VerifiedCC.lean"] = "unspecified"
+            r_ = subprocess.run(["git", "check-attr", "-z", "merge", "--"] + sorted(want), cwd=rep, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            parts = r_.stdout.decode("utf-8").split("\0")
+            got = {parts[i]: parts[i + 2] for i in range(0, len(parts) - 2, 3)}
+            for p in sorted(want):
+                check(".gitattributes: %s merges as %s" % (p, want[p]), r_.returncode == 0 and got.get(p) == want[p])
+            # Through git itself, from a subdirectory (git runs the driver
+            # from the worktree's top), with the documented config: a clean
+            # merge, and a conflicting one with a marker size from
+            # .gitattributes (%L).
+            with open(os.path.join(rep, ".gitattributes"), "a", encoding="utf-8") as f:
+                f.write("/tests/statement-deps/T.txt conflict-marker-size=11\n")
+            g = os.path.join(rep, "tests", "statement-deps", "T.txt")
+
+            def put_g(t):
+                with open(g, "w", encoding="utf-8") as f:
+                    f.write(t)
+            steps = []
+            put_g(base)
+            steps += [("add", "-A"), ("commit", "-qm", "base"), ("branch", "base")]
+            err = None
+            for s_ in steps:
+                r_ = git(*s_)
+                if r_.returncode:
+                    err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
+                    break
+            for br, t in (("side", theirs), ("side2", golden("0", x5, B, C)), ("ours", ours)):
+                if err is not None:
+                    break
+                for s_ in (("checkout", "-qb", br, "base"),):
+                    r_ = git(*s_)
+                    if r_.returncode:
+                        err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
+                put_g(t)
+                r_ = git("commit", "-qam", br)
+                if r_.returncode:
+                    err = "git commit %s: %s" % (br, r_.stderr.strip())
+            check("the scratch branches are set up" + ("" if err is None else " (%s)" % err), err is None)
+            if err is None:
+                m1 = git("merge", "-q", "--no-edit", "side", cwd=os.path.join(rep, "sub"))
+                check("through git: adjacent changes merge cleanly with the documented config",
+                      m1.returncode == 0 and read(g) == golden("0", x4, y5, C))
+                m2 = git("merge", "-q", "--no-edit", "side2", cwd=os.path.join(rep, "sub"))
+                u = git("diff", "--name-only", "--diff-filter=U")
+                check("through git: a constant changed differently on both sides is a conflict on its line, with %L's markers",
+                      m2.returncode == 1 and u.stdout.strip() == "tests/statement-deps/T.txt"
+                      and read(g) == lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"),
+                                           ">" * 11 + " theirs", r("a.y", "def", "5"), r("a.z", "def", "3")))
     except OSError as e:
         print("golden_merge: --selftest cannot set up or run a case: %s" % e, file=sys.stderr)
         return 2
@@ -481,11 +564,13 @@ def selftest():
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
-    if len(argv) not in (3, 4) or (len(argv) == 4 and not argv[3].isdigit()):
+    size = 7
+    if len(argv) == 4 and re.match(r"^[1-9][0-9]{0,3}$", argv[3]):
+        size = int(argv[3])
+    elif len(argv) != 3:
         print("usage: golden_merge.py BASE OURS THEIRS [MARKER-SIZE] | golden_merge.py --selftest", file=sys.stderr)
         return 2
-    return drive(argv[0], argv[1], argv[2], int(argv[3]) if len(argv) == 4 else 7)
-
+    return drive(argv[0], argv[1], argv[2], size)
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
