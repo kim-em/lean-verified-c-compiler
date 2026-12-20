@@ -948,7 +948,8 @@ completion condition of #514. C2 must
   `Mem.ReadOK` (VerifiedCCSpec/C/Mem.lean; its callers in Env.lean),
   `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (VerifiedCCSpec/C/Asm.lean;
   the latter before `Step.asmBad` classifies a response),
-  `EnvPlaceFail.readClosure` (Env.lean), and `Mem.SnapOK` at a return
+  `EnvPlaceFail.readClosure` (Env.lean), `ToAbi.agg` (`AbiBytes` after
+  `ExposeFrags`, Value.lean), and `Mem.SnapOK` at a return
   (VerifiedCCSpec/C/Mem.lean), used by `Step.retOut`
   (VerifiedCCSpec/C/Step.lean);
   `SemTestsLostFrag.bnd_read_only` pins `ReadOK`); for a live pointee that is the result on the
@@ -966,7 +967,7 @@ completion condition of #514. C2 must
   C2 makes a post-death copy's byte stable, which is more defined than
   DR 451; C2a extends `c17-145` and its row with it; C2 also covers the direct `Mem.intBytes` consumers outside
   `Mem.Decode`'s integer cases (`Mem.BFRead`, and the non-whole pointer
-  decodes `Decode.ptrInts` and `ptrIndet`; `wholePtr` takes no byte
+  decodes `Decode.ptrInts`, `ptrIndet`, `fnInts` and `fnIndet`; `wholePtr` takes no byte
   values), and a partly indeterminate result (`mixed`, through
   `Mem.intAByte`) keeps the resolved byte;
 * in `S_std`, indeterminacy propagates through assignment and arithmetic
@@ -1100,7 +1101,8 @@ and each PR chooses its fixtures, reviewed there.
    > `ExposeFrags.fragDead` and `RevealFrags.fragDead`, on the loads,
    > `Mem.BFRead`, `Mem.BFWrite` and the boundary reads `Mem.ReadOK`,
    > `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`
-   > and `ToAbi.agg` (#555). **C2b** covers the readers that reveal
+   > and `ToAbi.agg` (#555; a fragment `BFWrite` overwrites whole
+   > (`bfKept`) or `PadStore` replaces in padding reaches no reveal). **C2b** covers the readers that reveal
    > nothing: `Mem.SnapOK`, `SharedView.byte`, and the aggregate
    > argument's view (`ArgView.agg`, `byteView`) for the bytes the
    > argument must preserve, not padding (docs/C-SEMANTICS.md,

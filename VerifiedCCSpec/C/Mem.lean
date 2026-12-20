@@ -780,8 +780,9 @@ inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
   | addr {a} : RevealPtr m (.addr a) m
   | amb {b₁ b₂ i m' a} : Reveal m b₂ m' a → RevealPtr m (.amb b₁ b₂ i) m'
 
-/-- `ExposeFrags` without exposure: `fragLive` takes a `RevealPtr` step
-(a pointer-typed load of bytes that are not one pointer's fragments in
+/-- Split by `LivePtr` as `ExposeFrags` is, without exposure: `fragLive`
+takes a `RevealPtr` step (which, unlike `PtrToInt`, has no offset
+check) and `fragDead` a `RevealDead` step (a pointer-typed load of bytes that are not one pointer's fragments in
 order; the spike's twentieth review). -/
 inductive RevealFrags : Mem → List AByte → Mem → Prop
   | nil {m} : RevealFrags m [] m

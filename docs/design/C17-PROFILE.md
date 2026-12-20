@@ -1164,7 +1164,7 @@ each:
   PR 4: C2a on the loads that decode through `Mem.intBytes` and on the
   boundary reads that run `ExposeFrags` (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `ToAbi.agg`; pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
+  `ToAbi.agg`, for the bytes that survive its `PadStore`; pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
   `float_dead`, `double_dead`, `bool_dead_invalid`, `bnd_read_only`),
   C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
   (`snap_unplaced_any` pins the snapshot gap until then; for
@@ -1176,7 +1176,7 @@ each:
   provision of section 5.2 keeps it at the boundary, provided PR 4
   resolves the C2 byte under the run's placement before applying that
   provision's "any byte agreeing with the determinate bits", so that
-  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both;
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included (for `ToAbi.agg`, on the bytes that survive `PadStore`; a padding byte keeps the freedom 6.2.6.1p6 gives it); PR 4's regressions check both;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate

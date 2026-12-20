@@ -975,7 +975,7 @@ block is never a candidate of an integer-to-pointer conversion
 (`Mem.Cand`, `Mem.FunCand`), and the old pointer stays indeterminate
 (6.2.4p2): the address determines only the byte. Where `Mem.DeadAddr`
 allows no address, the read has no step (an address-space exhaustion
-state, *Placement*, #309). So the program `unsigned char saved, before; { int local; int
+state, *Lazy addresses, exposure, placements*, #309). So the program `unsigned char saved, before; { int local; int
 *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0];
 memcpy(&saved, q, 1); }` (`__builtin_memcpy` in the units) and then
 `saved == before` gives 1, as C17 gives on the pinned target, where a
@@ -1017,8 +1017,10 @@ byte: an environment read (`Mem.ReadOK`, `AsmOps.read` for `asm`), the
 byte checks of a violating `asm` response's prefix (`AsmBadOps.read`)
 and of a failed sharing closure (`EnvPlaceFail.readClosure`), and the
 bytes of an argument or result of a call by value (`ToAbi.agg`, #555;
-its padding is `PadStore`'s, 6.2.6.1p6) run `Mem.ExposeFrags` first, as
-a load does, and so constrain the byte to the copied one (an environment read's,
+whose `PadStore` runs before `Mem.ExposeFrags`, so a fragment in its
+padding may be replaced and need not reach the environment, 6.2.6.1p6,
+6.5.2.2p4) run `Mem.ExposeFrags` first, as a load does, and so constrain
+each fragment that reaches them to the copied byte (an environment read's,
 `Mem.ReadOK`'s: `SemTestsLostFrag.bnd_read_copied`, `bnd_read_only`,
 `bnd_read_other`). In a pointer member of an argument, that is the
 value C17 keeps where the member still represents a live pointer (one
@@ -7361,7 +7363,7 @@ the arm with the call remains; `early_read_vol_after_arm_ub`: the
 judgement once only the call-free arm's value is left). C17 also has the
 order with the read of `v` first (6.5.16p3). The report is later, so the
 compiler must produce the read of `w` first, a stricter obligation,
-never a weaker one. <a id="c17-124"></a>*More defined than C17 (6.7.3p6, 6.5.16p3, 6.5.16.2p3): forbids* cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, and, since C2a of the indeterminate-read fix, before any of its events when the early read would record a dead block's address (`Mem.RevealDead.fresh`), so that the read is not made early at all (`compoundRead`, `earlyVolObj`).
+never a weaker one. <a id="c17-124"></a>*More defined than C17 (6.7.3p6, 6.5.16p3, 6.5.16.2p3): forbids* cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, and, since C2a of the indeterminate-read fix, before any of its events when the early read would record a dead block's address (`Mem.RevealDead.fresh`), so that the read is not made early at all (`compoundRead`, `earlyVolObj`). This is the non-volatile-access verdict (6.7.3p6) only: a load that fails for some placement, such as a `_Bool` trap representation (6.2.6.1p5), stays reported early by `RedUB.earlyRead`.
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
 read-modify-write* below). Accesses to volatile bit-fields have no
@@ -12722,7 +12724,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Volatile accesses](#c17-58) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
-| [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3, 6.5.16.2p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, or before any of them when that read would record a dead block's address (C2a) |
+| [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3, 6.5.16.2p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object, or before any of them when that read would record a dead block's address (C2a); the non-volatile-access verdict only, as a load that fails for some placement (6.2.6.1p5) stays reported early (`RedUB.earlyRead`) |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
 | [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | (withdrawn: lean-c-frontend 83f9764 evaluates every non-constant order, and the GNU `weak` operand of a sized compare-exchange, `_n` or of 1, 2, 4, 8 or 16 bytes, `__int128` included, #152, #158; the unsized generic `libatomic` call, of another size, drops `weak`, as GCC does) |
@@ -13583,8 +13585,9 @@ ruling on #440 PR 3, ledger 104).
 flagged). An object-pointer-typed read of bytes that are not one pointer's eight
 fragments in order, such as `y.p` after `y.n = n` for `union { int *p;
 unsigned long n; } y` with an integer `n`, or after a
-`__builtin_memcpy` of an integer's bytes into a pointer object, decodes
-in one of two ways. If any byte is indeterminate (`undef`; not a dead
+`__builtin_memcpy` of an integer's bytes into a pointer object, decodes,
+once `Mem.RevealFrags` succeeds (it can fail for a dead block with no
+`Mem.DeadAddr`), in one of two ways, by `Mem.intBytes`. If any byte is indeterminate (`undef`; not a dead
 pointer's fragment, `Mem.intByte`), the result is a `mixed` value
 (`Mem.Decode.ptrIndet`), whose uses that need a pointer are undefined.
 Otherwise it is the integer-to-pointer conversion of the address the
@@ -14047,7 +14050,9 @@ the first entry, from the environment, never had a refusal.
     after the call decide the reload; if the call ends the referent's
     lifetime, a surviving fragment gives the byte of its pointer's
     address after `Mem.norm`, `Mem.intByte`, and the reload is
-    `Mem.Decode.ptrInts`'s, whose candidates, `Mem.Cand`, are live), so, where
+    `Mem.Decode.ptrInts`'s when every byte resolves, whose candidates,
+    `Mem.Cand`, are live, and `Mem.Decode.ptrIndet`'s when one does not,
+    such as a `.undef` byte the environment's callback copied in), so, where
     the reconstructed bytes are determinate, the reload of `p` has
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,
@@ -14132,7 +14137,9 @@ profile refusal):
   the other reads: non-character ones, a `register`-like object's
   character member read (`c17-146`). Keeping it out means refusing every read of an object that
   may be uninitialised. Separately, a return's snapshot and the shared
-  view lose a dead pointer's fragment's value until C2's second PR
+  view lose a dead pointer's fragment's value when the dead block still
+  has no recorded address, and an aggregate argument's view (`byteView`)
+  loses it, recorded or not, until C2's second PR
   (`c17-143`, `c17-144`), including in an initialised object holding a copy made
   while the pointee lived, which a refusal of uninitialised reads would
   not keep out. Its case of a plain multi-byte integer read (not
