@@ -138,7 +138,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `cd0ea7c5` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `9d5795b4` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -1861,6 +1861,8 @@ operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
 (`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
+frontend's own `Builtin.alloca` (`__builtin_alloca`, its aligned forms and
+GCC's `alloca` spelling, lean-c-frontend#365), the
 embedder's other than a `__builtin_alloca` that the embedder declares
 exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
 `Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
@@ -1875,7 +1877,8 @@ outside the slice (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated.
 At the builtin's own position the execution is stuck, not undefined in an
 operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
-elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+elementwise builtins, `nodes_without_rule_stuck`; for `Builtin.alloca`,
+`alloca_node_stuck`). An operand of the
 enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
 still be evaluated, and can be undefined: in
 `__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
@@ -1938,7 +1941,8 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, and the embedder's builtins other than a
+`__builtin_va_arg_pack_len`, the frontend's `Builtin.alloca`, and the
+embedder's builtins other than a
 `__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
 `Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
@@ -2224,7 +2228,13 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   side effect is not evaluated. GCC may answer 1 for more operands after
   optimisation. 0 is the answer its manual permits whenever it cannot
   show that the operand is constant, so the frontend's answer is a
-  correct one.
+  correct one. The answer may also be 1 where GCC 14 gives 0: for an
+  expression whose value an address comparison of distinct objects
+  decides (`int a, b, x;` and `(&a == &b) ? (double)x : 1.0`, which is
+  the constant 1.0, as clang answers; GCC's answer depends on its
+  version and the expression's shape). A comparison of two C names of
+  one symbol is the exception, lean-c-frontend#382, refused for now
+  (*Names sharing a symbol and `__builtin_constant_p`*).
 - `__builtin_assume_aligned` and `__builtin_prefetch` are rejected by the
   frontend (`unsupported.builtin`), so they have no node and no rule
   here. When the frontend adds them, the intended meanings are as
@@ -5234,8 +5244,10 @@ profile refuses VLA syntax before elaboration (`profile.vla`), which also
 catches what elaboration erases (a parameter `int a[static n]` is
 adjusted to `int *`, with no VLA node left), and the AST slice check
 refuses the VLA constructs the elaborated program keeps
-(`Frontend/Slice`: `slice.vla`, and `slice.builtin` for an embedder
-builtin; `vla_nodes_rejected`), so no
+(`Frontend/Slice`: `slice.vla`, `vla_nodes_rejected`, and
+`slice.builtin` for an embedder builtin and for the frontend's
+`Builtin.alloca`, which the driver's profile refuses first,
+`profile.alloca`, `frontend_alloca`), so no
 proof covers them yet: the rules below are the specification a later
 slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
 `SemTestsVlaFrontend.lean` on C source through the pinned frontend.
@@ -5520,12 +5532,16 @@ typedef that sets no bound (*Excluded* below).
   fixed-stride subtraction of `Row **` pointers is refused for it
   (`vmPtrDiffFixed`, *Intake refusals for VLAs*). <a id="c17-123"></a>*More defined than C17 (6.7.6.2p6): forbids* assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption).
 * **`__builtin_alloca`** (`Step.alloca`, `allocaUB`, `Red.allocaUnfold`,
-  `IsAlloca`). The frontend knows no `alloca` and rejects the call
-  (`unsupported.builtin`). An embedder that declares it
-  (`Options.builtins`, with the declaration `allocaDecl`:
-  `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
-  node, `.builtin .embedder args "__builtin_alloca"`, with its operand
-  converted to `unsigned long` (`frontend_alloca`). **Model choice:**
+  `IsAlloca`). Since lean-c-frontend#365 the frontend has a node of its
+  own for the call, `Builtin.alloca` (also for `__builtin_alloca_with_align`,
+  its `_and_max` form and GCC's `alloca` spelling), which these rules do
+  not cover: it is stuck (`bitWidthOk`), the intake refuses it
+  (`slice.builtin`, `frontend_alloca`) and the driver's profile refuses
+  it first (`profile.alloca`), until milestone 9 admits it. An embedder
+  that declares it (`Options.builtins`, with the declaration
+  `allocaDecl`: `void *__builtin_alloca(unsigned long)`) still gets an
+  embedder builtin node, `.builtin .embedder args "__builtin_alloca"`,
+  with its operand converted to `unsigned long`. **Model choice:**
   the semantics gives that node, in a unit whose first declaration of
   the name in `builtins` is `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
@@ -5610,8 +5626,10 @@ Not covered, stuck:
   `return`'s VLA cleanup). The intake refuses these programs for
   themselves (*Intake refusals for VLAs*), so no program it accepts
   reaches it;
-* `__builtin_alloca_with_align`, like any embedder builtin other than
-  `__builtin_alloca`;
+* the frontend's `Builtin.alloca` node (`__builtin_alloca` without the
+  embedder's declaration, `__builtin_alloca_with_align` and
+  `__builtin_alloca_with_align_and_max`, lean-c-frontend#365), like any
+  embedder builtin other than `__builtin_alloca`;
 
 Excluded, wrong until the frontend is fixed:
 
@@ -5821,8 +5839,24 @@ operand or the intake to refuse it (lean-c-frontend
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
 
-`alloca` through the libc name (a macro for `__builtin_alloca` in
-glibc's `<alloca.h>`) is the builtin once the embedder declares it.
+`alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
+`__builtin_alloca`, expands to the embedder builtin once the embedder
+declares it, and to the frontend's `Builtin.alloca` otherwise. A call of
+`alloca` itself, written so that no macro expands (`(alloca)(n)`, C17
+6.10.3p10, or without the header), is the frontend's `Builtin.alloca`
+whatever the embedder declares (the frontend recognises the spelling
+first) only where GCC compiles it as the builtin: in the GNU dialects,
+of an `alloca` with external linkage declared `void *()` or with a
+pointer result and one integer parameter of `size_t`'s width (not
+`_Bool`), as `void *alloca(size_t)` (the frontend's `allocaFunction?`;
+a use of such an `alloca` it cannot give the builtin's meaning, such as
+its address or a call of `void *alloca()` with a `double`, is its
+`unsupported.builtin`). Any other `alloca`, such as an
+`int alloca(int)` with external linkage (GCC compiles a call of it as an
+ordinary call, warning of the conflict with the builtin), a
+`static void *alloca(int)` the unit defines, or any in the ISO
+dialects, is an ordinary function. The builtin forms are refused, as
+above.
 `IsAlloca` checks the declaration the frontend used, the first of the
 unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
 with another declaration of that name first (one taking an `int`, say)
@@ -7191,7 +7225,7 @@ size the table at hand does not give, all its bytes (a flexible one,
 every byte to the structure's end, `volRanges_flexible_enum`); ranges that meet are joined, across array elements
 too, `volRanges_adjacent`, `volRanges_elements_join`; the ranges of a union's members are merged,
 and those of the structures and unions the object holds are computed
-once each, from the type asked for, `volTable`, `compMemo`), and an access of one or more bytes that intersects
+once each on an acyclic table, from the type asked for, `volTable`, `compMemo`; for the fallback on a synthetic cyclic table see `volTable`), and an access of one or more bytes that intersects
 one (`VolHit`) is undefined: `*(int *)&v` for `volatile int v`, or
 `*(char *)&v`, read or written (`cast_read_vol_wrong`, from the
 expression, with `cast_read_plain_steps` for a plain `int v`;
@@ -10297,6 +10331,27 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 `i` of the startup memory is symbol `i` of `Linked.syms`; the string
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
+
+**Names sharing a symbol and `__builtin_constant_p` (temporary
+refusal).** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
+symbol several C names (`Program.sharedGlobals` or
+`Program.sharedFunctions` non-empty, system headers' declarations
+included) and whose preprocessed tokens include `__builtin_constant_p`
+(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
+frontend takes such names for different objects, and can fold
+`__builtin_constant_p` of an expression comparing their addresses to 1,
+discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
+bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
+(lean-c-frontend#382), and the fold drops the references that
+`slice.asm-shared` refuses. In the static initialisers of
+`tests/intake/driver-accept` it folds the comparison itself to unequal,
+GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
+array sizes, enumerators and bit-field widths refuse it. A static
+initialiser that applies a GNU bit or overflow builtin to such a
+comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
+`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
+constant: a difference of acceptance, not of value. TODO: lifted with
+the pin of the frontend's fix.
 
 **Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
 (decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
@@ -14272,7 +14327,13 @@ subexpressions it folds to values (`StaticInit.evalArith`, and those
 `(_Bool)(a + 100)`, whose violation `InitExprsOK` sees, while `int x =
 (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
 (_Bool)(a + 100) ? a + 1 : a;` would hide it (the elaborated program
-has the folded value, not the 6.5.6p8 violation). A kept operand is
+has the folded value, not the 6.5.6p8 violation). Since
+lean-c-frontend#357 the frontend refuses each of those three itself
+(`init.not-constant`), since the conversion is not the `_Bool` object's
+own; it does not check an unselected arm (`_Bool f = 1 ? 1 :
+(_Bool)(a + 100);`), which the driver's scan refuses, and an overflow
+of the index is its `const.overflow`, which the driver refuses first
+(`driver.overflow`). A kept operand is
 checked only where its symbols have blocks: `C.usedSyms` counts the
 flattened addresses, not the typed initialisers, so with `extern int
 a[2];` defined only by foreign code and named nowhere else the typed
@@ -14542,6 +14603,19 @@ earlier check of the driver) reports only those, with no placement
 refusal.
 
 ## Known imprecisions (TODO)
+
+* **A known wrong value in the frontend's folding: `__alignof__` of an
+  object with a non-natural alignment.** GNU `__alignof__` applied to an
+  expression that designates an object declared with an alignment other
+  than its type's (`aligned`, raised or lowered) folds to a constant the
+  semantics then takes as written, and for some spellings it is not
+  GCC's: with `extern long a __attribute__((aligned(4)));`,
+  `__alignof__(*&a)` is 8 where GCC gives 4, and with `aligned(16)` it
+  is 8 where GCC gives 16. The intake does not refuse it yet: the folded
+  constant names nothing, and a later plain redeclaration can reset the
+  alignment the unit records for the object (lean-c-frontend#356; the driver's refusal of
+  `__alignof__` of an expression is #899). This is a wrong value, not a
+  less-defined case.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
@@ -16552,8 +16626,10 @@ allocation, lifetime to the function's return, size 0, unplaceable and
 indeterminate sizes and its dependence on the declaration;
 `SemTestsVlaFrontend.lean` checks the statements and nodes the frontend
 emits for them (bounds, size expressions, block locals, parameters),
-its rejection of jumps into a VLA's scope, and `__builtin_alloca` as an
-embedder builtin.
+its rejection of jumps into a VLA's scope, and `__builtin_alloca` and
+its aligned forms as the frontend's `Builtin.alloca` node, refused by the
+profile and the intake, and `__builtin_alloca` as an embedder builtin
+once the embedder declares it.
 `VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
 atomic types' sizes, chunks and compatibility, lock-freedom, loads and
 stores with the orders they allow, exchange, read-modify-writes on

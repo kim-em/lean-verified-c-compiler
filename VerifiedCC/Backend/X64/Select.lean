@@ -241,6 +241,7 @@ def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k
   | .vload (t := t) x p _ _, k => (fixedFor (.vload t)).lower (ET opt) (x, p) k
   | .vstore (t := t) p v _, k => (fixedFor (.vstore t)).lower (ET opt) (p, v) k
+  | .ptrAddDyn .., k | .ptrDiffDyn .., k => (fixedFor .dyn).lower (ET opt) () k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
@@ -249,6 +250,7 @@ def selInst (opt : List Rule) : Cfg.Inst → Nat → List Mx.Instr × Nat
   | .op i, k => selInstr opt i k
   | .alloc ss, k => (fixedFor .alloc).lower (ET opt) ss k
   | .free ss, k => (fixedFor .free).lower (ET opt) ss k
+  | .dynAlloc .., k | .alloca .., k => (fixedFor .dyn).lower (ET opt) () k
 
 /-- The code before a terminator, and the terminator, by its fixed rule,
 from scratch index `k`; and the next free index. -/
@@ -451,6 +453,8 @@ def termTemps : Cfg.Term → List (Nat × Sty)
 def instTemps : Cfg.Inst → List (Nat × Sty)
   | .op i => i.temps
   | .alloc _ | .free _ => []
+  | .dynAlloc _ n => n.temps
+  | .alloca x n => (x.idx, .ptr) :: n.temps
 
 /-- The temporaries a block mentions: its parameters, its instructions'
 and its terminator's. -/

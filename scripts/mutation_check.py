@@ -7860,7 +7860,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 728, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 734, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -15204,9 +15204,10 @@ MUTATIONS += [
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
-# --- Milestone 4, volatile, part (c1): a non-volatile access that touches a
-# byte of a volatile subobject is undefined (C17 6.7.3p6), with each block's
-# volatile bytes (`volRanges`) recorded at every allocation.
+# --- Milestone 4, volatile, part (c1): a non-volatile access to an object
+# defined volatile is undefined (C17 6.7.3p7 (N1570's p6)): by designation for
+# a named lvalue, by the block's volatile bytes (`volRanges`, recorded at every
+# allocation) where the designation is not recovered.
 MUTATIONS += [
     dict(id="m4vc1-volobj",
          what="RedUB.volObj: a non-volatile access to a volatile object is never undefined",
@@ -15449,10 +15450,10 @@ MUTATIONS += [
          hunks=[("  0 < n ∧ ∃ r ∈ rs,", "  0 ≤ n ∧ ∃ r ∈ rs,")],
          test=(VOL_TESTS, "empty_no_hit")),
     dict(id="m4vc1-voltable-rounds",
-         what="volTable: one level only, so a structure nested in another is volatile at all its bytes",
+         what="volTable: one level only, so the ranges a structure inherits from an unqualified nested one are lost",
          file=C_VOLF,
-         hunks=[("(fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1)",
-                 "(fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] 1")],
+         hunks=[("(fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1)",
+                 "(fun d tab => compRanges T cs tab d) (fun _ => []) [] 1")],
          test=(VOL_TESTS, "volRanges_nested")),
     dict(id="m4vc1-typesize-2d",
          what="typeSize: an array of arrays has no size, so a member of that type has no ranges",
@@ -15657,7 +15658,7 @@ MUTATIONS += [
                  "    match some acc with\n    | some acc =>\n      subscriptObj X (natIdx acc)\n")],
          test=(VOL_TESTS, "char_and_void_trip_designation")),
     dict(id="m4vc1-voltable-deps",
-         what="volTable: the structures and unions a member holds are not computed, so a structure nested in another has no ranges",
+         what="volTable: the structures and unions a member holds are not computed, so the ranges inherited from unqualified nested ones are lost",
          file=C_VOLF,
          hunks=[("  d.members.toList.flatMap (topComps ·.type)\n", "  []\n")],
          test=(VOL_TESTS, "volRanges_nested")),
@@ -15665,12 +15666,12 @@ MUTATIONS += [
          what="compMemo: the fallback past the levels is not kept, so the entry that needs it reads none",
          file=C_VOLF,
          hunks=[("    | some d => (base d, memo.insert c (base d))\n", "    | some d => (base d, memo)\n")],
-         test=(VOL_TESTS, "volRanges_cyclic")),
+         test=(VOL_TESTS, "compMemo_base_kept")),
     dict(id="m4vc1-voltable-fuel",
-         what="volTable: no levels, so every structure and union is volatile at all its bytes",
+         what="volTable: no levels, so no structure or union has ranges",
          file=C_VOLF,
-         hunks=[("(fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1)",
-                 "(fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] 0")],
+         hunks=[("(fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1)",
+                 "(fun d tab => compRanges T cs tab d) (fun _ => []) [] 0")],
          test=(VOL_TESTS, "volRanges_nested")),
     dict(id="m4vc1-accessed-intptr",
          what="accessed: GNU i += p makes no access, so it is not RedUB.volObj on a volatile object",
