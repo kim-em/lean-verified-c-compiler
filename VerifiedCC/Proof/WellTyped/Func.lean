@@ -58,13 +58,30 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
   rw [hasVolatile_eq] at this ⊢
   simp [Slice.QualType.volatileHeld, Slice.CType.volatileElem, this, hv]
 
+/-- An unqualified floating type (`Slice.Ty.flt`'s, #869) is `Good`. -/
+theorem good_float {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
+    (hp : plainQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
+  rw [plain_iff.1 hp]
+  refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+  intro c hc; cases hc
+
 theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
     (h : Slice.QualType.object? q = some (τ, n)) : Good cs q ∧ 16 % τ.size = 0 := by
   generalize hq : q = q' at h ⊢
   obtain ⟨t, qs, w⟩ := q'
   unfold Slice.QualType.object? at h
   split at h
-  · rename_i e n' qs' w' heq
+  -- Arrays of `float` and of `double` (#869).
+  iterate 2
+    · rename_i heq
+      cases heq
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        cases h
+        exact ⟨good_array (sliceQuals_vol hc.1.1) (good_float hc.1.2), by decide⟩
+      · cases h
+  · rename_i heq
     cases heq
     split at h
     · rename_i hc
