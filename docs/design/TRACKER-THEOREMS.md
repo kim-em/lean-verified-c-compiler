@@ -198,10 +198,14 @@ contract of the function called, at that call.
 `homeOf S f`, follows the existing rule for a scalar contract: a type
 that refers to no composite has home unit 0, as `Libc.putchar` fixes it,
 and `ExtDefOK` compares that index exactly. A type that refers to a
-composite (`fputs`'s `FILE *`) has as home the first unit that declares
-the function with a prototype through `<stdio.h>`, so that `FILE` is in
-its tables. A unit with only a compatible non-prototype declaration does
-not count (C17 6.7.6.3p15). `WorldFits` checks that such a unit exists.
+composite (`fputs`'s `FILE *`) has as home the first unit whose own
+tables give the function a prototyped type compatible with the
+contract's, with `FILE` the structure type of that unit's tables the
+type refers to. That is a fact the AST keeps; which header the
+declaration came through is not (`DeclProvenance` records the file, not
+the include chain), so it is not part of the rule. A unit with only a
+compatible non-prototype declaration does not count (C17 6.2.7,
+6.7.6.3p15). `WorldFits` checks that such a unit exists.
 The `extDefs` records of section 8.4 use the same home.
 
 ### 3.2 Symbol addresses
@@ -238,10 +242,15 @@ def SymsAt (S : C.Linked) (W : World) (c₀ : C.State × List C.Event) (syms : S
 
 - **A world that does not fit fails the theorem.** So does a link that is
   not well formed: `(S os).WF` is the template's first conjunct. Units
-  with incompatible declarations make `C.openInit` unsatisfiable (C17
-  6.2.7p2, 6.9p5), so the universal conjunct alone would be vacuous;
-  `Realizable`, which needs an `openInit` witness, would also fail, but
-  the explicit conjunct states the requirement directly.
+  with incompatible declarations of a symbol in the link's `syms` (one
+  used or defined) make `C.openInit` unsatisfiable (C17 6.2.7p2, 6.9p5),
+  so the universal conjunct alone would be vacuous; `Realizable`, which
+  needs an `openInit` witness, would also fail, but the explicit
+  conjunct states the requirement directly. Declarations of a symbol
+  nothing uses or defines are not in `syms`, and `Linked.WF`'s
+  `sameObjType` and `sameFunType` do not see them: `extern int x;` and
+  `extern float x;` with `x` unused is accepted, more defined than C17
+  (docs/C-SEMANTICS.md, c17-71). So the rejection fixture uses `x`.
   `Main.compile_safe` needs `WF` too, as fib's `machine_run` shows.
 - **A missing or misspelt name fails the theorem.** `WorldFits` is a
   conjunct of the C theorem, not a premise (section 3.3), and is proved
@@ -626,7 +635,9 @@ include directories and generation directory), reading a fetched
 record's sources from `$BENCH_CACHE` after bench/fetch.sh's digest
 check. The requirements:
 
-1. **The proved AST is the measured compilation's.** One elaboration
+1. **The proved AST is the recording compilation's, and that
+   compilation produced the measured object** (requirement 2; the
+   timed attempts' own ASTs are not compared). One elaboration
    yields both the AST document and the list of files its preprocessing
    read. The AST record names only the system files a unit's tokens come
    from, so a quoted header of macros only would leave no trace; the
@@ -802,8 +813,8 @@ The rules every contract follows:
    the others) in its home unit, `homeOf S f` (section 3.1).
    `ExtDefOK` checks it against every unit's declaration (6.2.7p2). The
    home is unit 0 for a type with no composite, and for `FILE`-typed
-   functions the first unit that declares the function with a prototype
-   through `<stdio.h>`, so `FILE` is in its tables (section 3.1).
+   functions the first unit whose tables give it a compatible prototyped
+   type over that unit's `FILE` (section 3.1).
 4. **A pointer argument designates its object by provenance.** A string
    or a byte range is read through the argument's `PtrView`. Some block
    among its `blocks` must contain the whole string, up to and including
@@ -1141,6 +1152,9 @@ fail for `m.alloc n 1` whatever `p % 16` is.
   - The tests: `malloc` at `p`, a release, then another function's
     allocation at `p` (`free(p)` refused); a fresh `malloc` at the same
     base (accepted); and `free(NULL)` with no operation (accepted).
+    Also, after `malloc(8)` returns `p`, `free(p + 1)` refused and
+    `free(p)` accepted, and `free(p)` after a release with no
+    reallocation refused.
   - Owner `.envHeap` is not enough, because every block the environment
     announces has that owner (the argv strings, a library call's
     buffers).
@@ -1605,12 +1619,15 @@ parameter's `incoming.ty`), not the declared function type or the
 parameters' local types: `int f(x) char x; { return x; }` receives a
 promoted `int` (C17 6.5.2.2p6), so a 32-bit scalar fits it (a positive
 fixture). The number of arguments equals the number of parameters; each
-argument's ABI shape is the one `CallInShape` demands for its parameter (a pointer parameter gets
+argument's ABI shape is the one `CallInShape` demands for its parameter (an object or `void` pointer parameter gets
 a buffer argument, an `int` parameter a 32-bit scalar); each scalar's
 value decodes at its parameter's type (`OfAbiList`: a `_Bool` takes 0 or
 1 only); each buffer index, offset and output extent is inside its
 buffer; the sizes are positive; and each alignment is a power of two
-(zero is refused, and tested; C17 6.2.8p4). `Realizable` (section 3.3) then shows that the call is in fact
+(zero is refused, and tested; C17 6.2.8p4). A function-pointer
+parameter is refused in this descriptor format (it decodes through
+`OfAbi.funPtr`, not as a buffer; C17 6.3.2.3), tested with `int f(void
+(*cb)(void))`. `Realizable` (section 3.3) then shows that the call is in fact
 made and returns.
 
 `callTop fa c`'s first response is a `callIn` at exactly `fa`. Its
@@ -1961,7 +1978,9 @@ Says W P b ∧ Exits W 0 b`; `Exits` alone is not an accepted fact form. The sta
 conjuncts. The status is the 32 bits passed to `exit`, as `hostedTop`
 records them. C17 leaves the form of the status the host gets
 implementation-defined (7.22.4.4p5). On Linux the host observes the low
-8 bits (`hostedTop`'s documentation).
+8 bits (`hostedTop`'s documentation). The tests refuse `Exits W 0` for
+a completed `retOut` of 256 and for `.exit 256`, and accept both zero
+cases, so a comparison of the low byte only is caught.
 
 ## 10. Kim's principle: spec, then math
 
