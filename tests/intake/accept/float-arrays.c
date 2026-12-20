@@ -8,8 +8,9 @@
    declared double and read back as that double (C17 6.2.6.1p4, 6.5p7).
    The bits of a signalling NaN with a payload and of -0.0 are kept
    through typed element copies (docs/design/FLOATS.md, F9) and through
-   __builtin_memcpy (C17 6.2.6.1p4). Every pointer stays within the
-   array it was formed from. Prints with putchar only, so that it also
+   __builtin_memcpy (C17 6.2.6.1p4). Every pointer stays within, or
+   one past, the array it was formed from, and only elements are
+   dereferenced. Prints with putchar only, so that it also
    links freestanding. */
 int putchar(int c);
 void env_fill(double *p, int n);

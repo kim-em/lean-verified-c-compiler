@@ -43,7 +43,16 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   the shared two-unit fixture's `int table[4]`, and, since aggregates PR
   C, arrays of such arrays, to any depth (`int m[2][3]`,
   `QualType.object?`); pointers may point to those arrays (`Ty.arr`:
-  `int (*)[3]`, the type `m` decays to, `QualType.elem?`).
+  `int (*)[3]`, the type `m` decays to, `QualType.elem?`). Since #869,
+  with or without the floats flag, objects may be arrays, to any depth,
+  of unqualified `float` and `double`, and pointers may point to those
+  and to unqualified `float` and `double` (`Ty.flt`, never a value's
+  type: `QualType.slice?` gives no floating type), as storage and
+  addresses; their floating values, and a floating element's
+  designator, need the flag. A structure's or a union's floating array
+  member is initialised by stores at its elements' offsets (an
+  automatic initialisation through an array of arrays is refused for
+  every element type, `rowsOnPath`) and, with the flag, subscripted.
   Objects may also be structures and unions, and one-dimensional arrays
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
@@ -57,8 +66,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
   (a structure or union member of such a type is carried by its enclosing
   aggregate, as any member is), no
-  structure or union parameters or results, no enums, floating types or
-  function pointers, no complex or atomic types, no variable length
+  structure or union parameters or results, no enums, floating values
+  or scalar objects (without the flag) or function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -195,12 +204,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   arithmetic, comparisons, negation, truth values and conversions (to and
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
-  floating computation type. Since #869 also arrays of them and pointers
-  to them, with their element accesses (`Ty.flt`), and a structure's or
-  a union's floating array member, initialised by stores at its
-  elements' offsets (an automatic initialisation through an array of
-  arrays is refused for every element type, `rowsOnPath`) and
-  subscripted. Not: qualified ones, the floating builtins, a file-scope
+  floating computation type, and the element reads and writes of the
+  floating arrays below. Not: qualified ones, the floating builtins, a file-scope
   `#pragma STDC FENV_ACCESS` (`fenvPragmas`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
@@ -372,9 +377,10 @@ end
 
 mutual
 /-- The slice type of a `CType` (without its own qualifiers), if it has one.
-A pointer's target is a slice type, a structure or union, `void`, or an
-array of the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR
-C). -/
+A pointer's target is a slice type, a structure or union, `void`, an
+unqualified `float` or `double` (`Ty.flt`, since #869), or an array of
+the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C, and
+`double (*)[3]`). -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
@@ -503,9 +509,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer, pointer and floating types, const or not, not volatile, the float and double elements and pointees unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, the float and double elements and pointees unqualified)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be

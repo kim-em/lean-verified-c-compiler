@@ -2325,13 +2325,13 @@ private def floatsOnly (src : String) : Bool :=
 #guard idsAt? true "int f(double *p, double *q) { return (int)(q - p) + (p < q); }" == some []
 #guard idsAt? true "double f(void) { double m[2][2]; double (*r)[2] = m; r[1][0] = 1.0; return m[1][0]; }" == some []
 -- Not yet: a qualified floating pointee or element (#870), `long double`.
-#guard (idsAt? true "double f(const double *p) { return *p; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(const double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 -- Each format on its own: a qualified `float` pointee or element, and a
 -- zero-length innermost dimension (GNU C), of either.
-#guard (idsAt? true "float f(const float *p) { return *p; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(const float *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
@@ -2341,13 +2341,19 @@ private def floatsOnly (src : String) : Bool :=
 -- in a function with no other floating value; an address formed by
 -- arithmetic or decay is not, but a floating element's designator is
 -- refused even under `&` (`checkExpr` checks it with `checkObjTy`).
-#guard (idsAt? false "double f(double *p) { return *p; }").map (· != []) == some true
 #guard idsAt? false "int f(double *p) { (void)*p; return 0; }" == some ["slice.type"]
 #guard idsAt? true "int f(double *p) { (void)*p; return 0; }" == some []
 #guard idsAt? false "double *f(void) { static double a[2]; return a + 1; }" == some []
 #guard idsAt? false "double *f(void) { static double a[2]; return &a[1]; }" == some ["slice.type"]
 #guard idsAt? false "double *f(double *p) { return &*p; }" == some ["slice.type"]
 #guard idsAt? true "double *f(void) { static double a[2]; return &a[1]; }" == some []
+-- A conversion to a floating pointer from a character array (`c17-129`'s
+-- floating destination, Q3: no refusal), and the read of such a buffer
+-- as a `double` (`c17-3`, more defined than C17).
+#guard idsAt? false "int f(void) { unsigned char b[8]; double *p = (double *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char b[8]; double *p = (double *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char b[8]; float *p = (float *)b; return p != 0; }" == some []
+#guard idsAt? true "int f(void) { unsigned char buf[16] = {0}; double *p = (double *)buf; return *p == 0.0; }" == some []
 -- A structure's or a union's floating array member: defined, initialised,
 -- and since #869 its elements read and written through `double *`.
 #guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
@@ -2582,8 +2588,10 @@ theorem flt_array_object :
       (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
   decide
 
-/-- An array of a floating type has its element's alignment, or 16 from
-16 bytes (`checkAlign`, reading `Ty.size` of `Ty.flt`, #869). -/
+/-- An array object of a floating type (a global or a standalone local,
+whose alignment `checkAlign` checks) has its element's alignment, or 16
+from 16 bytes (`checkAlign`, reading `Ty.size` of `Ty.flt`, #869); an
+array member's offset is its structure's layout's, not this. -/
 theorem flt_array_align :
     ((checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 8 true).rejections.isEmpty,
       (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 2)) {} none) 16 true).rejections.isEmpty,

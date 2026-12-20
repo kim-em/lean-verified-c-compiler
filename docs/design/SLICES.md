@@ -1299,7 +1299,8 @@ while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it 
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
-  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  target only, never a value's type (as `Slice.Ty.flt` is, since #869,
+  for an unqualified `float` or `double` element or target). `Slice.QualType.elem?` gives it: a
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and
