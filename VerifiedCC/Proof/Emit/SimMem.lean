@@ -995,7 +995,7 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
       rw [valBytes_low]
       show (List.range w.bytes).mapM _ = _
       exact mapM_range_of _ _ (bytesOf_length w v) fun i hi => by
-        rw [hbyte, if_pos ⟨by omega, by omega⟩, show p + i - p = i by omega]
+        rw [hbyte, ite_eq_left ⟨by omega, by omega⟩, show p + i - p = i by omega]
     · have ht' : t' = ⟨t'.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
         cases t'; simp only at ht'pc ⊢; rw [ht'pc, hnext]
       rw [ht']

@@ -228,7 +228,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
       mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2
       heap := hheap'
-      calls := by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls
+      calls := by show activeCalls _ = _; simp only [List.append_nil]; exact hcalls
       room := hroom }
 
 /-- **An external call**: the source passes the flat machine's ABI

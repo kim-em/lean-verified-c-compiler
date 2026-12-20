@@ -1172,7 +1172,7 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     fun hs hc => hov ⟨hs, hc⟩
   have hexec : Mx.exec E.P E.FL (Mx.accReserved E.FL a stk) a m (.div sg w q r x y) =
       .ok (divRegs a.regs sg w q r x y, m) := by
-    simp only [Mx.exec, h0, hov, if_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
+    simp only [Mx.exec, h0, hov, ite_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
     cases q <;> cases r <;> rfl
   have hib : Mx.Instr.div sg w q r x y ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv

@@ -640,7 +640,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     · intro b blk hb
       obtain ⟨s, hs, had, -, -⟩ := blockAt_addr (startMem_blocks hb)
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs
-      simp only [hs, Option.bind_some, ha, Option.getD_some, blockAt_size (startMem_blocks hb),
+      simp only [hs, Option.bind_some, ha, Option.getD_some,
         blockAt_align (startMem_blocks hb)]
       have hx : ∀ a', blk.addr = some a' → a = a' := by
         intro a' ha'
