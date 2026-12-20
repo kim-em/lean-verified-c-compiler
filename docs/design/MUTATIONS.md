@@ -7781,7 +7781,7 @@ the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `s1-self-read-leak` | Frontend/Slice | retired with the merge of lvcc main's #785: no read of the object is accepted any more, so no stored address can carry one past the check (`s1-self-write-dirty` keeps the `dirty` flag's write case) | — | — |
+| `s1-self-read-leak` | Frontend/Slice | retired with the merge of lvcc main's #785: no read of the object is accepted any more in an initialiser `selfReadAt?` checks (a single whole-object store is not checked), so no stored address can carry one past the check (`s1-self-write-dirty` keeps the `dirty` flag's write case) | — | — |
 | `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and passes the replication check), so the test it removed is gone | — | — |
 
 Codex round 4 of #749: a write to a narrower union member leaves a wider

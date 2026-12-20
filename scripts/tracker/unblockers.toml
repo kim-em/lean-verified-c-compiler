@@ -818,8 +818,9 @@ unblocker = "aggregates"
 # a value with a side effect or read naming the object beside a zero or
 # string step, and the self-use refusals: a value naming an object with a
 # structure or union in it (compSelfUseAt?) and, in an array of scalars,
-# a read or write of the object other than of subobjects earlier steps
-# stored (selfReadAt?), lifted as docs/COMPLETENESS.md records.
+# any read of the object, and a write other than to subobjects earlier
+# steps stored or later ones store a nonzero constant into (selfReadAt?),
+# lifted as docs/COMPLETENESS.md records.
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"

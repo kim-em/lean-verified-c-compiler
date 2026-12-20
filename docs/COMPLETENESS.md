@@ -619,7 +619,9 @@ structural comparison of `Ast.Program`).
      elaborates a compound literal of the structure's type as the list it
      holds (GNU, `compoundAsList?`), and `struct S s = (struct S){1, (s.a
      = 9, 2)};` gives `s.a == 1` in C17 (the literal is its own object,
-     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps (GCC gives 9 too). Main
+     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps with the second value
+     evaluated in place (GCC gives 9 too), 1 with it evaluated early
+     (`Step.initEarly`). Main
      refused these two, whose write is in a later value; it accepted the
      first-value spelling `struct S { int x, y; } s = {(s.y = 9, 1), 2};`,
      which its hoisting check did not look at, and which this check
@@ -631,13 +633,19 @@ structural comparison of `Ast.Program`).
      variable index (`{1, a[i]}`) and `int a[2] = {1, a[0]};` alike. The
      semantics evaluates an initialiser's values in any order, each just
      before its store or earlier (`Step.initEarly`, C17 6.7.9p23; since
-     lvcc #688), so even a read of an element an earlier step stores may
-     come before that store, and before its store an element holds an
+     lvcc #688; a value with the implicit conversion as if by assignment,
+     `convAtWrite`, only as the head step), so even a read of an element
+     an earlier step stores may come before that store in an unconverted
+     value (the test is syntactic, so `long a[2] = {1L, a[0] != 0};`,
+     whose converted value is evaluated after the store of `1L`, is
+     refused too), and before its store an element holds an
      indeterminate value (no prefill for an array of scalars,
      `Step.initS`; a structure would read the prefill's 0,
      `Step.initAgg`, where C17 has an indeterminate, possibly unspecified
      value), whose use the semantics makes undefined where C17 gives an
-     unspecified value (`c17-147`). The pinned frontend and GCC 11.5 at
+     unspecified value (`c17-147`: copying it into another element is
+     defined, a later use needing its value, such as returning it, is
+     not). The pinned frontend and GCC 11.5 at
      `-O0` evaluate `{1, a[0]}`'s `a[0]` after the store of 1 and give 1.
      Main refused it as well, for the frontend's hoisting of the value
      before every store (`Slice.checkHoisted`, retired with lean-c-frontend's
@@ -647,8 +655,10 @@ structural comparison of `Ast.Program`).
      subobjects the initialiser stores; or a proof that the read comes
      after the store in every execution the semantics has. Where a write
      sequenced before the read has written the subobject, in an earlier
-     value or in the same one (`{(a[2] = 9, 1), a[2], 3}` and `{(a[1] =
-     9, a[1]), 3}` read 9), the refusal stands too (the first for a read
+     value or in the same one (`{(a[2] = 9, 1), a[2], 3}` reads 9 when
+     each value is evaluated in place, as in GCC, and may read `a[2]`
+     before the write; `{(a[1] = 9, a[1]), 3}` reads 9 in every order,
+     the comma sequencing the read, 6.5.17p2), the refusal stands too (the first for a read
      after an earlier value's write, the second for the read). A value
      that reads another object and only compares the object's address
      (`{1, n + (a != 0)}`) is refused too: the whole value is not pure,
@@ -699,13 +709,19 @@ structural comparison of `Ast.Program`).
      nothing (`{1, (a[0] = 9, 2), (a[1] = 5, 3)}` is refused; `{1, (a[0]
      = 9, 2), a != 0}` is accepted), since the slice tracks neither pointers stored in the
      object nor which bytes a write to a union member leaves unspecified
-     (6.2.6.1p7). Lifting it needs that tracking.
+     (6.2.6.1p7). Lifting it for values that read nothing of the object
+     and only write known scalar elements, as in `{1, (a[0] = 9, 2),
+     (a[1] = 5, 3)}` (no pointer stored, no union), needs an argument that
+     the writes' orders the semantics has agree with GCC's; lifting it for
+     pointer-mediated reads or overlapping union accesses needs that
+     tracking.
   A whole-object store (a scalar's initialiser, `int x = x + 1;`) is not
   checked: it has no prefill.
 * **GNU range designators whose value reads an object**
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
-  a range's value in a `__range.N` temporary when it reads an object, not
+  a range's value, in a function's body (at file scope it makes none), in
+  a `__range.N` temporary when it reads an object, not
   only when it has side effects, both by a syntactic test (an lvalue
   conversion among the operands the frontend's traversal keeps, both arms
   of a conditional included, a fixed-size `sizeof` operand or an

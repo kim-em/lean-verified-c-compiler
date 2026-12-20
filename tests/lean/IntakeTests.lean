@@ -204,7 +204,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- rely on, though here it gives GCC's results (a write, 9, and a read
 -- after the implicit zero, 0). With no zero or string step a read of the
 -- object is refused too (`selfReadAt?`): the semantics evaluates the
--- values in any order (`Step.initEarly`, C17 6.7.9p23), so `{1, a[0]}`
+-- values in any order (`Step.initEarly`, C17 6.7.9p23; a value with the
+-- implicit conversion as if by assignment only as the head step), so `{1, a[0]}`
 -- may read `a[0]` before the store of 1, an indeterminate value
 -- (docs/C-SEMANTICS.md, c17-147), though GCC reads it after (1).
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
@@ -238,8 +239,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
-element, stored by an earlier step or not (the read may be evaluated
-before any store, an indeterminate value), a write to an
+element, stored by an earlier step or not (an unconverted value's read
+may be evaluated before any store, an indeterminate value; the check is
+syntactic, so a converted value's read is refused too), a write to an
 element no earlier step stored and no later step stores a nonzero
 constant into, a read and a write in one value, and any
 use that may read or modify an object after an address or a write (one
@@ -294,8 +296,9 @@ theorem self_read_rejected : True := by
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a[0]}; return a[2]; }",
       -- A compound literal of the structure's type, which the frontend
       -- elaborates as the braced list (GNU): C17 gives `s.a` the
-      -- literal's 1, the steps 9; refused for any structure, the braced
-      -- list included.
+      -- literal's 1; the steps give 9 with the second value evaluated in
+      -- place, and 1 with it evaluated early (`Step.initEarly`); refused
+      -- for any structure, the braced list included.
       "struct S { int a, b; }; int f(void) { struct S s = (struct S){1, (s.a = 9, 2)}; return 1 / (s.a == 1); }",
       "struct S { int a, b; }; int f(void) { struct S s[1] = {(struct S){1, (s[0].a = 9, 2)}}; return 1 / (s[0].a == 1); }",
       "struct S { int a, b; }; int f(void) { struct S s = {1, (s.a = 9, 2)}; return s.a; }",
@@ -325,8 +328,8 @@ theorem self_use_reasons : True := by
       throwError "increment"
     unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
       throwError "compound assignment"
-    -- A stored element passed by value: a form not looked into, not a
-    -- read before a store.
+    -- A stored element passed by value: a form not looked into (the
+    -- argument's read may also come before the store, `Step.initEarly`).
     unless has "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }" "a form the slice does not look into" do
       throwError "by-value call"
     -- An admitted simple assignment inside a form not looked into, or
@@ -337,8 +340,16 @@ theorem self_use_reasons : True := by
         throwError m!"admitted write blamed: {repr (msgs src)}"
     unless has "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }" "its address passed on or compared" do
       throwError "compared address"
-    unless has "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }" "it reads the object, which the semantics may do before the store it reads" do
-      throwError "read and write"
+    -- A read of a stored element: refused for an early read, which the
+    -- semantics allows here; the same reason, conservatively, for a read
+    -- the comma sequences after a write (C17 6.5.17p2) and for one under
+    -- an implicit conversion as if by assignment, which is evaluated only
+    -- as the head step (`convAtWrite`), after the store of 1.
+    for src in ["int f(void) { int a[2] = {1, a[0]}; return a[1]; }",
+        "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+        "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }"] do
+      unless has src "it reads the object, found syntactically and refused conservatively" do
+        throwError m!"self-read reason: {repr (msgs src)}"
     -- No diagnostic names a compiler-internal temporary.
     let rs := (elab? "struct P { int x; }; int f(int n) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; int b[2] = {[0 ... 1] = n}; return a[0].x + b[0]; }").map
       fun p => (check p).toList.map (·.message)
