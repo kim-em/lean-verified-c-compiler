@@ -921,6 +921,9 @@ design note before its first PR*.
   from the recorded setting; a standalone check of explicit sources,
   `--check-image --c-unit`, accepts the flag and runs the gate under
   the flags given, which its caller supplies as the image was compiled
+  (one setting for every C unit, `cUnitOptions`, so an image whose
+  dynamic units differ in the setting is checked through its notes or
+  AST records, documented as such in S2b)
   (a test, once 7b admits the source: a VLA unit checked there with the
   flag, refused by the gate). `-fno-builtin-alloca` is not in that
   path's allowlist (`CheckImage.frontendArg`), so 7c's setting runs
@@ -998,8 +1001,10 @@ design note before its first PR*.
   dynamic allocation (`hasDynAlloc`, VLA or `alloca`) compiled with the
   flag, and lifts once S2b is proved. Units without a dynamic
   allocation are covered by S1b2 as today. Without the flag nothing is
-  refused: a dynamic unit's every step is still probed (VLA.md section
-  5.3), but no guarantee is claimed for an unprotected dynamic unit; an
+  refused: a dynamic unit's every downward allocation step is still
+  probed (VLA.md section 5.3; its releases and epilogue restore `%rsp`
+  from a mark or the anchor without a probe), but no guarantee is
+  claimed for an unprotected dynamic unit; an
   unflagged unit without a dynamic allocation stays covered.
 
   **The protected sequences, in outline** (coordinator ruling, 20 Dec;
@@ -1022,7 +1027,10 @@ design note before its first PR*.
   and the object's base is used by the flat and `Mx` rules, selection
   and emission. The bridge and emission proofs are stated for both
   policies. The C semantics is unchanged. S2b also adds the flag to
-  `Compile.Opts` (TRUSTED) and carries it through emission, every
+  `Compile.Opts` (TRUSTED, in `VerifiedCCSpec/Compile/Error.lean`;
+  the changed `Compile.Opts.mk` is in every `VerifiedCC.Main`
+  statement's tracked dependencies, so S2b updates all their golden
+  files, with no `Correctness.lean` text edit) and carries it through emission, every
   replay path and certificate reconstruction, so that a recorded flag
   selects the protected sequences.
 
