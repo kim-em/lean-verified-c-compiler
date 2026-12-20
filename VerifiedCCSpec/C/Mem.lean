@@ -277,7 +277,8 @@ structure Mem where
   area), recorded as `(u, t, gp, fp, bo, o)`. The semantics keeps this record so that
   `va_arg` can check that it reads the next argument of its class, in the call's order,
   and its type against the argument's (C11 7.16.1.1p2). Every `va_arg`
-  rule, from the registers or the overflow area, compares its own bank's
+  rule reading a slot with a record, from the registers or the overflow
+  area, compares its own bank's
   register offset and the overflow cursor, which the two classes share,
   and ignores the other bank's register offset. The bytes of the
   argument are in the block itself. -/

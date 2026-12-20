@@ -344,8 +344,9 @@ closed program) broke its contract. The step is usually an environment
 step. It can also be a program step that the C semantics makes `envBad`
 because of something the environment handed over earlier, such as a
 `va_arg` on a list the environment started (§8; historical, PR F's: the
-layout semantics, §8's note, reads such a list through `VaEnvArea`
-instead, and a callback with a `va_list` parameter is judged at the
+layout semantics, §8's note, reads such a list's selected area without the
+record checks when that area is the environment's (`VaEnvArea`; a
+units' area keeps them, whoever started the list) instead, and a callback with a `va_list` parameter is judged at the
 call in). That excuses the target
 only from that step on: everything before it, the handoff included, is
 matched (Codex's twenty-second review of PR #230). The witness

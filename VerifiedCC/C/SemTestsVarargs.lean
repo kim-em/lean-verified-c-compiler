@@ -1953,8 +1953,9 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
     rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl, rfl, by decide⟩
 
 /-- **`Step.callUB` can make a call undefined when it is not outside the
-domain** (`VaCallOut`, as `FltCallOut`). The converse, that a call outside
-it is not made undefined, is `vaCallOut_no_ub`. -/
+domain** (`VaCallOut`, as `FltCallOut`). `vaCallOut_no_ub` is the
+negative: under its hypotheses (every redex a `VaCallOut` call, no other
+undefined behaviour), there is no step to `.wrong`. -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
