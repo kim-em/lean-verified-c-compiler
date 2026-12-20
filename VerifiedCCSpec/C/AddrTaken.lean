@@ -45,7 +45,7 @@ decides: a local is not `register`-like either when the frontend marks it
 `LocalVar.notRegisterable` (lean-c-frontend#285: the source takes its
 address, by `&` or an array's decay, anywhere in its scope, evaluated or
 not, or declares it with an alignment specifier, `_Alignas(0)` included).
-An `asm` operand whose constraint allows memory only (`"m"`, `"=m"`) marks
+An `asm` operand whose constraint allows memory and no register (`"m"`, `"=m"`, `"mi"`) marks
 its object too (lean-c-frontend#312), also in a statement expression that
 is not evaluated (`sizeof ({ __asm__ ("" : "=m" (c)); 0; })`), which
 leaves no trace in the body (docs/C-SEMANTICS.md, `c17-148`).

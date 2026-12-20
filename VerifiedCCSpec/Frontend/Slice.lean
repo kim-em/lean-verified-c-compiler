@@ -92,8 +92,10 @@ docs/design/SLICES.md).
   frontend's syntactic test (over the operands its traversal keeps: both
   arms of a conditional, not a fixed-size `sizeof` operand), which it
   holds in a `__range.N` temporary, nor one whose replicated
-  value computes with floating values or converts between a pointer and
-  an integer, with no temporary:
+  value computes with floating values or has an integer-to-pointer or
+  pointer-to-integer conversion (`.intToPointer`, `.pointerToInt`; a null
+  pointer constant `0` and a `_Bool` conversion are accepted), with no
+  temporary:
   see `checkLocal` and `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
   a side effect or reads an object, nor one with an integer-to-pointer
@@ -1720,8 +1722,8 @@ evaluation of the written `i` cannot give them (found while writing PR
 the extension's two evaluations of one written value. The slice accepts
 a replicated value only when its evaluations cannot differ: when it
 reads no object and has no side effect (`Expr.readsNothing`, which also
-excludes a conversion between a pointer and an integer, since #440 PR
-3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may give
+excludes an `.intToPointer` or `.pointerToInt` conversion, not a null
+pointer constant or a `_Bool` conversion, since #440 PR 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may give
 its own provenance, so `[0 ... 1] = (int *)16` is refused too), and
 does not compute with floating values (`Expr.floatValued`: each
 evaluation of `0.0 / 0.0` may give its own NaN). -/
@@ -1950,7 +1952,8 @@ def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
 /-- Every use of the local `x` in `e` is a simple assignment to a
 subobject in `writes` by a constant path (`Expr.selfPath?`), combined by
 conversions other than an lvalue one, arithmetic, comparisons, `!`,
-`&&`, `||`, `?:` and the comma operator; other uses (a read, an address,
+`&&`, `||`, `?:`, the comma operator and the right operand of a simple
+assignment to a destination not naming `x` (`t = (a[0] = 9)`); other uses (a read, an address,
 a call, an increment) are not. A compound literal or statement
 expression, which the slice refuses (`slice.expr`), is not looked into. -/
 def Expr.selfUsesStored (x : String) (writes : List (List SubobjectStep)) : Expr → Bool
@@ -2000,7 +2003,9 @@ always 0 in the semantics, though C17 also allows the unspecified value
 execution. In an array of scalars, which gets no prefill
 (`Step.initS`), it holds an indeterminate value until then, whose rules
 (docs/C-SEMANTICS.md `c17-147`: a use that needs its value is undefined
-where C17 gives an unspecified value) the intake does not rely on. So
+where C17 gives an unspecified value; a character read picks a byte,
+`Mem.LoadChar.pick`, whose use is defined) the intake does not rely on,
+for any element type. So
 every value naming `x` that may read or modify an object is refused, by
 a syntactic test and conservatively, unless
 it uses `x` only by writes (`Expr.selfUsesStored`): a simple assignment,
