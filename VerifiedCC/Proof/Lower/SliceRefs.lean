@@ -485,7 +485,7 @@ theorem checkFunction_prototyped {fl : Bool} {f : FunctionDecl} (h : (checkFunct
     f.type.prototyped = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.1
+  have := h.1.1.1.1.1
   unfold checkFunType at this
   simp only [rej_append, isEmpty_append] at this
   have := this.1.1

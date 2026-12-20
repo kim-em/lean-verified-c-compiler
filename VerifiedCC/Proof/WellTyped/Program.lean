@@ -259,7 +259,7 @@ theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true = t
     have hc := used_decl_checked (fl := true) h hf (List.contains_iff_mem.1 hu)
     unfold checkFunction at hc
     simp only [rej_append, isEmpty_append] at hc
-    exact checkFunType_sliceSig hc.1.1.1.1.1.1
+    exact checkFunType_sliceSig hc.1.1.1.1.1
   · exact Or.inl (Or.inr (by simpa using hu))
 
 /-! ### The unit -/

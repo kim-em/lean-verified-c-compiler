@@ -85,8 +85,9 @@ summarised here, not re-argued.
 | File | Defines |
 |---|---|
 | `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
+| `Layout.lean` (in `VerifiedCCSpec/C/`) | the layout of object types: the floating formats (`FFmt`, `fltFmt`, `cplxFmt`), sizes and alignments (`scalarSize`, `objSize`, `objAlign`, `compSize`), padding (`layoutSize`, `PadAt`, `LaidOut`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
-| `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `Float.lean` | floating point: ABI formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `Complex.lean` | the complex types: values, negation, equality, truth values, GCC's multiplication and division as nondeterministic floating computations (`FComp`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
@@ -2248,7 +2249,7 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   the embedder (`Builtin.embedder`) have no meaning known to the
   frontend, and stay refused.
 
-## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
+## Structures and unions (`Layout.lean`, `Red.member`, milestone 4)
 
 The layout is the frontend's: each unit carries a composite table
 (lean-c-frontend `docs/AST.md`, *The composite table*), one entry per
@@ -2533,7 +2534,7 @@ cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
 
-## Arrays of arrays (`Value.lean`, `objSize`)
+## Arrays of arrays (`Layout.lean`, `objSize`)
 
 An array's element type may itself be an array type, to any depth (C17
 6.7.6.2p3; 6.5.2.1p4's example `int x[3][5]` is "an array of three
@@ -7301,8 +7302,13 @@ structure or union is used (an object of it, `Slice.checkCompObj`; a
 member access, `Slice.checkMember`; pointer arithmetic on a pointer to
 it). Foreign storage is the only other way to hold one: an object of
 the environment with a linked symbol has the volatile bytes its
-declarations in our units give (`InitBlock.objEnv`), and those name it
-with a type the intake has checked; untracked foreign storage (a
+declarations in our units give (`InitBlock.objEnv`), used or not. The
+intake checks the used ones; an unused one (say `struct S; extern
+struct S g;`, left unused) is compatible with a checked one
+(`Linked.WF`, 6.2.7p1-2), and since it may be incomplete, whose members
+`C.CompMatch` does not compare, the intake refuses an incomplete table
+entry that lists members (`Slice.checkIncomplete`), so it contributes
+no volatile byte either; untracked foreign storage (a
 foreign unit's private static, `EnvStatic`, and a block announced by
 `EnvOp.alloc`) has none (tests `tests/intake/reject/union-volatile-member.c`,
 `union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
@@ -7313,12 +7319,18 @@ statement too, `asm-volatile-union-output.c`). A slice
 that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
 slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
-from the frontend's layout of its storage unit, so a character access to
-one of them is undefined, also where the byte holds another bit-field's
-bits (`volRanges_bitfield`); an unnamed bit-field is padding, not a
+from the frontend's layout of its storage unit (`volRanges_bitfield`):
+the ranges identify the bytes for the overlap check, so a character
+access to one of them that the model judges by its bytes is undefined,
+also where the byte holds another bit-field's bits, while a named
+access whose designation the model recovers (`u.c` of a union with
+such a bit-field) is judged by that designation (`VolTouch`, 6.5.2.3p3,
+6.7.3p6 (C17 p7)); an unnamed bit-field is padding, not a
 member (6.7.2.1p12), and has no volatile bytes, whatever its type
-(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`), so no
-compiled program reaches these cases. The ranges are set at each allocation from the declared
+(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`) of the
+structures and unions it checks (an unused table entry's members are not checked for
+volatile, though `Slice.checkIncomplete` scans the whole table), so no compiled
+program's modelled storage reaches these cases. The ranges are set at each allocation from the declared
 type, with no default: `AllocLocals` and `BindParams` (`volRanges` of
 the object's or parameter's type); the startup blocks
 (`InitBlock.objUnit`, of the definition's type; `objEnv`, those of
@@ -7401,8 +7413,9 @@ that adds them). The target's events for
 these accesses are the instruction's data accesses, matched to them in
 order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
 accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
-read-modify-write instruction may make both events). The intake does not accept volatile yet,
-and the compiler lists no access: the intake and the lowering come with
+read-modify-write instruction may make both events). The intake does not yet accept volatile on
+the objects and accesses it checks (an unused `extern volatile` declaration or an unused tag
+definition with a volatile member may still appear), and the compiler lists no access: the intake and the lowering come with
 part (c).
 
 ## Multi-event steps (`Step.lean`, `State.emit`)
@@ -10420,9 +10433,14 @@ the trace exactly for the functions that become defined
 definitions refer to (`usedSyms`: in function bodies and in the address
 items of static initialisers), are symbols of the linked program
 (`unitSyms`). This is the intake's policy (`VerifiedCCSpec/Frontend/Slice.lean`:
-a declaration is checked only when used), so `extern double unused;`
-from a header neither needs a type of the slice nor a startup block
-(`unused_decl_ignored`). Every declaration of a symbol that is in the
+its slice type checks apply to a declaration only when it is used), so
+`extern double unused;` from a header neither needs a type of the slice
+nor a startup block (`unused_decl_ignored`). Two checks read unused
+declarations too: the intake's `_Noreturn` checks on `main` and on
+assembler names (`Slice.checkNoreturn`), and the link's
+`Linked.WF.noreturnNames`, which reads every function declaration with
+external linkage of the units, `sharedFunctions` included, of a symbol
+in the program or not (not object declarations such as `unused`). Every declaration of a symbol that is in the
 program, used or not, takes part in the compatibility check below.
 
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
@@ -11167,11 +11185,16 @@ functions are not checked.
 
 A kept function alias that some unit declares `_Noreturn` must have a
 target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
-`alias_noreturn_refused`). Resolution renames the alias's declarations
-to the target, so their `_Noreturn` would reach every call of the target
-(`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
+`alias_noreturn_refused`). Resolution renames the alias's declarations to the target: its
+`functions` entries (every entry of its identifier), whose `_Noreturn`
+would then reach every call of the target (`Linked.NoreturnFn`), a
+direct one too; and the other C names of a unit with its symbol
+(`sharedFunctions`, whose own C name stays), a redirection that serves
+the name guard (`Linked.noreturnNamesOK`) only, since neither
+`Linked.NoreturnFn` nor `ResolveOK.aliasNoreturn` reads
+`sharedFunctions`. GCC keeps the promise only on
 calls through the alias, so a returning direct call of the target would
-be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` and `slice.function` (tests/intake/reject/noreturn-alias.c; attribute.c and noreturn.c, the generic gates). A `_Noreturn` target
+be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` (tests/intake/reject/noreturn-alias.c; attribute.c, the generic gate). A `_Noreturn` target
 with a plain alias is fine: the function is declared `_Noreturn`
 (6.7.4p8), whichever name a call uses.
 
@@ -12355,16 +12378,20 @@ numbers here are C17's (unchanged from C11).
 
 ## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
 
-Constructs with small rules of their own. The intake refuses each of them
-(`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
-`slice.range`, `slice.goto-back`), so they are for the semantics, not
-yet for the compiler, with one exception: the intake checks only the
-declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
-prototype in one unit passes it, and makes a return from the function
-another unit defines undefined (`Linked.NoreturnFn`,
-`frontend_noreturn_cross_unit`), which the
-compiler's theorems then do not cover (as C allows: the return is
-undefined). Model choices are marked *(choice)*.
+Constructs with small rules of their own. The intake refuses several of
+them (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`,
+`slice.range`, `slice.goto-back`), which are for the semantics, not yet
+for the compiler. It admits `restrict` (ignored, below) and `_Noreturn`
+functions (`Slice.checkNoreturn` keeps out `main` and names sharing a
+symbol). A `_Noreturn` prototype in one unit, used or not, makes a
+return from the function another unit defines undefined
+(`Linked.NoreturnFn`, `frontend_noreturn_cross_unit`). The compiler's
+theorems still apply to such a program: totality covers its compilation
+under its premises, and refinement treats the return as a possible point
+of undefined behaviour (C17 4p2, 6.7.4p8), with the theorem's usual
+conditions on trace prefixes: an earlier undefined behaviour, or an
+earlier violation of the environment's contracts, is its own such point. Model choices are
+marked *(choice)*.
 
 * **Enumerated types across units** (C11 6.2.7p1): compared by their tags
   and constants, not by their table indices (*Type compatibility*;
@@ -12560,7 +12587,77 @@ undefined). Model choices are marked *(choice)*.
   step.
   C11 makes it so for a function declared `_Noreturn` (and C23 for
   one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
-  return"), so the semantics treats the three alike *(choice)*. The
+  return"), so the semantics treats the three alike *(choice)*. Not less
+  defined than C17 (decision 72): the GNU attribute and `[[noreturn]]`
+  are the dialect's spellings of `_Noreturn`, and GCC documents a return
+  from a `noreturn` function as one it need not consider (GCC manual,
+  *Common Function Attributes*, `noreturn`), so a return is not defined
+  in the dialect either. A declaration of the same identifier in another
+  unit is enough: by 6.2.2p2 the declarations of an identifier with
+  external linkage in the units of the link name one function, and
+  6.7.4p8 constrains "a function declared with a `_Noreturn` function
+  specifier", which that function is. `Linked.NoreturnFn` finds the
+  declarations by symbol, not by identifier, so under GNU `__asm__`
+  labels a promise made under one C name would reach calls through
+  another name of the symbol, where GCC keeps it on the name's own
+  declarations; the intake refuses a `_Noreturn` function whose symbol is
+  not its C name or is shared with another name of its unit
+  (`Slice.checkNoreturn`). Across units the intake cannot see it, so the
+  link is refused: a symbol that any declaration in the units declares
+  `_Noreturn` has one C name there (`Linked.noreturnNamesOK`, the field
+  `Linked.WF.noreturnNames`, so the source semantics' start, `openInit`,
+  and the refinement theorem's premise exclude the link, and the
+  driver's link check refuses it on a checked link (a hosted link it
+  reports unchecked, as with `-Wl,-z,lazy`, skips the check;
+  `-fvcc-require-image-check` makes such a link fail);
+  `noreturn_two_names_refused`; **model
+  restriction**, issue #875). With `__attribute__((noreturn)) int f(int);`
+  in one unit and `int r(int) __asm__("f"); int r(int n) { ... return 7; }`
+  in another, 6.2.2p2 makes one function only of the declarations of the
+  identifier `f`, and GCC compiles `r`'s return, so the model, which
+  would make it undefined, would be less defined than the dialect. The
+  same pair without the attribute is admitted, and so is a `_Noreturn`
+  declaration of `f` with a definition of `f` in another unit
+  (`noreturn_names_admitted`). A foreign definition of the symbol has no
+  C name, and is not checked. An alias is not a second C name:
+  resolution gives every entry of the identifier of an alias definition
+  of the symbol (`functions`; one in `sharedFunctions` keeps its C name,
+  its symbol redirected), in any unit and under any assembler name, the
+  C name of the target's definition (`Linked.resolveFun`,
+  `Linked.aliasCName`, `Linked.defCName`, `noreturn_alias_resolved`,
+  `noreturn_alias_decls_resolved`, `noreturn_alias_identifier`); any
+  other identifier with the alias's symbol (an assembler name, a second
+  alias definition, a weak one overridden, another C name of the symbol in a unit, which
+  resolution redirects too) keeps its own (`noreturn_alias_overridden`,
+  `noreturn_alias_shared`), which is a second C name of the target's
+  symbol unless it is spelled as the target's own identifier (then
+  the same function by 6.2.2p2, whose own promise applies). A
+  `noreturn` that GCC can ignore is still a promise in the pinned
+  frontend's AST, so the driver refuses, conservatively, among others
+  (docs/design/SLICES.md, *`_Noreturn` functions*, has the full list):
+  a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
+  `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`, or
+  `copy`) in the same declaration or one naming the function, structure
+  bodies, initialisers, and braces inside parentheses or brackets in it
+  included; a possible type position; a name whose GCC built-in
+  declaration carries such an attribute (`abs`, `strlen`, `realloc` or
+  `__builtin_abs`, with nothing in the source to say so, a table probed
+  from GCC 11.5 and 14); the name of a function with the promise not
+  followed by `(` (a declaration through a typedef name or
+  `__typeof__` can carry a conflict, so `typedef void Fn(void);
+  _Noreturn Fn stop;` is refused too); and a feature query whose answer
+  can differ from GCC's (any on `noreturn`); these it refuses
+  conservatively when it reads C source (`Driver.NoreturnAttr`,
+  `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
+  `Driver.FrozenIntake`) until the frontend records only the effective
+  promise (lean-c-frontend #379, which deletes this refusal when pinned;
+  temporary until the frontend pin reaches lean-c-frontend d2e1ee74
+  (#379)).
+  Outside those refusals, the intake admits the promise, except on `main` (6.7.4p4) and on a
+  function whose symbol is not its C name or is shared with another name
+  of its unit (docs/design/SLICES.md, *`_Noreturn` functions*). The driver
+  does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
+  syntax in GNU17); the AST's flag covers it for other inputs. The
   return is undefined even though the semantics could continue: C
   permits this execution any behaviour, which is preferred to running
   on.
