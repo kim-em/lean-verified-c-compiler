@@ -60,6 +60,12 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
+* an ordinary access may not touch a volatile byte of the layout
+  (`FlatLayout.vols`): `ord_load4_low_ok`, `ord_store4_low_ok`; not
+  `ord_load8_low_wrong` (a load widened into the volatile range),
+  `ord_load4_high_wrong`, `ord_store4_high_wrong`, each defined with no
+  volatile range (`*_ok_novol`); a volatile one may: `vload4_high_ok`,
+  `vstore4_high_ok`;
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
 * milestone 9's dynamic allocations and a return with a nonempty `first`
@@ -810,6 +816,60 @@ theorem vstore_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ =>
     (.vstore (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 7) 1) = none := rfl
 theorem vload_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => false) mV5
     (.vload (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain) = none := rfl
+
+/-! ### Ordinary accesses to volatile bytes (volatile part (c), `ordReserved`)
+
+The writable `v` (8 bytes at `0x9030`) under two layouts: `FLV`, whose
+volatile ranges `FlatLayout.vols` make `v`'s upper half `[0x9034, 0x9038)`
+volatile, and `FLV0`, the same with none. An ordinary access
+(`FAct.instr`, `ordReserved`) may not touch a volatile byte; a volatile
+one (`FAct.vinstr`, `accReserved`) may. Each wrong ordinary access below
+is defined under `FLV0`, so only the volatile range refuses it. -/
+
+def vGlobal : Lc.Global := { name := ⟨"v", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
+
+def unitV : Cfg.Unit := { unitW with globals := [vGlobal] }
+
+def FLV0 : FlatLayout := { FLW with symAddr := fun s => if s = ⟨none, "v"⟩ then some 0x9030 else if s = gSym then some 0x1010 else none }
+
+def FLV : FlatLayout := { FLV0 with vols := [(0x9034, 0x9038)] }
+
+def load4It : Inst := .op (.load (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 4 .plain)
+def load8It : Inst := .op (.load (t := .int .b64 false) ⟨2⟩ (Expr.temp ⟨1⟩) 8 .plain)
+def store4It : Inst := .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)
+
+/-- The 4-byte load of `v`'s lower half, outside the volatile range,
+steps ... -/
+theorem ord_load4_low_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW load4It 0x9030) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+/-- ... but the same load widened to 8 bytes reaches the volatile upper
+half and is undefined ... -/
+theorem ord_load8_low_wrong : (flatLTS [unitV] FLV).step (vstW load8It 0x9030) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+/-- ... though defined with no volatile range. -/
+theorem ord_load8_low_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW load8It 0x9030) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- An ordinary load or store of the upper half itself is undefined ... -/
+theorem ord_load4_high_wrong : (flatLTS [unitV] FLV).step (vstW load4It 0x9034) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+theorem ord_store4_high_wrong : (flatLTS [unitV] FLV).step (vstW store4It 0x9034) none .wrong :=
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+/-- ... though both are defined with no volatile range ... -/
+theorem ord_load4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW load4It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_store4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW store4It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+/-- ... and the ordinary store of the lower half is defined. -/
+theorem ord_store4_low_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW store4It 0x9030) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- The volatile load and store of the upper half step, with their events. -/
+theorem vload4_high_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW vload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0))) s :=
+  ⟨_, .vol rfl rfl⟩
+theorem vstore4_high_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW vstore4It 0x9034)
+      (some (.vol true 0x9034 (.mk 32 0x12345678))) s ∧ memAt s 0x9034 = some 0x78 :=
+  ⟨_, .vol rfl rfl, rfl⟩
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11

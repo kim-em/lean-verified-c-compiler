@@ -43,6 +43,12 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `*_steps_silent` (no other step), `vol_no_caller_ok`,
   `vload_caller_retaddr_step`, `vstore_caller_retaddr_step` (a suspended
   caller's reserved bytes);
+* ordinary accesses to volatile bytes (`ordReserved`, `FlatLayout.vols`):
+  `ord_load4_low_ok`, `ord_store4_low_ok`; not `ord_load8_low_wrong` (a
+  load widened into the volatile range), `ord_load4_high_wrong`,
+  `ord_store4_high_wrong`, `ord_alu_mem_high_wrong` (each defined with no
+  volatile range), `ord_load8_step_wrong` (`Step.execWrong`); a volatile
+  access may: `vload4_high_ok`, `vstore4_high_ok`;
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -964,5 +970,79 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat)
   by_cases h : x = x₀
   · subst h; simp [hx, hw] at hr
   · simp [h]
+
+/-! ### Ordinary accesses to volatile bytes (`ordReserved`)
+
+The writable `v` (8 bytes at `0x2000`) under two layouts: `FLV`, whose
+volatile ranges (`FlatLayout.vols`) make `v`'s upper half
+`[0x2004, 0x2008)` volatile, and `FLV0`, the same with none. An ordinary
+access (`exec` under `ordReserved`, as `Step.exec` runs it) may not touch
+a volatile byte; a volatile one (`vexec` under `accReserved`, as
+`Step.vol`) may. Each wrong ordinary access below is defined under
+`FLV0`. -/
+
+def vG : Lc.Global := { name := { name := "v" }, size := 8, align := 8, readOnly := false, init := some #[] }
+
+def UV : Unit := { target := "x86_64-linux", globals := [vG], decls := [], funcs := [incF] }
+
+def FLV0 : FlatLayout := { FL with symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "v"⟩ then some 0x2000 else none }
+
+def FLV : FlatLayout := { FLV0 with vols := [(0x2004, 0x2008)] }
+
+def ordRun (L : FlatLayout) (i : Instr) : Res (Regs × FMem) :=
+  exec [UV] L (ordReserved L (act0 (regs2 0 0)) []) (act0 (regs2 0 0)) mem0 i
+
+def volRun (L : FlatLayout) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  vexec [UV] L (accReserved L (act0 (regs2 0 0)) []) (act0 (regs2 0 0)) mem0 i
+
+def isOk {α : Type} : Res α → Bool
+  | .ok _ => true
+  | _ => false
+
+/-- The 4-byte load of `v`'s lower half, outside the volatile range, is
+defined (it reads `mem0`'s bytes `0x10, ..., 0x13`) ... -/
+theorem ord_load4_low_ok :
+    (match ordRun FLV (.mov .b32 (r 1) (.mem { base := .sym { name := "v" } })) with
+      | .ok (ρ, _) => some (ρ (r 1)) | _ => none) = some 0x13121110 := by decide
+/-- ... but the same load widened to 8 bytes reaches the volatile upper
+half and is undefined, though defined with no volatile range. -/
+theorem ord_load8_low_wrong :
+    isWrong (ordRun FLV (.mov .b64 (r 1) (.mem { base := .sym { name := "v" } }))) = true ∧
+      isOk (ordRun FLV0 (.mov .b64 (r 1) (.mem { base := .sym { name := "v" } }))) = true := by decide
+
+/-- An ordinary load or store of the upper half is undefined, though
+defined with no volatile range ... -/
+theorem ord_load4_high_wrong :
+    isWrong (ordRun FLV (.mov .b32 (r 1) (.mem { base := .sym { name := "v" }, disp := 4 }))) = true ∧
+      isOk (ordRun FLV0 (.mov .b32 (r 1) (.mem { base := .sym { name := "v" }, disp := 4 }))) = true := by decide
+theorem ord_store4_high_wrong :
+    isWrong (ordRun FLV (.store .b32 { base := .sym { name := "v" }, disp := 4 } (.imm 7))) = true ∧
+      isOk (ordRun FLV0 (.store .b32 { base := .sym { name := "v" }, disp := 4 } (.imm 7))) = true := by decide
+/-- ... and so is an operand read of it (an ALU instruction's memory source). -/
+theorem ord_alu_mem_high_wrong :
+    isWrong (ordRun FLV (.alu .add .b32 (r 1) (r 0) (.mem { base := .sym { name := "v" }, disp := 4 }))) = true ∧
+      isOk (ordRun FLV0 (.alu .add .b32 (r 1) (r 0) (.mem { base := .sym { name := "v" }, disp := 4 }))) = true := by
+  decide
+/-- The ordinary store of the lower half is defined. -/
+theorem ord_store4_low_ok :
+    isOk (ordRun FLV (.store .b32 { base := .sym { name := "v" } } (.imm 7))) = true := by decide
+
+/-- The volatile load and store of the upper half are defined, with their
+events. -/
+theorem vload4_high_ok :
+    volOf (volRun FLV (.vload .b32 (r 1) { base := .sym { name := "v" }, disp := 4 })) (r 1) 0x2004 =
+      some ((false, 0x2004, 32, 0x17161514), 0x17161514, some 0x14, some 0x15) := by decide
+theorem vstore4_high_ok :
+    volOf (volRun FLV (.vstore .b32 { base := .sym { name := "v" }, disp := 4 } (.imm 7))) (r 1) 0x2004 =
+      some ((true, 0x2004, 32, 7), 0, some 7, some 0) := by decide
+
+/-- At the boundary: `Step.exec` runs the 4-byte load, `Step.execWrong`
+refuses the widened one. -/
+def LV := lts [UV] FLV (.windows FLV)
+
+theorem ord_load8_step_wrong :
+    LV.step (.run (act0 (regs2 0 0)) [.mov .b64 (r 1) (.mem { base := .sym { name := "v" } })] (.ret none) [] mem0)
+      none .wrong :=
+  Step.execWrong (eq_wrong_of_isWrong (by decide))
 
 end VerifiedCC.Backend.X64.Mx.SemTests
