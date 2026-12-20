@@ -751,14 +751,14 @@ theorem emitUnit_sections (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignme
   cases k <;> simp [secName, StdSection]
 
 theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
-    (emitUnit o m alloc).asm.files = if m.lines then filesOf (lineTbl m) (textItems o m alloc) else [] := rfl
+    (emitUnit o m alloc).asm.files = if o.debugLines then filesOf (lineTbl o m) (textItems o m alloc) else [] := rfl
 
 /-- **The file table's names are ones the checker accepts.** -/
 theorem emitUnit_filesOk (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ f ∈ (emitUnit o m alloc).asm.files, fileNameOk f = true := by
   rw [emitUnit_files]
   intro f hf
-  by_cases hlin : m.lines = true
+  by_cases hlin : o.debugLines = true
   case neg => simp [hlin] at hf
   simp only [hlin, if_true, filesOf, List.mem_append, lineTbl] at hf
   rcases hf with hf | hf
@@ -772,9 +772,9 @@ theorem emitUnit_filesOk (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignmen
 unit asks for rows), at a line it accepts, column 0. -/
 theorem textItems_loc {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {f l c : Nat}
     (h : Item.loc f l c ∈ textItems o m alloc) :
-    0 < f ∧ f ≤ (if m.lines then filesOf (lineTbl m) (textItems o m alloc) else []).length ∧
+    0 < f ∧ f ≤ (if o.debugLines then filesOf (lineTbl o m) (textItems o m alloc) else []).length ∧
       0 < l ∧ l < 2 ^ 31 ∧ c = 0 := by
-  have hrow : (RowOk (lineTbl m).length (f, l) ∧ c = 0) ∧ m.lines = true := by
+  have hrow : (RowOk (lineTbl o m).length (f, l) ∧ c = 0) ∧ o.debugLines = true := by
     have h' := h
     unfold textItems at h'
     simp only [List.mem_cons, reduceCtorEq, false_or, List.mem_flatMap] at h'
@@ -783,7 +783,7 @@ theorem textItems_loc {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} 
     next hlin =>
       refine ⟨?_, hlin⟩
       simp only [funcLines] at hm
-      refine locate_rows (RowOk (lineTbl m).length) _ ?_ none _ _ (fun _ h => nomatch h) ?_
+      refine locate_rows (RowOk (lineTbl o m).length) _ ?_ none _ _ (fun _ h => nomatch h) ?_
         (funcItems_noLoc _ _ _ _ _) f l c hm
       · cases fn.declPos with
         | none => simp [RowOk, placeholderLine]
@@ -799,8 +799,8 @@ theorem textItems_loc {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} 
   refine ⟨h0, ?_, hl0, hl, rfl⟩
   simp only at hle h0 hl0 hl
   simp only [hlin, if_true, filesOf, List.length_append]
-  by_cases hf : f = (lineTbl m).length + 1
-  · have : (textItems o m alloc).any (isPlaceholderLoc (lineTbl m).length) = true :=
+  by_cases hf : f = (lineTbl o m).length + 1
+  · have : (textItems o m alloc).any (isPlaceholderLoc (lineTbl o m).length) = true :=
       List.any_eq_true.mpr ⟨_, h, by simp [isPlaceholderLoc, hf]⟩
     rw [this]; simp; omega
   · omega
