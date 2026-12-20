@@ -93,7 +93,7 @@ theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1
+  fun _ _ d b _ _ hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled

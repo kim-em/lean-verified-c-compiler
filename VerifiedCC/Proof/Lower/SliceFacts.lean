@@ -209,7 +209,7 @@ structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop
   /-- No parameter is a `_Bool` (`Typed.func`). -/
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false
   /-- Its type is the slice's (`Typed.func`). -/
-  fnTy : Typed.funTypeOk d.type fl = true
+  fnTy : Typed.funTypeOk (Slice.defType d body) fl = true
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
 theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
