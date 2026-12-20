@@ -23,11 +23,12 @@ each system file of a machine root, the SHA-256 of the bytes the pinned
 record read (a header of the frontend itself has none: the frontend's
 revision pins it).
 
-  intake-lean-h.py [--fixture-tool PATH] [--check]
+  intake-lean-h.py [--check]
 
-The fixture tool defaults to .lake/build/bin/vcc-frozen-fixture
-(`lake build vcc-frozen-fixture`). With --check, nothing is written, and
-the result is one line:
+The fixture tool is the repository's own vcc-frozen-fixture, which this
+script builds first (`lake build vcc-frozen-fixture`), so that it is the
+pinned frontend's. With --check, nothing is written, and the result is
+one line:
   FAIL if the committed module's header is malformed (each input line
        once; the count of system headers, then exactly that many lines,
        naming the files of its `systemFiles` in order), names other
@@ -36,12 +37,14 @@ the result is one line:
        module is not what the fixture gives now;
   SKIP if a header of a machine root the module lists is missing on this
        host or has other bytes (the reason is printed): its program cannot
-       be reproduced here. A header's bytes can differ without changing
-       the program (a comment, C17 5.1.1.2p1, phase 3); the comparison is
-       skipped then too;
+       be reproduced here (the frozen document records each header's
+       digest, so even a comment edit, which C17 5.1.1.2p1 phase 3 makes
+       no change to the C, changes it);
   PASS otherwise.
 The FAIL checks of the header come before any SKIP, so a change of the
-source, the manifest or a pin fails on every host. Exit status 1 on FAIL.
+source, the manifest or a pin fails on every host, and the inputs and the
+module are read again before a PASS or SKIP: a change during the check
+fails it. Exit status 1 on FAIL.
 """
 import argparse
 import hashlib
@@ -89,13 +92,14 @@ def run(cmd, env=None):
     except OSError as e:
         raise Failure(f"cannot run {cmd[0]}: {e}")
     if r.returncode != 0:
-        raise Failure(f"{' '.join(cmd)} failed ({r.returncode}): {r.stderr.strip()}")
+        raise Failure(f"{' '.join(cmd)} failed ({r.returncode}): {' / '.join(r.stderr.split(chr(10))[-3:]).strip()}")
     return r.stdout
 
 
 def repo_inputs():
-    """The repository's inputs the module's header names: (source path,
-    manifest SHA-256, frontend revision, toolchain)."""
+    """The repository's inputs the module's header names besides the
+    source: (the manifest's SHA-256, the frontend's revision, the
+    toolchain)."""
     with open(os.path.join(REPO, "lean-toolchain")) as f:
         toolchain = f.read().strip()
     with open(os.path.join(REPO, "lake-manifest.json")) as f:
@@ -107,7 +111,9 @@ def repo_inputs():
 
 def selected_prefix(toolchain):
     """The prefix of the toolchain `lean` selects in the repository, which
-    must be lean-toolchain's release (an ELAN_TOOLCHAIN override is not)."""
+    must be lean-toolchain's release by `lean --version` (so that one an
+    override such as ELAN_TOOLCHAIN selects is refused unless it is that
+    release)."""
     release = toolchain.rsplit(":", 1)[-1].removeprefix("v")
     version = run(["lean", "--version"])
     if not re.match(r"Lean \(version " + re.escape(release) + r"[,)]", version):
@@ -124,13 +130,27 @@ System headers: {len(heads)}
 """ + "\n".join(f"    {d:64}  {p}" for p, d in heads)
 
 
+def build_tool():
+    """The repository's vcc-frozen-fixture, built now."""
+    run(["lake", "build", "vcc-frozen-fixture"])
+    tool = os.path.join(REPO, ".lake", "build", "bin", "vcc-frozen-fixture")
+    if not os.access(tool, os.X_OK):
+        raise Failure(f"lake build vcc-frozen-fixture gave no {tool}")
+    return tool
+
+
 def generate(tool, dirs, inputs, lean_string):
     """The module's text, from a fresh elaboration."""
     man_sha, rev, toolchain = inputs
     env = {k: v for k, v in os.environ.items() if k != "CFRONTEND_ROOTS"}
     with tempfile.TemporaryDirectory() as tmp:
+        if "/.lake/packages/" in os.path.realpath(tmp) + "/":
+            raise Failure(f"the scratch directory {tmp} is in a Lake workspace's packages: set TMPDIR elsewhere")
         pkg = os.path.join(tmp, "pkg")
-        shutil.copytree(PKG, pkg)
+        # Only the manifest and the source: no binding file of the checkout.
+        os.makedirs(os.path.join(pkg, "src"))
+        shutil.copyfile(os.path.join(PKG, "lean.json"), os.path.join(pkg, "lean.json"))
+        shutil.copyfile(os.path.join(PKG, "src", SRC), os.path.join(pkg, "src", SRC))
         # A lakefile bounds the search for roots files at the copy itself
         # (Pinned.bindingScope): the local binding below is the only one.
         open(os.path.join(pkg, "lakefile.toml"), "w").close()
@@ -213,7 +233,10 @@ HEAD = re.compile(r"^    (?:([0-9a-f]{64})|" + re.escape(FRONTEND_HEADER) + r" *
 def committed_header(text, ast):
     """The committed module's inputs and headers [(path, SHA-256 or None)],
     or Failure if its header is malformed."""
-    lines = text.splitlines()
+    doc_end = text.find("\n-/\n\nnamespace IntakeLeanH\n")
+    if not text.startswith("/-\n") or doc_end < 0:
+        raise Failure(f"{OUT_REL}: not the generated module's layout")
+    lines = text[:doc_end + 3].splitlines()
     got = {}
     for k, rx in INPUT.items():
         ms = [m for m in map(rx.match, lines) if m]
@@ -228,12 +251,13 @@ def committed_header(text, ast):
     heads = []
     for l in block:
         m = HEAD.match(l)
-        if not m:
+        if not m or not re.fullmatch(r"[^/]+(/[^/]+)+", m.group(2)) or ".." in m.group(2).split("/"):
             raise Failure(f"{OUT_REL}: the header has {n} system headers but a malformed line: {l!r}")
         heads.append((m.group(2), m.group(1)))
     if counts[0] + 1 + n >= len(lines) or lines[counts[0] + 1 + n] != "-/":
         raise Failure(f"{OUT_REL}: the header's list of system headers is not {n} lines")
-    sf = re.search(r"^def systemFiles : List String :=\n  \[(.*?)\]$", text, re.M | re.S)
+    sf = re.search(r"\n/-- The unit's system files, the files of `Slice.prune`'s `sys`. -/\n"
+                   r"def systemFiles : List String :=\n  \[([^\]]*)\]\n\nend IntakeLeanH\n\Z", text)
     if not sf:
         raise Failure(f"{OUT_REL}: no systemFiles list")
     names = [ast.lean_unstring(x.strip()) for x in sf.group(1).split(",")]
@@ -246,15 +270,29 @@ def committed_header(text, ast):
     return got, heads
 
 
-def check(a, ast):
+def snapshot():
+    """The module and the repository's inputs as they are now."""
+    with open(OUT) as f:
+        committed = f.read()
+    man_sha, rev, toolchain = repo_inputs()
+    return committed, {"Source": sha256(os.path.join(PKG, "src", SRC)), "Manifest": man_sha, "Frontend": rev,
+                       "Toolchain": toolchain}
+
+
+def check(ast):
     try:
-        with open(OUT) as f:
-            committed = f.read()
+        committed, now = before = snapshot()
     except OSError as e:
-        raise Failure(f"cannot read {OUT_REL}: {e}")
+        raise Failure(f"cannot read {OUT_REL} or an input: {e}")
     got, heads = committed_header(committed, ast)
-    man_sha, rev, toolchain = inputs = repo_inputs()
-    now = {"Source": sha256(os.path.join(PKG, "src", SRC)), "Manifest": man_sha, "Frontend": rev, "Toolchain": toolchain}
+    inputs = (now["Manifest"], now["Frontend"], now["Toolchain"])
+    toolchain = now["Toolchain"]
+
+    def settled(verdict):
+        if snapshot() != before:
+            raise Failure(f"{OUT_REL} or an input of it changed during the check")
+        return verdict
+
     for k in INPUT:
         if got[k] != now[k]:
             raise Failure(f"{OUT_REL} names the {k.lower()} {got[k]}, the checkout's is {now[k]}: regenerate it")
@@ -267,25 +305,24 @@ def check(a, ast):
         root, _, rest = p.partition("/")
         disk = os.path.join(dirs[root], rest)
         if not os.path.isfile(disk):
-            return f"SKIP intake-lean-h: {p} ({disk}) is not on this host"
+            return settled(f"SKIP intake-lean-h: {p} ({disk}) is not on this host")
         if sha256(disk) != d:
-            return f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from"
-    text, _ = generate(a.fixture_tool, dirs, inputs, ast.lean_string)
+            return settled(f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from")
+    text, _ = generate(build_tool(), dirs, inputs, ast.lean_string)
     if text != committed:
         raise Failure(f"{OUT_REL} is not what the fixture gives now: regenerate it with scripts/intake-lean-h.py")
-    return f"PASS intake-lean-h: {OUT_REL} is what the fixture gives now"
+    return settled(f"PASS intake-lean-h: {OUT_REL} is what the fixture gives now")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fixture-tool", default=os.path.join(REPO, ".lake", "build", "bin", "vcc-frozen-fixture"))
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     if a.check:
         try:
-            print(check(a, theorem_ast()))
+            print(check(theorem_ast()))
         except (Failure, OSError, ValueError, KeyError) as e:
-            print(f"FAIL intake-lean-h: {e}")
+            print(f"FAIL intake-lean-h: {' '.join(str(e).split())}")
             sys.exit(1)
         return
     try:
@@ -294,13 +331,18 @@ def main():
         prefix = selected_prefix(inputs[2])
         dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
                 "usr": "/usr/include"}
-        text, n = generate(a.fixture_tool, dirs, inputs, ast.lean_string)
-        # Written beside the module, then moved over it: an interrupted run
-        # leaves the committed module whole.
-        tmp = OUT + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(text)
-        os.replace(tmp, OUT)
+        text, n = generate(build_tool(), dirs, inputs, ast.lean_string)
+        # Written to a file of its own beside the module, then moved over
+        # it: an interrupted or concurrent run leaves a whole module.
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".IntakeLeanHUnit.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.replace(tmp, OUT)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
     except (Failure, OSError, ValueError, KeyError) as e:
         sys.exit(f"intake-lean-h.py: {e}")
     print(f"wrote {OUT_REL}: {n} system files")

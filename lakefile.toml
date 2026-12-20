@@ -70,7 +70,7 @@ name = "Driver"
 # tests/driver/frozen-ast.sh and image-ast.sh, and the frozen intake's
 # system files for scripts/intake-lean-h.py: a test tool, standing in for
 # `include_c`. Not a default target: tests/run.sh builds it for the driver
-# and intake areas.
+# area, and scripts/intake-lean-h.py for itself.
 [[lean_exe]]
 name = "vcc-frozen-fixture"
 srcDir = "tests/lean"

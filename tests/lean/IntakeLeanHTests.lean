@@ -10,11 +10,11 @@ import VerifiedCCSpec.Frontend.Slice
 
 The unit `IntakeLeanH.program` includes `<lean/lean.h>`: 1531 functions,
 650 of them definitions, all but `lffi_fnv1a_word` the headers' helpers,
-and 882 after the intake. `Slice.intake`'s loops over the unit's top-level arrays run over
-their lists, which the kernel walks once. Over the arrays themselves
-(`Array.foldl`, `Array.filter`, `Array.any`, `Array.contains`, the
-definitions of `Arr` below) the kernel reads element `i` by walking `i`
-cells, and `intake_ok` took 90 to 104 s and 21 GB in the kernel; it now
+and 882 after the intake. `Slice.intake`'s loops over the unit's
+top-level arrays run over their lists, each of which the kernel walks
+once per loop. Over the arrays themselves (`Array.foldl`,
+`Array.filter`, `Array.any`, `Array.contains`, the definitions of `Arr`
+below) the kernel reads element `i` by walking `i` cells, and `intake_ok` took 89 to 104 s and 21 GB in the kernel; it now
 takes about 2 s and 1.2 GB. The kernel's heartbeat limit makes a return
 to the quadratic loops a failure here (a deterministic timeout), not
 only a slow build: `intake_ok` needs at most 5000 of `maxHeartbeats`'s

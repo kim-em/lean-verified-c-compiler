@@ -3904,7 +3904,7 @@ fixture_built=
 for t in flags tooltables probes ast-record frozen-ast image-ast; do
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
     # Not a default target (lakefile.toml): built here once, for these tests
-    # (the intake area builds it too, for scripts/intake-lean-h.py).
+    # (scripts/intake-lean-h.py, in the intake area, builds it too).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
@@ -5402,21 +5402,22 @@ done
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 # The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
 # issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
-# scripts/intake-lean-h.py regenerates with vcc-frozen-fixture now. SKIP
-# (printed with its reason) on a host whose toolchain or system headers are
-# not those the module lists; a changed source fails on every host.
-if (cd "$root" && lake build vcc-frozen-fixture > "$out/intake-lean-h-build.log" 2>&1) \
-    && [ -x "$root/.lake/build/bin/vcc-frozen-fixture" ]; then
-  # Its output is exactly one result line, consistent with its status.
-  python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
-  ilh=$(cat "$out/intake-lean-h.log")
-  case "$r:$ilh" in
-    *$'\n'*) fail "intake: scripts/intake-lean-h.py --check (exit $r) printed more than one line: $(tail -3 "$out/intake-lean-h.log")" ;;
-    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh#PASS }" ;;
-    "0:SKIP intake-lean-h: "?*) echo "$ilh" ;;
-    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): $ilh" ;;
+# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
+# it builds). SKIP (printed with its reason) on a host whose toolchain or
+# system headers are not those the module lists; a changed source,
+# manifest or pin fails on every host. Its output is exactly one result
+# line, consistent with its status.
+python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
+mapfile -t ilh < "$out/intake-lean-h.log"
+if [ "${#ilh[@]}" -ne 1 ]; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one: $(tail -3 "$out/intake-lean-h.log")"
+else
+  case "$r:${ilh[0]}" in
+    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh[0]#PASS }" ;;
+    "0:SKIP intake-lean-h: "?*) echo "${ilh[0]}" ;;
+    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}" ;;
   esac
-else fail "intake: lake build vcc-frozen-fixture failed: $(tail -3 "$out/intake-lean-h-build.log")"; fi
+fi
 fi # intake
 
 if area scripts; then

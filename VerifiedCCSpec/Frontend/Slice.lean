@@ -4580,11 +4580,11 @@ def prune (sys : String → Bool) (p : Program) : Program :=
 `sys`: the unit to compile (`prune`), and why it is outside the first
 slice (`check` of that same unit). The loops of `prune` and `check` over
 the unit's top-level arrays run over their lists (`Array.toList`), so
-that the kernel walks each array's elements once: it has no array
-primitives, and reads an array's element `i` by walking `i` cells of its
-list, so a fold or filter over the array itself takes time quadratic in
-its length there, before the work done for each element (issue #933: a
-unit that includes `<lean/lean.h>`). -/
+that in the kernel each such fold or filter walks its list once, before
+the work done for each element: the kernel has no array primitives, and
+reads an array's element `i` by walking `i` cells of its list, so a fold
+or filter over the array itself takes time quadratic in its length there
+(issue #933: a unit that includes `<lean/lean.h>`). -/
 def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
   let q := prune sys p
   (q, check q)
