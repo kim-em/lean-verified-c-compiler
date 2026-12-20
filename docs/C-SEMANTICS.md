@@ -6312,8 +6312,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `void`, so that `sizeof` is 1 (also `__alignof__`, and a `_Generic`
   selection on it), and refuses its use as a value. A result-type
   difference from GCC in a GNU extension, reported to lean-c-frontend,
-  and refused by the driver, #980, where the type is observed
-  (`driver.stmt-expr-decl`, *Known imprecisions*).
+  and refused by the driver on the source path, #980, where the type is
+  observed (`driver.stmt-expr-decl`, *Known imprecisions*).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -14647,7 +14647,8 @@ refusal.
   takes `1L`'s type: 8; a different result type, which also changes
   `__alignof__` and `_Generic`); and the pointer-assignment case
   includes compound assignment (`p += 1`, `p -= i`). The semantics takes
-  the folded constants as written; the driver refuses them, #980
+  the folded constants as written; the driver refuses them on the
+  source path, #980
   (`driver.alignof-function`, `driver.alignof-assign` and
   `driver.stmt-expr-decl`, `Driver/GnuFold.lean`, whose docstring gives
   the shapes the token scans refuse; docs/TRUST.md). These are wrong

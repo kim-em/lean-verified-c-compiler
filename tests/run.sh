@@ -4231,17 +4231,19 @@ for f in "$root"/tests/intake/reject/*.c; do
 done
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. A file with a line marked `/* trigger */` (issue #980's) is
-# refused there and by nothing else (exit 1, one refusal line, then the
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
+# driver.stmt-expr-decl) are refused at their one line marked
+# `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
 # (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
-# above. A file without one names its control in its comment.
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  if ! grep -qF '/* trigger */' "$f"; then
+  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl) strict=1 ;; *) strict=0 ;; esac
+  if [ "$strict" = 0 ]; then
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
     elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
       pass "intake: the driver refuses $n ($id)"

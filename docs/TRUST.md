@@ -149,9 +149,10 @@ C source, one trusts:
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
   GNU extensions and present at the pin before this one too, refused by
-  the driver, #980 (`Driver/GnuFold.lean`, a scan of the preprocessed
-  tokens, since the folded constant names nothing in the elaborated
-  program): GNU `__alignof__` of a function declared `aligned(N)` folds
+  the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
+  the preprocessed tokens, since the folded constant names nothing in the
+  elaborated program; `--compile-frozen` has no tokens to scan, and a
+  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared `aligned(N)` folds
   to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
@@ -161,10 +162,12 @@ C source, one trusts:
   type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
   T; }))`, GCC gives 8, skipping the declaration; a result-type
   difference, which also changes `__alignof__` and a `_Generic`
-  selection on it; `driver.stmt-expr-decl`). The driver is not trusted
-  code: for a unit it admits, this bullet's trust in the frontend's
-  elaboration stands as before, and the module's docstring gives the
-  shapes its scans refuse. Reported to lean-c-frontend (PR #978's review,
+  selection on it; `driver.stmt-expr-decl`). These scans are guards
+  outside the verified specification, not a check the theorems rely on:
+  for a unit they admit, this bullet's trust in the frontend's
+  elaboration stands as before (and the driver's trusted data flow,
+  below, is unchanged); the module's docstring gives the shapes they
+  refuse. Reported to lean-c-frontend (PR #978's review,
   round 1); each refusal is lifted, with its bullet here, when the
   frontend's fix is pinned. A fourth, new at this pin,
   GNU `__alignof__` of a comma expression folded from its right operand

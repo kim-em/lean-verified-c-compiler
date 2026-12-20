@@ -546,7 +546,8 @@ agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
 **Temporarily refused: three GNU folds the frontend gets wrong (#980).**
-Until lean-c-frontend fixes them, the driver refuses, by a scan of the
+Until lean-c-frontend fixes them, the driver refuses on the source path
+(`--compile-frozen` has no tokens to scan), by a scan of the
 preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
 docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
