@@ -389,6 +389,100 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {A} {mC mL : C.Mem} (hm : MemEq 
 
 theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
+/-- **Every step of the C semantics keeps the function blocks**
+(`FunBlocks`), from a state satisfying the slice's invariant and with no
+entry into a variadic definition (`hnv`). -/
+theorem funBlocks_step
+    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
+    ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
+  have hp : ∀ m, memOf s = some m → FunBlocks (srcL ps) m := hinv.funs
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | block hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initBFV _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initBFIndet _ _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact funBlocks_reveal hr (funBlocks_setBytes (hp _ rfl) hb _ _)
+  | initAgg _ _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | breakS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | continueS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
+  | vol _ hpl hv =>
+    -- No volatile access in the slice (`GR.not_volStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+  | volRMW _ hpl hv =>
+    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    -- No atomic operation in the slice (`GR.not_atomicStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
+    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
+      cases hm'; exact funBlocks_bindExt (funBlocks_exposeClosure hx (funBlocks_toAbiList ht (hp _ rfl))) _ _ _ _
+  | initV _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
+  | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
+  | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initAggV _ _ _ _ _ hi => cases hm'; exact funBlocks_initAgg hi (hp _ rfl)
+  | initVol _ hv =>
+    -- No volatile object in the slice (`GoodC`).
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
+    rw [hc.2] at hv; cases hv
+  | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | retOut _ hr hx => cases hm'; exact funBlocks_recordRet (funBlocks_exposeClosure hx (funBlocks_freeAll _ (funBlocks_toAbiRet hr (hp _ rfl))))
+  | extRet _ hops hv _ => cases hm'; exact funBlocks_ofAbiRet hv (funBlocks_envOps hops (hp _ rfl))
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'; exact funBlocks_bindParams hb (funBlocks_ofAbiList hv (funBlocks_envOps hops (hp _ rfl)))
+  | envStep _ hops => cases hm'; exact funBlocks_envOps hops (hp _ rfl)
+  | emitCons | emitNil => exact hp _ hm'
+  | gotoLeave => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ _ _ hpl =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
+  | gotoS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  | switchV _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  | stmtExprS _ _ hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | gotoInS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
+      (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
+
 theorem envMeets_withExt (m : C.Mem) (d) (lo hi : Nat) : (m.withExt d).EnvMeets lo hi ↔ m.EnvMeets lo hi := Iff.rfl
 
 theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log (m.withExt d) ↔ C.RetBreach log m := by
@@ -401,7 +495,8 @@ theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hs
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
-    stateObjs_step hst hinv.objs, hnv⟩
+    stateObjs_step hst hinv.objs, funBlocks_step (fun hd => Progress.def_noVariadic hU hd) hst hinv,
+    hnv⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) :
     Progress.MemOKAt fl (srcL ps) m [] stk := hinv.1

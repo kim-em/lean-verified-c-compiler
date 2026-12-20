@@ -7907,6 +7907,24 @@ killed by its named test.
 | `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
 | `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |
 
+## Functions without a prototype (the `functions` unblocker, PR B)
+
+Registered and run once on the PR (the merge policy runs mutations
+weekly on the hosted runner, never on the merge path).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `knr-extern-accepted` | Frontend/Slice | checkFunction: a function without a prototype need not be a static definition | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `knr-proto-accepted` | Frontend/Slice | checkFunction: a K&R definition of a function with a prototype is accepted | tests/lean/IntakeTests `unproto_function_checked` | not measured |
+| `knr-call-compat` | Frontend/Slice | unprotoCallOk: a call without a prototype need not match the definition's parameters | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-param-erase` | Frontend/Slice | checkFunction: without the floats flag, a K&R `float` parameter passed as a `double` loses its "passed with another type" refusal (`slice.function`; the declared `float` keeps its `slice.type`) | tests/lean/IntakeTests `unproto_param_passed` | not measured |
+| `knr-comp-roots` | Frontend/Slice | funRoots: a definition's roots come from its own type, so a K&R definition's parameters are no roots of `checkLinkReach` | tests/lean/StructsTests `enum_reach_knr` | not measured |
+| `knr-call-def-proto` | Frontend/Slice | unprotoCallOk: a call without a prototype of a definition whose type has one is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-undeclared` | Frontend/Slice | unprotoCallOk: a call without a prototype of a function the unit does not declare is accepted | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-decl` | Frontend/Slice | unprotoCallOk: the call's type need not be compatible with the callee's declared type | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-call-params` | Frontend/Slice | unprotoCallOk: a type without a prototype may have a parameter list | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+| `knr-deftype-own` | Frontend/Slice | defType: a definition without a prototype is entered at its own type | tests/lean/IntakeTests `unproto_call_checked` | not measured |
+
 ## The lean-c-frontend 14f507a3 repin (its decision 56)
 
 The frontend evaluates every initialiser value in place, at its own step

@@ -129,6 +129,10 @@ structure Compiled where
   its unit record's debug level, for a replayed unit; `false` for a
   frozen unit): no default, as `optLevel`. -/
   debugLines : Bool
+  /-- The debug prefix maps it was compiled with (`Codegen.debugPrefixMap`,
+  or its unit record's, for a replayed unit; none for a frozen unit): no
+  default, as `debugLines`. -/
+  debugPrefixMap : List (String × String)
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -136,7 +140,9 @@ unsupported preprocessor flag), for a C input only; that reason is
 reported before any step runs (`cPreflight`). The settings the verified
 backend cannot honour were refused before anything ran (`verifiedRefusal`);
 it honours all the others as it is. Each compiled unit is recorded in
-`units`, for the linked-image check, and its assembly ends with its unit
+`units`, for the linked-image check, and its assembly is the printed
+program (`obj.asm.print`, whose digest the records keep), preceded under
+DWARF 5 by the `.file 0` line (`CUnit.file0Asm`) and followed by its unit
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. With
 the assembly it gives the files the frontend's preprocessor read
@@ -163,21 +169,27 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     if let some e := CUnit.dynAllocRefusal i.path o.codegen.stackClashProtection p then die e
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel settings.debugLines p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel settings.debugLines settings.debugPrefixMap p) with
     | .ok (obj, asm) =>
       recordOutcomes ref i.path false obj
       -- A hidden library or reserved name is refused (issue #245).
       if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
-      let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
+      let rd ← CUnit.recordOf i.path o settings.optLevel tag asm
+      -- A mapped name the assembler's compilation-directory rule would map
+      -- again (`compDirFileRefusal?`): the file table's, and the unit's
+      -- name when `.file 0` gives it (`CUnit.file0Names`).
+      if let some e := compDirFileRefusal? { o with codegen := settings } i.path (obj.asm.files ++ CUnit.file0Names rd obj.asm.files) then die e
+      let r := rd.encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
                              asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel,
-                             optLevel := settings.optLevel, debugLines := settings.debugLines })
+                             optLevel := settings.optLevel, debugLines := settings.debugLines,
+                             debugPrefixMap := settings.debugPrefixMap })
       -- The files the frontend's preprocessor read, for the dependency
       -- file (`Step.compile`; issue #540).
       let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
-      return { asm := asm ++ UnitRecord.noteAsm r, reads }
+      return { asm := CUnit.file0Asm rd obj.asm.files ++ asm ++ UnitRecord.noteAsm r, reads }
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
@@ -441,7 +453,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     version := versionString, executableSha256 := exe, intake := ik,
     unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
                                    hiddenDefault := o.codegen.hidden, optLevel := u.optLevel,
-                                   debugLines := u.debugLines },
+                                   debugLines := u.debugLines, debugPrefixMap := u.debugPrefixMap },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
@@ -873,7 +885,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
-    build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
+    build ref o (compileToAsm ref units o fo)
+      (fun c i => verifiedRefusal c i <|> if i.lang == .c then compDirRefusal? o else none)
+      (preflight := cPreflight o fo)
       (stage := staged) (privateMap := mapFile)
       -- Every check passed: the user's map is copied out, before the
       -- output is published (PR 61's fourth review: a map that cannot be
@@ -1057,7 +1071,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}, stack-clash setting {if fz.stackClash then "on" else "off"}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level, with another -f[no-]stack-clash-protection another stack-clash setting): give its AST record with -fvcc-frozen-record="
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
                                         pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level,
-                                        debugLines := false }
+                                        debugLines := false, debugPrefixMap := [] }
             continue
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
@@ -1076,7 +1090,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- Recompiled under its record's profile and level, as `compileRecorded` does.
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level,
-                                        debugLines := (CUnit.replayDriverOptions d).codegen.debugLines }
+                                        debugLines := (CUnit.replayDriverOptions d).codegen.debugLines,
+                                        debugPrefixMap := (CUnit.replayDriverOptions d).codegen.debugPrefixMap }
         let us := here ++ replayed.toList
         -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
         -- PIE or non-PIC unit's code may bind its calls to preemptible
@@ -1213,6 +1228,9 @@ def main (args : List String) : IO UInt32 := do
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      -- The physical directory, read only where debug information names
+      -- it (so `--version` works in a removed directory).
+      let o ← if o.codegen.debugLines then pure { o with cwd := (← IO.currentDir).toString } else pure o
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
       if let some e := frozenRecordRefusal? o then IO.eprintln e; return 1
       if let some f := o.astRecord then

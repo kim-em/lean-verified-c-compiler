@@ -502,7 +502,7 @@ units are invalid the stored unit's diagnostic is the one reported; a
 recomputed unit that differs from the stored one is checked itself
 (`FrozenIntake.checkPruned`) before the mismatch is refused.
 
-**Accepted configurations.** `compileProgram path tag prof cm hidden lvl lines p`
+**Accepted configurations.** `compileProgram path tag prof cm hidden lvl lines maps p`
 takes the tag, the semantic profile, the code model `cm`, the third
 field of `Compile.Opts`, which the driver derives from the recorded PIE
 and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
@@ -512,7 +512,9 @@ after the reviewed baseline) the optimisation level `lvl`, its fifth
 field `optLevel` (the fourth, `hiddenDefault`, is `hidden`, `false` for a
 frozen compile and its replay; the sixth, `debugLines`, is `lines`, set
 from the debug level since D1b3a, `false` for a frozen compile and its
-replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+replay; the seventh, `debugPrefixMap`, is `maps`, the
+`-fdebug-prefix-map=` maps at a debug level above 0 since D1b3b, `[]`
+for a frozen compile and its replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,
@@ -774,7 +776,8 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 which is what the theorem takes and what `compileProgram` uses. Since
 #424 the optimisation level is a field of `Compile.Opts`, and so part
 of the identity (AST record version 4; version 5, D1b3a, adds
-`debugLines`; `Driver.AstRecord.identity`); at
+`debugLines`, and version 6, D1b3b, `debugPrefixMap`;
+`Driver.AstRecord.identity`); at
 the reviewed baseline (version 1) it was provenance, as it did not
 change what `compileProgram` did then. The other recorded driver
 settings (the raw PIE and PIC levels beyond the code model they select:
@@ -894,7 +897,7 @@ the soundness boundary or the trusted base, and are not paraphrased:
 each line links the round and names its finding numbers.
 
 **Design items.**
-- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements; version 3 since #469 made the visibility a theorem input; version 4 since #424, whose identity names the optimisation level; version 5 since M11 D1b3a, which records the debug settings and whose identity names `debugLines`, which both producers now write); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
+- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements; version 3 since #469 made the visibility a theorem input; version 4 since #424, whose identity names the optimisation level; version 5 since M11 D1b3a, which records the debug settings and whose identity names `debugLines`; version 6 since M11 D1b3b, which records the debug prefix maps and the compilation directory and whose identity names `debugPrefixMap`, which both producers now write); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
 - Moved from PR 5 to PR 6 (answered by PR 6's second part, tests/driver/image-ast.sh, the driver's checked link): section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name without its AST record.
 - PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*).
 - PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models, visibilities or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.

@@ -397,7 +397,7 @@ for root, _, fs in os.walk(sys.argv[2]):
 assert len(objs) >= 4 and n >= 4, (n, objs)
 for o in objs:
     b = open(o, "rb").read()
-    i = b.index(b"vcc-unit-7\0")
+    i = b.index(b"vcc-unit-8\0")
     fs = b[i:].split(b"\0")
     assert fs[12] == b"g2:5", (o, fs[12])
 print(n)
@@ -438,7 +438,7 @@ PY
     w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-7\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
 PY
 )
     if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
