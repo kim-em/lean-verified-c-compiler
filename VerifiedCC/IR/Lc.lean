@@ -266,7 +266,9 @@ structure Func where
   /-- The presumed source position of each node of `body`, in pre-order
   (`Stmt.size` of them; `IR/Pos.lean`). No semantics reads it. -/
   pos : List LinePos := []
-  /-- The position of the function's definition. No semantics reads it. -/
+  /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
+  rows before the first positioned code, the prologue). No semantics
+  reads it. -/
   declPos : Option LinePos := none
   deriving Repr
 

@@ -93,7 +93,9 @@ structure Func where
   /-- The presumed source positions of the blocks' code, by label
   (`IR/Pos.lean`). No semantics reads it. -/
   pos : PosTable := []
-  /-- The position of the function's definition. No semantics reads it. -/
+  /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
+  rows before the first positioned code, the prologue). No semantics
+  reads it. -/
   declPos : Option LinePos := none
   deriving Repr
 

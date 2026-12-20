@@ -25,17 +25,24 @@ C sources with known lines, through the frontend, then each pass:
   jump the enclosing statement's, a return the returned expression's;
 * a line marker (`# 40 "other.c"`) gives the presumed file and line, to
   the instructions and the terminators;
-* a `for` with only a first clause gives a `break` in it the first
-  clause's line, and a string initialiser has its declarator's line;
+* a `for` with only a first clause gives a `break` whose nearest
+  enclosing statement with an expression is the loop the first clause's
+  line (a declaration's: its first object's, even after a hoisted
+  temporary's initialisation or over two lines), and a string
+  initialiser has its declarator's line;
 * `defPos` takes the last defining declaration; `PosTable.misaligned`
   finds each kind of misalignment, and the first;
 * over the intake's accepted programs (`tests/intake/accept`, those
-  without `#include`), every table is aligned (`posAligned`) after every
-  pass (register assignment checked apart from destruction), at `-O0`
-  and `-O1`, and the printed assembly is byte-identical with the
-  positions, with every position erased, and with every position
-  replaced by one no source has (and an entry for no block), after every
-  stage, the prepared unit included, the pipeline's checks run.
+  with no preprocessing directive: no line starting with `#`), every
+  table is aligned (`posAligned`) after each stage (lowering,
+  linearisation, SSA, the middle-end's result, selection, register
+  assignment alone, preparation), at `-O0` and `-O1`, and the printed
+  assembly is byte-identical with the positions, with every position
+  erased, and with every position replaced by one no source has (and an
+  entry for no block). The changed positions are put in after lowering,
+  linearisation, SSA, the middle-end's result, selection and
+  preparation (the prepared unit emission reads), the pipeline's checks
+  run.
 
 The checks run when the file is elaborated (`run_tac`); an exception fails
 the build.
@@ -310,6 +317,10 @@ def src4 : String := "void f(int x)
        n;;) {
     break;
   }
+  for (int q =
+         3;;) {
+    break;
+  }
 }
 "
 
@@ -324,9 +335,11 @@ def checkFixture4 : IO Unit := do
   -- A declaration of two objects, over two lines, is one clause: its
   -- first line (10, 14), not its last object's (11, 15), initialised or not.
   check (10 ∈ jumps && 14 ∈ jumps && !(11 ∈ jumps) && !(15 ∈ jumps)) s!"fixture 4: jump lines {jumps}"
+  -- An initialiser on the line after its declarator: the initialiser's, 19.
+  check (19 ∈ jumps && !(18 ∈ jumps)) s!"fixture 4: jump lines {jumps}"
   -- The string's stores have the declarator's line, 9.
   check (9 ∈ cfgLines g) s!"fixture 4: lines {cfgLines g}"
-  check ((cfgLines g).all (· ∈ [1, 3, 6, 9, 10, 11, 14, 15])) s!"fixture 4: lines {cfgLines g}"
+  check ((cfgLines g).all (· ∈ [1, 3, 6, 9, 10, 11, 14, 15, 19])) s!"fixture 4: lines {cfgLines g}"
   -- The functions' own checks refuse a table with an entry for no block.
   let bad := { g with pos := g.pos ++ [(999, ({ body := [] } : BlockPos))] }
   check (!bad.posAligned && bad.posMisaligned == some 999) s!"fixture 4: Cfg.Func.posAligned accepts an entry for no block"
@@ -358,8 +371,33 @@ def checkFixture5 (l : OptLevel) : IO Unit := do
   let s ← get "fixture 5" (stages (optsAt l) p)
   for (what, k) in [("select", ← mxFn s.sel "k"), ("regalloc", ← mxFn s.ra "k"), ("prepare", ← mxFn s.prep "k")] do
     check k.posAligned s!"fixture 5, {what} at {reprStr l}: not aligned"
+    check (mxRetLines k == [some 5]) s!"fixture 5, {what} at {reprStr l}: the return's lines {mxRetLines k}"
     check (!(mxRetBodies k).isEmpty && (mxRetBodies k).all fun b => b.getLast? == some (some 5))
       s!"fixture 5, {what} at {reprStr l}: the return block's body lines {mxRetBodies k}"
+
+/-! ### Fixture 6: a hoisted temporary before the first clause's object
+
+The frontend hoists `&s.n` out of `s`'s initialiser into a temporary
+whose initialisation comes first in the loop's block; the clause's
+position is still `s`'s, line 5, not the temporary's, line 6. -/
+
+def src6 : String := "struct S { int n; int *p; };
+void g(int *q);
+void f(void)
+{
+  for (struct S s = { 0,
+                      &s.n };;) {
+    g(s.p);
+    break;
+  }
+}
+"
+
+def checkFixture6 : IO Unit := do
+  let p ← get "fixture 6" (parse src6)
+  let s ← get "fixture 6" (stages (optsAt .O0) p)
+  let g ← cfgFn s.lin "f"
+  check (cfgJumpAfter g 7 5) s!"fixture 6: no block of `g(s.p)` (line 7) ending in the break's jump at line 5: {reprStr (cfgBlocks g)}"
 
 /-! ### The definition's position (`defPos`) -/
 
@@ -390,6 +428,7 @@ def checkAligned : IO Unit := do
   let lens : List (IR.Label × Nat) := [(0, 2), (1, 0)]
   check (PosTable.misaligned lens []).isNone "an empty table is aligned"
   check (PosTable.misaligned lens [(1, bp 0)]).isNone "a sparse table is aligned"
+  check (PosTable.misaligned lens [(1, bp 0), (0, bp 2)]).isNone "a table in another order is aligned"
   check (PosTable.misaligned lens [(0, bp 2), (1, bp 0)]).isNone "a full table is aligned"
   check (PosTable.misaligned lens [(2, bp 0)] == some 2) "an unknown label"
   check (PosTable.misaligned lens [(0, bp 2), (0, bp 2)] == some 0) "a label twice"
@@ -402,8 +441,9 @@ def checkAligned : IO Unit := do
 /-! ### The corpus: alignment after every pass, and the same output -/
 
 /-- The pipeline of `compileWithPasses` (its checks included), with
-every position changed by `er`, `erC` and `erM` after every stage, the
-last after preparation, just before placement and emission. -/
+every position changed by `erL`, `erC` and `erM` after lowering,
+linearisation, SSA, the middle-end's result, selection and preparation
+(the last just before placement and emission). -/
 def objWith (erL : Lc.Func → Lc.Func) (erC : Cfg.Func → Cfg.Func) (erM : X64.Mx.Func → X64.Mx.Func)
     (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
@@ -445,7 +485,7 @@ def checkCorpus : IO Unit := do
   let mut n := 0
   for f in cs do
     let src ← IO.FS.readFile f.path
-    if (src.splitOn "#include").length > 1 then continue
+    if (src.splitOn "\n").any (fun l => (l.dropWhile Char.isWhitespace).startsWith "#") then continue
     let p ← get s!"{f.path}" (parse src)
     for l in [OptLevel.O0, .O1] do
       let o := optsAt l
@@ -471,6 +511,7 @@ def main : IO Unit := do
     checkFixture1 l
     checkFixture2 l
     checkFixture5 l
+  checkFixture6
   checkFixture3
   checkFixture4
   checkDefPos

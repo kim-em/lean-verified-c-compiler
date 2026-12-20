@@ -75,24 +75,34 @@ def forPos (enc : LinePos) (c step : Option Expr) : LinePos :=
   | none, some e => posOf e
   | none, none => enc
 
-/-- The position a statement of a block has as a `for`'s first clause:
-an expression statement's or an initialisation's (the frontend puts the
-first clause just before its `for`, in the loop's own block). -/
-def clausePos (vars : Vars) : Stmt → Option LinePos
+/-- The position a statement of a block has as an expression first
+clause (the frontend puts the first clause just before its `for`, in
+the loop's own block). -/
+def clausePos : Stmt → Option LinePos
   | .expr e => some (posOf e)
-  | .init x steps => initPos? vars x steps
   | _ => none
 
-/-- The enclosing position a statement of a block sees, `prev` being
-the first position of the statements before it in the block (all a
-first clause's, when it is a `for` with one): a `for` with a first
-clause and neither a condition nor a step has its first clause's, the
-first of its statements' (a declaration of several objects is several
-initialisations; one without an initialiser has its declarator's,
-`initPos?`). -/
-def stmtEnc (enc : LinePos) (prev : Option LinePos) : Stmt → LinePos
+/-- The position of a `for`'s first clause, from the statements before
+the loop in its block, `before` (latest first), which are all the
+clause's: a declaration's is its first object's initialisation's (the
+objects come in source order, before the temporaries the frontend
+hoists out of their initialisers, which may come first in the block),
+else (an object with no initialisation statement, a variable length
+array) that object's declarator's; an expression's, its statement's. -/
+def clauseOf (vars : Vars) (before : List Stmt) : ForInit → Option LinePos
+  | .decl objs =>
+    objs[0]?.bind fun x => (before.findSome? fun
+      | .init y steps => if y == x then initPos? vars y steps else none
+      | _ => none).orElse fun _ => vars.lookup x
+  | _ => before.reverse.findSome? clausePos
+
+/-- The enclosing position a statement of a block sees, `before` being
+the statements before it in the block, latest first: a `for` with a
+first clause and neither a condition nor a step has its first clause's
+(`clauseOf`). -/
+def stmtEnc (vars : Vars) (enc : LinePos) (before : List Stmt) : Stmt → LinePos
   | .for none none _ .none => enc
-  | .for none none _ _ => prev.getD enc
+  | .for none none _ ini => (clauseOf vars before ini).getD enc
   | _ => enc
 
 mutual
@@ -128,20 +138,20 @@ def walk (vars : Vars) (enc : LinePos) : Stmt → Lc.Stmt → List LinePos
 
 /-- The positions of `seqList` of the lowerings of `ss` (`Lower.stmts`). -/
 def walkArr (vars : Vars) (enc : LinePos) : Array Stmt → Lc.Stmt → List LinePos
-  | ⟨ss⟩, b => walkList vars enc none ss b
+  | ⟨ss⟩, b => walkList vars enc [] ss b
 
 /-- As `Lower.seqList`: none is `skip`, one is itself, more a `seq`.
-`prev` is the first first-clause position of the statements before (`stmtEnc`).
+`before` is the statements before, latest first (`stmtEnc`).
 Each case has one position per node of `b` when its parts do, so the
 rest of the list needs no `fit` (which would measure each suffix again). -/
-def walkList (vars : Vars) (enc : LinePos) (prev : Option LinePos) : List Stmt → Lc.Stmt → List LinePos
+def walkList (vars : Vars) (enc : LinePos) (before : List Stmt) : List Stmt → Lc.Stmt → List LinePos
   | [], b => fill enc b
   | [s], b =>
-    let e := stmtEnc enc prev s
+    let e := stmtEnc vars enc before s
     fit e b (walk vars e s b)
   | s :: ss, .seq a r =>
-    let e := stmtEnc enc prev s
-    enc :: (fit e a (walk vars e s a) ++ walkList vars enc (prev.orElse fun _ => clausePos vars s) ss r)
+    let e := stmtEnc vars enc before s
+    enc :: (fit e a (walk vars e s a) ++ walkList vars enc (s :: before) ss r)
   | _, b => fill enc b
 end
 

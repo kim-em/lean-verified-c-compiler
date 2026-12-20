@@ -230,8 +230,9 @@ structure Func where
   (`IR/Pos.lean`): one per instruction of a body, and the terminator's.
   No semantics reads it; emission's line rows will (D1b2). -/
   pos : PosTable := []
-  /-- The position of the function's definition, for code with none of
-  its own (the prologue). No semantics reads it. -/
+  /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
+  rows before the first positioned code, the prologue). No semantics
+  reads it. -/
   declPos : Option LinePos := none
   deriving DecidableEq, Repr
 

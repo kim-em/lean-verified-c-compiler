@@ -1186,7 +1186,10 @@ sketched:
   *Status:* implemented (`VerifiedCC/IR/Pos.lean`). The positions are
   per full expression: all the code of a full expression has its
   line; sub-expression positions (a call on the second line of a
-  multi-line expression) are #896, with D1b4. The lowering's positions
+  multi-line expression) are #896, with D1b4, as are the cases where
+  the frontend's normalisation keeps an inner expression's position
+  (`_Generic`, `__builtin_expect`) or turns a GNU `return e;` in a
+  `void` function into a bare return after `e`. The lowering's positions
   come from `Compile/LowerPos.lean` (`sitePos`, one per node of the
   lowered body), linearisation's from `Linearise.goP` (the same blocks
   as `go`, `goP_erase`), selection's from `selPosBlocks` (one per

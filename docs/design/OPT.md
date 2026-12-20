@@ -1692,8 +1692,9 @@ removed to pay for it without a measurement.
   that rewrites instructions in place, keeping every block's label and
   its instructions' order (M1's `mapFunc`), keeps the table as it is
   (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
-  `VerifiedCC/Compile/PosTests.lean` checks it after every pass of the
-  schedule over the intake's accepted programs that have no `#include`,
+  `VerifiedCC/Compile/PosTests.lean` checks it on the schedule's result
+  over the intake's accepted programs that have no preprocessing
+  directive,
   and that the output does not change with the positions erased.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function

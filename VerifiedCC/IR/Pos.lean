@@ -28,13 +28,20 @@ compiled code, whatever the positions say.
   that every block it lists is one of the function's, listed once, with
   as many body positions as instructions.
 * `declPos`, at every level: the position of the function's definition,
-  for code with no position of its own (a function's prologue).
+  for D1b2's rows before the function's first positioned code (the
+  prologue) and for a function whose table fails `posAligned`; later
+  code with no position continues the previous row.
 
 The positions are those of full expressions: every instruction of a full
 expression's code has that expression's position, and a statement with
 no expression (`break`, `goto`, a bare `return`) has the position of the
 nearest enclosing statement that has one, or, with none, the
-definition's (until D1b4).
+definition's (until D1b4). An expression's position is its frontend
+`loc` after the frontend's normalisation: a `_Generic` or
+`__builtin_expect` has its surviving expression's (the selected
+association's, the first argument's), and a GNU `return e;` in a `void`
+function, which the frontend makes `{ e; return; }`, has its `return`
+at the bare return's position (both #896).
 
 **The rule for passes.** A pass that rebuilds a function keeps `pos` in
 step with its code, by label and index: a kept instruction or
