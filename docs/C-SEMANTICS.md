@@ -2370,12 +2370,15 @@ refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
-integer object's is (`StaticInit.staticScalar`), so the driver's source path refuses a
-cast to `_Bool` in it, written, through a typedef name or by `typeof`
-(`Driver.BoolInit.compInitBad`), as it does in integer objects'
-initialisers, and checks each surviving member initialiser of integer
-type as an integer object's initialiser (milestone 12's RC-1b; not one a
-later designator overrides in an aggregate holding a non-integer;
+integer object's is (`StaticInit.staticScalar`), so the driver's source path refuses
+every `_Bool` or `typeof` keyword and `_Bool` typedef name in it, the
+operands of `sizeof` included (a spelling check over the whole
+aggregate, `Driver.BoolInit.compInitBad`; an integer object's own scan
+admits them in a `sizeof` operand: `sizeof((_Bool)1)` passes there and
+is refused in `{ sizeof((_Bool)1) }`), and checks each surviving member initialiser of integer
+type as an integer object's initialiser (milestone 12's RC-1b; not a
+source element no typed scalar survives from, one later designators
+override wholly, in an aggregate holding a non-integer;
 *Restrictions of the supported domain*).
 
 ## Arrays of arrays (`Value.lean`, `objSize`)
@@ -13358,7 +13361,7 @@ object is there, which 6.6p10 lets the implementation accept, as GCC
 does) is admitted too; a pointer-to-integer conversion the frontend
 retains in a static initializer, as it does of an address (`unsigned
 long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
-is refused, conservatively (`slice.init`, which `Slice.checkStaticInit` adds only when `checkExpr` finds no reason in the whole scalar, else that reason: `slice.conv` for `(unsigned long)(struct S *)(int *)16`, `slice.label-address` for `(unsigned long)&&done`; a
+is refused, conservatively (`slice.init`, which `Slice.checkStaticInit` adds only when `checkExpr` finds no reason in the whole scalar, else every reason it finds: `slice.conv` for `(unsigned long)(struct S *)(int *)16`, `slice.label-address` for `(unsigned long)&&done`, both for `(unsigned long)(struct S *)(int *)&&done`; a
 numeric value it folds, `(unsigned char)(void *)256`, is an integer
 constant there and exposes nothing; through lean-cc, the driver's
 earlier check of an integer object's or integer array's static
@@ -13367,9 +13370,9 @@ long)&x;` and `unsigned long a[1] = { (unsigned long)&x };` (an
 object's name) and `long t = (long)(int *)0;`, `long t = (long)(int
 *)sizeof x;` and `unsigned char n = (unsigned char)(void *)256;` (a
 pointer declarator outside the operand of `sizeof`) first, and a
-surviving integer member initialiser of a structure or union the same way (not an overridden one in an aggregate holding a non-integer), `struct S {
+surviving integer member initialiser of a structure or union the same way (not a source element no typed scalar survives from, one later designators override wholly, in an aggregate holding a non-integer), `struct S {
 unsigned long n; } s = { (unsigned long)&x };` (RC-1b, issue #807); a
-retained conversion that reaches the intake is `slice.init`'s, or the reason `checkExpr` finds in the whole scalar first): the semantics checks the
+retained conversion that reaches the intake is `slice.init`'s, or else gets every reason `checkExpr` finds in the whole scalar): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep a new exposure it may make (`InitMem.exposedShared`
 exposes only the objects shared with the environment, such as one of
@@ -13945,12 +13948,14 @@ conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
 its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
 a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour (the elaborated program's flat initialiser has the folded
-value, not the 6.5.6p8 violation: for `_Bool f = a + 100;` the typed
-initialiser keeps the arithmetic, which the startup check cannot
-resolve when the linked program has no block for `a` (`Linked.resolve`:
-no unit defines `a`, and none uses it in a function body or as an
-address in a flat initialiser), issue #922, and for `int x =
-(_Bool)(a + 100);` the typed initialiser loses it too. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
+value, not the 6.5.6p8 violation. For `int x = (_Bool)(a + 100);` the
+typed initialiser loses the arithmetic too. For `_Bool f = a + 100;` it
+keeps it: with `a` defined, as here (a tentative definition, 6.9.2p2),
+`a` has a startup block and the startup check can see the violation;
+with `a` only declared, `extern int a[2];` (tests/run.sh's `ri-922`),
+the linked program may have no block for it (`Linked.resolve`: no unit
+defines `a`, and none uses it in a function body or as an address in a
+flat initialiser), and the check cannot resolve it, issue #922. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
@@ -14034,11 +14039,13 @@ than `_Bool` whose initialiser survives in the typed initialiser scanned
 with the integer object's allowlist, the strict one in a unit with a
 scope hazard. Its pointer members get no integer allowlist scan, as a
 pointer object's initialiser gets none, and in an object holding a
-pointer or another non-integer anywhere neither does an element a later
-designator overrode (6.7.9p19, `.buf = buf0, .buf = buf1`); the
+pointer or another non-integer anywhere neither does a source element
+no typed scalar survives from, one later designators overrode wholly
+(6.7.9p19, `.buf = buf0, .buf = buf1`; a GNU range's element with a
+surviving copy is scanned); the
 aggregate-wide checks above (the keywords and names, compound literals,
 designators' indices) still apply to them (`{ .p = (_Bool)0, .p = 0 }`
-is refused at `_Bool`). <a id="c17-156"></a>*More defined than C17 (6.9p3, 6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5): forbids* discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what lean-c-frontend's static-initialiser fold (`Elab/StaticInit.lean`, and elaboration's `Elab/Body.lean`) has erased (issue #807; kim-em/lean-c-frontend#334, #335, #336). In summary (the exact rule of the driver's scan is in `Driver/BoolInit.lean`'s docstrings), the erased forms include: a use of a name with no definition (outside the operand of a `sizeof` or `_Alignof` whose result is an integer constant, which both paragraphs exempt: `sizeof(missing())` needs no definition), an external one (6.9p5) or one with internal linkage (6.9p3, a constraint, so the unit needs a diagnostic, 5.1.1.3p1, which the fold loses: docs/TRUST.md), in an operand the fold does not evaluate or evaluates and then discards (`0 && &missing`, `1 ? 7 : !&missing`, `_Generic(&missing, int *: 7)`, `&missing ? &live : 0`, an overridden initialiser); a conversion between object pointers to one whose referenced type the value is not correctly aligned for, of the kind `Conv.ptrToPtr` checks (`(int)(unsigned *)(int *)17`); an out-of-bounds `offsetof` subscript the frontend folds (`offsetof(struct S, a[3])` with `int a[2]`, `a[2][0]` with `int a[2][2]`, or a negative one whose total offset stays nonnegative; 7.19p3 requires the address expression to be valid; a terminal `a[2]` the builtin accepts, its address computation valid, 6.5.3.2p3 and 6.5.6p8), until the frontend pin includes lean-c-frontend#341; and an overflow the fold does not report in a pointer's integer operand or in a condition selecting between pointers (`(int)(void *)(I + 1)` with `I` `INT_MAX`, whose evaluation is undefined, 6.5p5, and which, in a constant expression, also violates 6.6p4's constraint, whose required diagnostic, 5.1.1.3p1, the fold loses, as in c17-86; c17-86 covers the overflows `const.overflow` reports). Each but the internal-linkage case is undefined behaviour in C17, and that one is a constraint violation whose required diagnostic is lost (not a runtime undefined case), as is the constant-expression constraint an overflow also violates (above); the fold gives each the value the remaining operations give, so no defined program's value changes. `lean-cc`'s source path refuses these forms in the static initialisers of integer objects and of structures' and unions' integer members (`Driver.BoolInit`, a restriction, above), with exceptions, among them, in a unit without a scope hazard (in one with, the strict scan refuses the use), an `offsetof` subscript in a type name inside a skipped `sizeof` or alignof operand (`sizeof(char[1 + offsetof(struct A, a[3])])`), until the frontend pin includes lean-c-frontend#341, and an enumeration constant's or an earlier type's definition, which the scan does not visit (`enum { E = _Generic(&missing, default: 7) }` then `{ E }`); and, in any unit, an overridden member of an object holding a non-integer (above). A pointer object's initialiser is not scanned, nor a pointer member's by the integer allowlist (only by the aggregate-wide checks, above) (`int *p = 0 ? &missing : 0;`, folded to the null pointer): this paragraph covers what its fold erased, c17-87 the erased pointer arithmetic (`(a + 3) ? a : 0`), and the typed check (`InitExprsOK`) a pointer conversion the typed initialiser keeps, where `Conv.ptrToPtr` checks alignment; a GNU `case`
+is refused at `_Bool`). <a id="c17-156"></a>*More defined than C17 (6.9p3, 6.9p5, 6.3.2.3p7, 7.19p3, 6.5p5): forbids* discarding the execution of an elaborated unit, or replacing an observable folded value, on the basis of what lean-c-frontend's static-initialiser fold (`Elab/StaticInit.lean`, and elaboration's `Elab/Body.lean`) has erased (issue #807; kim-em/lean-c-frontend#334, #335, #336). In summary (the exact rule of the driver's scan is in `Driver/BoolInit.lean`'s docstrings), the erased forms include: a use of a name with no definition (outside the operand of a `sizeof` or `_Alignof` whose result is an integer constant, which both paragraphs exempt: `sizeof(missing())` needs no definition), an external one (6.9p5) or one with internal linkage (6.9p3, a constraint, so the unit needs a diagnostic, 5.1.1.3p1, which the fold loses: docs/TRUST.md), in an operand the fold does not evaluate or evaluates and then discards (`0 && &missing`, `1 ? 7 : !&missing`, `_Generic(&missing, int *: 7)`, `&missing ? &live : 0`, an overridden initialiser); a conversion between object pointers to one whose referenced type the value is not correctly aligned for, of the kind `Conv.ptrToPtr` checks (`(int)(unsigned *)(int *)17`); an out-of-bounds `offsetof` subscript the frontend folds (`offsetof(struct S, a[3])` with `int a[2]`, `a[2][0]` with `int a[2][2]`, or a negative one whose total offset stays nonnegative; 7.19p3 requires the address expression to be valid; a terminal `a[2]` the builtin accepts, its address computation valid, 6.5.3.2p3 and 6.5.6p8), until the frontend pin includes lean-c-frontend#341; and an overflow the fold does not report in a pointer's integer operand or in a condition selecting between pointers (`(int)(void *)(I + 1)` with `I` `INT_MAX`, whose evaluation is undefined, 6.5p5, and which, in a constant expression, also violates 6.6p4's constraint, whose required diagnostic, 5.1.1.3p1, the fold loses, as in c17-86; c17-86 covers the overflows `const.overflow` reports). Each but the internal-linkage case is undefined behaviour in C17, and that one is a constraint violation whose required diagnostic is lost (not a runtime undefined case), as is the constant-expression constraint an overflow also violates (above); the fold gives each the value the remaining operations give, so no defined program's value changes. `lean-cc`'s source path refuses these forms in the static initialisers of integer objects and of structures' and unions' integer members (`Driver.BoolInit`, a restriction, above), with exceptions, among them, in a unit without a scope hazard (in one with, the strict scan refuses the use), an `offsetof` subscript in a type name inside a skipped `sizeof` or alignof operand (`sizeof(char[1 + offsetof(struct A, a[3])])`), until the frontend pin includes lean-c-frontend#341, and an enumeration constant's or an earlier type's definition, which the scan does not visit (`enum { E = _Generic(&missing, default: 7) }` then `{ E }`); and, in any unit, a member's source element no typed scalar survives from, in an object holding a non-integer (above). A pointer object's initialiser is not scanned, nor a pointer member's by the integer allowlist (only by the aggregate-wide checks, above) (`int *p = 0 ? &missing : 0;`, folded to the null pointer): this paragraph covers what its fold erased, c17-87 the erased pointer arithmetic (`(a + 3) ? a : 0`), and the typed check (`InitExprsOK`) a pointer conversion the typed initialiser keeps, where `Conv.ptrToPtr` checks alignment; a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`

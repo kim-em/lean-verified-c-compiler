@@ -1013,8 +1013,8 @@ chain of conversions with at most one pointer offset outside it, as in
 forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`, when
-`checkExpr` finds no reason in the whole scalar, else that reason, such
-as `slice.conv`; a numeric
+`checkExpr` finds no reason in the whole scalar, else every reason it
+finds, such as `slice.conv`; a numeric
 value it folds is an integer constant), and neither conversion is pure
 for an automatic object's initialiser checks (`Expr.readsNothing`).
 Three cases follow. Retained stores out of layout order, with a
@@ -1031,7 +1031,7 @@ initializer is checked as its values (`checkStaticInit`). Through lean-cc, the d
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
 *)0;` (a pointer declarator) before the slice check, and a surviving
 integer member initialiser of a structure or union the same way (RC-1b,
-issue #807; not an overridden one in an aggregate holding a non-integer) (docs/C-SEMANTICS.md, *Restrictions
+issue #807; not a source element no typed scalar survives from, one later designators override wholly, in an aggregate holding a non-integer) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b

@@ -1544,6 +1544,17 @@ def typedOnlyRefs (src : String) : Option (List String) :=
       | none => [])
   | .error _ => none
 
+/-- The names the typed initialiser of the global `name` of `src`
+refers to (`C.staticInitRefs`), and the symbols its flat initialiser
+holds addresses of: both representations, separately. -/
+def initRefs (src name : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != name then none else
+      g.init.map fun i => (VerifiedCC.C.staticInitRefs i.typed,
+        i.flat.toList.filterMap fun | .addr s _ => some s | _ => none)
+  | .error _ => none
+
 /-- Issue #922: `BoolInit` is one of the source path's guards against a
 static initialiser that names a symbol only its typed form keeps (the
 slice check is another: `__builtin_add_overflow_p(0, 0, x)` in a pointer
@@ -1567,6 +1578,12 @@ theorem bool_init_typed_only_refs : True := by
   run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 100) ? &b : 0 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nint b;\nstruct { int *p; } s = { (a + 100) ? &b : 0 };") (some [])
   run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 100) ? &b : 0;") (some [])
+  -- Each representation on its own (Codex round 11 on PR #848): the
+  -- address is in both; the condition's `a` is in neither, the selected
+  -- `b` in both.
+  run_tac expectEq (initRefs "int a[2];\nstruct { int *p; } s = { a + 100 };" "s") (some (["a"], ["a"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 100) ? &b : 0 };" "s") (some (["b"], ["b"]))
+  run_tac expectEq (initRefs "int a[2];\nint b;\nint *p = (a + 100) ? &b : 0;" "p") (some (["b"], ["b"]))
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
@@ -2003,6 +2020,14 @@ theorem bool_init_comp : True := by
   -- fold is asserted above); an elided fourth subobject.
   run_tac expectEq (boolInitCols "struct {int x;} s = {(int)(void *)(2147483647 + 1)};") (some [(1, 34)])
   run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
+  -- The same in mixed aggregates, where the typed scalars place the
+  -- elements (the pointer values pass, the integer one fails: Codex
+  -- round 11 on PR #848), by brace elision and by a nested designator;
+  -- and an overridden pointer member still gets the aggregate-wide
+  -- keyword check.
+  run_tac expectEq (boolInitCols "int a[2]; struct { int *p; int x; } s[2] = { a, 7, a+1, 0 && &a };") (some [(1, 63)])
+  run_tac expectEq (boolInitCols "int a[2]; struct I { int *p; int x; }; struct { struct I in; } s = { .in.p = a, .in.x = 0 && &a };") (some [(1, 95)])
+  run_tac expectEq (boolInitCols "struct S { int *p; } s = { .p = (_Bool)0, .p = 0 };") (some [(1, 34)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
   -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above).

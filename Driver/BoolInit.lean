@@ -162,8 +162,10 @@ integer type, found through the typed initialiser, the integer object's
 scan; its pointer members get no scan of their own, as a pointer
 object's initialiser gets none (the keyword check covers the whole
 aggregate, pointer members included), and in an object holding a
-pointer (or another non-integer) anywhere, neither does an element a
-later designator overrode, whose member is not known. A compound literal as a
+pointer (or another non-integer) anywhere, neither does a source
+element no typed scalar survives from (one later designators overrode
+wholly: a GNU range's element with a surviving copy is scanned), whose
+member is not known. A compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
 S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one whose static
 object's address the element is, `{ (int *[1]){0} }`, refused too), in
@@ -577,9 +579,11 @@ bracket or brace group, inside `typedef` declarations too (Codex rounds
 structure TdFrame where
   /-- A `_Bool` or `typeof` keyword or a name of `bool` came since this
   level's last `;` (or its start), itself or in a group that reports to
-  it (`prop`): so a `typedef` keyword after it, at this level, ends
+  it (`prop`): so a `typedef` keyword after it, at this level, follows
   specifiers that may name `_Bool` (`_Bool typedef B;`: C17 6.7p1 and
-  6.7.1 allow the specifiers in any order). Reset by a `;` and by a
+  6.7.1 allow the specifiers in any order). The keyword samples the
+  specifiers before it; those after it (`_Bool typedef const B;`'s
+  `const`, or a `_Bool` there) count as the declaration's own. Reset by a `;` and by a
   `typedef` keyword at this level, and by opening a brace group that
   does not report to it (a function body or compound statement: `if
   (sizeof(_Bool)) {}`). -/
@@ -620,7 +624,10 @@ structure TdFrame where
   sizeof (int){(_Bool)0} }`, or a group under one of these), and a tag's list (`enum E { K = sizeof(_Bool) }
   typedef T;`); not a function body or compound statement, whose
   declarations end before the next one starts (its `any` still reaches
-  the enclosing level's `any`, for a statement expression around it). -/
+  the enclosing level's `any`, for a statement expression around it:
+  `({ { _Bool b; } typedef int T; 0; })` gives the statement
+  expression's `any` but not its `pre`, so `T` is not marked). Each
+  close reports to the immediately enclosing level only. -/
   prop : Bool := false
 
 /-- The state of `typedefScan`: `bool`, the names so far of `typedef`
@@ -661,7 +668,11 @@ records `B`), and a `;` ends only its own level's (`({ _Bool d = 0;
 typedef int T; ... })` does not record `T`). Every identifier from a
 declaration's keyword to its `;` is one of its names (a referenced one
 too, `plain` in `typedef __typeof__(plain) T;`), but those of a
-declaration nested in it, which are that one's; a `_Bool` or `typeof`
+declaration nested in it, which are that one's (from its `typedef`
+keyword on: a name before a nested declaration's keyword is the
+enclosing one's, so in `typedef __typeof__(({ I typedef N; 0; }))
+Outer;` the `I` is `Outer`'s, and `typedef I N;` would make it `N`'s);
+a `_Bool` or `typeof`
 keyword or name of `bool` there marks it, and the levels it is in. A
 marked declaration's names so far are recorded at each `,` at its own
 level too (the end of a declarator, whose name is in scope from there,
@@ -947,15 +958,19 @@ def scopeHazard (toks : Array Token) (p : Program) : Bool :=
 /-- The first token of a structure or union object's initialiser that
 may convert to `_Bool`: a `_Bool` or `typeof` keyword, or an identifier
 spelled as a typedef name of `bt` (`boolTypedefs`), anywhere, the
-operands of `sizeof` included (refusing more): a spelling check. A
-member is not of type `_Bool` (`Slice.memberOk`). The pass is
+operands of `sizeof` included (refusing more): a spelling check. The
+slice excludes `_Bool` members (`Slice.memberOk`), but this scan runs
+before the slice: `compInitBad` scans such a member's surviving
+initialiser with the `_Bool` allowlist (`{ "x" }` refused at the
+string, C17 6.7.9p11 and 6.3.1.2p1). The pass is
 lexical: it refuses these spellings wherever they are, a cast to
 `_Bool` inside a member's expression (`{ (_Bool)1 }`, whose result
 initialisation then converts to `int`) included; a conversion to `_Bool` that
 names no type (a call's argument to a `_Bool` parameter, C17
 6.5.2.2p7) is left to the integer scan in the elements that get one
 (it refuses the call: `compInitBad`), and in the others (a pointer
-member's, an overridden one in an aggregate holding a non-integer) to
+member's, one no typed scalar survives from in an aggregate holding a
+non-integer) to
 c17-156 (and c17-87 for erased pointer arithmetic). -/
 def compKwBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
@@ -1116,15 +1131,18 @@ def bracketMatch (ts : Array Token) : Std.HashMap Nat Nat :=
 /-- The element `ts` is a compound literal, `(struct T){7}` or
 `(T){7}`, in parentheses or not and after `__extension__` or not: the
 literal's own `(`, refused whatever the member's type. The frontend
-takes two paths: `compoundAsList?` expands a literal in parentheses
-(`((struct T){7})`, it unwraps them) as the list initialising a
-structure or union member, a GNU extension; one after `__extension__`
-it elaborates as an expression (`elabRaw` peels the keyword): an ISO
-C17 one, whose static object's address the element is by array-to-pointer
-conversion (`{ (__extension__ (int *[1]){0}) }`, C17 6.3.2.1p3), or, for
-a structure's value, the frontend's own `init.not-constant`, given
-before this scan runs. This function refuses both, when elaboration
-succeeds
+takes two paths: in its GNU dialects `compoundAsList?` expands a
+literal whose type is compatible with the member's (a structure, union,
+array or scalar member; in parentheses or not, which it unwraps:
+`((struct T){7})`) as the list initialising it, a GNU extension;
+otherwise (another type, a C17 dialect, or after `__extension__`, which
+`elabRaw` peels) it elaborates the literal as an expression, an ISO C17
+compound literal with a static object (6.5.2.5p5), which is constant
+only as an address (6.6p9): by array-to-pointer conversion, `{
+(__extension__ (int *[1]){0}) }` (6.3.2.1p3). Its object's value is not
+a constant (`{ (int){7} }` in C17 mode, `init.not-constant`, given
+before this scan runs). This function refuses each literal that
+elaborates
 (Codex rounds 7 and 8 on PR #848) (Codex round 3 on PR #848: a pointer first in it hid
 an integer member). The literal must be the whole element, its list's
 `}` its last token: one inside another expression (`(int *[1]){0}[0]`,
@@ -1154,15 +1172,17 @@ def compLitPos (ts : List Token) : Option SrcPos :=
   | none => none
 
 /-- The tokens are a string literal (adjacent ones concatenated), in
-parentheses or not: a character array's initialiser, or a wide one's
-(`L"x"` for an `int w[2]` member, whose element type is the pinned
-frontend's code-unit type; C17 6.7.9p14 and p15) (`{ ("abc") }`, GNU
-for the parentheses), which no scalar marks. A spelling check only: it
-says nothing of the member, so `compInitBad` uses it only for an element
-no typed scalar is placed in (`ty[a]? = none`); a string the typed
-initialiser places as a scalar (a `_Bool` member's `"x"`, converted
-from the array's address, 6.3.2.1p3 and 6.3.1.2p1) gets its member's
-scan. -/
+parentheses or not (`{ ("abc") }`, GNU for the parentheses): a spelling
+rule, motivated by character and wide arrays' initialisers, which no
+scalar marks (C17 6.7.9p14 and p15; `L"x"` for an `int w[2]` member on
+x86-64, where the pinned frontend's wide code-unit type is `int`; it is
+`unsigned int` on AArch64). It says nothing of the member, so `compInitBad` uses it only for an element
+no typed scalar is placed in (`ty[a]? = none`), and skips any such
+whole string token sequence, an overridden scalar's included (`.b =
+"x", .b = 1`, whose `_Bool` member the slice refuses); a string the
+typed initialiser places as a scalar (a `_Bool` member's `"x"`,
+converted from the array's address, 6.3.2.1p3 and 6.3.1.2p1) gets its
+member's scan. -/
 def strElem (ts : List Token) : Bool :=
   let n := (ts.takeWhile (·.kind == .punct .lparen)).length
   let body := (ts.drop n).take (ts.length - 2 * n)
@@ -1191,10 +1211,10 @@ that fails its check, the earliest in source order of:
   buf0, .buf = buf1`, Claude stand-in for Codex round 2 on PR #848), so
   an overridden integer member of such an object goes unscanned
   (docs/C-SEMANTICS.md, c17-156);
-* each element that is a compound literal, GNU (a structure or union
-  member's list) or ISO C17 (a static object whose address or value
-  the element is, `{ (int *[1]){0} }` for an `int **` member, 6.5.2.5p5
-  and 6.6p9), as the whole element: its `(` (`compLitPos`, Codex rounds
+* each element that is a compound literal, GNU (expanded as the list
+  initialising a compatible member) or ISO C17 (a static object whose
+  address the element is, `{ (int *[1]){0} }` for an `int **` member,
+  6.5.2.5p5 and 6.6p9), as the whole element: its `(` (`compLitPos`, Codex rounds
   3 and 9 on PR #848), whatever the member;
 * the expression inside each array designator's brackets (both ends of
   a GNU range), with the integer scan whatever the member's type;
@@ -1256,7 +1276,8 @@ def zeroInit : Option GlobalInit → Bool
   | some i => (i.typed matches .zero)
   | none => true
 
-/-- For each object of `p` with static storage holding integers, or
+/-- For each object of `p` with static or thread storage duration (C17
+6.2.4p3 and p4) holding integers, or
 structures or unions (`compInitBad`: the fold of a member's initialiser
 is the same `staticScalar`), and with an initialiser, whose initialiser (in `toks`, found from the object's
 declarator position) fails its allowlist: the first failing token's

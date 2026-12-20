@@ -2631,8 +2631,11 @@ written, `Driver.VisAttr`, below). What is trusted:
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
   to a hidden `s` that no unit defines is admitted by `Linked.WF` and
-  has no resolution; the driver refuses
-  every such initialiser (`Driver.BoolInit`). Resolving units whose
+  has no resolution; the driver's source path refuses such initialisers
+  with two gates, `Driver.BoolInit` and the slice check (an overflow
+  predicate in a pointer member, `{ __builtin_add_overflow_p(0, 0, x)
+  }`, which keeps `x` only in the typed initialiser, passes
+  `Driver.BoolInit` and is refused as `slice.builtin`; issue #922). Resolving units whose
   only attributes are visibilities, on their primary entries (`globals`,
   `functions`; the shared-name entries' are not erased), with no
   inline-only definition, merged zero runs, not `Linked.plain`, in an
