@@ -4259,9 +4259,11 @@ done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names: GCC 14's, where the host's gcc
 # (11) refuses the program, so the value is written down rather than
-# compared. Units that have several C names of one symbol, as glibc's
-# <signal.h> under -std=c17 does by its redirections, are admitted, with
-# __builtin_constant_p too (lean-c-frontend#382, fixed in the pin).
+# compared (each fixture's status is recorded, not computed). Units that
+# have several C names of one symbol, as glibc's <signal.h> under
+# -std=c17 does by its redirections, and use __builtin_constant_p are no
+# longer refused for it (lean-c-frontend#382, fixed in the pin); a
+# reference through the other name is still slice.asm-shared.
 for f in "$root"/tests/intake/driver-accept/*.c; do
   n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
   [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }

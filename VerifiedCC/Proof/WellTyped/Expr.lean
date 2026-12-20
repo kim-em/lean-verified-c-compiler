@@ -2347,9 +2347,9 @@ theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : B
       obtain ⟨⟨⟨hvp, hd⟩, hs'⟩, hl⟩ := hn
       have hdd := memcpy_ptr hd (hwa d (by simp)) (hcargs d (by simp)) (hrefs d (by simp)) (ihm d (by simp))
       have hss := memcpy_ptr hs' (hwa s (by simp)) (hcargs s (by simp)) (hrefs s (by simp)) (ihm s (by simp))
-      have hnn := memcpy_size hS (ite_ok hl) (hwa n (by simp))
+      have hnn := memcpy_size hS (ite_ok_ite hl) (hwa n (by simp))
       simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
-      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok hl⟩, qIsVoidPtr_of_plain (ite_ok hvp)⟩
+      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok_ite hl⟩, qIsVoidPtr_of_plain (ite_ok hvp)⟩
     · simp [checkNode, reject_ne] at hn
 
 /-- A builtin whose value is discarded: `__builtin_memcpy`

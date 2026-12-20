@@ -155,11 +155,13 @@ C source, one trusts:
   to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; `driver.alignof-assign`); and `sizeof` of a statement
-  expression whose body ends in a declaration takes it as `void`, 1
-  (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8, skipping the
-  declaration; `driver.stmt-expr-decl`). The driver is not trusted code:
-  for a unit it admits, this bullet's trust in the frontend's
+  GCC gives 8; `driver.alignof-assign`); and a statement expression
+  whose body ends in a declaration that creates no object has type
+  `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int T;
+  }))`, GCC gives 8, skipping the declaration; a result-type
+  difference, which also changes `__alignof__` and a `_Generic`
+  selection on it; `driver.stmt-expr-decl`). The driver is not trusted
+  code: for a unit it admits, this bullet's trust in the frontend's
   elaboration stands as before, and the module's docstring gives the
   shapes its scans refuse. Reported to
   lean-c-frontend (PR #978's review, round 1); each refusal is lifted,

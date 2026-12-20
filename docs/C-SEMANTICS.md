@@ -1617,7 +1617,7 @@ their clauses:
 | conversion to an unsigned type: modulo `2^N` | 6.3.1.3p2 | `convInt` |
 | conversion of an out-of-range value to a signed type: implementation-defined, modulo `2^N` | 6.3.1.3p3 | `convInt`, docs/PROFILE.md |
 | conversion on assignment, argument passing (prototyped) and return | 6.5.16.1p2, 6.5.2.2p7, 6.8.6.4p3 | `assign` conversions, `ToAbi`/`OfAbi` |
-| a pointer to one of `char`, `signed char` and `unsigned char` converted as if by assignment (simple assignment, a prototyped call's fixed parameter, `return`, a scalar's initialiser) to a pointer to another with the same qualifiers: a constraint violation (6.5.16.1p1), which the frontend accepts with the warning `conv.char-pointer-sign`, as GCC does (`-Wpointer-sign`), and elaborates as the explicit cast (lean-c-frontend#418): the semantics is that of the program with the cast, as GCC's | 6.5.16.1p1, 6.3.2.3p7, 5.1.1.3 | the frontend's `pointerToPointer` conversion (`fromCast`) |
+| a pointer to one of `char`, `signed char` and `unsigned char` converted as if by assignment (simple assignment, a prototyped call's fixed parameter, `return`, a scalar's initialiser) to a pointer to another with the same qualifiers: a constraint violation (6.5.16.1p1), which the frontend accepts with the warning `conv.char-pointer-sign`, as GCC accepts it (diagnosed only with `-Wpointer-sign`), and elaborates as the explicit cast (lean-c-frontend#418): the semantics is that of the program with the cast, as GCC's | 6.5.16.1p1, 6.3.2.3p7, 5.1.1.3 | the frontend's `pointerToPointer` conversion (`fromCast`) |
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
@@ -1848,7 +1848,7 @@ accesses*). A copy of the ordinary bytes only is defined
 none, and steps (`memcpy_volatile_zero_ok`, `memcpy_volatile_zero_steps`).
 Semantics tests: `VerifiedCC/C/SemTestsMemcpy.lean`. The compiler's slice
 accepts `__builtin_memcpy` whose size is an integer literal (possibly
-cast) or a `sizeof` from 0 to 4096 (`Slice.memcpyLen?`; other constant
+cast) or an unmarked `sizeof` (not `erasedVM`) from 0 to 4096 (`Slice.memcpyLen?`; other constant
 expressions are refused), whose pointers are of slice types, and whose
 value is discarded (`docs/design/SLICES.md`, *`__builtin_memcpy`*).
 
@@ -2233,10 +2233,13 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   expression whose value an address comparison of distinct objects
   decides (`int a, b, x;` and `(&a == &b) ? (double)x : 1.0`, which is
   the constant 1.0, as clang answers; GCC's answer depends on its
-  version and the expression's shape; the pin since `a467f1b8`, which
-  folds address comparisons as GCC 14 does, lean-c-frontend#382, gives
-  that example 0). A comparison of two C names of one symbol is 0, GCC
-  14's value (`tests/intake/driver-accept/asm-shared-constant-p.c`).
+  version and the expression's shape; the pin since `a467f1b8`
+  (lean-c-frontend#382) gives that example 0). A comparison of two C
+  names of one symbol is 0, as GCC 14 gives in
+  `tests/intake/driver-accept/asm-shared-constant-p.c`; GCC 14's answer
+  can depend on earlier comparisons (`__builtin_constant_p(&b == 0)`
+  after `__builtin_constant_p(&a == &b)` is 1 there, and 0 here), and 0
+  is an answer its manual permits.
 - `__builtin_assume_aligned` and `__builtin_prefetch` are rejected by the
   frontend (`unsupported.builtin`), so they have no node and no rule
   here. When the frontend adds them, the intended meanings are as
@@ -4814,8 +4817,9 @@ array of them, one write of each complex object, `zeroWrites`,
 `lit_cplx_zero_whole`, `lit_cplx_zero_nested`) and `part`
 for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
 through an lvalue statement expression whose value is one (`isPartLv`:
-`({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
-enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
+`({ __real__ z; })` as a constructed AST, whose access `Step.stmtExprLoc` leaves to the
+enclosing expression, `stmtExpr_part_touch`; the pinned frontend gives
+`__real__ z` itself; and `*({ &__real__ z; })`,
 through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
 `E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
 `+ 0` or a qualifier-only or identity cast of its address, or a comma
@@ -5678,8 +5682,13 @@ inherited from a rule independent of `slice.vla`, with its own test
 
 **Lifting `slice.vla`.** The PR that admits VLAs into the slice must
 keep every refusal in this list, or fix its cause and drop the refusal
-with its entry here. The dedicated refusals are `vlaExitRetStmtExpr`
-and `ExprNode.vmPtrDiffFixed` (`Frontend/Slice.lean`), and the packed
+with its entry here. The dedicated refusals are `vlaExitRetStmtExpr`,
+`ExprNode.vmPtrDiffFixed`, the `erasedVM` marker of a `sizeof` or
+alignof whose dropped operand had a size expression or a variably
+modified `typeof` operand (`ExprNode.forbidden?`, and the
+`__builtin_memcpy` size, which `memcpyLen?` takes unmarked only; tests
+`sizeof_alignof_erased_vm_rejected`, `memcpy_size_erased_vm_rejected`)
+(`Frontend/Slice.lean`), and the packed
 and flexible-member refusals of `Slice.compShallowOk`. Five VLA cases
 have no dedicated refusal; lifting `slice.vla` requires a fix or a new
 refusal for each, and cases 4 and 5 are **blockers**: they are acceptable
@@ -6257,9 +6266,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   among them a cast to the expression's own type, `({ (int)x; }) = 3`) is
   that lvalue itself, with no `stmtExpr` node
   (`frontend_stmt_expr_lvalue`). So `Step.stmtExprLoc` is reached only by
-  ASTs built by hand, and its stuck cases (also a pointer still ambiguous
+  ASTs of that shape built otherwise (by hand, or by an earlier frontend,
+  as the pin before `a467f1b8` elaborated `({ x; }) = 3`), and its stuck cases (also a pointer still ambiguous
   between one of the statement expression's blocks and another) are no
-  longer met from the frontend: a
+  longer met from the frontend (in an ordinary expression; an `asm`
+  memory operand, outside the intake, may still be a qualified lvalue):
+  a
   volatile lvalue result, `({ v; })` with `v` a `volatile int`, is a value
   read once inside the statement expression, as in GCC
   (`stmt_expr_volatile_lvalue_stuck`, of a hand-built AST), and a result
@@ -6271,15 +6283,18 @@ the intake and the semantics. Strict C17 rejects it at file scope
   statement, a pragma or a static assertion (`({ x++; ; })` is `x++`'s,
   as in GCC 14, `frontend_stmt_expr_void`); when that item is not an
   expression statement (the AST's value is `none`), the semantics gives
-  `.void` (`Step.stmtExprVoid`). GCC 14 also skips a trailing declaration
-  that creates no object (a typedef, a tag declaration, one of functions
-  only, an `extern` one: `sizeof (({ 1L; typedef int T; }))` is 8; after
-  `int x;` the value is `void` for both), which the pinned frontend
-  does not (it gives the statement expression type `void`, so that
-  `sizeof` is 1, and refuses its use as a value): a difference from GCC
-  in a GNU extension, reported to lean-c-frontend, and refused by the
-  driver, #980, where the type is observed (`driver.stmt-expr-decl`,
-  *Known imprecisions*).
+  `.void` (`Step.stmtExprVoid`). A labelled last expression statement
+  still gives the value (below), and a last expression statement of type
+  `void` (`({ (void)f(); ; })`) is put in the body, with no value. GCC 14
+  also skips a trailing declaration that creates no object (a typedef, a
+  tag declaration, one of functions only, an `extern` one: `sizeof (({
+  1L; typedef int T; }))` is 8, though `sizeof (({ 1L; int x; }))` is 1),
+  which the pinned frontend does not: it gives the statement expression
+  type `void`, so that `sizeof` is 1 (also `__alignof__`, and a
+  `_Generic` selection on it), and refuses its use as a value. A
+  result-type difference from GCC in a GNU extension, reported to
+  lean-c-frontend, and refused by the driver, #980, where the type is
+  observed (`driver.stmt-expr-decl`, *Known imprecisions*).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -14608,9 +14623,10 @@ refusal.
   result folds to the outer type's alignment (`__alignof__(*(char *)(p =
   q))` with `long *p, *q` is 1, GCC 8); and `sizeof` of a statement
   expression whose body ends in a declaration that creates no object
-  is `sizeof (void)`, 1 (GCC skips the declaration: 8). The semantics
-  takes the folded constants as written; the driver refuses them, #980
-  (`driver.alignof-function`, `driver.alignof-assign` and
+  is `sizeof (void)`, 1 (GCC skips the declaration: 8; a different
+  result type, which also changes `__alignof__` and `_Generic`). The
+  semantics takes the folded constants as written; the driver refuses
+  them, #980 (`driver.alignof-function`, `driver.alignof-assign` and
   `driver.stmt-expr-decl`, `Driver/GnuFold.lean`, whose docstring gives
   the shapes the token scans refuse; docs/TRUST.md). These are wrong
   values, not less-defined cases.
