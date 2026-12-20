@@ -1713,7 +1713,8 @@ writes in the frontend's order (`Step.initStore`: the first pending
 step) and evaluates its values in any order (`Step.initEarly`: C17
 6.7.9p23 leaves them indeterminately sequenced; a value with the
 implicit conversion as if by assignment, `convAtWrite`, only as the head
-step), so a replicated value that reads an object (`{[0 ... 1] = i, [2]
+step; none early while a store assigning a range temporary is pending,
+`RangeTemp`), so a replicated value that reads an object (`{[0 ... 1] = i, [2]
 = ++i}` before decision 56, or a direct AST client's) is treated as the
 expanded list `{i, i, ++i}`: an execution evaluates the increment
 between the two reads of `i`, giving the elements values the one
@@ -1942,8 +1943,9 @@ def Expr.mentionsLocal (x : String) (e : Expr) : Bool :=
 /-- The subobject of the local `x` that `e` designates by a constant
 path (`x`, a member of one, or an element of an array one at a
 nonnegative index that elaborates directly to an integer constant node,
-`a[k]`: a literal, an enumeration constant or a `_Generic` selecting
-one), as an initialisation step's path. -/
+`a[k]`: for example a literal, an enumeration constant, a folded
+`__builtin_constant_p` or a `_Generic` selecting one), as an
+initialisation step's path. -/
 def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | .mk (.var (.local y)) _ _ _ => if y == x then some [] else none
   | .mk (.member e c i) _ _ _ => (Expr.selfPath? x e).map (· ++ [.member c i])
@@ -1976,8 +1978,9 @@ def Expr.selfUsesStored (x : String) (writes : List (List SubobjectStep)) : Expr
     | _ => false
 
 /-- The paths of the steps whose value elaborates to an integer constant
-other than 0 with no conversion node (`.intConst`: a literal, and also an
-enumeration constant or a `_Generic` selecting one; a conversion could
+other than 0 with no conversion node (`.intConst`: for example a literal,
+an enumeration constant, a folded `__builtin_constant_p` or a `_Generic`
+selecting one; a conversion could
 make it 0): a store the pinned GCC (`-O0`) makes even after filling the object
 with zeros. -/
 def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
@@ -1989,8 +1992,9 @@ def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
 modify it other than by the writes below. The semantics evaluates an
 initialiser's values in any order, each just before its store or
 earlier (`Step.initEarly`, C17 6.7.9p23; a value with the implicit
-conversion as if by assignment, `convAtWrite`, only as the head step),
-so a read of a subobject of `x` may come before that subobject's store,
+conversion as if by assignment, `convAtWrite`, only as the head step;
+none early while a store assigning a range temporary is pending,
+`RangeTemp`), so a read of a subobject of `x` may come before that subobject's store,
 also when an earlier step stores it: in `int a[2] = {1, a[0]};` the read
 of `a[0]` may precede the store of 1. Until an initialisation step or an
 evaluated expression writes it, the subobject holds 0 in an automatic
@@ -1998,7 +2002,9 @@ object with a structure or union in it, which the semantics fills with
 zeros before its first step unless a single store at the empty path
 initialises the whole object (`Step.initAgg`; a zero step at the empty
 path, as for GNU `{}`, is prefilled too, to the same zeros), and the
-lowering does too, where C17 gives it an indeterminate value: in
+lowering agrees on every admitted initialiser (it prefills whenever the
+type holds a structure or union, `Lower.initPreL`, and the intake
+refuses a whole-composite expression store, `wholeInit_false`), where C17 gives it an indeterminate value: in
 `struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};` the divisor is
 always 0 in the semantics, though C17 also allows the unspecified value
 1 (6.2.6.1p3-p5, 6.3.2.1p2: `&s.b` takes the address), a defined
