@@ -1,0 +1,59 @@
+/* In the slice (original work, Apache-2.0): accesses through a
+   type-changing pointer conversion written inline, which slice.pun
+   refused until #361 P1 (Slice.checkCondArms):
+   - an access wider than a byte through any spelling (Slice.wideChunk):
+     a member of a structure reached through a cast of a void * or of an
+     integer, an int read through a cast of the address of a member, under
+     a conditional, and a store and compound assignment through one; the
+     semantics reads an access's classification only for a byte access
+     (Touch.Same; VerifiedCC/Frontend/PunFacts.lean);
+   - a byte read through a chain of conversions and pointer arithmetic
+     from a pointer read from an object (Slice.punBase), as siphash's
+     SIP_U8TO64_LE((const unsigned char *)src + 8) spells it, classified
+     as *p is (PunFacts.punBase_repr);
+   - a byte view of a variable of a scalar type (Slice.varView), as zlib's
+     endianness test *(unsigned char *)&endian spells it.
+   Each value is printed, and the program's output compared with gcc's. */
+int putchar(int c);
+
+struct S { int a; long b; };
+struct key { unsigned char k[16]; };
+
+static struct S s = { 5, 7 };
+static struct key key = { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 } };
+
+static int geta(void *v) { return ((struct S *)v)->a; }
+static long getb(unsigned long n) { return ((struct S *)n)->b; }
+static void seta(void *v, int x) { ((struct S *)v)->a = x; ((struct S *)v)->a += 1; }
+static int pick(int k, int *p, void *v) { return *(k ? p : (int *)v); }
+
+static unsigned long u8to64(const void *src) {
+  return ((unsigned long)(((const unsigned char *)src + 8)[0]) << 0)
+       | ((unsigned long)(((const unsigned char *)src + 8)[1]) << 8)
+       | ((unsigned long)(((const unsigned char *)src + 8)[7]) << 56);
+}
+
+static int little(void) {
+  unsigned endian = 1;
+  return *(unsigned char *)&endian;
+}
+
+static void digit(long x) { putchar('0' + (int)(x % 10)); }
+
+int main(void) {
+  int i = 9;
+  digit(geta(&s));
+  digit(getb((unsigned long)&s));
+  seta(&s, 2);
+  digit(s.a);
+  digit(pick(1, &i, &s));
+  digit(pick(0, &i, &s));
+  digit(*(int *)(void *)&s.a);
+  unsigned long w = u8to64(&key);
+  digit((long)(w & 0xff));
+  digit((long)((w >> 8) & 0xff));
+  digit((long)((w >> 56) % 10));
+  digit(little());
+  putchar('\n');
+  return 0;
+}

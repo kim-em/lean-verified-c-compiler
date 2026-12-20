@@ -163,9 +163,12 @@ theorem multidim_programs : True := by
   run_tac expectEq (rejections "int a[2][3]; void *f(void) { int (*p)[2][3] = &a; return p; }") []
   run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
   -- Through `void *`, by a row-pointer variable; the same read through a
-  -- cast in place is refused (`slice.pun`, as for any pointer).
+  -- cast in place is in since #361 P1 (an `int` access, `Slice.wideChunk`),
+  -- and a byte read through one stays refused (`slice.pun`, as for any
+  -- pointer).
   run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { int (*p)[3] = v; return (*p)[0]; }") []
-  run_tac expectEq ((rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }").contains "slice.pun") true
+  run_tac expectEq ((rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }").contains "slice.pun") false
+  run_tac expectEq ((rejections "static unsigned char m[2][3] = {{7}}; void *v = m; int f(void) { return (*(unsigned char (*)[3])v)[0]; }").contains "slice.pun") true
   trivial
 
 /-- **What stays outside**: an array of arrays of structures (`slice.type`),
