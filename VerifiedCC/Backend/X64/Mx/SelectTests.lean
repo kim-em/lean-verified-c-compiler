@@ -31,6 +31,21 @@ function.
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
+* volatile accesses (c-1b-ii): `vload_select`, `vstore_select`,
+  `vol_sym` (a symbol's address used directly), `vstore_scratch` (the
+  address's and value's scratch registers threaded, from a nonzero
+  index), `vstore_opt_value` (the stored value tiled with the optional
+  rules), `vol_widths`, `vol_flt_widths` (one access of the type's
+  width, every integer, pointer and floating width), `vol_kind_align`
+  (the load kind and alignment do not change it), `vol_no_fusion` (with
+  or without the optional rules, the only instructions touching memory
+  are the volatile accesses: none is fused into an ALU operand), and
+  `vol_no_fusion_block`, the same for the block,
+  `vol_not_merged`, `vol_not_merged_block` (two stores to one address
+  and two loads of it all stay, in order, in the body and in the block),
+  `vol_ordered` (an ordinary store between two volatile ones keeps its
+  place, in the body and in the block); these last five with and
+  without the optional rules;
 * the optional rules' choices (`Rules.opt`): `ptrAdd_imm`, `ptrAdd_imm_neg`,
   `ptrAdd_imm_scale12`, `ptrAdd_imm_wrap` (one `add` of the immediate, at any scale), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
   `ptrAdd_scale_other` (a scale `lea` lacks: the baseline),
@@ -143,7 +158,7 @@ def FL : FlatLayout :=
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
-def L := lts [incMxU] FL (.below FL)
+def L := lts [incMxU] FL (.windows FL)
 
 def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
 
@@ -161,7 +176,7 @@ theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.st
 
 /-- The selected `inc` returns 42 for 41. -/
 theorem inc_select_runs : ∃ m', Star L (init FL mem0)
-    [.callIn 0x1000 [.mk 32 41] [] 0 0, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [.mk 32 41] [] 0x100 0x400, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
   have hb : incMx.block 1 = some ⟨[], [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
@@ -269,16 +284,16 @@ def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
     frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
 
-def Lu := lts [undefU] FLu (.below FLu)
+def Lu := lts [undefU] FLu (.windows FLu)
 
 /-- The environment calls in with 7 in the temporary's register. -/
 def ρ7 : Regs := fun x => if x = tempReg (ti 0) then 7 else 0
 
 /-- The selected function returns 0, not the 7 its register held. -/
 theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
-    [.callIn 0x1000 [] [] 0 0, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [] [] 0x100 0x400, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
   have hb : undefMx.block 1 = some ⟨[], [.mov .b32 (tempReg (ti 0)) (.imm 0)], .jmp ⟨0, []⟩⟩ := rfl
-  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0 0)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
+  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
     (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
@@ -338,6 +353,171 @@ theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
 theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+  decide +kernel
+
+/-! ### Volatile accesses (volatile part (c), c-1b-ii)
+
+A volatile access is selected by its fixed rule: its operands' code,
+then exactly one `vload` or `vstore` of the type's width. No tile fuses
+it into another instruction's memory operand, merges two of them, or
+drops one, with or without the optional rules. -/
+
+/-- A volatile load of a slot: one `vload`, no other code. -/
+theorem vload_select : (selInstr Rules.opt (.vload (ti 0) (.slot 3) 4 .plain) 0).1 =
+    [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] := by decide +kernel
+
+/-- A volatile store of a constant through a pointer temporary. -/
+theorem vstore_select : (selInstr Rules.opt (.vstore (.temp pt) (.const (s := true) (w := .b32) 7) 4) 0).1 =
+    [.vstore .b32 { base := .reg (tempReg pt) } (.imm 7)] := by decide +kernel
+
+/-- A symbol's address is used directly, with no `lea`: one access
+with the symbol as its base. -/
+theorem vol_sym :
+    (selInstr Rules.opt (.vload (ti 0) (.sym { name := "g" }) 4 .plain) 0).1 =
+      [.vload .b32 (tempReg (ti 0)) { base := .sym { name := "g" } }] ∧
+    (selInstr Rules.opt (.vstore (.sym { name := "g" }) (.temp (ti 1)) 4) 0).1 =
+      [.vstore .b32 { base := .sym { name := "g" } } (.reg (tempReg (ti 1)))] := by
+  decide +kernel
+
+/-- Scratch threading, from index 5: the address (`null`, materialised)
+takes scratch register 5, the value (`t1 + t2`) scratch register 6, and
+the next free index is 7; the value's code does not overwrite the
+address's register. -/
+theorem vstore_scratch :
+    selInstr Rules.opt (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+      ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
+        .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) ∧
+    selInstr [] (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+      ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
+        .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) := by
+  decide +kernel
+
+/-- The stored value is tiled with the optional rules: `5 + t1` is
+one `add` of the immediate with `Rules.opt` (`binSwap`), the baseline's
+`mov` and `add` without; the access is the same. -/
+theorem vstore_opt_value :
+    selInstr Rules.opt (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
+      ([.alu .add .b32 (tmpReg 0) (tempReg (ti 1)) (.imm 5), .vstore .b32 { base := .slot 3 } (.reg (tmpReg 0))], 1) ∧
+    selInstr [] (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
+      ([.mov .b64 (tmpReg 0) (.imm 5), .alu .add .b32 (tmpReg 1) (tmpReg 0) (.reg (tempReg (ti 1))),
+        .vstore .b32 { base := .slot 3 } (.reg (tmpReg 1))], 2) := by
+  decide +kernel
+
+/-- Every width, for loads and stores: one access of the type's width
+(`char` 1, `short` 2, `int` 4, `long` and pointers 8 bytes). -/
+theorem vol_widths :
+    (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .plain) 0).1 =
+      [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (t := .int .b16 true) ⟨0⟩ (.slot 3) 2 .plain) 0).1 =
+      [.vload .b16 (tempReg (t := .int .b16 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (t := .int .b64 true) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
+      [.vload .b64 (tempReg (t := .int .b64 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload pq (.slot 3) 8 .plain) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b8 true) ⟨0⟩) 1) 0).1 =
+      [.vstore .b8 { base := .slot 3 } (.reg (tempReg (t := .int .b8 true) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b16 true) ⟨0⟩) 2) 0).1 =
+      [.vstore .b16 { base := .slot 3 } (.reg (tempReg (t := .int .b16 true) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (ti 0)) 4) 0).1 =
+      [.vstore .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b64 true) ⟨0⟩) 8) 0).1 =
+      [.vstore .b64 { base := .slot 3 } (.reg (tempReg (t := .int .b64 true) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp pq) 8) 0).1 = [.vstore .b64 { base := .slot 3 } (.reg (tempReg pq))] := by
+  decide +kernel
+
+/-- The floating formats: a `float` access is 4 bytes wide, a `double`
+8, the value's bit pattern in its register. -/
+theorem vol_flt_widths :
+    (selInstr Rules.opt (.vload (t := .flt .f32) ⟨0⟩ (.slot 3) 4 .plain) 0).1 =
+      [.vload .b32 (tempReg (t := .flt .f32) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (t := .flt .f64) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
+      [.vload .b64 (tempReg (t := .flt .f64) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .flt .f32) ⟨0⟩) 4) 0).1 =
+      [.vstore .b32 { base := .slot 3 } (.reg (tempReg (t := .flt .f32) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .flt .f64) ⟨0⟩) 8) 0).1 =
+      [.vstore .b64 { base := .slot 3 } (.reg (tempReg (t := .flt .f64) ⟨0⟩))] := by
+  decide +kernel
+
+/-- The load kind and the alignment do not change the access: a `char`
+or function-pointer load is one `vload` of its type's width, and an
+`int` access with alignment 1 is still 4 bytes wide. -/
+theorem vol_kind_align :
+    (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .char) 0).1 =
+      [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload pq (.slot 3) 8 .fnPtr) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (ti 0) (.slot 3) 1 .plain) 0).1 = [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (ti 0)) 1) 0).1 =
+      [.vstore .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
+  decide +kernel
+
+/-- Does an instruction access data memory: an operand or source in
+memory, an ordinary store, or a volatile access (by its address)? -/
+def memOperand : Mx.Instr → Bool
+  | .mov _ _ (.mem _) | .movx _ _ _ (.mem _) | .alu _ _ _ _ (.mem _) | .shift _ _ _ _ (.mem _)
+  | .setcc _ _ _ _ (.mem _) => true
+  | .store .. | .vload .. | .vstore .. => true
+  | _ => false
+
+/-- **No fusion** (the negative test): `x := vol *p; y := x + 1;
+z := y * x; vol *p = z` selects, with the optional rules, to the
+volatile load, arithmetic on registers only, and the volatile store:
+the only instructions touching memory are the two volatile accesses,
+each once. -/
+def volBody : List Cfg.Inst :=
+  [.op (.vload (ti 0) (.temp pt) 4 .plain), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1))),
+   .op (.set (ti 2) (.bin .mul (.temp (ti 1)) (.temp (ti 0)))), .op (.vstore (.temp pt) (.temp (ti 2)) 4)]
+
+theorem vol_no_fusion :
+    ((selBody Rules.opt volBody 0).1.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
+    ((selBody [] volBody 0).1.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
+  decide +kernel
+
+/-- The same at block level (`ret none` adds no code), with and without
+the optional rules. -/
+theorem vol_no_fusion_block :
+    ((selBlock Rules.opt { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
+    ((selBlock [] { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
+  decide +kernel
+
+/-- Two volatile stores to the same address, the second overwriting the
+first, and two loads of it, the second's value unused: all four stay, in
+order (no store is merged or dropped as dead, no load as unused). -/
+def vol2Body : List Cfg.Inst :=
+  [.op (.vstore (.slot 3) (.const (s := true) (w := .b32) 1) 4), .op (.vstore (.slot 3) (.const (s := true) (w := .b32) 2) 4),
+   .op (.vload (ti 0) (.slot 3) 4 .plain), .op (.vload (ti 1) (.slot 3) 4 .plain)]
+
+def vol2Code : List Mx.Instr :=
+  [.vstore .b32 { base := .slot 3 } (.imm 1), .vstore .b32 { base := .slot 3 } (.imm 2),
+   .vload .b32 (tempReg (ti 0)) { base := .slot 3 }, .vload .b32 (tempReg (ti 1)) { base := .slot 3 }]
+
+theorem vol_not_merged : (selBody Rules.opt vol2Body 0).1 = vol2Code ∧ (selBody [] vol2Body 0).1 = vol2Code := by
+  decide +kernel
+
+/-- The same at block level: `selBlock` adds only the terminator's code
+after the body's, and `ret none` has none, so the block's body is
+exactly the four accesses. -/
+theorem vol_not_merged_block :
+    (selBlock Rules.opt { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code ∧
+    (selBlock [] { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code := by
+  decide +kernel
+
+/-- An ordinary store between two volatile stores to one address: all
+three stay, in order (no volatile store moves across the ordinary one,
+and neither is merged). -/
+def volMixBody : List Cfg.Inst :=
+  [.op (.vstore (.slot 3) (.const (s := true) (w := .b32) 1) 4), .op (.store (.slot 4) (.const (s := true) (w := .b32) 5) 4),
+   .op (.vstore (.slot 3) (.const (s := true) (w := .b32) 2) 4)]
+
+def volMixCode : List Mx.Instr :=
+  [.vstore .b32 { base := .slot 3 } (.imm 1), .store .b32 { base := .slot 4 } (.imm 5), .vstore .b32 { base := .slot 3 } (.imm 2)]
+
+theorem vol_ordered :
+    (selBody Rules.opt volMixBody 0).1 = volMixCode ∧ (selBody [] volMixBody 0).1 = volMixCode ∧
+    (selBlock Rules.opt { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode ∧
+    (selBlock [] { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
