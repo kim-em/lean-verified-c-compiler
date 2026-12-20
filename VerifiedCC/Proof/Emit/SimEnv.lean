@@ -301,7 +301,7 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       decide_eq_false_iff_not] at hx ⊢
     refine ⟨⟨hx.1, ?_⟩, hx.2⟩
     rw [halign]; omega
-  refine ⟨k, ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨k, ret, is, t, rfl, .inl ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
   · show (Int64.ofBitVec ra).toBitVec = _
     rw [Int64.toBitVec_ofBitVec, hra]; rfl
   · show (d'.regs.rsp.toBitVec).toNat = c.sp

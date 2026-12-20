@@ -251,8 +251,8 @@ violation, holds when no model-only failure is reachable.
   where a caller gains its callee's slots. It generalises the header
   contract to "the same names, signatures and parameters, and slots whose
   layout facts the frame lemmas re-prove", and the frame, layout and
-  interface lemmas with it. It cannot implement `Opt.Pass.header` as
-  stated below.
+  interface lemmas with it. It cannot implement the contract's `header`
+  field (`Opt.Pass.Correct.header`) as stated below.
 * **F8. Passes and validators are deterministic.** The output depends
   only on the input unit and `Opts`. No iteration order depends on
   addresses or on hashing anything but the IR's own indices, so output
@@ -1069,8 +1069,10 @@ certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, `refs` carries emission's body-dependent facts,
-and placeability is re-derived for the output (section 2.1). PR 1 also
+end and selection take, `refs` carries emission's reference-dependent
+facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
+`Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive
+sizes) its typing facts, and placeability is re-derived for the output (section 2.1). PR 1 also
 re-proves `TotalStatement`'s linked part (`Main.Links`, today through
 `mOf`, which selected with `Rules.opt` before PR 1a and since selects
 with `selectFor o`) for the objects emitted with each unit's actual options, and every later stage change carries it. A pass that cannot keep `Pre` for some
@@ -1731,6 +1733,23 @@ removed to pay for it without a measurement.
 * **Debug information (milestone 11).** A pass that moves or removes
   where a variable's value lives records it in its PR (PLAN.md, *Testing*
   item 5); milestone 11 designs the mapping.
+* **Source positions (milestone 11, D1b1).** A `Cfg.Func` carries the
+  presumed positions of its code, `pos`, a table by block label with one
+  entry per instruction of a body, index by index, and one for the
+  terminator (`VerifiedCC/IR/Pos.lean`; no semantics reads it). A pass
+  keeps the positions in step with its code, by label and index: a kept
+  instruction or terminator keeps its position, an added one takes the
+  position of the instruction or terminator it replaces or derives from (or none, for
+  code no source construct gives), a removed one takes its position with
+  it, reordered instructions take theirs with them, an added block has
+  its own entry or none, and a deleted block loses its entry. So a pass
+  that rewrites instructions in place, keeping every block's label and
+  its instructions' order (M1's `mapFunc`), keeps the table as it is
+  (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
+  `VerifiedCC/Compile/PosTests.lean` checks it on the schedule's result
+  over the intake's accepted programs that have no preprocessing
+  directive, and that the printed assembly does not change with the
+  positions erased or scrambled.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.
