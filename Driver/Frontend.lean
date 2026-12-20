@@ -1116,7 +1116,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   if let some pos := (AlignofComma.alignofCommasIn fo'.dialect (displayName path) (text?.getD "")).head? then
     return .error (subsetRefusal .alignofComma (toString pos) "a GNU __alignof__ whose operand has a comma is " ": the pinned frontend folds the alignment of a comma expression from its right operand only, where GCC gives another value (__alignof__(*(char *)(f(), p)) with long *p is 1 in GCC); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- GNU constants the pinned frontend folds to values other than GCC's
-  -- (`Driver.GnuFold`, issue #980), refused until its fixes are pinned.
+  -- (`Driver.GnuFold`, issues #980 and #997), refused until its fixes are
+  -- pinned.
   match GnuFold.defectIn fo'.dialect (displayName path) (text?.getD "") p with
   | some (.alignofFunction, pos) =>
     return .error (subsetRefusal .alignofFunction (toString pos) "this __alignof__ of an expression that may designate a function declared with an aligned attribute is " ": the pinned frontend folds __alignof__ of a function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the function's alignment, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
@@ -1124,6 +1125,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error (subsetRefusal .alignofAssign (toString pos) "this __alignof__ of an indirection through a cast of an assignment's result is " ": the pinned frontend may fold it to a value other than GCC's (it takes what an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long *p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
   | some (.stmtExprDecl, pos) =>
     return .error (subsetRefusal .stmtExprDecl (toString pos) "this statement expression, whose last block item may be a declaration that GCC skips (a typedef, an extern declaration, one with no declarator or one of functions only) after an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend gives such a statement expression the type void, where GCC gives it the type of that expression, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.stmtExprAttr, pos) =>
+    return .error (subsetRefusal .stmtExprAttr (toString pos) "this statement expression, whose last block item is an attribute statement (__attribute__((fallthrough)); or another) after an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend takes the attribute statement for a null statement and gives the statement expression the type of that expression, where GCC gives it the type void (issue #997; refused until lean-c-frontend fixes it)")
   | none => pure ()
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a

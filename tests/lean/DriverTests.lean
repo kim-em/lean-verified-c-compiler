@@ -1597,7 +1597,8 @@ def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
     ((match c with
       | .alignofFunction => "alignof-function"
       | .alignofAssign => "alignof-assign"
-      | .stmtExprDecl => "stmt-expr-decl"), q.line, q.col))
+      | .stmtExprDecl => "stmt-expr-decl"
+      | .stmtExprAttr => "stmt-expr-attr"), q.line, q.col))
 
 /-- `gnuFoldAt`'s code for each operand of `es`. -/
 def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
@@ -1731,7 +1732,7 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
     "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
     "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
-    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; typedef int T; ; }))"] (some "stmt-expr-decl")) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1746,6 +1747,37 @@ theorem gnu_fold_stmt_expr_decl : True := by
   run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
     "sizeof (({ 1L; tg; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
+  trivial
+
+/-- Issue #997, `driver.stmt-expr-attr`: a statement expression that ends
+in a GNU attribute statement (past null statements, static assertions
+and further attribute statements), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
+the pinned frontend: the expression's type) is refused; with the
+attribute statement first, with no attribute statement, or with a
+declaration or a compound statement before the attribute statement (both
+`void`), it is not, and a statement expression ending in a declaration
+after an attribute statement is not refused as `driver.stmt-expr-decl`
+either. Each value was compared with GCC 14's. An ignored attribute
+(`unused`), a `char` expression and a labelled attribute statement are
+right but refused. -/
+theorem gnu_fold_stmt_expr_attr : True := by
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((__fallthrough__)); }))", "sizeof (({ 1L; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); ; }))", "sizeof (({ 1L; ; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); _Static_assert(1, \"\"); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); __attribute__((fallthrough)); }))",
+    "_Generic(({ 1L; __attribute__((fallthrough)); }), long: 8, default: 1)",
+    "sizeof (__typeof__(({ 1L; __attribute__((fallthrough)); })))",
+    "__alignof__(({ 1L; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); }))", "sizeof (({ (char)1; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; L: __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
   trivial
 
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and

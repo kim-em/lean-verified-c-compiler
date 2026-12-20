@@ -1015,10 +1015,11 @@ unblocker = "pic"
 # which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
 # of a function declared aligned, __alignof__ of an indirection through a
 # cast of an assignment's result, and a statement expression ending in a
-# declaration GCC skips, in sizeof, an alignof, typeof or _Generic. Each is
-# lifted with the frontend's fix.
+# declaration GCC skips, in sizeof, an alignof, typeof or _Generic; and
+# (issue #997) one ending in an attribute statement there. Each is lifted
+# with the frontend's fix.
 [[rule]]
-code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl"]
+code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
 unblocker = "gnu-ext"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

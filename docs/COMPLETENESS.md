@@ -561,7 +561,11 @@ other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
 whose value is right, which they cannot tell apart without types and
 scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
 `({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
-the pin of each fix.
+the pin of each fix. Also refused so, from issue #997: a statement
+expression that ends in a GNU attribute statement after an expression
+statement, in the same operands (`sizeof (({ 1L;
+__attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
+`driver.stmt-expr-attr`).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the

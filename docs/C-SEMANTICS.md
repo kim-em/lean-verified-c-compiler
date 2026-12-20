@@ -6314,7 +6314,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   selection on it), and refuses its use as a value. A result-type
   difference from GCC in a GNU extension, reported to lean-c-frontend,
   and refused by the driver on the source path, #980, where the type is
-  observed (`driver.stmt-expr-decl`, *Known imprecisions*).
+  observed (`driver.stmt-expr-decl`, *Known imprecisions*). The frontend
+  also takes a trailing GNU attribute statement for a null statement
+  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8; GCC, which
+  does not skip it, gives `void`, 1): refused by the driver on the
+  source path, #997 (`driver.stmt-expr-attr`).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -14753,7 +14757,11 @@ refusal.
   (GNU `__alignof__` of a comma expression folded from its right operand
   only, `__alignof__(*(char *)(tick(), p))` is 8, GCC 1), is refused on
   the source path by the driver (`driver.alignof-comma`,
-  docs/COMPLETENESS.md, *Refusals kept for agreement with GCC*).
+  docs/COMPLETENESS.md, *Refusals kept for agreement with GCC*). A
+  fifth, issue #997: a statement expression ending in a GNU attribute
+  statement after an expression statement has the expression's type
+  (`sizeof (({ 1L; __attribute__((fallthrough)); }))` is 8, GCC 1),
+  refused on the source path (`driver.stmt-expr-attr`).
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

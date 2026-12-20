@@ -321,7 +321,14 @@ STMT_EXPR_DECL_MSG = (
     "the verified subset: the pinned frontend gives such a statement expression the type void, "
     "where GCC gives it the type of that expression, and the scan cannot rule that out here "
     "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
-GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG)
+STMT_EXPR_ATTR_MSG = (
+    "this statement expression, whose last block item is an attribute statement "
+    "(__attribute__((fallthrough)); or another) after an expression statement, in the operand of "
+    "sizeof, an alignof, typeof or _Generic, is outside the verified subset: the pinned frontend "
+    "takes the attribute statement for a null statement and gives the statement expression the "
+    "type of that expression, where GCC gives it the type void (issue #997; refused until "
+    "lean-c-frontend fixes it) [driver.stmt-expr-attr]")
+GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
