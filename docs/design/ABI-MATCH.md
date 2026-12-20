@@ -134,7 +134,9 @@ repository takes no issues and its parent is third-party), and its
 draft is kept outside the tree.
 
 The memory snapshot `ArgState.mem` is a machine fact. It is what lets
-`AbiMatch` read stack arguments and a `va_list` that is not on the stack.
+`AbiMatch` read stack arguments and a `va_list` that is not on the stack
+(the `va_list` reading was PR F's, superseded by §8's note of 2026-12-20:
+historical).
 The audit's "bounded stack window" is the restriction of this snapshot to
 `[rsp, top)` (Q3), which holds the return address at `rsp`. The stack
 arguments are read from a narrower window, the part above the return
@@ -429,7 +431,7 @@ def argBytes (a : ArgState) (i : Call.ArgInfo) : Option (List (BitVec 8))
 lies wholly in the stack-argument window `[rsp + 8, top)` (`InWindow`;
 not §2's snapshot window `[rsp, top)`, which also holds the return
 address). The full snapshot is
-kept for a `va_list`'s pointee (§8), but outbound stack arguments are read
+kept for a `va_list`'s pointee (§8; PR F's, superseded, historical), but outbound stack arguments are read
 only from the window, so a seventh `long` cannot match bytes of a region
 mapped above the stack (Codex's fourteenth review of PR #230). -/
 def ArgsAt (vs : List AbiVal) (a : ArgState) (top : Nat) : Prop :=
@@ -1391,7 +1393,8 @@ counterparts; see the bullet above).
   `ClassifyAgree` are gone since C2c, and SSE arguments are `AbiMatch` cases via
   the classifier. Float call emission should target `ArgsAt` and set `%al` to
   the SSE count.
-- **c17-profile (decision 51, AByte redesign).** F replaces `vaSlots`/`vaLive`
+- **c17-profile (decision 51, AByte redesign).** (Historical: PR F is
+  superseded, §8's note, and `vaSlots`/`vaLive` stay.) F replaces `vaSlots`/`vaLive`
   with one own `Mem` field (c17-profile adds no ghost component, §8).
   Whoever lands second resolves the textual conflicts with c17-profile's
   `undefNext` and `Block` changes. The token in a `va_list`'s

@@ -30,8 +30,8 @@ environment needs no special rule for it.
 Arguments of the INTEGER class (psABI §3.2.3), the integer types and
 pointers in one or two eightbytes, and of the SSE class, `double` (a
 variadic `float` is promoted to it) and, as a named parameter, `float`,
-are laid out (`vaClass`). `long double` (of the X87 class on the default
-target, passed in memory, and of the SSE class with `double`'s format on
+are laid out (`vaClass`). `long double` (of the X87 and X87UP classes on
+the default target, passed in memory, and of the SSE class with `double`'s format on
 `x86_64_linux_ldbl64`) is excluded by the slice's policy on every
 target, and the complex types, structures and unions have no layout
 here. The layout is System V's, so the rules apply on a target whose

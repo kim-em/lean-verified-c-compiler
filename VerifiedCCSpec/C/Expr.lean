@@ -2205,8 +2205,10 @@ format has no rule). -/
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
   eightbytes, the value is read at `reg_save_area + gp_offset`, and
   `gp_offset` goes up by `8 w`. The slot read must hold the next
-  argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
-  the `va_list`'s `gp_offset` and `overflow_arg_area`, `VaCursor`): reading past the
+  argument of its class (`Mem.vaSlots`: an argument whose recorded
+  cursor is the `va_list`'s `gp_offset` and `overflow_arg_area`,
+  `VaCursor`; `fp_offset` is not compared, so an `int` stays readable
+  after a later `double` was read): reading past the
   last argument is undefined (7.16.1.1p2: "if there is no actual next
   argument"), and so is reading a later one, as a one-eightbyte `T` can
   in a register while the next argument, a 16-byte one, is on the stack
@@ -2283,8 +2285,9 @@ format has no rule). -/
   docs/C-SEMANTICS.md, *Variadic functions*), but the shared
   `overflow_arg_area` must still be where the slot's record has it. An
   argument of the other class in a recorded slot fails the type check
-  (`VaArgOK`); an area the environment wrote is read as bytes
-  (`VaEnvArea`), at any type of the class. -/
+  (`VaArgOK`); an environment-owned area is read as bytes (`VaEnvArea`,
+  by the block's owner: writes into an area the units own leave its
+  records in force), at any type of the class. -/
   | vaArgSse {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo q bq oq m₂ v u t sg bo oo blk} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →
@@ -2299,7 +2302,9 @@ format has no rule). -/
   /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
   once the vector registers are used up (`fp_offset` above `176 - 16`):
   the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
-  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s. -/
+  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s, but
+  `overflow_arg_area` must name an area (`VaCursor`) even for an
+  environment-owned one, as it is the address read. -/
   | vaArgSseOvf {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo bo oo bq oq m₂ v u t sg blk} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →

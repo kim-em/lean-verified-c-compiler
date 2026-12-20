@@ -3790,8 +3790,10 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
 (and for the `variadic = false` premise the rule adds to
 `CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
-that every `va_arg` step reads a slot holding an argument of an agreeing
-type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+that every INTEGER `va_arg` step from an area the units own reads a
+slot holding an argument of an agreeing type, and
+`va_arg_sse_reads_slot` its SSE counterpart (an environment-owned area
+is read as bytes, `VaEnvArea`); the tests of the undefined cases (`va_arg_past_last_no_step`,
 `va_arg_int_as_long_no_step`, ...) are built on it. `va-inexact-union`, `va-inexact-atomic`, `va-inexact-complex`
 and `va-inexact-vla` were retired by #183, which makes `tyCompatIn`
 compare unions, atomic, complex and variable length array types as C17

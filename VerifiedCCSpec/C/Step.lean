@@ -903,8 +903,9 @@ type), or passes an argument, named or variadic, with no layout here
 C23 `nullptr_t` one, `f(1, nullptr)`), or is made on a target whose
 `va_list` is not System V's (`Target.vaList`: AAPCS64's, which
 `CallStep.internalVa` does not lay out). A `float` or `double` is of
-the SSE class (the vector registers' half of the register save area)
-and laid out; a `long double` is of the X87 class on the default target
+the SSE class (the vector registers' part of the register save area,
+128 of its 176 bytes) and laid out; a `long double` is of the X87 and
+X87UP classes on the default target
 (passed in memory, psABI §3.2.3) and has `double`'s format, so the SSE
 class, on `x86_64_linux_ldbl64`, but the slice's policy excludes it on
 every target (`FltCallOut`, `noAbiTy`), and `vaClass` gives it none. A

@@ -765,7 +765,7 @@ theorem ok_atomic_complex_ptr (v : Val) :
       (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) v :=
   .inl (Linked.compatTy_none (by decide))
 
-/-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
+/-! ### The macros (`Red.vaStart` ... `Red.vaArgSseOvf`)
 
 The activation has the frame of the call: the areas 1 and 2, and
 `gp_offset` 8 past the named `int n`. `ap` is block 0, and `apAt gp o`
@@ -799,6 +799,12 @@ whose named parameters took all six registers and 8 bytes of the stack,
 `gp_offset` 48 and `overflow_arg_area` past those 8 bytes. -/
 theorem vaListBytes_frame : vaListBytes frame = apBytes 8 0 ∧ vaListBytes ⟨1, 2, 48, vaGpEnd, 8⟩ = apBytes 48 8 :=
   ⟨rfl, rfl⟩
+
+/-- For a frame past a named `int` and a named `double`, `va_start`
+writes `fp_offset` 64 at offset 4. -/
+theorem vaListBytes_fp : vaListBytes ⟨1, 2, 8, 64, 0⟩ =
+    (bytesOfInt 4 8).map .int ++ (bytesOfInt 4 64).map .int ++ ptrFrags (.blk 2 0) ++ ptrFrags (.blk 1 0) :=
+  rfl
 
 theorem resolve_of {M : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : M.blocks b = some blk)
     (hk : blk.alive = true ∧ blk.isObject = true) (hs : off + n ≤ blk.size) (hal : al ∣ blk.align) (ho : al ∣ off) :
@@ -921,7 +927,7 @@ theorem get_ap {M : Mem} (gp o : Nat) {blk : Block} (hb : M.blocks 0 = some blk)
 def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .int)
 
 /-- `va_arg` steps only on the System V target (`Red.vaArgReg`,
-`Red.vaArgOvf`); stated before the tests that build its steps, so that a
+`Red.vaArgOvf`, `Red.vaArgSse`, `Red.vaArgSseOvf`); stated before the tests that build its steps, so that a
 change of the rules' premises fails here first. -/
 theorem va_arg_sysv {X : Ctx} {t : QualType} {p : Ptr} {m r' m'} (h : Red X (argR t p) m r' m') :
     X.L.target.vaList = .sysvX86_64 := by
@@ -1720,10 +1726,12 @@ slice. -/
 theorem va_inSlice :
     NodeInSlice T (.vaArg apE) intTy ∧ NodeInSlice T (.vaArg apE) i128Ty ∧
       NodeInSlice T (.vaArg apE) charPtrTy ∧ NodeInSlice T (.vaArg apE) (.mk (.float .double) {} none) ∧
+      NodeInSlice T (.vaArg apE) (.mk (.float .float) {} none) ∧
       ¬ NodeInSlice T (.vaArg apE) (.mk (.float .longDouble) {} none) ∧
       NodeInSlice T (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy :=
   by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
