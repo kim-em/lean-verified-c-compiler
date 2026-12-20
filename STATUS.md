@@ -203,4 +203,4 @@ All open unless marked.
 
 The milestone 13 plan's questions (`docs/design/AARCH64.md` section 8) and
 the milestone 11 plan's (`docs/design/HARDENING.md` section 9) are
-answered: Kim accepted the recommendations on 19 Dec.
+answered: Kim accepted the recommendations on 20 Dec (about 09:05).
