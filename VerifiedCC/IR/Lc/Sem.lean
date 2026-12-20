@@ -147,11 +147,14 @@ def Cont.base : Cont → Cont
     | .stop => .scope bs .stop
     | b => b
 
-/-- Add the block `b` to the instances of the outermost scope of an
-activation's continuation (`Cont.base`, the parameters'), whose
-lifetimes end only when the activation returns: the block of an
-`alloca` (`C.Cont.addBase`), which no `exit`, `goto` or end of a scope
-frees, and which a return frees after every other instance. -/
+/-- Add the block `b` at the end of the instances of the outermost scope
+of an activation's continuation (`Cont.base`, the parameters'): the
+block of an `alloca` (`C.Cont.addBase`). It survives every exit from an
+inner scope (`exit`, `goto`, the end of a scope); it dies with the
+outermost frame: at a return, after the instances of every inner scope,
+or when falling off the end of the body (`skipScope` ends the outermost
+frame before `skipStop` returns). Among the `alloca` blocks, the older
+dies first (allocation order). -/
 def Cont.addBase (b : BlockId) : Cont → Cont
   | .stop => .stop
   | .seq s k => .seq s (k.addBase b)
@@ -473,8 +476,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.dynExit ss j) k a stk m) none (.stmt j (.scope bs k) a stk m)
   /-- `x := __builtin_alloca(n)` (`C.Step.alloca`): a new writable block
   of `vlaBytes n` bytes at 16 (`allocDyn`, `allocDyn_alloca`), its
-  pointer in `x`, added to the parameters' scope (`Cont.addBase`), so it
-  dies when the activation returns, after every other instance. -/
+  pointer in `x`, added at the end of the parameters' scope
+  (`Cont.addBase`): it outlives every inner scope and dies with the
+  outermost frame (at a return or the fall off the end), after the
+  inner scopes' instances, the older `alloca` blocks before it. -/
   | alloca {x n k a stk m sz} : n.eval (a.ctx us) a.temps = some (.int sz) →
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.stmt (.alloca x n) k a stk m) none

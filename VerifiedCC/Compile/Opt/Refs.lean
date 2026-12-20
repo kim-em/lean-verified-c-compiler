@@ -85,12 +85,13 @@ def instRefs (fn : SymRef) : Inst → List RefKey
 def edgeRefs (fn : SymRef) (e : Edge) : List RefKey := e.args.flatMap fun a => exprRefs fn a.2
 
 /-- The references of a terminator: return values, branch conditions,
-edge arguments. -/
+edge arguments, and the slots a return frees first (milestone 9's
+`first`, which orders the deaths). -/
 def termRefs (fn : SymRef) : Term → List RefKey
   | .jump e => edgeRefs fn e
   | .branch c t f => exprRefs fn c ++ edgeRefs fn t ++ edgeRefs fn f
-  | .ret (some v) _ => exprRefs fn v.2
-  | .ret none _ => []
+  | .ret (some v) first => exprRefs fn v.2 ++ first.map (.slot fn)
+  | .ret none first => first.map (.slot fn)
   | .trap => []
 
 /-- The references of a function's blocks. -/

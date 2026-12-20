@@ -39,14 +39,14 @@ theorem ActRel.slot_writable {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi :
     Bool.not_true]
 
 /-- **Instructions other than calls.** -/
-theorem opSim (hok : ProgOk gs) : OpSim gs E FL m₀ := by
+theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No dynamic instruction (`ProgOk.static`).
-    have hd : i.isDyn = false := (static_of_code hok hcode.1).1 _ List.mem_cons_self
+    -- No dynamic pointer operation (`OpsStatic`).
+    have hd : i.isDyn = false := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps

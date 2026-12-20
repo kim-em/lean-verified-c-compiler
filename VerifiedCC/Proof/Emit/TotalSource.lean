@@ -528,10 +528,17 @@ theorem refs_of_term (fn : SymRef) {ret : Option Sty} {t : Cfg.Term} (h : TermGo
     obtain ⟨hc, ht, hf⟩ := h
     simp only [termRefs, edgeRefs, List.mem_append, or_imp, forall_and]
     exact ⟨⟨(esyms_iff_refs fn c).1 hc, (args_iff_refs fn _).1 ht⟩, (args_iff_refs fn _).1 hf⟩
-  | ret v =>
+  | ret v first =>
+    intro k hk
     cases v with
-    | none => intro k hk; exact nomatch hk
-    | some v => exact (esyms_iff_refs fn v.2).1 (h.1 v rfl)
+    | none =>
+      simp only [termRefs, List.mem_map] at hk
+      obtain ⟨_, -, rfl⟩ := hk; trivial
+    | some v =>
+      simp only [termRefs, List.mem_append, List.mem_map] at hk
+      rcases hk with hk | ⟨_, -, rfl⟩
+      · exact (esyms_iff_refs fn v.2).1 (h.1 v rfl) k hk
+      · trivial
   | trap => intro k hk; exact nomatch hk
 
 theorem term_of_refs {fn : Cfg.Func} {t : Cfg.Term} (hr : ∀ k ∈ termRefs fn.name t, KeyGood p k)
@@ -543,7 +550,7 @@ theorem term_of_refs {fn : Cfg.Func} {t : Cfg.Term} (hr : ∀ k ∈ termRefs fn.
     exact ⟨(esyms_iff_refs fn.name c).2 hr.1.1, (args_iff_refs fn.name _).2 hr.1.2, (args_iff_refs fn.name _).2 hr.2⟩
   | ret v =>
     refine ⟨fun e he => ?_, fun e he => ?_⟩
-    · subst he; exact (esyms_iff_refs fn.name e.2).2 hr
+    · subst he; exact (esyms_iff_refs fn.name e.2).2 fun k hk => hr k (List.mem_append_left _ hk)
     · subst he; exact ht
   | trap => trivial
 

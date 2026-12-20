@@ -470,7 +470,10 @@ def _root_.VerifiedCC.IR.Instr.sigOk : Instr → Bool
        | none => true)
   | _ => true
 
-/-- The slots a statement names. -/
+/-- The slots a statement's expressions reference (`Expr.slotRefs`),
+for diagnostics. The slots of lifetime operands are not listed: a
+`scope`'s, and milestone 9's `dynAlloc`, `dynFree` and `dynExit` slots
+(of `dynAlloc 3 n` only `n`'s references). -/
 def Stmt.slotRefs : Stmt → List SlotId
   | .skip | .exit _ | .ret none | .trap => []
   | .instr i => i.slotRefs
@@ -554,6 +557,30 @@ def Func.check (f : Func) : Bool :=
   f.body.check f.sig.ret 0 &&
   f.body.labels.Nodup && f.body.labels.all (· < f.body.labels.length) &&
     (List.range f.body.labels.length).all (· ∈ f.body.labels) && Stmt.gotosOk f.body [] f.body
+
+/-- A statement has no dynamic statement of milestone 9 (`dynAlloc`,
+`dynFree`, `dynExit`, `alloca`) inside it. -/
+def Stmt.isStatic : Stmt → Bool
+  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap => true
+  | .seq a b | .ite _ a b => a.isStatic && b.isStatic
+  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .scope _ b => b.isStatic
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
+
+/-- A checked statement is static (interim, `Stmt.check`). -/
+theorem Stmt.isStatic_of_check : ∀ (s : Stmt) {r : Option Sty} {d : Nat}, s.check r d = true → s.isStatic = true
+  | .skip, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .instr _, _, _, _ | .goto _ _, _, _, _
+  | .trap, _, _, _ => rfl
+  | .seq a b, _, _, h | .ite _ a b, _, _, h => by
+    simp only [Stmt.check, Bool.and_eq_true] at h
+    simp only [Stmt.isStatic, Bool.and_eq_true]
+    exact ⟨a.isStatic_of_check h.1, b.isStatic_of_check h.2⟩
+  | .block b, _, _, h | .loop b, _, _, h | .label _ b, _, _, h | .case _ _ _ b, _, _, h | .dflt _ b, _, _, h
+  | .scope _ b, _, _, h => by
+    simp only [Stmt.check] at h; exact b.isStatic_of_check h
+  | .switch _ b, _, _, h => by
+    simp only [Stmt.check, Bool.and_eq_true] at h; exact b.isStatic_of_check h.1
+  | .dynAlloc .., _, _, h | .dynFree _, _, _, h | .dynExit .., _, _, h | .alloca .., _, _, h => by
+    simp [Stmt.check] at h
 
 theorem Func.dyns_of_check {f : Func} (h : f.check = true) : f.dyns = [] := by
   unfold Func.check at h

@@ -608,8 +608,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
   /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
   block of the size `n` evaluates to, its pointer in `x`, appended at the
-  end of the live list (where `Cont.addBase` puts it in C: it dies when
-  the activation returns, after every other instance). -/
+  end of the live list (as `Cont.addBase` puts it in C): no `free` names
+  it, so it dies when the activation returns (`Act.retFrees`), after the
+  instances allocated by `alloc` and `dynAlloc` (unless a nonempty
+  `first`'s), the older `alloca` blocks before it. -/
   | alloca {x n body term a stk m sz} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.run (.alloca x n :: body) term a stk m) none

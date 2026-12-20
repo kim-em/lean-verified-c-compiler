@@ -36,6 +36,15 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_alloca_indet_ub` (`Step.alloca`, `Cont.addBase`, `Step.allocaUB`),
   `lc_ptrAddDyn_unsigned_index`, `lc_ptrAddDyn_zero_stride`, `lc_ptrAddDyn_sub`
   (`InstrStep.ptrAddDyn`), `lc_ptrDiffDyn` (`InstrStep.ptrDiffDyn`);
+  `lc_dynAlloc_fail_size`, `lc_unplaceable_ub` (a size that does not
+  evaluate, an undeclared slot stuck, a block no placement holds),
+  `lc_dynFree_two`, `lc_dynExit_frees`, `lc_dynExit_dead_stuck` (the
+  free order, the wrapper's frees and its liveness premise),
+  `lc_alloca_zero_fallthrough` (two one-byte blocks, freed in order at
+  the fall off the end), `lc_ptrAddDyn_exact_product`,
+  `lc_ptrAddDyn_commits`, `lc_ptrDiffDyn_zero_reversed`,
+  `lc_ptrDiffDyn_commits` (the exact product, the class commitment, the
+  positive-stride condition alone, a negative quotient);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -1327,7 +1336,7 @@ theorem lc_alloca_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
   .allocaUB fun ⟨_, h, _⟩ => by cases h
 
 /-- `&a[1] + k * 4` with the run-time stride 4 (`ptrAddDyn`, as C's
-`vmPtrAdd`): the index `0xFFFFFFFF` is `-1` at `int`, giving `&a[0]`, but
+`vmPtrAdd`): an index of the bit pattern `0xFFFFFFFF` is `-1` at `int`, giving `&a[0]`, but
 `UINT_MAX` at `unsigned int` (C11 6.3.1.3), beyond the array: no step. -/
 theorem lc_ptrAddDyn_unsigned_index :
     (∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
@@ -1386,5 +1395,158 @@ theorem lc_ptrDiffDyn :
          rw [e3] at hs; cases hs; cases hso; exact absurd hmod (by decide))
       | (have e3 : (szc 0).eval ctxArr ρ₂ = some (.int 0) := by decide
          rw [e3] at hs; cases hs; exact absurd hpos (by decide))
+
+/-! #### Milestone 9: more allocation, cleanup, `alloca` and pointer cases -/
+
+/-- A size whose evaluation fails: `1 / 0` at `size_t` (C17 6.5.5p5). -/
+def szFail : Expr .size := .bin .div (szc 1) (szc 0)
+
+theorem szFail_eval : szFail.eval (aDyn.ctx []) aDyn.temps = none := by decide
+
+/-- A declared dynamic allocation whose size does not evaluate is
+undefined; an undeclared slot has no step, whatever its size. -/
+theorem lc_dynAlloc_fail_size (E : EnvSpec) (k : Cont) (m : Mem) (l : Option Event) (s' : State) :
+    Step [] E [] (.stmt (.dynAlloc 3 szFail) k aDyn [] m) none .wrong ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 szFail) k aDyn [] m) l s' ∧
+      ¬ Step [] E [] (.stmt (.dynAlloc 5 (szc 4)) k aDyn [] m) l s' := by
+  refine ⟨.dynAllocUB (d := ⟨3, false⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_, fun h => ?_⟩
+  · rw [szFail_eval] at h; cases h
+  all_goals cases h with
+    | dynAlloc _ hd _ => cases hd
+    | dynAllocUB hd _ => cases hd
+
+/-- A block no placement can hold (`2 ^ 64 - 1` bytes) is undefined, for
+`dynAlloc` and `alloca` alike. -/
+theorem lc_unplaceable_ub (E : EnvSpec) (k : Cont) (m : Mem) :
+    Step [] E [] (.stmt (.dynAlloc 3 (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong ∧
+      Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (2 ^ 64 - 1))) k aDyn [] m) none .wrong := by
+  have e : (szc (2 ^ 64 - 1)).eval (aDyn.ctx []) aDyn.temps = some (.int (2 ^ 64 - 1)) := by decide
+  refine ⟨.dynAllocUB (d := ⟨3, false⟩) rfl ?_, .allocaUB ?_⟩ <;>
+  · rintro ⟨n, hn, pl, hpl, -⟩
+    rw [e] at hn; cases hn
+    have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
+
+/-- Slots 3 and 4 with live instances, blocks 0 and 1 (`Cfg.SemTests.mD2`). -/
+def aD2 : Act := { aDyn with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
+
+/-- `dynFree [4, 3]` ends the instances in its order: block 1 at clock 2,
+block 0 at 3. -/
+theorem lc_dynFree_two (E : EnvSpec) (k : Cont) :
+    ∃ m', Step [] E [] (.stmt (.dynFree [4, 3]) k aD2 [] Cfg.SemTests.mD2) none (.stmt .skip k aD2 [] m') ∧
+      (m'.blocks 1).bind (·.died) = some 2 ∧ (m'.blocks 0).bind (·.died) = some 3 :=
+  ⟨_, .dynFree rfl, by decide, by decide⟩
+
+theorem mD2_live (b : BlockId) (hb : b = 0 ∨ b = 1) : Cfg.SemTests.mD2.isLiveObject b := by
+  rcases hb with rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
+
+/-- `dynExit [3, 4] (exit 0)`: the instances become the innermost scope,
+and the `exit` frees them with the scopes it leaves, in order (block 0
+at clock 2, block 1 at 3). -/
+theorem lc_dynExit_frees (E : EnvSpec) :
+    ∃ m', Step [] E [] (.stmt (.dynExit [3, 4] (.exit 0)) (.block .stop) aD2 [] Cfg.SemTests.mD2) none
+        (.stmt (.exit 0) (.scope [0, 1] (.block .stop)) aD2 [] Cfg.SemTests.mD2) ∧
+      Step [] E [] (.stmt (.exit 0) (.scope [0, 1] (.block .stop)) aD2 [] Cfg.SemTests.mD2) none (.stmt .skip .stop aD2 [] m') ∧
+      (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
+  ⟨_, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; exact fun b hb => mD2_live b hb),
+    .exit rfl, by decide, by decide⟩
+
+/-- A slot still bound to an instance that a `dynFree` ended has no
+`dynExit` step: the wrapper needs live instances. -/
+theorem lc_dynExit_dead_stuck (E : EnvSpec) (l : Option Event) (s' : State) :
+    ¬ Step [] E [] (.stmt (.dynExit [3] (.exit 0)) (.block .stop) aD2 [] (Cfg.SemTests.mD2.freeAll [0])) l s' := by
+  intro h
+  cases h with
+  | dynExit hm hl =>
+    cases hm
+    obtain ⟨blk, hb, ha, -⟩ := hl 0 (by simp)
+    simp [Mem.freeAll, Mem.free, Mem.update, Cfg.SemTests.mD2, allocDyn, Mem.alloc, Mem.empty] at hb
+    subst hb; simp at ha
+
+/-- Two zero-byte `alloca`s after slot 0's instance (block 0, in the
+parameters' scope): two distinct live one-byte blocks at the end of that
+scope; falling off the end frees the scope in order (slot 0's at clock
+3, then the `alloca` blocks, 4 and 5) before the return. -/
+theorem lc_alloca_zero_fallthrough (E : EnvSpec) :
+    ∃ m', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0] .stop)) aDyn [] Cfg.SemTests.mem1)
+        none (.stmt .skip (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop))
+          { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0)) } [] Cfg.SemTests.mZ1) ∧
+      Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop) { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0)) } []
+          Cfg.SemTests.mZ1) none
+        (.stmt .skip (.scope [0, 1, 2] .stop)
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] Cfg.SemTests.mZ2) ∧
+      Step [] E [] (.stmt .skip (.scope [0, 1, 2] .stop)
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] Cfg.SemTests.mZ2)
+        none (.stmt .skip .stop
+          { aDyn with temps := (aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 1 0))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 2 0)) } [] m') ∧
+      (Cfg.SemTests.mZ2.blocks 1).map (fun b => (b.size, b.alive)) = some (1, true) ∧
+      (Cfg.SemTests.mZ2.blocks 2).map (fun b => (b.size, b.alive)) = some (1, true) ∧
+      (m'.blocks 0).bind (·.died) = some 3 ∧ (m'.blocks 1).bind (·.died) = some 4 ∧ (m'.blocks 2).bind (·.died) = some 5 :=
+  ⟨_, .alloca (sz := 0) (by decide)
+      ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_mem1.allocDyn (by decide) _)⟩,
+    .alloca (sz := 0) (by decide)
+      ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_mem1.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
+    .skipScope, by decide, by decide, by decide, by decide, by decide⟩
+
+/-- The displacement is the exact product: index `2 ^ 63` at the stride
+2 is `2 ^ 64` bytes, beyond the array (a wrapped 64-bit product would be
+0, leaving the pointer unchanged): no step. -/
+theorem lc_ptrAddDyn_exact_product :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (szc (2 ^ 63)) false (szc 2)) memArr ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAddDyn hp hk hs hadd =>
+    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have e2 : (szc (2 ^ 63)).eval ctxArr ρ₁ = some (.int (2 ^ 63)) := by decide
+    have e3 : (szc 2).eval ctxArr ρ₁ = some (.int 2) := by decide
+    rw [e1] at hp; rw [e2] at hk; rw [e3] at hs
+    cases hp; cases hk; cases hs
+    cases hadd with
+    | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
+
+theorem memAmb_norm : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by
+  simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
+
+/-- Through the pointer ambiguous between one past block 0 and the start
+of block 1, `+ 1` at the stride 2 is 2 bytes into block 1, and commits
+the pointer's class to block 1 (`commitAdd`, as C's `vmPtrAdd`). -/
+theorem lc_ptrAddDyn_commits :
+    InstrStep ctxArr ρAmb (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) false (szc 2)) memAmb
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2))) (memAmb.commitAdd (.amb 0 1 0) 2) ∧
+    (memAmb.commitAdd (.amb 0 1 0) 2).ambChoice 0 = some true :=
+  ⟨InstrStep.ptrAddDyn (q := .amb 0 1 0) (n := 1) (sz := 2) (by decide) (by decide) (by decide)
+    (by rw [memAmb_norm]; exact .ambUp (blk := { arr with size := 4 }) (by simp [memAmb]) rfl (by decide) (by decide)),
+    by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb]⟩
+
+/-- `(&a[2] - &a[2]) / 0`: no step, by the positive-stride condition alone
+(the byte difference 0 is divisible by anything); `(&a[0] - &a[2]) / 4`
+is `-2`. -/
+theorem lc_ptrDiffDyn_zero_reversed :
+    ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) (szc 0)) memArr ρ' m') ∧
+    InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨2⟩) (.temp ⟨1⟩) (szc 4)) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int (-2))) memArr := by
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
+  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0)) := by decide
+  refine ⟨?_, InstrStep.ptrDiffDyn (o₁ := 0) (o₂ := 8) (sz := 4) e2 e1 (by decide) (.blk memArr_live) (by decide)
+    (by decide) (by decide)⟩
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrDiffDyn _ _ hs _ hpos _ _ =>
+    have e3 : (szc 0).eval ctxArr ρ₂ = some (.int 0) := by decide
+    rw [e3] at hs; cases hs; exact absurd hpos (by decide)
+
+/-- Temporary 1 ambiguous between blocks 0 and 1 of `memAmb`, temporary
+2 at byte 4 of block 1. -/
+abbrev ρAmb2 : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 4))
+
+theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨{ arr with size := 4 }, by simp [memAmb], rfl, rfl⟩
+
+/-- The difference of the ambiguous pointer and a pointer into block 1
+resolves it to the start of block 1 (`SameObj.ambSecond`, the memory
+committed): `(0 - 4) / 4 = -1`. -/
+theorem lc_ptrDiffDyn_commits :
+    InstrStep ctxArr ρAmb2 (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 4)) memAmb
+      (ρAmb2.set ⟨.offset, ⟨3⟩⟩ (.int (-1))) (memAmb.commit (.amb 0 1 0) true) :=
+  InstrStep.ptrDiffDyn (pv := .amb 0 1 0) (qv := .blk 1 4) (o₁ := 0) (o₂ := 4) (sz := 4) (bk := 1) (by decide) (by decide) (by decide)
+    (by rw [memAmb_norm]; exact .ambSecond memAmb_live1) (by decide) (by decide) (by decide)
 
 end VerifiedCC.IR.Lc.SemTests

@@ -18,33 +18,29 @@ namespace VerifiedCC.Proof.Lower
 
 open VerifiedCC.IR VerifiedCC.Compile
 
-/-- The scopes of a checked statement name only bound slots (and it has
-no dynamic statement, which `Stmt.check` refuses until milestone 9's PR
-1d). -/
+/-- The scopes of a static statement (`Lc.Stmt.isStatic`: no dynamic
+statement, which `Stmt.check` refuses until milestone 9's PR 1d) name
+only bound slots. -/
 theorem scopesIn_of_binders {S : List SlotId} :
-    ∀ (s : Lc.Stmt) {r : Option Sty} {d : Nat}, s.check r d = true → (∀ x ∈ s.binders, x ∈ S) →
-      Linearise.ScopesIn S s
-  | .skip, _, _, _, _ | .instr _, _, _, _, _ | .exit _, _, _, _, _ | .ret _, _, _, _, _ | .trap, _, _, _, _ => trivial
-  | .seq a b, _, _, hc, h | .ite _ a b, _, _, hc, h => by
-    simp only [Lc.Stmt.check, Bool.and_eq_true] at hc
+    ∀ (s : Lc.Stmt), s.isStatic = true → (∀ x ∈ s.binders, x ∈ S) → Linearise.ScopesIn S s
+  | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ | .trap, _, _ => trivial
+  | .seq a b, hc, h | .ite _ a b, hc, h => by
+    simp only [Lc.Stmt.isStatic, Bool.and_eq_true] at hc
     exact ⟨scopesIn_of_binders a hc.1 fun x hx => h x (by simp [Lc.Stmt.binders, hx]),
      scopesIn_of_binders b hc.2 fun x hx => h x (by simp [Lc.Stmt.binders, hx])⟩
-  | .block b, _, _, hc, h | .loop b, _, _, hc, h => by
-    simp only [Lc.Stmt.check] at hc
+  | .block b, hc, h | .loop b, hc, h => by
+    simp only [Lc.Stmt.isStatic] at hc
     exact scopesIn_of_binders b hc fun x hx => h x (by simpa [Lc.Stmt.binders] using hx)
-  | .scope ss b, _, _, hc, h => by
-    simp only [Lc.Stmt.check] at hc
+  | .scope ss b, hc, h => by
+    simp only [Lc.Stmt.isStatic] at hc
     exact ⟨fun x hx => h x (by simp [Lc.Stmt.binders, hx]),
      scopesIn_of_binders b hc fun x hx => h x (by simp [Lc.Stmt.binders, hx])⟩
-  | .label _ b, _, _, hc, h | .case _ _ _ b, _, _, hc, h | .dflt _ b, _, _, hc, h => by
-    simp only [Lc.Stmt.check] at hc
+  | .label _ b, hc, h | .case _ _ _ b, hc, h | .dflt _ b, hc, h | .switch _ b, hc, h => by
+    simp only [Lc.Stmt.isStatic] at hc
     exact scopesIn_of_binders b hc fun x hx => h x (by simpa [Lc.Stmt.binders] using hx)
-  | .switch _ b, _, _, hc, h => by
-    simp only [Lc.Stmt.check, Bool.and_eq_true] at hc
-    exact scopesIn_of_binders b hc.1 fun x hx => h x (by simpa [Lc.Stmt.binders] using hx)
-  | .goto _ _, _, _, _, _ => trivial
-  | .dynAlloc .., _, _, hc, _ | .dynFree _, _, _, hc, _ | .dynExit .., _, _, hc, _ | .alloca .., _, _, hc, _ => by
-    simp [Lc.Stmt.check] at hc
+  | .goto _ _, _, _ => trivial
+  | .dynAlloc .., hc, _ | .dynFree _, hc, _ | .dynExit .., hc, _ | .alloca .., hc, _ => by
+    simp [Lc.Stmt.isStatic] at hc
 
 theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ B.labels, l < N)
     (hb : ∀ x ∈ B.binders, x ∈ S) : ∀ {s : Lc.Stmt} {S' : List SlotId}, Lc.Stmt.gotosOk B S' s = true →
@@ -73,7 +69,7 @@ theorem funcPre_of_check {f : Lc.Func} (h : f.check = true) : Linearise.FuncPre 
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hids⟩, -⟩, hnd⟩, hbound⟩, hsig⟩, hck⟩, hln⟩, hlt⟩, hall⟩, hgo⟩ := h
   refine ⟨hids, fun p hp => hbound _ (by simp; exact .inl ⟨p.2, hp⟩), ?_, hsig,
-    scopesIn_of_binders _ hck fun x hx => hbound _ (by simp [hx]), hln, hlt, fun l hl => hall l (List.mem_range.2 hl),
+    scopesIn_of_binders _ (Lc.Stmt.isStatic_of_check _ hck) fun x hx => hbound _ (by simp [hx]), hln, hlt, fun l hl => hall l (List.mem_range.2 hl),
     gotosIn_of_ok hlt (fun x hx => hbound _ (by simp [hx])) hgo⟩
   exact (List.nodup_append.mp hnd).1
 

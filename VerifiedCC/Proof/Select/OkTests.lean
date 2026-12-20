@@ -41,8 +41,11 @@ integer one only in its floating part:
   `callArgsOk`), refusing a ninth SSE argument and an SSE one of a width
   no SSE type has, and `emit` itself accepts a unit defining such a
   function;
-* `dyn_shape_refused`: a function with a dynamic slot, its allocation or
-  both is refused (milestone 9, until selection lowers them);
+* `dyn_shape_refused`, `dyn_forms_refused`, `dyn_forms_not_progOk`: a
+  function with a dynamic slot, its allocation or both, or any one
+  dynamic form alone (`dynAlloc`, `alloca`, `ptrAddDyn`, `ptrDiffDyn`, a
+  return with a nonempty `first`), is refused by selection's premise and
+  is not `Bridge.ProgOk` (milestone 9, until they are lowered);
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -181,10 +184,37 @@ theorem dyn_shape_refused :
       FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
       ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
 
-/-- The bridge's premise excludes the same forms (`ProgOk.static`). -/
-example : ¬ Bridge.StaticInst (.dynAlloc 1 (.const 16)) ∧ ¬ Bridge.StaticInst (.alloca ⟨0⟩ (.const 16)) ∧
-    ¬ Bridge.StaticTerm (.ret none [1]) ∧ dynFn16.dyns ≠ [] := by
-  simp [Bridge.StaticInst, Bridge.StaticTerm, dynFn16]
+/-- Each dynamic form alone, in an otherwise static function with no
+dynamic declaration: a `dynAlloc`, an `alloca`, a `ptrAddDyn`, a
+`ptrDiffDyn`, and a return with a nonempty `first`. -/
+def dynAllocOnly : Cfg.Func := fn1 [.dynAlloc 1 (.const 16)] ret7
+def allocaOnly : Cfg.Func := fn1 [.alloca ⟨1⟩ (.const 16)] ret7
+def ptrAddDynOnly : Cfg.Func :=
+  fn1 [.op (.ptrAddDyn ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) false (.const 4))] ret7
+def ptrDiffDynOnly : Cfg.Func := fn1 [.op (.ptrDiffDyn ⟨1⟩ (.slot 0) (.slot 0) (.const 4))] ret7
+def retFirstOnly : Cfg.Func := fn1 [] (.ret (some ⟨_, .const (s := true) (w := .b32) 7⟩) [0])
+
+/-- Selection refuses each of them on its own (`instExtra`, `scaleOkB`,
+`termExtra`). -/
+theorem dyn_forms_refused :
+    ShapeExtra.check (unitOf dynAllocOnly) = false ∧ ShapeExtra.check (unitOf allocaOnly) = false ∧
+      ShapeExtra.check (unitOf ptrAddDynOnly) = false ∧ ShapeExtra.check (unitOf ptrDiffDynOnly) = false ∧
+      ShapeExtra.check (unitOf retFirstOnly) = false := by decide
+
+/-- A unit whose function has a dynamic form is not `Bridge.ProgOk`
+(`ProgOk.static`). -/
+theorem not_progOk {f : Cfg.Func} (h : ¬ Bridge.StaticFn f) : ¬ Bridge.ProgOk [unitOf f] :=
+  fun hok => h (hok.static 0 f (by simp [Bridge.funcsOf, unitOf]))
+
+/-- The bridge's premise excludes each form on its own, and the
+declaration alone (`dynFn16` without its `dynAlloc`). -/
+theorem dyn_forms_not_progOk :
+    ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
+      ¬ Bridge.ProgOk [unitOf ptrAddDynOnly] ∧ ¬ Bridge.ProgOk [unitOf ptrDiffDynOnly] ∧
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] := by
+  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
+      ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]
 
 /-! ### Volatile accesses (volatile part (c))
 
