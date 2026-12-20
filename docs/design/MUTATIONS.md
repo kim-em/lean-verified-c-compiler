@@ -6154,10 +6154,14 @@ builtin (even a pure one) or `volatile` read, as elaborated AST nodes
 (`__builtin_expect` and `__builtin_constant_p` are elaborated away
 before the check, #358) (`Slice.checkAggPlaced`, from `d72Full`, added
 after Codex round 1), and `Typed.node'` types it (`Typed.aggAssignOk`).
-`copyTyOk` admits only integer, pointer, nonempty array and such
-structure members (no floating, enumerated, atomic or complex one) and
+`copyTyOk` admits only integer, pointer, `float`, `double` (since the
+Quake Q5 PR A), nonempty array and such structure members (no
+`long double`, enumerated, atomic or complex one) and
 checks a structure's size against `maxCopySize` before its bytes. Each mutant was run once (`scripts/mutation_check.py
--j 4`, without the artifact cache). Not mutated: `copyOk`'s `0 < n`
+-j 4`, without the artifact cache), except `agg-b-copy-float` and
+`agg-b-copy-double` (Quake Q5 PR A), not yet run (the weekly hosted run
+takes them; each removes one case that an `agg_copy_ty` assertion
+expects). Not mutated: `copyOk`'s `0 < n`
 (an empty structure is outside `compOk`) and `copyTyOk`'s
 `layoutSize`-is-some conjunct (every type the other conjuncts admit has
 a size), which no table `compOk` admits can tell apart.
@@ -6182,7 +6186,9 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-cover-low` | Frontend/Slice | copyTyOk: a byte before a member's end is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (floating; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-float` | Frontend/Slice | copyTyOk: a `float` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-double` | Frontend/Slice | copyTyOk: a `double` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-compok` | Frontend/Slice | copyOk: `compOk` not asked (a packed structure copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-zero-len` | Frontend/Slice | copyTyOk: an array of no element copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
