@@ -53,7 +53,8 @@ target.
 
 An `exit` with fewer enclosing constructs than it names becomes
 `ret none`. The output is well formed for a well-formed input
-(`Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)`), not for every input:
+(`Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)`, whose premise the
+pipeline checks after lowering, `checkLowered`), not for every input:
 `Lc.Ok` rules out such an `exit` and a `goto` to a label the body does
 not have (`Stmt.gotosOk`), whose jump would go to a block that does not
 exist or to one the linearisation generates (the body `.goto 0 []`
