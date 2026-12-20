@@ -1341,6 +1341,8 @@ theorem defect_tag_scope : True := by
   -- in a generic selection, which declares a new tag (Codex round 1).
   run_tac expectEq ((defectOf "enum { N = 1 };\nint f(void) { (void)sizeof(enum E __attribute__((packed)) { N = 2 }); return N; }").map (·.1)) (some .tagScope)
   run_tac expectEq ((defectOf "struct S { int m; };\nint f(void) { return _Generic(0, int: 0, default: ({ struct S; 0; })); }").map (·.1)) (some .tagScope)
+  -- A tag named at file scope, referred to in a generic selection.
+  run_tac expectEq (nearMiss "struct S { int m; };\nint f(struct S *p) { return _Generic(p, struct S *: 1, default: 0) + __builtin_constant_p(sizeof(struct S)); }") true
   trivial
 
 /-- `driver.self-init`: the name of an array of unknown size in its own
@@ -1370,7 +1372,7 @@ theorem defect_volatile_literal : True := by
   run_tac expectEq (defectOf "typedef volatile int VI;\ntypedef VI VJ;\nint f(int b) { int x = (VJ){b}; return x; }") (some (.volatileLiteral, 3, 24))
   run_tac expectEq (defectOf "struct V { struct { volatile int m; } in; };\nstruct W { struct V v; };\nint f(int b) { struct W w = (struct W){{{b}}}; return w.v.in.m; }") (some (.volatileLiteral, 3, 29))
   run_tac expectEq (defectOf "int f(int b) { int x = (__typeof__(b)){b}; return x; }") (some (.volatileLiteral, 1, 24))
-  run_tac expectEq (defectOf "int f(int b) { int x = sizeof (volatile int[1]){b}; return x; }") (some (.volatileLiteral, 1, 31))
+  run_tac expectEq (defectOf "int b;\nint f(void) { int x = sizeof (volatile int[1]){b}; return x; }") (some (.volatileLiteral, 2, 30))
   run_tac expectEq (nearMiss "int f(int b) { int x = (int){b}; const int y = (const int){b}; return x + y + (volatile int)b; }") true
   run_tac expectEq (nearMiss "int f(volatile int *p) { if ((volatile int)*p) { return 1; } while ((volatile int)*p) { } return 0; }") true
   run_tac expectEq (nearMiss "int (*g(volatile int x))(void) { return 0; }\nint h(void) __attribute__((noinline));") true

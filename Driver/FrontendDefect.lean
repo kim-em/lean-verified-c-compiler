@@ -13,7 +13,7 @@ programs to an `Ast.Program` that behaves differently from the source
 (ledger 173, block F; docs/TRUST.md, *Known frontend defects*). The
 compiler's theorems are about the elaborated program, so they still hold;
 what fails is applying them to the source text. Until the frontend pin
-that fixes these defects (the re-pin after PR #749, PR #887), the driver
+that fixes each defect, the driver
 refuses the source patterns behind them, with a scan of the tokens of the
 preprocessed unit (system headers included), on the model of
 `Driver.BoolInit`'s scope-hazard scan (`BoolInit.hazardStep`). It runs on
@@ -79,8 +79,12 @@ before the slice check. The scan needs no elaborated program:
   file-scope typedef name the unit declares as nothing else
   (`typeNamesOf`).
 
-These are refusals of defined programs, kept until the fixes are pinned
-(docs/TRUST.md, *Known frontend defects*, names the fix that lifts each).
+These are refusals of defined programs, each lifted when its own fix is
+pinned: docs/TRUST.md, *Known frontend defects*, names the fix. The
+`driver.tag-scope`, `driver.self-init` and `driver.volatile-literal`
+fixes are in the re-pin after PR #749 (PR #887, `9d5795b4`); the
+`driver.alignof-expr` fix (lean-c-frontend#356) is not, and waits for a
+later re-pin.
 -/
 
 namespace Driver.FrontendDefect
