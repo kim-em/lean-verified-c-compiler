@@ -297,7 +297,7 @@ theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
-/-- **`StmtFacts.stmt`**, from `ExprFacts`, `Setting` and the step lemmas
+/-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
     (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :

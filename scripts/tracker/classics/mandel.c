@@ -5,11 +5,10 @@
  * iterations, in double arithmetic, printed with putchar (software
  * tracker, docs/TRACKER.md).
  *
- * The floats demo: its only constructs outside lean-cc's intake are
- * floating ones (the type double, its constants and its operations,
- * comparisons included). No string literal is used and no variadic
- * function is called. The intake's refusal of its comparison names the
- * type double, so the tracker classifies it as floats too.
+ * The floats demo until #692's S3b took double scalars, when it compiled
+ * and dsum.c replaced it: its only floating constructs are double
+ * scalars, their constants and their operations, comparisons included.
+ * No string literal is used and no variadic function is called.
  *
  * The coordinates and the recurrence are computed in double with + - * /,
  * and the escape test is zr2 + zi2 > 4.0. The picture is the same at
