@@ -4831,6 +4831,15 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # and nested braces (ri-agg-tls a thread-local union's, before its
 # thread-storage refusal; ri-agg-lit the earlier of a compound literal's
 # object and a later member's token).
+# ri-922 is issue #922's form: C.usedSyms takes no symbol from a typed
+# static initialiser, so a name the typed initialiser keeps and the flat
+# form drops (a _Bool's folded byte) would get no startup block and
+# InitExprsOK would hold vacuously; the scan refuses the name.
+# ri-agg-922 is the same name in an overridden member of an object
+# holding only integers (dropped from the typed initialiser too, c17-156),
+# refused as every element of such an object is scanned. DriverTests'
+# bool_init_typed_only_refs checks that the units RC-1b admits keep no
+# such name.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
@@ -4858,6 +4867,8 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-agg-obj|int x;\nstruct S { unsigned long n; } s = { (unsigned long)&x };|2:53' \
          'ri-agg-tls|int x;\n_Thread_local union U { unsigned long n; } u = { .n = (unsigned long)&x };|2:71' \
          'ri-agg-lit|struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };|2:37' \
+         'ri-922|extern int a[2];\n_Bool f = a + 100;|2:11' \
+         'ri-agg-922|extern int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };|2:33' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"

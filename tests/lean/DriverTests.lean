@@ -1507,6 +1507,45 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nunsigned long m = sizeof _Generic(0, int: (_Bool)1);\nint q = _Generic(0, int: (_Bool)g);") (some [(4, 27)])
   trivial
 
+/-- The names `src`'s defined globals' typed static initialisers refer
+to (`C.staticInitRefs`) that `C.usedSyms` does not take from the program:
+a name only a typed initialiser keeps gets no startup block, so
+`InitExprsOK` holds vacuously for it (issue #922). `none` if the
+frontend rejects `src`. -/
+def typedOnlyRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some (p.globals.toList.flatMap fun g =>
+      if g.status = .declaration then [] else match g.init with
+      | some i => (VerifiedCC.C.staticInitRefs i.typed).filter fun s => !(VerifiedCC.C.usedSyms p).contains s
+      | none => [])
+  | .error _ => none
+
+/-- Issue #922: `BoolInit` is the source path's only guard against a
+static initialiser that names a symbol only its typed form keeps. A
+`_Bool`'s `a + 100`, whose flat form is the byte 1, is such a unit and is
+refused (here `a` is a tentative definition, which gets a block anyway as
+the unit defines it, but `usedSyms` still misses it; `ri-922` in
+tests/run.sh is #922's declaration-only form). The units RC-1b's structure and
+union scan admits keep no such name: a pointer member's address is in
+the flat form (`{ a + 100 }`); a pointer member's or pointer object's
+pointer condition is folded out of the typed initialiser too
+(`foldPtrConds`, c17-87's erasure); an overridden member is dropped from
+it (6.7.9p19, c17-156), and in an object holding only integers it is
+scanned and refused anyway. -/
+theorem bool_init_typed_only_refs : True := by
+  run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; } s = { a + 100 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; } s = { a + 100 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nstruct { int *p; } s = { (a + 100) ? &b : 0 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nint b;\nstruct { int *p; } s = { (a + 100) ? &b : 0 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nint b;\nint *p = (a + 100) ? &b : 0;") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; int x; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };") (some [(2, 33)])
+  trivial
+
 /-- PR #53, review 3: block-scope statics without an initialiser (the
 frontend gives them a zero initialiser, C17 6.7.9p10) pass, also `_Bool`
 and integer arrays; one with an initialiser is still checked. -/
