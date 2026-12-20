@@ -6746,6 +6746,13 @@ activation has none.
   only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
   24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
+*(Sketch; the docstring/definition is normative.)* Each macro accesses
+the whole `va_list` object, all 24 bytes, whichever fields its rule
+reads or writes (C17 7.16.1.1p2: `va_arg` modifies `ap`), so one whose
+list overlaps an object defined `volatile` is undefined even where the
+rule leaves those bytes alone, as an SSE `va_arg` leaves `gp_offset`
+(`RedUB.volVa`, *Volatile accesses*).
+
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
 of them undefined). <a id="c17-48"></a>*More defined than C17 (7.16.1.1p2, 6.5p2): forbids* discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged).
