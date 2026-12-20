@@ -753,7 +753,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose driver refusal under `-fstack-clash-protection` (7a's gate) it lifts, adding the linked-execution guarantee of §5 S2b; 7b's intake refusals (`slice.vla-volatile` and the rest) and the section-wide premises stay; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the gate, vacuous for every compiled body, #880's `sharedFunctions` case aside) landed (#879) |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose driver refusal under `-fstack-clash-protection` (7a's gate) it lifts, adding the linked-execution guarantee of §5 S2b; 7b's intake refusals (`slice.vla-volatile` and the rest) stay, and the section-wide premises are relaxed from `¬ hasDynAlloc` to "protected, or no dynamic allocation"; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the gate, vacuous for every compiled body, #880's `sharedFunctions` case aside) landed (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -998,8 +998,9 @@ design note before its first PR*.
   dynamic allocation (`hasDynAlloc`, VLA or `alloca`) compiled with the
   flag, and lifts once S2b is proved. Units without a dynamic
   allocation are covered by S1b2 as today. Without the flag nothing is
-  refused: every step is still probed (VLA.md section 5.3), but no
-  guarantee is claimed.
+  refused: a dynamic unit's every step is still probed (VLA.md section
+  5.3), but no guarantee is claimed for an unprotected dynamic unit; an
+  unflagged unit without a dynamic allocation stays covered.
 
   **The protected sequences, in outline** (coordinator ruling, 20 Dec;
   exact design in #941). Under the flag, a dynamic reservation is
@@ -1900,7 +1901,7 @@ scheduled; the repin is that PR's predecessor (section 5,
   its checks and trusted text on that pin without this repin), landed in the frontend as 0a61b58d
   (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
   profile class that the driver passes from the repin until 7c); the
-  repin is queued behind #749's pin bump. #365's registration is a
+  remaining wait is the first consumer pin containing it. #365's registration is a
   predecessor of the `alloca` source admission PR (7c in
   docs/design/VLA.md); the pin and its compatibility handling are
   predecessors of 7b, S2b and P4 as well, since 7b needs

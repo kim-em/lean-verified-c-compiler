@@ -13991,18 +13991,23 @@ profile refusal):
   `hint` in the same way.
   Milestone 9 adds three routes into this entry (coordinator ruling, 20
   Dec; docs/design/VLA.md section 3.4), each with a pinning test in the
-  PR that admits it. The fix must cover the erased boundary and the
+  PR that admits it. The stages below are the ordinary source path's.
+  A frozen AST from a producer run without the driver's profile leaves
+  no trace of a dropped hint, so the frozen path reaches the bound
+  setter's route already, and the `alloca` route from 7b, when the VLA
+  it sits beside is admitted; 7b pins both frozen outcomes. The fix must cover the erased boundary and the
   dropped hint, VLA routes included.
   - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
     1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
     here (the elaborated `a[0] = a[0]++`, 6.5p2), where GCC 11.5
     returns 1 (6.5.2.2p10, 6.5.16p3).
-  - *A VLA bound setter in a dropped hint* (7b): in `int n = 1;
+  - *A VLA bound setter in a dropped hint* (7b; frozen, already): in `int n = 1;
     (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L)); return
     n;` GCC evaluates the hint and its bound (6.5.3.4p2, 6.7.6.2p5) and
     returns 2; here the hint and its setter are dropped, and the result
     is 1.
-  - *An `alloca` in a dropped hint while a VLA is live* (7c): in
+  - *An `alloca` in a dropped hint while a VLA is live* (7c; frozen,
+    7b): in
     `(void)__builtin_expect(x, (use(__builtin_alloca(8)), 0L));` inside
     a VLA's scope, GCC runs both calls; the frontend leaves no node, so
     neither the model nor the compiled code allocates or calls `use`.
