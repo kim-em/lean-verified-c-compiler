@@ -19,7 +19,7 @@ area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
@@ -3899,11 +3899,13 @@ cp "$out/k.S" "$out/alias.S"
 #     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md),
 #     and the frozen-AST compile, --compile-frozen (tests/driver/frozen-ast.sh, with
 #     the fixture tool vcc-frozen-fixture), and the AST-only image check of
-#     frozen units (tests/driver/image-ast.sh, with the same tool).
+#     frozen units (tests/driver/image-ast.sh, with the same tool), and the
+#     freshness of tests/lean/FrozenKernelTests.lean's include_c fixture
+#     (tests/driver/frozen-kernel.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
-for t in flags tooltables probes ast-record frozen-ast image-ast; do
-  if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
+for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do
+  if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
     # Not a default target (lakefile.toml): built here once, for these tests
     # (scripts/intake-lean-h.py, in the intake area, builds it too when the
     # host's headers match its fixture's).
