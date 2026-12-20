@@ -472,6 +472,80 @@ theorem a2_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : M
   all_goals first | exact .done rfl | trivial
 
 
+/-! ### Unary operators
+
+`return -n;`, `return !n;` and `return ~u;`, as the frontend gives them:
+unary minus and complement (`Red.unary`, `intUnary`) and logical negation
+(`Red.logNot`) of an integer are `pureVal`'s. `-n` has no value when it
+overflows (`n` is `INT_MIN`). -/
+
+def posU (c : Nat) : SrcPos := { file := "u.c", line := 1, col := c, offset := c - 1 }
+def tUInt : QualType := .mk (.int .uint) {} none
+def rdU (x : String) (t : QualType) (c : Nat) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false) t .rvalue (posU c)
+def negE : Expr := .mk (.unary .neg (.signed 32) (rdU "n" tInt 24)) tInt .rvalue (posU 23)
+def notE : Expr := .mk (.logNot (rdU "n" tInt 24)) tInt .rvalue (posU 23)
+def complE : Expr := .mk (.unary .bitNot (.unsigned 32) (rdU "n" tUInt 34)) tUInt .rvalue (posU 33)
+
+def bodyU? (src : String) : Option Stmt :=
+  match parse' "u.c" src with
+  | .ok p => ((p.functions.toList.find? (·.name == "f")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard bodyU? "int f(int n) { return -n; }" == some (.block #[] #[.ret (some negE)])
+#guard bodyU? "int f(int n) { return !n; }" == some (.block #[] #[.ret (some notE)])
+#guard bodyU? "unsigned f(unsigned n) { return ~n; }" == some (.block #[] #[.ret (some complE)])
+
+/-- `-n` is the negation of `n`, when that fits `int`. -/
+theorem neg_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n)
+    (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) : pureVal ⟨L, a⟩ m negE = some (-n) := by
+  have ht : intTy tInt = true := rfl
+  have hf : FitsSigned 32 (-n) := ⟨by simp; omega, by simp; omega⟩
+  simp [negE, rdU, pureVal, Ast.Expr.ty, ht, hr, arithIntOf, intUnary, checkS, hf]
+
+/-- `!n` is 1 exactly when `n` is 0. -/
+theorem not_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
+    pureVal ⟨L, a⟩ m notE = some (if n = 0 then 1 else 0) := by
+  have ht : intTy tInt = true := rfl
+  simp [notE, rdU, pureVal, Ast.Expr.ty, ht, hr]
+
+/-- `~u` is `u`'s bits flipped. -/
+theorem compl_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tUInt = some n) :
+    pureVal ⟨L, a⟩ m complE = some ((~~~(BitVec.ofInt 32 n)).toNat) := by
+  have ht : intTy tUInt = true := rfl
+  simp [complE, rdU, pureVal, Ast.Expr.ty, ht, hr, arithIntOf, intUnary]
+
+/-- `return -n;` returns `-n`. -/
+theorem neg_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (-n)) k a stk m) (.stmt (.ret (some negE)) k a stk m) :=
+  exec_ret (neg_val hr h0 h1) (.done rfl)
+
+/-- `return !n;` with `c_exec`: logical negation is a shape its screening
+admits (`pureShape`). -/
+theorem not_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
+    Exec L E log (fun st => st = .ret (.int (if n = 0 then 1 else 0)) k a stk m) (.stmt (.ret (some notE)) k a stk m) := by
+  have hv := not_val (L := L) (a := a) (m := m) hr
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-- `return -n;` with `c_exec`. -/
+theorem neg_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (-n)) k a stk m) (.stmt (.ret (some negE)) k a stk m) := by
+  have hv := neg_val (L := L) (a := a) (m := m) hr h0 h1
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-- `-INT_MIN` overflows: it has no value. -/
+def negMinE : Expr := .mk (.unary .neg (.signed 32) (lit (-2147483648) 1)) tInt .rvalue (pos 1)
+
+theorem negMin_none {X : Ctx} {m : Mem} : pureVal X m negMinE = none := by
+  simp [negMinE, lit, pureVal, Ast.Expr.ty, intTy, tInt, arithIntOf, intUnary, checkS, FitsSigned]
+
 /-! ### A `for` loop
 
 `int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,
@@ -806,6 +880,25 @@ def a01E : Expr :=
       (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `return -INT_MIN;` has no value, so `c_exec` leaves the goal as it is
+rather than applying `exec_ret_auto` with a side condition that is false. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some negMinE)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some negMinE)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `-x` of a floating kind is outside `pureVal` (`arithIntOf`), whatever
+its operand's type: `c_exec` leaves the goal as it is (`pureShape`'s
+screening of the kind; the operand's type `tp` is unknown, so no side
+condition would be decided false). -/
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 

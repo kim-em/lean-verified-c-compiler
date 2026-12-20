@@ -266,6 +266,13 @@ partial def pureShape (e : Expr) : MetaM Bool := do
     return false
   | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>
     return (← operandShape pureShape (argN nargs 2)) && (← operandShape pureShape (argN nargs 3))
+  | ``LeanCFrontend.Ast.ExprNode.unary =>
+    -- An integer kind (`arithIntOf`): `-x` on a floating `x` is not pure.
+    let (kh, _) ← headOf (argN nargs 1)
+    unless kh == ``LeanCFrontend.Ast.ArithKind.signed || kh == ``LeanCFrontend.Ast.ArithKind.unsigned ||
+      kh == .anonymous do return false
+    operandShape pureShape (argN nargs 2)
+  | ``LeanCFrontend.Ast.ExprNode.logNot => operandShape pureShape (argN nargs 0)
   | .anonymous => return true
   | _ => return false
 
