@@ -79,8 +79,9 @@ includes, such as one a unit's symbol reaches, or storage the
 environment announced, `EnvOp.alloc`). A buffer supplied with
 `setvbuf` or `setbuf` can be such memory: on the open stream, before
 any other operation on it but an unsuccessful `setvbuf`,
-`setvbuf(stdout, buf, mode, size)` with a non-null `buf` whose array
-lives as long as the stream uses it (or `setbuf(stdout, buf)`, the same
+`setvbuf(stdout, buf, mode, size)` with a non-null `buf` pointing to a
+writable array of at least `size` bytes that lives as long as the
+stream uses it (or `setbuf(stdout, buf)`, the same
 with `_IOFBF` and `BUFSIZ`, 7.21.5.5p2) is defined C17, and may have the
 library use that array as the stream's buffer (7.21.5.6p2: whether it
 does is the library's choice). When that array is modeled memory, the
@@ -117,15 +118,17 @@ contracts hold, provided it
    `main`'s (7.22.4.5p2); an `abort()` that ends the process abnormally
    (7.22.4.1p2). Within it: a handler's `_Exit` with `main`'s value,
    which skips the remaining handlers (whether it flushes the streams
-   is implementation-defined, 7.22.4.5p2; glibc's does not), since the
-   response is still `.exit` with that value, so the theorems do not
-   tell it apart.
+   is implementation-defined, 7.22.4.5p2; glibc's does not): the
+   response is still `.exit` with that value, which the contract
+   accepts whatever its operations, so the theorems do not require
+   what the skipped handlers or flush would have written.
 
 Its operations must also be ones the environment may make
 (`Mem.EnvOps`, as for any response: it starts no thread and does not
 end the main thread while the process goes on, `EnvBadOps`). An
-`atexit` handler that, say, writes a line from storage of its own to a
-file, or frees storage of its own, keeps these. So do the toolchain's
+`atexit` handler that, say, writes to a file a line from storage the
+operations do not model, or frees storage of its own (a listed
+`EnvOp.free` if the environment announced it), keeps these. So do the toolchain's
 own startup and exit hooks in an ordinary link of the programs these
 contracts are used with: the C runtime objects it brings in (GCC's
 `crtbegin.o`, or `crtbeginS.o` in a position-independent executable:
@@ -156,13 +159,14 @@ own, outside the memory the operations model: the pointer object
 `stdout` (glibc's, which `<stdio.h>` declares), the stream's control
 object it points to (on glibc, `_IO_2_1_stdout_` at startup) and its
 error indicator (C17 7.21.1p2, 7.21.7.3p3), and its buffer under the
-premise above. A unit that accesses that state is outside the contract,
-however it reaches it: through a name (`stdout`; or, on glibc, a
-declaration of the reserved identifier `_IO_2_1_stdout_`, 7.1.3p1),
-which makes the named object modeled memory when the unit uses the
-declaration (references it, so that it is one of the unit's symbols,
-`C.unitSyms`), or through a pointer to it that the library or foreign
-code handed over. An unused declaration does not (C17 6.9p5): fib's
+premise above. A call of `putchar` that accesses that state while it
+is modeled memory is outside the contract. A unit makes it modeled
+memory through a name (`stdout`; or, on glibc, a declaration of the
+reserved identifier `_IO_2_1_stdout_`, 7.1.3p1): the named object is
+modeled from startup when the unit uses the declaration (references
+it, so that it is one of the unit's symbols, `C.unitSyms`). Or foreign
+code makes it modeled from the point it hands a unit a pointer to it.
+An unused declaration does not (C17 6.9p5): fib's
 unit declares glibc's `stdout`, through `<stdio.h>`, and never refers
 to it. That argument is about the units' accesses only: it does not
 cover a buffer that `setvbuf` or `setbuf` supplied, which the library
