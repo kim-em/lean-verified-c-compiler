@@ -2,8 +2,9 @@
 
 Status: **design note** for decision 51:a (2026-12-17). It adds no Lean
 code; PR 1 (#228) and PR 2 (#232), the convention and the profile record,
-have landed; PR 3a moves the layout definitions into `Layout.lean`, and
-the other representation changes below (PRs 3b to 5b) have no code yet.
+have landed; PR 3a moves the layout definitions into `Layout.lean`, PR 3b
+adds the typed blocks' representation and PR 3c writability per bit; the
+other representation changes below (PRs 3d to 5b) have no code yet.
 It fixes the representation of a C17 profile, of typed blocks
 and of abstract bytes, the order of the migration, the obligation each PR proves,
 and how the work is split into PRs; implementation detail is left to
@@ -588,7 +589,10 @@ other than the one last stored) waits for a further rule (section 8):
   7.24.1p2: the storage kind, `ZeroArg`, a valid pointer) plus one
   conservative constness rule: undefined only when every
   interpretation `ZeroArg` admits is read-only storage, judged by its
-  bytes' `ConstAt` (main already records the pick when a pointer still
+  bytes' `ConstAt` (PR 3c judges each candidate by its whole block:
+  undefined only when every bit of the block is `const`, since a pointer
+  at a `const` member may also designate its writable enclosing object;
+  main already records the pick when a pointer still
   ambiguous after `Mem.norm` has only one interpretation that is a
   valid destination, `Mem.ZeroPick`; the profile's per-candidate check
   is to be the predicate `ZeroPick` is given: if it rules out one
@@ -598,10 +602,23 @@ other than the one last stored) waits for a further rule (section 8):
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
   stays as the declaration-level check `Correctness.writableNames` uses
-  for linking. The startup bridge's premise (`StartBlock.writable`,
-  which proves a symbol writable from `.object true`, now also the kind
-  of `static const int x = 1` and `__func__`) is restated per byte: a
-  byte with some writable bit lies in a writable target section.
+  for linking, and as the kind of an object no unit defines: read-only
+  storage (`object false`) when every declaration of it is `const`
+  (`InitBlock.objEnv`, exactly `writableNames`' complement; a definition
+  that is not `const` would be incompatible, undefined by 6.2.7p2), since
+  its declared type may have no layout or be smaller than its block, so
+  `ConstAt` cannot say it. The startup bridge's premise
+  (`StartBlock.writable`, which proved a symbol writable from `.object
+  true`, now also the kind of `static const int x = 1` and `__func__`) is
+  restated for the blocks a store may write (PR 3c: `Bridge.wSel`, a
+  writable kind and not `const` at every bit by `Block.allConstB`): such
+  a block is no initialised read-only object of the units. The lowering
+  places a `const` definition in `.rodata` only when the untrusted check
+  `Compile.constCovered` (bounded by fuel, sound by
+  `Proof.CStep.constAt_of_constCovered`) finds every bit of it `const`,
+  so that a store `WritableAt` allows never meets a read-only section,
+  and in `.data` otherwise (an enumerated type, or a type nested deeper
+  than the fuel; no frontend layout invariant is assumed).
   **const-members**: `struct { const int k; int x; } s; s.x = 1` is
   defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so #222's refusal
   of `const` members can be lifted by a later intake PR, once
