@@ -189,7 +189,7 @@ theorem decode_live (m : Mem) (blk : Block) (hb : m.blocks 2 = some blk) (hal : 
     | fragDead hl _ => exact absurd ⟨_, hb, hal⟩ hl
     | other hne _ => exact absurd rfl (hne _ _)
   have hi : (m.update 2 { blk with exposed := true }).intBytes [.frag (.blk 2 0) 0] = some [0x34] := by
-    simp [Mem.intBytes, Mem.intByte, Mem.norm, Mem.update, Mem.ptrAddr, Mem.fragAddr, hal, ha, bytesOfInt]
+    simp [Mem.intBytes, Mem.intByte, Mem.norm, Mem.update, Mem.fragAddr, hal, ha, bytesOfInt]
   cases h with
   | int he hi' => rw [hm' _ he, hi] at hi'; cases hi'; exact ⟨rfl, hm' _ he⟩
   | indet _ _ he hi' => rw [hm' _ he, hi] at hi'; cases hi'
@@ -501,7 +501,7 @@ theorem bnd_read_only (v : BitVec 8) (m' : Mem) (h : Mem.ReadOK bndDead 0x1010 v
   have hb1 : b = 1 := by
     rcases b with _ | _ | _ | _ | b <;>
       simp [bndDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb <;>
-      subst hb <;> simp_all [pBlk, qBlk, localBlk, localBlk0, objN]
+      subst hb <;> simp_all
   subst hb1
   simp only [bndDead, ↓reduceIte, Option.some.injEq] at hb; subst hb
   simp only [savedShared, Option.some.injEq] at hadr; subst hadr
@@ -539,9 +539,9 @@ theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x10
     rcases b with _ | _ | _ | _ | b <;>
       simp [bndDeadU, bndDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free,
         Mem.update] at hb <;>
-      subst hb <;> simp_all [pBlk, qBlk, localBlk, localBlk0, objN]
+      subst hb <;> simp_all
   subst hb1
-  simp only [bndDeadU, bndDead, ↓reduceIte, Option.some.injEq] at hb
+  simp only [bndDeadU, bndDead, ↓reduceIte] at hb
   simp (config := { decide := true }) only [↓reduceIte, Option.some.injEq] at hb
   subst hb
   simp only [savedShared, Option.some.injEq] at hadr; subst hadr
@@ -991,7 +991,8 @@ theorem bool_loads (o : Nat) (ho : o < 8) (r : RExpr) (m' : Mem) (h : Red ctxA b
 
 /-- **A `_Bool` load once `local` is dead**, of a copy of `p`'s byte 7:
 on the pinned little-endian target that is the top byte of `local`'s
-address (below 2^56), 0, the representation of 0 (6.2.5p2, 6.2.6.2p5),
+address (below 2^56), 0, the representation of 0 (6.2.5p2; the pinned
+target's `_Bool` representation, docs/PROFILE.md),
 and the load gives 0, and nothing else, as C17 does. -/
 theorem bool_dead :
     (∃ r, Red ctxA boolR (boolDead 7) r (boolDead 7)) ∧
@@ -1014,8 +1015,9 @@ theorem bool_dead :
 
 /-- **A dead fragment no longer hides an invalid `_Bool`** (issue #633,
 item 6): with `p`'s byte 0 copied into `flag` instead, the byte is
-`0x34`, the representation of no `_Bool` value (6.2.5p2, 6.2.6.2p5),
-and reading it is undefined (6.2.6.1p5): the load has no step, where
+`0x34`, the representation of no `_Bool` value on the pinned target
+(docs/PROFILE.md: its `_Bool` bytes other than 0 and 1 are trap
+representations; 6.2.5p2), and reading it is undefined (6.2.6.1p5): the load has no step, where
 before C2 of the indeterminate-read fix it gave `undef`. -/
 theorem bool_dead_invalid : ¬ ∃ r m', Red ctxA boolR (boolDead 0) r m' := by
   rintro ⟨r, m', h⟩

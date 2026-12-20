@@ -7198,7 +7198,7 @@ they follow the move and were not rerun.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
-| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
@@ -8029,3 +8029,4 @@ Registered and run once on the PR.
 | `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so the read gives no byte | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
 | `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so its fragment's read is undef | C/SemTestsLostFrag `ownU_expose` | not measured |
+| `c2a-asm-entry-dead` | C/Step | Step.asmS0UB: the placement is fixed by RevealMore, so the entry verdict can record a dead block's address | C/SemTestsAsm `asm_dead_unrecorded_not_ub` | not measured |

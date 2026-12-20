@@ -513,6 +513,24 @@ inductive RevealMore : Mem → Mem → Prop
   | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
   | dead {m m₁ m₂ p} : RevealDead m p m₁ → RevealMore m₁ m₂ → RevealMore m m₂
 
+/-- `m'` is `m` with the addresses of some more live blocks revealed
+(`Reveal.fresh`), and no dead block's: the placement of the live blocks,
+as `RevealMore` without its `dead` steps. A rule whose premise sees the
+whole memory, not only what a step does in it (an `asm` block's entry,
+whose contract's precondition reads `Mem.envView`), fixes the placement
+by this, so that it cannot tell two recordings of one placement apart:
+recording a dead block's address is a choice only an access to a
+fragment of it makes (`Mem.RevealDead`). -/
+inductive RevealLive : Mem → Mem → Prop
+  | refl {m} : RevealLive m m
+  | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealLive m₁ m₂ → RevealLive m m₂
+
+/-- Revealing live blocks is revealing more. -/
+theorem RevealLive.toMore {m m' : Mem} (h : RevealLive m m') : RevealMore m m' := by
+  induction h with
+  | refl => exact .refl
+  | step hr _ ih => exact .step hr ih
+
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop
   | mk {m' blk a} : Reveal m b m' a → m'.blocks b = some blk →
@@ -951,8 +969,10 @@ copied or discarded where no read or write needs a determinate value (a
 volatile access does, for its event), while a use that needs one goes
 `wrong` (6.3.2.1p2, `c17-2`). A pointer's fragment is read
 as `Load` reads it: the byte of its pointer's address, whether the
-pointee is alive or dead (`intByte`, `RevealDead`; the
-indeterminate-read fix's C2). -/
+pointee is alive or dead, when the pointer has an address after the
+reveal (`intByte`, `RevealDead`; the indeterminate-read fix's C2); a
+fragment of a pointer into a block the memory does not hold has none,
+and reads as `.undef`. -/
 inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop
   | load {b off m' v} : Load m (.int 1 s) al p b off m' v → v ≠ .undef → LoadChar m s al p b off m' v
   | regLike {b off blk m'} : Load m (.int 1 s) al p b off m' .undef → m.blocks b = some blk → blk.regLike →

@@ -1007,7 +1007,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     | inMem h => exact absurd h (by decide)
   | asmUB _ hrs _ hrm _ hdis _ =>
     obtain rfl := hrs2 hrs
-    exact overlap_refused hrm hdis rfl rfl
+    exact overlap_refused hrm.toMore hdis rfl rfl
 
 /-- `asm ("" : "=r"(x), "=r"(x) : "r"(u))`. -/
 def ovuInfo : AsmInfo := mkInfo #[oR .write, oR .write] #[iR]
@@ -1046,7 +1046,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
   | asmUB _ hrs _ hrm _ hdis _ =>
     obtain rfl := hrs3 hrs
-    exact overlap_refused hrm hdis rfl rfl
+    exact overlap_refused hrm.toMore hdis rfl rfl
 
 /-- **Overlap is by bytes, whatever the widths**: an `int` and a `short`
 in its upper half (two members of a union) overlap; two `short`s side
@@ -1319,6 +1319,11 @@ theorem pmem_placed (a : Nat) : (pmem.update 0 { blkAt 0 (intBytes 0) with addr 
 theorem pmem_reveal : ∃ m₀, Mem.RevealMore pmem m₀ ∧ m₀.AllPlaced :=
   ⟨_, .step (.fresh rfl rfl rfl pmem_valid) .refl, pmem_placed _⟩
 
+/-- The same, revealing live blocks only (`Mem.RevealLive`, as the `asm`
+entry rules fix the placement). -/
+theorem pmem_revealL : ∃ m₀, Mem.RevealLive pmem m₀ ∧ m₀.AllPlaced :=
+  ⟨_, .step (.fresh rfl rfl rfl pmem_valid) .refl, pmem_placed _⟩
+
 /-- A block whose contract asks `z` not to be at `0x1008`. -/
 def notAtSpec : EnvSpec :=
   { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr ≠ some 0x1008 } }
@@ -1471,8 +1476,50 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
   intro h
   cases h with
-  | asmS0PlaceUB _ hn => exact hn pmem_reveal
+  | asmS0PlaceUB _ hn => exact hn pmem_revealL
   | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb hal => hpl 0 blk hb hal⟩
+
+/-- A memory whose one block, `z`, is dead and died with no address. -/
+def dmem : Mem :=
+  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) (alive := false) with addr := none } else none,
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- A block whose contract asks that `z` have no recorded address. -/
+def unrecSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.addr = none } }
+
+/-- With no live block, revealing live blocks changes nothing. -/
+theorem revealLive_noLive {m m₀ : Mem} (hl : ∀ b blk, m.blocks b = some blk → blk.alive = false)
+    (h : Mem.RevealLive m m₀) : m₀ = m := by
+  induction h with
+  | refl => rfl
+  | step hr _ ih =>
+    cases hr with
+    | known => exact ih hl
+    | fresh hb ha => have := hl _ _ hb; simp_all
+
+/-- **An `asm` entry cannot record a dead block's address** (Codex round
+3 of C2a): the entry rules fix the placement of the live blocks only
+(`Mem.RevealLive`), so a contract that sees the whole memory cannot tell
+two recordings of one placement apart, and the block whose precondition
+holds with `z` unrecorded is not undefined. Were `asmS0UB` to fix the
+placement by `Mem.RevealMore`, its `dead` step could record an address
+for `z` and fail the precondition. -/
+theorem asm_dead_unrecorded_not_ub (log : List Event) (k : Cont) (a : Act) :
+    ¬ Step L unrecSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] dmem) none .wrong := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  have hl : ∀ b blk, dmem.blocks b = some blk → blk.alive = false := by
+    intro b blk hb; simp only [dmem] at hb; split at hb
+    · cases hb; rfl
+    · cases hb
+  have hpl : dmem.AllPlaced := fun b blk hb ha => by simp [hl b blk hb] at ha
+  intro h
+  cases h with
+  | asmS0PlaceUB _ hn => exact hn ⟨_, .refl, hpl⟩
+  | asmS0UB _ hrl _ hn =>
+    obtain rfl := revealLive_noLive hl hrl
+    exact hn ⟨_, share_none h0, fun blk hb => by
+      simp only [Mem.envView, dmem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl⟩
 
 /-- Revealing more addresses keeps every block, and whether it is alive. -/
 theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
@@ -1529,7 +1576,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
-  | asmPlaceUB _ _ _ _ hn => exact hn pmem_reveal
+  | asmPlaceUB _ _ _ _ hn => exact hn pmem_revealL
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
@@ -1576,7 +1623,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
     cases ha with
     | inVal _ _ hta hrest =>
       cases hrest; cases hta
-      obtain ⟨blk, hb, hal⟩ := revealMore_alive hrm (b := 0) rfl
+      obtain ⟨blk, hb, hal⟩ := revealMore_alive hrm.toMore (b := 0) rfl
       obtain ⟨blk', hk, hal'⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk (by rw [hal', hal]; rfl)
       rw [hpre _ hk] at this; cases this

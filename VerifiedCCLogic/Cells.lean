@@ -544,7 +544,9 @@ theorem shapeOf_revealDead {m m' : Mem} {p : Ptr} (h : m.RevealDead p m') (b' : 
     · simp [shapeOf, Mem.update, hbb]
   | _ => rfl
 
-/-- **Revealing addresses changes nothing a read sees.** -/
+/-- **Revealing addresses keeps every block's shape** (`shapeOf`, which
+holds no byte values: a reveal can turn a masked fragment read into a
+concrete byte). -/
 theorem shapeOf_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : shapeOf m' b = shapeOf m b := by
   induction h with
   | refl => rfl

@@ -525,7 +525,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     cases h
     all_goals first | (refine .inr (.inr (.inl ?_)); simp [EndOK]; done) | skip
     case asmS0 =>
-      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealMore _ _›
+      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealLive _ _›.toMore
       have hsh := ‹AsmShare _ _ _ _›
       rw [asmMemory_nop] at hsh
       cases hsh with
@@ -533,7 +533,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     case asmS => simp at *
     case asmS0PlaceUB => neg_hyp ⟨pqMem, .refl, pqMem_placed⟩
     case asmS0UB =>
-      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealMore _ _›
+      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealLive _ _›.toMore
       neg_hyp ⟨pqMem, asmMemory_nop ▸ .memory (expose_ints_done (by simp) pqMem_closed), trivial⟩
   case w1 =>
     cases h

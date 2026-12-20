@@ -1085,7 +1085,7 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25) evs r'
               | known hb1 =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
                 subst hb1; subst hb'
-                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+                simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
               | fresh hb1 _ hn =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1
                 subst hb1; cases hn
@@ -1103,7 +1103,7 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25) evs r'
               | known hb1 =>
                 simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
                 subst hb1; subst hb'
-                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+                simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
                 subst hi
                 obtain ⟨h₁, rfl⟩ := conv_to_int hc₁
                 cases h₁; cases hk

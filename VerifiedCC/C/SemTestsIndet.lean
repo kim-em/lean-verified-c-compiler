@@ -164,7 +164,7 @@ fix's C2). -/
 theorem frag_read (s : Bool) : fMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 fMem .undef :=
   .char (.undef (.mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (.fragDead fNotLive (.none rfl) .nil)
-      (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, Mem.ptrAddr, Mem.fragAddr, Mem.norm, fBlk, blk0, fMem, mem1, Chunk.size])))
+      (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, Mem.fragAddr, Mem.norm, fBlk, blk0, fMem, mem1, Chunk.size])))
     rfl (by simp [fBlk, blk0]))
 
 theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
@@ -190,7 +190,7 @@ theorem frag_read_only {s : Bool} {m' : Mem} {v : Val}
           | other hne => exact absurd rfl (hne _ _)
           | none =>
             cases he
-            simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, Mem.commit, fMem, mem1] at hi
+            simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, fMem, mem1] at hi
         | other hne => exact absurd rfl (hne _ _)
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with

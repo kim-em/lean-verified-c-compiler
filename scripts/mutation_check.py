@@ -20098,7 +20098,7 @@ MUTATIONS += [
                  "      blk.regLike = blk.regLike → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update")],
          test=(C_TESTS_IX, "regLike_read_only")),
     dict(id="ix-pick-written",
-         what="LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included",
+         what="LoadChar.pick: any byte read as indeterminate is picked, a fragment of a pointer into a missing block included",
          file=C_MEM,
          hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
                  "      blk.regLike = false → blk.contents off = blk.contents off →\n      LoadChar m s al p b off (m'.update")],
@@ -22360,6 +22360,12 @@ MUTATIONS += [
          hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
                  "  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → m₁ = m → ExposeFrags m₁ bs m₂ →")],
          test=(C_TESTS_LF, "ownU_expose")),
+    dict(id="c2a-asm-entry-dead",
+         what="Step.asmS0UB: the placement is fixed by RevealMore, so the entry verdict can record a dead block's address",
+         file=C_STEP,
+         hunks=[("  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealLive m m₀ →",
+                 "  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →")],
+         test=(ASM_TESTS, "asm_dead_unrecorded_not_ub")),
 ]
 
 if __name__ == "__main__":

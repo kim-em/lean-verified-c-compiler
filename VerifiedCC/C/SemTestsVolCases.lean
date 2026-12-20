@@ -722,7 +722,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
   | exprAggUB hp => cases hp
   | asmUB _ hr _ hrm hpl _ hn =>
     obtain rfl := hrs hr
-    have hb0 := SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl
+    have hb0 := SemTestsAsm.revealMore_keep hrm.toMore (b := 0) rfl rfl
     exact hn ⟨_, _, _, _, _, _, _, _, _,
       .outW (b := 0) (off := 0) rfl rfl rfl rfl rfl (.blk hb0 rfl rfl (by decide) (SemTestsAsm.aligned hb0 rfl (by decide)))
         .nil,
@@ -789,7 +789,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | exprAggUB hp => cases hp
   | asmUB _ hr _ hrm _ hdis _ =>
     obtain rfl := hrs2 hr
-    exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
+    exact hov (SemTestsAsm.revealMore_keep hrm.toMore (b := 0) rfl rfl) hdis
 
 /-- `SemTestsDeep.mFullR` with a 4-byte, 1-aligned object, not revealed,
 as block 1. -/
@@ -854,7 +854,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
     have := hd 0 1 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hres
       (hres)
     simp [Chunk.size] at this; exact absurd this (by decide)
-  | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
+  | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm.toMore, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
@@ -880,7 +880,7 @@ def ovpMem : Mem :=
 
 /-- `buf` can be placed at 32, beside `x` at 16, so every block of
 `ovpMem` can be (see `Step.asmPlaceUB`). -/
-theorem ovp_reveal : ∃ m₀, Mem.RevealMore ovpMem m₀ ∧ m₀.AllPlaced := by
+theorem ovp_reveal : ∃ m₀, Mem.RevealLive ovpMem m₀ ∧ m₀.AllPlaced := by
   have hc : Mem.Consistent ovpMem (fun b => if b = 0 then 16 else 32) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [ovpMem] at hc⟩
     · rcases b with _ | _ | b <;> simp [ovpMem, vxMem, bufBlk, SemTests.blk0] at hb <;> subst hb <;>
@@ -999,7 +999,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
   | asmUB _ hr _ hrm hpl hdis _ =>
-    obtain rfl := hrs hr; exact ovp_overlap hrm hpl hdis
+    obtain rfl := hrs hr; exact ovp_overlap hrm.toMore hpl hdis
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(w))` with `w` a `volatile int`
 (block 1). -/

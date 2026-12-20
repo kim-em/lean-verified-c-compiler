@@ -711,8 +711,11 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    holds as determinate); untouched `.fill` bits keep their identity. A
    partial write into a pointer fragment keeps the fragment's bits under
    its block's placement for a live block (and exposes it, as
-   `Mem.BFWrite` does today), and gives a dead block's fragment fresh
-   `.fill` identities (6.2.4p2).
+   `Mem.BFWrite` does today), and for a dead block's fragment keeps its
+   bits under the block's address, recorded or first revealed
+   (`Mem.RevealDead`, as `Mem.BFWrite` does since C2a of the
+   indeterminate-read fix): the address is resolved before deciding
+   which untouched bits need a fill.
 3. *Loads keep determinacy.* `Decode.indet` and `intAByte` return the
    bytes as they are, except a pointer fragment in a scalar read that is
    not a whole pointer: a live block's becomes its concrete address

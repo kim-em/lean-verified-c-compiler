@@ -106,7 +106,7 @@ inductive AsmShare : Bool → List Val → Mem → Mem → Prop
 namespace Mem
 
 /-- Every live block of `m` has an address: the placement of an
-execution, fixed (by `RevealMore`) as far as the semantics needs it
+execution, fixed (by `RevealLive`) as far as the semantics needs it
 (`Step.asmUB`, `Step.asmS0UB`). -/
 def AllPlaced (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.addr.isSome = true

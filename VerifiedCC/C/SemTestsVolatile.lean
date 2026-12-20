@@ -507,7 +507,7 @@ theorem bmem_byte (a : Nat) (m' : Mem) (h : Mem.ExposeFrags (bmemAt a) [.frag (.
         | fresh hb₁ _ ha => simp [bmemAt, Mem.update] at hb₁; subst hb₁; cases ha
         | known hb₁ _ _ =>
           simp [bmemAt, Mem.update] at hb₁ hb'; subst hb₁; subst hb'
-          simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, Mem.update, bBlk1]
+          simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, bBlk1]
 
 /-- **Some placement gives the read a step:** block 1 at `0x1000`, whose
 low byte is 0, makes `v` read 0. -/
@@ -516,7 +516,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
       ((bmemAt 0x1000).update 1 { bBlk1 with addr := some 0x1000, exposed := true }) (.int 0) := by
     refine .bool (v := 0) (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 0x1000 (by decide) (by decide))
       rfl)) .nil) ?_ (by decide)
-    simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.fragAddr, Mem.norm, Mem.update, bmemAt]
+    simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp)) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
