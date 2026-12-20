@@ -173,14 +173,17 @@ unit_unfinished() {
 }
 why=$(unit_unfinished "$out/unit.log" "$urc"); [ -z "$why" ] || fail "$why"
 # Its cases: an empty exit 0, a trailer with no result, results with no
-# trailer, a miscounted trailer, a crash with no FAIL line fail; a
-# finished run, SKIPs counted (alone too), passes.
+# trailer, a miscounted trailer, a trailer with no newline, a crash with
+# no FAIL line fail; a finished run, SKIPs counted (alone too), passes,
+# and so does a finished one that failed (exit 1, its FAIL line).
 uu() { printf "$1" > "$out/uu.log"; [ -n "$(unit_unfinished "$out/uu.log" "$2")" ]; }
 if uu '' 0 && uu 'difftest unit: 0 results\n' 0 && uu 'PASS difftest unit: a\n' 0 \
    && uu 'PASS difftest unit: a\ndifftest unit: 2 results\n' 0 \
    && uu 'PASS difftest unit: a\ndifftest unit: 1 results\n' 2 \
    && ! uu 'PASS difftest unit: a\nSKIP difftest unit: b\ndifftest unit: 2 results\n' 0 \
-   && ! uu 'SKIP difftest unit: b\ndifftest unit: 1 results\n' 0; then
+   && ! uu 'SKIP difftest unit: b\ndifftest unit: 1 results\n' 0 \
+   && ! uu 'PASS difftest unit: a\nFAIL difftest unit: b\ndifftest unit: 2 results\n' 1 \
+   && uu 'PASS difftest unit: a\ndifftest unit: 1 results' 0; then
   pass "unit tests: a run that ran nothing, stopped early, miscounts or crashed is unfinished; a finished one is not"
 else fail "unit tests: unit_unfinished misjudges a case"; fi
 

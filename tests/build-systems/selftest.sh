@@ -41,8 +41,8 @@ case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 # run.sh's real run, not for these cases, which set their own.
 unset BUILD_SYSTEMS_REQUIRE BUILD_SYSTEMS_SKIP
 passes=0; fails=0
-ok() { printf . >> "$BS_RESULTS"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
-bad() { printf . >> "$BS_RESULTS"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+ok() { bs_tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+bad() { bs_tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 # The helpers' own verdicts are recorded, not printed as results.
 verdict=""
 pass() { verdict="pass: $1"; }
@@ -131,6 +131,23 @@ mkdir "$base/ro"; chmod 500 "$base/ro"
 r=$(cat "$base/ro.res"); chmod 700 "$base/ro"
 [ "${r%%:*}" = 1 ] && [ -f "${r#*:}/a.log" ] && grep -q "^FAIL .*could not be published" "$base/ro.out" \
   && ok "finish_run: logs that cannot be published fail the run (exit 1), and the workspace is kept" || bad "finish_run with an unwritable OUTDIR: $r $(cat "$base/ro.out")"
+# finish_results (#773), on a workspace with two results: published and
+# removed, the trailer "fr: 2 results" last, status 0; a publication or a
+# removal failure is one FAIL line, counted ("fr: 3 results", still last),
+# status 1.
+fr_case() { # NAME OUTDIR [keep]: its status, then its output in $base/fr-NAME.out
+  (set +e; TMPDIR="$base/st" make_workspace || exit 9; BS_RESULTS="$WORK/.results.count"; printf .. > "$BS_RESULTS"
+   passes=2 fails=0; if [ "${3-}" = keep ]; then remove_created() { return 1; }; fi
+   finish_results fr "$2") > "$base/fr-$1.out" 2>&1; echo $?
+}
+mkdir "$base/fr-out"; chmod 500 "$base/ro"
+r1=$(fr_case good "$base/fr-out"); r2=$(fr_case unpublished "$base/ro"); r3=$(fr_case unremoved "$base/fr-out" keep)
+chmod 700 "$base/ro"
+fr_ok() { [ "$(tail -n 1 "$base/fr-$1.out")" = "fr: $2 results" ] && [ "$(grep -c '^FAIL ' "$base/fr-$1.out")" = "$3" ]; }
+[ "$r1" = 0 ] && fr_ok good 2 0 && [ "$r2" = 1 ] && fr_ok unpublished 3 1 && [ "$r3" = 1 ] && fr_ok unremoved 3 1 \
+  && grep -q '^FAIL .*could not be removed' "$base/fr-unremoved.out" \
+  && ok "finish_results: the trailer is last, a publication or removal failure one FAIL line, counted" \
+  || bad "finish_results: statuses $r1 $r2 $r3: $(tail -n 2 "$base/fr-good.out" "$base/fr-unpublished.out" "$base/fr-unremoved.out" | tr '\n' ' ')"
 echo x > "$base/file"; prepare_outdir "$base/file" 2>/dev/null && bad "prepare_outdir accepts a file" || ok "prepare_outdir refuses a file"
 prepare_outdir "$base/no/such/parent" 2>/dev/null && bad "prepare_outdir accepts a missing parent" || ok "prepare_outdir refuses a missing parent"
 prepare_outdir "$base/fresh/" && [ "$OUTDIR_RESOLVED" = "$(realpath "$base")/fresh" ] && [ -d "$base/fresh" ] \

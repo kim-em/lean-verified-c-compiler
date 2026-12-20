@@ -5807,14 +5807,21 @@ sh_got=$(passes=0 fails=0; sub_harness "case notes" tagged "$out/sub-harness/tag
 if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS driver-x: a" "# driver-x: note" "SKIP driver-x: b" "FAIL driver-x: c" | cmp -s - "$out/sub-harness/notes.out"
 then pass "sub_harness: with notes, each note is replayed in its place, relabelled, and not counted"
 else fail "sub_harness: with notes: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/notes.out" | tr '\n' '|')"; fi
+# With notes and an empty TAG (as the regalloc run asks), each line as it is.
+sh_got=$(passes=0 fails=0; sub_harness "case notes, no tag" tagged "$out/sub-harness/tag.log" 1 "" notes > "$out/sub-harness/notes0.out"; echo "$passes $fails")
+if [ "$sh_got" = "1 1" ] && printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" | cmp -s - "$out/sub-harness/notes0.out"
+then pass "sub_harness: with notes and no TAG, each note is replayed in its place, unchanged, and not counted"
+else fail "sub_harness: with notes, no TAG: adds $sh_got (want 1 1), replays $(head -c 300 "$out/sub-harness/notes0.out" | tr '\n' '|')"; fi
 # #773: the driver children, build-systems, visibility, emit smoke and
 # regalloc runs are each launched (an active line, the loops' children
 # all there) with their exit status captured on the same line and passed
 # to sub_harness, with the trailer name their script prints; their logs
-# are read nowhere else; and each script ends with its trailer, then at
-# most its status. {O} is "$out/, so that this check holds no log path.
+# are read nowhere else; each script's last lines are its trailer, then at
+# most its status; and difftest's quick.sh checks its unit tests' run.
+# A layout check only: that the trailer is reached is sub_harness's check
+# of each run's log. {O} is "$out/, so that this check holds no log path.
 if python3 -I -X utf8 - "$root" 2> "$out/sub-harness/773.err" <<'PY'
-import sys
+import re, sys
 root = sys.argv[1]
 def src(p): return open(f"{root}/{p}").read()
 t = src("tests/run.sh")
@@ -5822,6 +5829,8 @@ O = '"$out/'
 blocks = {
   "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast; do'],
   "the driver launches": [
+    '    if [ "$fixture_built" != yes ]; then',
+    '      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 {O}driver-frozen-fixture-build.log")"; continue; fi',
     '    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
     '  else',
     '    "$root/tests/driver/$t.sh" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
@@ -5846,8 +5855,8 @@ blocks = {
 for what, b in blocks.items():
     if "\n" + "\n".join(b).replace("{O}", O) + "\n" not in t: sys.exit(f"run.sh: {what} is not as checked")
 uses = {"driver-$t.log": 3, "build-systems-$t.log": 2, "visibility.log": 2, "emit-smoke.log": 2, "regalloc-corpus.log": 2}
-for log, n in uses.items():
-    if t.count(f'{O}{log}"') != n: sys.exit(f"run.sh: {log} is read other than by its launch and sub_harness")
+for log, n in uses.items():  # $out/LOG, ${out}/LOG, quoted or not
+    if len(re.findall(r"\$\{?out\}?/" + re.escape(log), t)) != n: sys.exit(f"run.sh: {log} is read other than by its launch and sub_harness")
 def ends(p, want):  # the script's last active lines are WANT, its first line the only one so
     ls = [l for l in src(p).split("\n") if l.strip() and not l.lstrip().startswith("#")]
     if ls[-len(want):] != want or ls.count(want[0]) != 1: sys.exit(f"{p}: does not end with its trailer, {want[0]}")
@@ -5858,11 +5867,15 @@ ends("tests/emit/smoke.sh", ['echo "emit smoke: 1 results"'])
 ends("tests/regalloc-corpus.sh", ['echo "regalloc corpus: 1 results"'])
 for c in ("run", "selftest"):
     ends(f"tests/build-systems/{c}.sh", [f'finish_results build-systems-{c} "$outdir"'])
+q = src("tests/difftest/quick.sh")
+for line in ('py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?',
+             'why=$(unit_unfinished "$out/unit.log" "$urc"); [ -z "$why" ] || fail "$why"'):
+    if f"\n{line}\n" not in q: sys.exit(f"quick.sh: the unit tests' run is not checked: {line}")
 lib = src("tests/build-systems/lib.sh")
 body = lib.partition("\nfinish_results() {\n")[2].partition("\n}\n")[0]
 if not body.endswith('\n  echo "$1: $n results"\n  [ "$fails" -eq 0 ]'): sys.exit("lib.sh: finish_results does not end with the trailer")
 PY
-then pass "sub_harness: the driver children, build-systems, visibility, emit smoke and regalloc runs are each checked by it, their scripts ending with the trailer (#773)"
+then pass "sub_harness: the driver children, build-systems, visibility, emit smoke and regalloc runs are each wired to it, their scripts' last lines the trailer (#773, layout)"
 else fail "sub_harness: a driver, build-systems, visibility, emit or regalloc run is not checked by sub_harness (#773): $(tail -n 1 "$out/sub-harness/773.err")"; fi
 fi # scripts
 

@@ -31,7 +31,7 @@ skip() {
   local part=$1 msg=$2 req=${BUILD_SYSTEMS_REQUIRE:-}
   if { in_list "$part" "$toy_parts" && in_list toy "$req"; } || { in_list "$part" "$real_parts" && in_list real "$req"; }; then
     fail "$msg; required (BUILD_SYSTEMS_REQUIRE=$req), so this is a failure"
-  else printf . >> "${BS_RESULTS:-/dev/null}"; echo "SKIP ${msg//$'\n'/ }"; fi
+  else bs_tally; echo "SKIP ${msg//$'\n'/ }"; fi
 }
 
 # skipped PART: is PART listed in BUILD_SYSTEMS_SKIP (a local choice)?
@@ -513,24 +513,34 @@ publish_results() {
     | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
 }
 
+# bs_tally: one byte in $BS_RESULTS (if set) for a result line, the
+# completion trailer's tally (#773); a counter that cannot be written is
+# a failure, reported (the trailer then disagrees with the result lines).
+bs_tally() {
+  [ -n "${BS_RESULTS:-}" ] || return 0
+  printf . >> "$BS_RESULTS" || { fails=$((fails+1)); echo "FAIL build-systems: the result counter $BS_RESULTS cannot be written"; }
+}
 # finish_run OUTDIR: the logs published into OUTDIR, then the workspace
 # removed: run.sh and selftest.sh call it before their completion trailer
 # (#773), and as their EXIT trap on an early exit. If publication fails
 # the run fails (a FAIL line, status 1) and the workspace is kept, with
-# the only copy of the logs (PR 50's sixth review).
+# the only copy of the logs (PR 50's sixth review); if removal fails, so
+# does the run (a FAIL line, status 1).
 finish_run() {
   cd / || :
-  if publish_results "$WORK" "$1"; then remove_created "$WORK"
+  if publish_results "$WORK" "$1"; then
+    remove_created "$WORK" || { echo "FAIL build-systems: the workspace could not be removed: $WORK"; return 1; }
   else echo "FAIL build-systems: the logs could not be published into $1; the workspace is kept: $WORK"; return 1; fi
 }
 # finish_results NAME OUTDIR: the end of run.sh and selftest.sh: the logs
 # published (finish_run), the summary, then the completion trailer
 # "NAME: N results" as the last line (#773), N the result lines counted
-# in $BS_RESULTS, a publication failure one more; status 0 if none failed.
+# in $BS_RESULTS, a publication or removal failure (its FAIL line) one
+# more; status 0 if none failed.
 finish_results() {
   local n
-  n=$(wc -c < "$BS_RESULTS" | tr -d ' ') || n=0
   trap - EXIT
+  n=$(wc -c < "$BS_RESULTS" | tr -d ' ') || { echo "FAIL build-systems: the result counter $BS_RESULTS cannot be read"; finish_run "$2"; exit 2; }
   finish_run "$2" || { n=$((n + 1)); fails=$((fails + 1)); }
   echo "---"; echo "$passes passed, $fails failed"
   echo "$1: $n results"

@@ -92,12 +92,12 @@ case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 case $out in /*) ;; *) out="$PWD/$out" ;; esac
 [ -x "$cc" ] && [ -f "$cc" ] || { echo "build-systems: $cc is not an executable lean-cc" >&2; exit 2; }
 passes=0; fails=0
-pass() { printf . >> "$BS_RESULTS"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+pass() { bs_tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted diagnostic would
 # be lost.
 # (as_text: lib.sh.)
-fail() { printf . >> "$BS_RESULTS"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
+fail() { bs_tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }" | as_text; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"

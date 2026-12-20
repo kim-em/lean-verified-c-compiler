@@ -32,11 +32,16 @@ passes=0; fails=0
 # message's newlines become spaces).
 # Absolute (the harness may cd), and resolved before the counter is opened
 # (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
 rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
 results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
-pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
-fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
-skip() { printf . >> "$results"; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+skip() { tally; printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
@@ -1843,5 +1848,6 @@ elif grep -q '^<' "$out/self.diff" || ! grep -Eq '^> [^ ]+:$' "$out/self.diff" \
 else pass "harness self-check: a dropped flag is detected, by the rules it would add"; fi
 
 echo "---"; echo "$passes passed, $fails failed"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
 echo "flags: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

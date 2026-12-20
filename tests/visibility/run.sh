@@ -18,10 +18,13 @@ nfail=0
 # a byte to this file (from a subshell too), and the last line printed is
 # "visibility: N results", N the number of result lines (each one line: a
 # message's newlines become spaces).
-results="$out/.results.count"; : > "$results"
-pass() { printf . >> "$results"; printf 'PASS visibility: %s\n' "${1//$'\n'/ }"; }
-fail() { printf . >> "$results"; printf 'FAIL visibility: %s\n' "${1//$'\n'/ }"; nfail=$((nfail + 1)); }
-skip() { printf . >> "$results"; printf 'SKIP visibility: %s\n' "${1//$'\n'/ }"; }
+results="$out/.results.count"; : > "$results" || { echo "FAIL visibility: cannot create $results"; exit 2; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { nfail=$((nfail+1)); echo "FAIL visibility: the result counter $results cannot be written"; }; }
+pass() { tally; printf 'PASS visibility: %s\n' "${1//$'\n'/ }"; }
+fail() { tally; printf 'FAIL visibility: %s\n' "${1//$'\n'/ }"; nfail=$((nfail + 1)); }
+skip() { tally; printf 'SKIP visibility: %s\n' "${1//$'\n'/ }"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # The ELF type of a file (EXEC or DYN), empty if readelf fails.
 etype() { local h; h=$(LC_ALL=C readelf -hW "$1" 2>/dev/null) || return 0; printf '%s\n' "$h" | awk '$1 == "Type:" { print $2 }'; }
@@ -867,6 +870,7 @@ if "$cc" "$src/undef-hidden.c" "$out/foreign.o" -o "$out/uh" 2>"$out/uh.err"; th
   fail "a hidden reference to a foreign definition must be refused"
 else has "'foreign_call' is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/uh.err" \
   && pass "a hidden reference no lean-cc unit defines is refused (C.Linked.WF.visDef)" || fail "undef-hidden: $(head -3 "$out/uh.err")"; fi
+wc -c < "$results" > /dev/null || { echo "FAIL visibility: the result counter $results cannot be read"; exit 2; }
 echo "visibility: $(wc -c < "$results" | tr -d ' ') results"
 
 [ "$nfail" = 0 ]

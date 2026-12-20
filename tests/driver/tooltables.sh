@@ -37,15 +37,20 @@ passes=0; fails=0; skips=0
 # message's newlines become spaces).
 # Absolute (the harness may cd), and resolved before the counter is opened
 # (an unresolved OUTDIR is the failure, not a counter at /.results.count).
+# A newline in it is refused (command substitution would drop a trailing one).
+case $out in *$'\n'*) echo "FAIL refusing an output directory with a newline"; exit 2 ;; esac
 rdir=$(CDPATH= cd -- "$out" && pwd) && [ -d "$rdir" ] || { echo "FAIL cannot create or resolve the output directory $out"; exit 2; }
 results="$rdir/.results.count"; : > "$results" || { echo "FAIL cannot create $results"; exit 2; }
-pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
-fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
+# tally: one byte for a result; a counter that cannot be written is a
+# failure, reported (the trailer then disagrees with the result lines).
+tally() { printf . >> "$results" || { fails=$((fails+1)); echo "FAIL the result counter $results cannot be written"; }; }
+pass() { tally; passes=$((passes+1)); printf 'PASS %s\n' "${1//$'\n'/ }"; }
+fail() { tally; fails=$((fails+1)); printf 'FAIL %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-skip() { printf . >> "$results"; skips=$((skips+1)); printf 'SKIP %s\n' "${1//$'\n'/ }"; }
+skip() { tally; skips=$((skips+1)); printf 'SKIP %s\n' "${1//$'\n'/ }"; }
 
 # With Lake's artifact cache, the .olean files can be in the cache only;
 # LAKE_RESTORE_ARTIFACTS puts them in .lake/build, where `lake env lean`
@@ -242,5 +247,6 @@ for w in --force-exe-suffix -force-exe-suffix; do
 done
 
 echo "---"; echo "$passes passed, $fails failed, $skips skipped"
+wc -c < "$results" > /dev/null || { echo "FAIL the result counter $results cannot be read"; exit 2; }
 echo "tooltables: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]
