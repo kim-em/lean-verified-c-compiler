@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Spike.Mem
 import LeanCFrontend.Ast.Types
+import VerifiedCCSpec.C.Layout
 
 /-!
 # The memory model of the C semantics
@@ -89,7 +90,7 @@ structure Block where
   /-- The bytes of the volatile-qualified subobjects of the object, as
   ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
   milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p6, `RedUB.volObj`, `RedUB.volCopy`) only where its
+  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
   designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
   volatile `u.v`, is judged by the object it designates, so a hit on
   these bytes alone is not undefined; an access through a pointer the
@@ -139,18 +140,6 @@ def natOfBytes : List (BitVec 8) → Nat
 (two's complement) or unsigned (C11 6.2.6.2). -/
 def intOfBytes (signed : Bool) (bs : List (BitVec 8)) : Int :=
   if signed then (BitVec.ofNat (8 * bs.length) (natOfBytes bs)).toInt else natOfBytes bs
-
-/-- The floating formats of the dialect: IEEE 754 binary32 (`float`) and
-binary64 (`double`) (C11 F.2; `VerifiedCCSpec/C/Float.lean`). -/
-inductive FFmt where
-  | f32
-  | f64
-  deriving DecidableEq, Repr
-
-/-- The size in bytes of a value of the format. -/
-def FFmt.bytes : FFmt → Nat
-  | .f32 => 4
-  | .f64 => 8
 
 /-- Memory chunks: an integer of `size` bytes (1, 2, 4 or 8), signed or
 not; `_Bool`; a pointer to an object type or `void` (8 bytes); a pointer

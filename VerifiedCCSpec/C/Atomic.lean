@@ -433,7 +433,7 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   /-- A compare-exchange whose `*expected`, read, and on failure written,
   through the non-volatile lvalue `expected`, touches an object defined
   `volatile` (`VolTouch`, at the bytes `Mem.Load` would resolve), as
-  `RedUB.volObj` has an ordinary access (C17 6.7.3p6): the generic
+  `RedUB.volObj` has an ordinary access (C17 6.7.3p7 (N1570's p6)): the generic
   function's `expected` is a `C *`, not a pointer to volatile
   (7.17.7.4p1). The object operand is not judged so: the generic
   functions take it as a `volatile A *` (7.17.7), so an object defined

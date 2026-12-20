@@ -440,7 +440,7 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos hg ht hl hs hal
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos henv.novol hg ht hl hs hal
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
   | intToPtr h =>
@@ -473,7 +473,7 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
   | condValRight _ hn h₅ h₃ hb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
   | assign hl hs hr hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T hg ht hl hs hr hal
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.novol hg ht hl hs hr hal
   | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call

@@ -814,7 +814,11 @@ theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Sl
   | .mk (.pointer _) _ _, _, _, _, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; decide
-  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _ | .mk (.float _) _ _, _, _, h, _
+  -- `float` and `double` (#869).
+  | .mk (.float k) _ _, _, _, _, hs => by
+    simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; cases k <;> decide
+  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _
   | .mk (.complex _) _ _, _, _, h, _ | .mk (.function _) _ _, _, _, h, _
   | .mk (.composite _) _ _, _, _, h, _ | .mk .nullptr _ _, _, _, h, _ | .mk (.atomic ..) _ _, _, _, h, _ => by
     simp [Slice.QualType.elem?, Slice.CType.slice?] at h
@@ -849,6 +853,9 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
   case void =>
     simp only [ptrElemSize, QualType.ty, Option.some.injEq] at hs
     subst hs; decide
+  case float k =>
+    simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; cases k <;> decide
   case array e n =>
     simp only [Slice.CType.slice?, Option.map_eq_some_iff, Ty.ptr.injEq] at ht
     obtain ⟨τ', hτ', -⟩ := ht
@@ -1402,6 +1409,14 @@ theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
         · simp_all
       · cases h
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  -- `float` and `double`, unqualified (#869): `SigTy`'s floating case.
+  | float k =>
+    refine ⟨?_, .inr (.inr (.inr (.inr ⟨k, rfl⟩)))⟩
+    cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h
+    all_goals first
+      | (rename_i hp; rw [plain_iff.1 hp]; exact sliceQuals_empty)
+      | assumption
+      | simp [Slice.CType.slice?] at h
   | _ =>
     simp only [Slice.QualType.elem?] at h
     split at h
@@ -1683,7 +1698,7 @@ theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f 
     (Slice.checkFunType f.loc f.name f.type true).rejections.isEmpty = true := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  exact h.1.1.1.1.1.1.1
+  exact h.1.1.1.1.1.1
 
 /-- **A checked definition is not variadic** (`Slice.checkFunction`:
 variadic definitions are a later slice). -/
@@ -1691,7 +1706,7 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
     (h : (Slice.checkFunction f true).rejections.isEmpty = true) : f.type.variadic = false := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have h' := h.1.1.1.1.2
+  have h' := h.1.1.1.2
   cases hv : f.type.variadic
   · rfl
   · simp [hv, hb, reject_ne] at h'

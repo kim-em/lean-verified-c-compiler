@@ -974,6 +974,10 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .exit n => .exit n
   | .ret v => .ret v
   | .trap => .trap
+  | .dynExit ss j => .dynExit ss (setPaths B j)
+  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynFree ss => .dynFree ss
+  | .alloca x n => .alloca x n
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do

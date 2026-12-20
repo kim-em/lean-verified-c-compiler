@@ -41,21 +41,31 @@ theorem slice_ctype {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q 
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   exact ht
 
-/-- `QualType.elem?` of a type that is no array of a fixed length is its
+/-- `QualType.elem?` of a type that is no array of a fixed length and no
+floating type (`Slice.Ty.flt`, #869) is its
 `CType.slice?` (with the slice's qualifiers). -/
 theorem elem_of_nonarray {t : CType} {qs : Quals} {w : Option String} {σ : Slice.Ty}
-    (h : Slice.QualType.elem? (.mk t qs w) = some σ) (ht : ∀ e n, t ≠ .array e (.fixed n)) :
+    (h : Slice.QualType.elem? (.mk t qs w) = some σ) (ht : ∀ e n, t ≠ .array e (.fixed n))
+    (hf : ∀ k, t ≠ .float k) :
     Slice.CType.slice? t = some σ := by
   cases t with
   | array e n =>
     cases n with
     | fixed n => exact absurd rfl (ht e n)
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | float k => exact absurd rfl (hf k)
   | _ =>
     simp only [Slice.QualType.elem?] at h
     split at h
     · exact h
     · cases h
+
+/-- An element type of the slice that is a floating type is `Slice.Ty.flt`
+of it (#869). -/
+theorem elem_float {k : FloatKind} {qs : Quals} {w : Option String} {σ : Slice.Ty}
+    (h : Slice.QualType.elem? (.mk (.float k) qs w) = some σ) : σ = .flt k := by
+  cases k <;> simp only [Slice.QualType.elem?, Slice.CType.slice?] at h
+  all_goals (try split at h) <;> simp_all
 
 mutual
 /-- Compatible slice types are the same slice type. -/
@@ -74,24 +84,26 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
       -- structure) has the same target, and no other slice type does.
       have noS₂ : ∀ {t qs w σ₂}, Slice.QualType.elem? q' = some σ₂ →
           C.qtCompat (.mk t qs w) q' = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) →
-          (∀ e n, t ≠ .array e n) → False := by
-        intro t qs w σ₂ h₂ hc ht hp ha
+          (∀ e n, t ≠ .array e n) → (∀ k, t ≠ .float k) → False := by
+        intro t qs w σ₂ h₂ hc ht hp ha hf
         obtain ⟨t', qs', w'⟩ := q'
         cases t' with
         | array e n => cases t <;> simp_all [C.tyCompat, C.qtCompat]
+        | float k => cases t <;> simp_all [C.tyCompat, C.qtCompat]
         | _ =>
-          have h₂' := elem_of_nonarray h₂ (by simp)
+          have h₂' := elem_of_nonarray h₂ (by simp) (by simp)
           rcases ctype_slice h₂' with ⟨k, -, h, -⟩ | ⟨r, _, h, -⟩ <;> cases h <;>
             cases t <;> simp_all [C.tyCompat, C.qtCompat]
       have noS₁ : ∀ {t qs w σ₁}, Slice.QualType.elem? q = some σ₁ →
           C.qtCompat q (.mk t qs w) = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) →
-          (∀ e n, t ≠ .array e n) → False := by
-        intro t qs w σ₁ h₁ hc ht hp ha
+          (∀ e n, t ≠ .array e n) → (∀ k, t ≠ .float k) → False := by
+        intro t qs w σ₁ h₁ hc ht hp ha hf
         obtain ⟨t', qs', w'⟩ := q
         cases t' with
         | array e n => cases t <;> simp_all [C.tyCompat, C.qtCompat]
+        | float k => cases t <;> simp_all [C.tyCompat, C.qtCompat]
         | _ =>
-          have h₁' := elem_of_nonarray h₁ (by simp)
+          have h₁' := elem_of_nonarray h₁ (by simp) (by simp)
           rcases ctype_slice h₁' with ⟨k, -, h, -⟩ | ⟨r, _, h, -⟩ <;> cases h <;>
             cases t <;> simp_all [C.tyCompat, C.qtCompat]
       rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩
@@ -102,19 +114,19 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
           rw [hc.2]
         · simp [C.tyCompat, C.qtCompat] at hc
         · simp only [C.tyCompat] at hc
-          exact (noS₂ h₂ hc (by simp) (by simp) (by simp)).elim
+          exact (noS₂ h₂ hc (by simp) (by simp) (by simp) (by simp)).elim
       · cases he₁
         rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
         · simp [C.tyCompat, C.qtCompat] at hc
         · cases he₂; rfl
         · simp only [C.tyCompat] at hc
-          exact (noS₂ h₂ hc (by simp) (by simp) (by simp)).elim
+          exact (noS₂ h₂ hc (by simp) (by simp) (by simp) (by simp)).elim
       · cases he₁
         rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
         · simp only [C.tyCompat] at hc
-          exact (noS₁ h₁ hc (by simp) (by simp) (by simp)).elim
+          exact (noS₁ h₁ hc (by simp) (by simp) (by simp) (by simp)).elim
         · simp only [C.tyCompat] at hc
-          exact (noS₁ h₁ hc (by simp) (by simp) (by simp)).elim
+          exact (noS₁ h₁ hc (by simp) (by simp) (by simp) (by simp)).elim
         · cases he₂
           simp only [C.tyCompat] at hc
           rw [elem_compat h₁ h₂ hc]
@@ -147,13 +159,27 @@ theorem elem_compat : ∀ {q q' : QualType} {σ σ' : Slice.Ty}, Slice.QualType.
         | _ => simp [C.qtCompat, C.tyCompat] at hc
       · cases h₁
     · have ht' : ∀ e n, t ≠ .array e (.fixed n) := fun e n h => ht ⟨e, n, h⟩
-      have h₁' := elem_of_nonarray h₁ ht'
+      -- A floating element (`Slice.Ty.flt`, #869): compatible only with
+      -- the same floating type.
+      by_cases hf : ∃ k, t = .float k
+      · obtain ⟨k, rfl⟩ := hf
+        cases t' with
+        | float k' =>
+          simp only [C.qtCompat, C.tyCompat, Bool.and_eq_true] at hc
+          obtain rfl : k = k' := by cases k <;> cases k' <;> first | rfl | exact absurd hc.2 (by decide)
+          rw [elem_float h₁, elem_float h₂]
+        | _ => simp [C.qtCompat, C.tyCompat] at hc
+      have hf' : ∀ k, t ≠ .float k := fun k h => hf ⟨k, h⟩
+      have h₁' := elem_of_nonarray h₁ ht' hf'
       simp only [C.qtCompat, Bool.and_eq_true] at hc
       by_cases ht₂ : ∃ e n, t' = .array e (.fixed n)
       · obtain ⟨e, n, rfl⟩ := ht₂
         have : Slice.CType.slice? t ≠ none := by rw [h₁']; simp
         cases t <;> simp_all [C.tyCompat, Slice.CType.slice?]
-      · exact slice_compat σ h₁' (elem_of_nonarray h₂ fun e n h => ht₂ ⟨e, n, h⟩) hc.2
+      · by_cases hf₂ : ∃ k, t' = .float k
+        · obtain ⟨k, rfl⟩ := hf₂
+          cases t <;> simp_all [C.tyCompat]
+        · exact slice_compat σ h₁' (elem_of_nonarray h₂ (fun e n h => ht₂ ⟨e, n, h⟩) fun k h => hf₂ ⟨k, h⟩) hc.2
 termination_by q => sizeOf q
 decreasing_by all_goals (subst_vars; simp_wf; omega)
 end

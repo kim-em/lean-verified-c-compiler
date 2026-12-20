@@ -65,7 +65,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf true p).refs.contains s) true).rejections.isEmpty = true := by
   unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.2
+  exact h.1.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -259,7 +259,7 @@ theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true = t
     have hc := used_decl_checked (fl := true) h hf (List.contains_iff_mem.1 hu)
     unfold checkFunction at hc
     simp only [rej_append, isEmpty_append] at hc
-    exact checkFunType_sliceSig hc.1.1.1.1.1.1.1
+    exact checkFunType_sliceSig hc.1.1.1.1.1.1
   · exact Or.inl (Or.inr (by simpa using hu))
 
 /-! ### The unit -/

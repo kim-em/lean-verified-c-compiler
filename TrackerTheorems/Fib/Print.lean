@@ -16,8 +16,9 @@ From a call `print_ulong(v)`, every execution of the body makes the
 calls of `putchar` for the decimal digits of `v` (each answered as the
 contract allows, `Common.Writes`), and returns, or the environment, in
 control during a call of `putchar`, idles there for ever or breaks its
-contract; on a return,
-the caller's memory kept (`pu_spec`). It is stated in the open
+contract; on a return, the caller's memory kept but for its
+external-definition map, which `KeepsE` sets aside whole (the first call
+of `putchar` may bind its definition; `pu_spec`). It is stated in the open
 semantics (`Reach`), since the body calls the environment: the
 environment, in control during each call of `putchar`, may also idle
 there, or break its contract.
@@ -84,6 +85,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
       rw [convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp [intTy_tInt, arithIntOf, Ast.Expr.ty, pureVal]
   exact intArith_add_signed ⟨by omega, by omega⟩
@@ -225,7 +227,9 @@ open Common in
 decimal** (module documentation): from its entry for a call in `m`, with
 the traces of those calls in progress allowed (`P`), and every state
 waiting in a call of `putchar` allowed (`W`), every execution reaches the
-return, the calls made (`Writes (digits v)`), `m` kept, or ends allowed. -/
+return, the calls made (`Writes (digits v)`), `m` kept but for its
+external-definition map, which `KeepsE` sets aside whole (no binding in
+it, `putchar`'s or another's, is promised kept), or ends allowed. -/
 theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hW : ∀ c, PutW c → W c) (v : Nat) (hv : v < 2 ^ 64) :
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → ExtInv L E u pcFty m → PBlocks u bp bc m →

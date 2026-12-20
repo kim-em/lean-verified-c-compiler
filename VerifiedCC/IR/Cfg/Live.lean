@@ -54,6 +54,8 @@ def instrUses : Instr → List ATemp
   | .call _ f _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
   | .vload _ p _ _ => exprVars p
   | .vstore p v _ => exprVars p ++ exprVars v
+  | .ptrAddDyn _ p k _ st => exprVars p ++ exprVars k ++ exprVars st
+  | .ptrDiffDyn _ p q st => exprVars p ++ exprVars q ++ exprVars st
 
 /-- The temporary an instruction writes, if any. -/
 def instrDef : Instr → Option ATemp
@@ -71,14 +73,18 @@ def instrDef : Instr → Option ATemp
   | .store .. | .init .. | .copy .. => none
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .vstore .. => none
+  | .ptrAddDyn x .. => some ⟨.ptr, x⟩
+  | .ptrDiffDyn x .. => some ⟨.offset, x⟩
 
 def Inst.uses : Inst → List ATemp
   | .op i => instrUses i
   | .alloc _ | .free _ => []
+  | .dynAlloc _ n | .alloca _ n => exprVars n
 
 def Inst.defs : Inst → List ATemp
   | .op i => (instrDef i).toList
-  | .alloc _ | .free _ => []
+  | .alloc _ | .free _ | .dynAlloc .. => []
+  | .alloca x _ => [⟨.ptr, x⟩]
 
 def Edge.uses (e : Edge) : List ATemp := e.args.flatMap fun a => exprVars a.2
 
@@ -87,7 +93,7 @@ arguments. -/
 def Term.uses : Term → List ATemp
   | .jump e => e.uses
   | .branch c t f => exprVars c ++ t.uses ++ f.uses
-  | .ret v => (v.map fun a => exprVars a.2).getD []
+  | .ret v _ => (v.map fun a => exprVars a.2).getD []
   | .trap => []
 
 /-- Every temporary a block mentions. -/

@@ -39,15 +39,16 @@ open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Scalar types and the C semantics -/
 
-/-- The size of a value of type `t`, in bytes. -/
-def Sty.size : Sty → Nat
+/-- The size of a value of type `t`, in bytes. (`Sty.size` is `size_t`,
+`IR/Types.lean`.) -/
+def Sty.bytes : Sty → Nat
   | .int w _ => w.bytes
   | .ptr => 8
   | .flt f => f.bytes
 
 /-- The natural alignment of type `t` (its size, as on every planned
 target). -/
-def Sty.align (t : Sty) : Nat := t.size
+def Sty.align (t : Sty) : Nat := t.bytes
 
 /-- `v` is a value of the integer type `.int w s`. -/
 def Sty.IntFits (w : Bits) (s : Bool) (v : Int) : Prop :=
@@ -105,10 +106,10 @@ def FBin.op : FBin → ArithOp
 /-- An integer `v` of signedness `s` converted to format `f` (C11
 6.3.1.4p2; `C.intToFlt`, of the integer kind with that signedness). -/
 def intToFltS (s : Bool) : FFmt → Int → Val
-  | .f32, v => .f32 (if s then X86Float.C.Single.ofInt64 (BitVec.ofInt 64 v)
-      else X86Float.C.Single.ofUInt64 (BitVec.ofInt 64 v))
-  | .f64, v => .f64 (if s then X86Float.C.Double.ofInt64 (BitVec.ofInt 64 v)
-      else X86Float.C.Double.ofUInt64 (BitVec.ofInt 64 v))
+  | .f32, v => .f32 (if s then (X86Float.C.Single.ofInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits
+      else (X86Float.C.Single.ofUInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits)
+  | .f64, v => .f64 (if s then (X86Float.C.Double.ofInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits
+      else (X86Float.C.Double.ofUInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits)
 
 /-- The smallest value of the integer type `.int w s`. -/
 def Bits.min (w : Bits) (s : Bool) : Int := if s then -(2 ^ (w.n - 1) : Nat) else 0

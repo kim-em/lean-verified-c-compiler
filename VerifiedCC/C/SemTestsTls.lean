@@ -246,7 +246,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -301,7 +301,7 @@ theorem LB_wf_but_noRef
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -323,9 +323,9 @@ def tRefE : StaticInit :=
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
 def aggComps : Array Composite :=
-  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1, none, none⟩, ⟨some "b", boolTy, 1, none, 1, none, none⟩],
+  #[{ tag := some "S", isUnion := false, members := #[{ name := some "a", type := boolTy, offset := 0 }, { name := some "b", type := boolTy, offset := 1 }],
       size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false },
-    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1, none, none⟩],
+    { tag := some "U", isUnion := true, members := #[{ name := some "c", type := boolTy, offset := 0 }],
       size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }]
 
 /-- `b` of type `ty`, with the typed initialiser `typed` and the
@@ -498,7 +498,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl

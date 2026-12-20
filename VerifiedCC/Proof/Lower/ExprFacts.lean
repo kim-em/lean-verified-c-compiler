@@ -61,6 +61,15 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
+/-- **The objects of the units' definitions have no volatile part** (a
+fact of the intake, `objsNoVol_of_lower`): the parameters and automatic
+objects of every definition, at every size, so that allocating them
+keeps `InvAt.novol` (`noVolMem_allocLocals`, `noVolMem_bindParams`). -/
+def ObjsNoVol (ps : List Program) [Profiles ps] : Prop :=
+  ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
+      C.volRanges Target.x86_64_linux ((srcL ps).comps u) n v.type = []
+
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
 its facts at the flag, and link: the progress invariant's facts of the
@@ -75,6 +84,8 @@ structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
   wf : (srcL ps).WF
+  /-- The objects of the definitions have no volatile part (`objsNoVol_of_lower`). -/
+  novol : ObjsNoVol ps
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting := SettingAt false

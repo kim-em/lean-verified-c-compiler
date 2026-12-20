@@ -247,9 +247,9 @@ enumerated values), abi-domain (`gzvprintf`'s `va_list` parameter) and
 one variadic definition (`gzprintf`, varargs-defs). The two test
 programs also call `exit`, which C17 makes `_Noreturn` (7.22.4.4p1) and
 glibc's `<stdlib.h>` declares with GNU `__noreturn__`, a declaration the
-frontend records as `noreturn` and the intake refuses (`slice.function`)
-until the declaration-only admission of `noreturn` functions (the
-`functions` row, 5.1) lands.
+frontend records as `noreturn`, which the intake refused (`slice.function`)
+until the admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*).
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
@@ -328,7 +328,10 @@ one unit, and its first stages hide its intake:
    backward `goto` when a block enclosing both the jump and its label
    declares an automatic object without an initialiser (a block-scope
    `static` is lifted and does not count), whether or not the jump
-   crosses it, `docs/C-SEMANTICS.md`), provenance 67 (36 conversions of computed pointers, 31
+   crosses it, `docs/C-SEMANTICS.md`; since narrowed to a jump back
+   across such a declaration in source order, within its block, or one
+   inside a block with an object that has no declaration item, such as
+   a compound literal's), provenance 67 (36 conversions of computed pointers, 31
    type-changing conversions used for an access), unsupported 13
    (`unsigned __int128` in `sqlite3Multiply128` and `sqlite3Multiply160`),
    d72-sequencing 13 (all `slice.call-order`), abi-domain 11 (the
@@ -352,8 +355,9 @@ jumps work. The gnu-ext statement expressions are glibc's expansion of its `asse
 `Tcl_ExitThread`, declared with GNU `__noreturn__` (glibc) and
 `noreturn` (Tcl's `TCL_NORETURN`), which the frontend records as
 `noreturn` (C17 7.22.4.1p1, 7.22.4.4p1 and 6.7.4p8 for the standard
-forms), refused (`slice.function`) until the declaration-only
-admission of `noreturn` functions lands (the `functions` row, 5.1), whether or
+forms), refused (`slice.function`) until the
+admission of `noreturn` functions (the `functions` row, 5.1;
+docs/design/SLICES.md, *`_Noreturn` functions*), whether or
 not a run takes those paths. The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
 `tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
@@ -404,12 +408,13 @@ driver admits only `default` and `hidden`. The others need fn-ptr (the
 `~(utfint)0`). Lua raises errors with `_setjmp`/`_longjmp` (`LUAI_THROW`
 on POSIX), which PLAN.md compiles as external calls outside the theorem
 (*Language scope*, *Not supported*), so its test suite runs through
-calls the theorem does not cover; that is an exclusion to record. It
-is also an intake gap: the host glibc declares `_longjmp` with GNU's
-`__noreturn__` attribute, which the frontend records and the intake
-refuses on a retained declaration (`Slice.checkFunction`, under
-`functions`), so a unit calling it needs that admitted, as a
-declaration attribute. `_longjmp` is POSIX's interface, not C17's;
+calls the theorem does not cover; that is an exclusion to record. In
+the survey build it was also an intake gap: the host glibc declares
+`_longjmp` with GNU's `__noreturn__` attribute, which the frontend
+records and the intake refused on a retained declaration
+(`Slice.checkFunction`, under `functions`); the admission of `noreturn`
+functions (docs/design/SLICES.md, *`_Noreturn` functions*) has cleared
+that, and the exclusion of the nonlocal transfer itself stays. `_longjmp` is POSIX's interface, not C17's;
 C17 7.13.2.1 specifies the analogous `longjmp`.
 
 ### 3.4 curl
@@ -455,9 +460,10 @@ are host tools, and which tests the TLS-disabled configuration skips.
 
 Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 146
 units (the Makefile's deleted `<stdatomic.h>` probe, `foo.c`, is left out) are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
-98 with `-Werror=deprecated-declarations` (`WARN`); `lean-cc` refuses
-both (`-g` until milestone 11; `-Werror=NAME` with C input until
-lean-c-frontend can make a warning an error). The bundled hiredis's
+98 with `-Werror=deprecated-declarations` (`WARN`); at the run
+`lean-cc` refused both (`-g` until milestone 11, accepted since its
+D1b3a; `-Werror=NAME` with C input until lean-c-frontend can make a
+warning an error). The bundled hiredis's
 seven compiles also pass a bare `-Werror` from its own `WARNINGS`
 (`deps/hiredis/Makefile`), which `WARN=` does not remove, and are
 compiled with `-fPIC` although Redis builds hiredis's `static` target
@@ -567,7 +573,8 @@ recorded `-std=c11 -Wall -Wextra`, as the limited-API modules do), two SIMD unit
 types and their builtins) and `_ctypes_test.c` (`#pragma pack`,
 unsupported attributes). Its build also passes `-fno-strict-overflow`
 (refused by design: it implies `-fwrapv` and `-fwrapv-pointer`), `-g`
-and `-fno-omit-frame-pointer` (refused until the backend has them), and
+and `-fno-omit-frame-pointer` (refused at the run until the backend has
+them; `-g` accepted since milestone 11's D1b3a), and
 a few units ask for `-msse3`, `-msse4.1`, `-msse4.2` or `-mavx2`
 (beyond the baseline target); a `lean-cc` configure would have to drop
 or not select each. Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
@@ -606,7 +613,7 @@ reference counts, `_Atomic` and `__atomic_fetch_sub`), as the tracker's
 `lean-*` rows show. PLAN.md, *Testing* item 4, lists the rest:
 milestone 14's prerequisites for `lean.h` and Lean's emitted C, and
 floating-point pointers (`lean_float_array_uget` and `uset` dereference
-`double *`). Ordinary string literals in expressions, which item 4 also
+`double *`), which are in the intake since #869. Ordinary string literals in expressions, which item 4 also
 names, are in the intake now (`docs/C-SEMANTICS.md`, *String
 literals*). The bootstrap is last.
 
@@ -616,7 +623,7 @@ literals*). The bootstrap is last.
 
 | Option | Who passes it | `lean-cc` today | Where it is fixed |
 |---|---|---|---|
-| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | refused: no debug information (milestone 11) | milestone 11. Until then, by D1 (a), each build turns it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
+| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | accepted since M11 D1b3a: levels 1 and 2 give line tables (no variable locations yet; `-g3` refused) | milestone 11 (D1b3a, line tables; D2, variable locations). Before D1b3a, by D1 (a), each build turned it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
 | `-Werror=NAME` | Redis (`WARN`), CPython, a gcc-configured musl | refused with C input (the frontend cannot make warnings errors) | D2 (a): a lean-c-frontend request |
 | `-ffreestanding`, `-nostdinc` | a gcc-configured musl | refused with C input | the musl profile (D3) |
 | `-frounding-math` | a gcc-configured musl | refused by design: the floating profile fixes the rounding mode (the default MXCSR control bits) and does not implement `#pragma STDC FENV_ACCESS` (`docs/PROFILE.md`, *Floating point*) | not planned; see below |
@@ -698,12 +705,14 @@ C99 test, is its VLA (`profile.vla`). The `__STDC_NO_VLA__` the profile
 defines does not help, since 2.71's test does not consult it. The same
 test also defines a variadic function with automatic `va_list`
 objects, `va_copy` and `va_arg` (of a `double` too), and a flexible
-`double` array member it subscripts (a pointer to a floating type),
-which the VLA hides: with the VLA replaced by a fixed array, the
+`double` array member it subscripts (a pointer to a floating type, in
+the slice since #869), which the VLA hides: with the VLA replaced by a fixed array, the
 `va_list` declarations get `slice.type` and `slice.init`. So the
 milestone 5 Autoconf project needs the VLA slice and those (RC-13 with
-its automatic `va_list` objects and floating part, RC-10, and floating
-pointers), or Expat regenerated with an Autoconf whose C99 test avoids
+its automatic `va_list` objects and floating part, and RC-10; the
+floating pointers are in since #869; a partial list: the pinned probe
+also passes an unnamed `double` argument, #868, and has other refusals,
+docs/TESTING.md's inventory of it), or Expat regenerated with an Autoconf whose C99 test avoids
 the VLA, a change to the pinned record whose whole replacement test
 would need its own check. The toy Autoconf project
 (`tests/build-systems/autoconf`) calls `AC_PROG_CC`, whose C99 test
@@ -756,9 +765,9 @@ From the gcc builds' undefined symbols: Redis imports 312 symbols (18
 
 These are ordinary calls, gated by floats S3 and the classes above;
 `frexp` and `modf` also need pointers to their output objects, and
-`modf`'s `double *` is a pointer to a floating type, which the floats
-design leaves out (`docs/design/FLOATS.md`) and which the bootstrap
-needs as well (3.8), a prerequisite of its own. The builtin forms (`__builtin_floor` and the like) are a separate
+`modf`'s `double *` is a pointer to a floating type, which the intake
+admits since #869 (`docs/design/FLOATS.md`, section 17), as the
+bootstrap needs as well (3.8). The builtin forms (`__builtin_floor` and the like) are a separate
 unblocker, `math-builtins`.
 
 Threads and signals are not milestone 10's alone. Milestone 10's
@@ -830,7 +839,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
 | d72-sequencing | — | issue #319 (`slice.builtin-rmw`), issue #786 (`slice.call-order`) | Lua, Redis, SQLite (13, all `slice.call-order`), zlib, curl, musl | the survey met `slice.call-order` (#786, C17 6.5.2.2p10), which #319 does not cover |
-| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits static functions without a prototype the unit defines, called directly (PR B, `gcdkr.c`); external ones and the rest of the intake work remain | Autoconf (4.3), Redis (44 units), musl, CPython, Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2) | RC-7 for unprototyped calls; the declaration-only admission of `_Noreturn` (C17 6.7.4p8) has no PR here, and is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
+| functions | 4 | semantics merged for a call without a prototype, checked against the definition (`docs/C-SEMANTICS.md`), and for a return from a function declared `_Noreturn` (#176); the intake admits `_Noreturn` functions (docs/design/SLICES.md, *`_Noreturn` functions*) and static functions without a prototype the unit defines, called directly (PR B, `gcdkr.c`; docs/design/SLICES.md, *Functions without a prototype*); external ones and the rest of the intake work for calls without a prototype remain | Autoconf (4.3), Redis (44 units), musl and CPython; in the survey also Lua (the `__noreturn__` `_longjmp`, 3.3), zlib's test programs and SQLite's `speedtest1.c` and testfixture (`exit`, `abort`, `Tcl_ExitThread`, 3.1, 3.2), for `_Noreturn` alone, which the admission of `_Noreturn` functions has cleared | RC-7 for unprototyped calls, and the intake work for external K&R definitions and for a K&R definition after a prototype (`int f(int); int f(x) int x; { return x; }`); the admission of `_Noreturn` (C17 6.7.4p8) is separate from the exclusion of the nonlocal transfer itself (7.13.2.1) |
 | gnu-ext | 4 | statement-expression semantics merged (#174; the survey does not say what share of the 104 that construct is) | SQLite's shell (104 diagnostics) and `speedtest1.c` (2: glibc's `assert` expansion), Redis (9), curl (2) | no PR here yet |
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
@@ -841,7 +850,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | semantics merged for TLS (#156), VLAs and `alloca` (#157) and complex (#167), lowering and admission remaining; vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
 | unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
-| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` none | `-g` (4.1) | |
+| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` line tables (D1b3a; variable locations D2) | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
 
 ### 5.2 By milestone
@@ -867,8 +876,8 @@ the table's last two rows are the option-only lanes (`-g`,
   assembly, not a `_Thread_local` object; TLS for CPython; VLAs and
   complex for musl and CPython, and VLAs for Expat's
   configure (whose C99 test also needs varargs definitions with automatic
-  `va_list` objects, flexible array members and floating pointers,
-  4.3).
+  `va_list` objects and flexible array members, the floating pointers
+  being in since #869, 4.3; a partial list, as there).
   TLS needs milestone 10 as well: a `_Thread_local` object is admitted
   only by the concurrent entry, even in a one-thread run
   (`docs/design/CONCURRENCY.md`, 6.1).
@@ -892,7 +901,7 @@ the table's last two rows are the option-only lanes (`-g`,
   one, `docs/design/CONCURRENCY.md`). (3) The concurrent image guarantee,
   which PLAN.md gives its own follow-up after milestone 10. Each
   project's record says which of these its run has.
-* **Milestone 11**: `-g` (4.1), and the hardening options. Of the
+* **Milestone 11**: `-g` (4.1; line tables since D1b3a), and the hardening options. Of the
   surveyed builds only the bootstrap passes one by default
   (`-fstack-clash-protection`, accepted today under decision 62:b's
   dated exception).
@@ -1130,7 +1139,7 @@ here addresses, d72-unions (D4), provenance and the alignment
 conversions (#361), jumps (#72), the identity pointer casts (#808) and
 the other void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
 the PRs above leave, the gnu-ext of `shell.c` (104) and `speedtest1.c`
-(2), the declaration-only admission of `_Noreturn` (`exit`), and
+(2), and
 `__int128` unless
 built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend, the
 links and the image checks, the shell's tests, `speedtest1`'s run with

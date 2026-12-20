@@ -282,7 +282,7 @@ mutual
 theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st fl) (C.stmtRefs st)
   | _, .expr e => RC.skip (expr_rc e)
   | loc, .init _ steps => RC.skipR (RC.skipR (steps_rc loc steps))
-  | loc, .block _ ⟨body⟩ => RC.skipR (stmtList_rc loc body)
+  | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
   | _, .ret (some e) => RC.skip (expr_rc e)
@@ -409,7 +409,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.2, h.1.1.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
@@ -484,7 +484,7 @@ theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunct
     f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.2
+  have := h.1.1.1.1.2
   split at this
   · next hc =>
     simp only [Bool.or_eq_true, Bool.and_eq_true] at hc

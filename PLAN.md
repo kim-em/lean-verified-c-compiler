@@ -97,6 +97,10 @@ repository:
   text) and a `NOTICE` file with copyright "Lean FRO, LLC" in the first commit. Every file
   in this repository is original work. Third-party material is fetched,
   never committed, and dependencies keep their own notices.
+  *Dated note, 20 Dec 2026 (Kim, ledger 170 Q4):* a freely licensed
+  third-party source that the tracker theorems need to modify may be
+  vendored, i.e. committed with its licence and notices; unmodified
+  third-party sources stay fetched and uncommitted.
 - **Sources.** Work only from this plan and the sources recorded in
   `docs/SOURCES.md`. It starts with:
   - **Standards:**
@@ -826,6 +830,8 @@ dated exception of *Hardening options* (decision 62:b).
 All of this runs in CI, apart from long runs, which are nightly. Fetch
 third-party code at test time at the versions pinned in `tests/MANIFEST`,
 with checksums, and never commit it.
+*Dated note, 20 Dec 2026:* except freely licensed sources we modify,
+which may be vendored (see *Ground rules*, ledger 170 Q4).
 
 1. **Differential testing.** Compare `lean-cc` output, the frontend
    interpreter and `gcc -O0` on:

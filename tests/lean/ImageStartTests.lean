@@ -42,7 +42,7 @@ namespace ImageStartTests
 open VerifiedCC VerifiedCC.C VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTests
 
 /-- The unit of `SemTestsR1.LE`, with a tag. -/
-def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
+def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
 
 theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
@@ -77,7 +77,7 @@ states are not accidentally empty. (A compiled unit cannot be the
 fixture here: the kernel does not evaluate `compileUnit`,
 `Compile/LinkPipelineTests.lean`.) -/
 
-def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
+def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
 
 theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
   -- The one unit's profile is `Profile.base`, and so is that of an index past it.
@@ -243,11 +243,11 @@ def abComp : Target.Link.Component :=
 def abL : Target.Link.Linked :=
   match Target.Link.link [abComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 
-def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
+def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
 
 /-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
@@ -370,7 +370,7 @@ def strData : LeanCFrontend.Ast.StringData := { symbol := ".str.0", elem := .cha
 
 def unitStr : LeanCFrontend.Ast.Program := { unitU with strings := #[strData] }
 
-def unitsStr : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitStr)]
+def unitsStr : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitStr)]
 
 def strPiece : Target.Link.Piece :=
   { foreign := false, kind := .rodata, base := 0x402010,
@@ -382,7 +382,7 @@ def strComp : Target.Link.Component :=
 def strL : Target.Link.Linked :=
   match Target.Link.link [strComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem statics_Str : (Main.srcOf .x86_64_linux unitsStr).statics = [⟨none, "main"⟩, ⟨some 0, ".str.0"⟩] := by decide
 
@@ -427,7 +427,7 @@ def unitY : LeanCFrontend.Ast.Program where
   globals := #[gv "y" .external .declaration]
   functions := #[mainFd { params := #[], locals := #[], body := .ret (some yRead) }]
 
-def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
+def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
 
 theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 

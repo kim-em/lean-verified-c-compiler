@@ -302,8 +302,32 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
-/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok` and `progExtra`. -/
-theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) :
+/-- A function of a unit with `ShapeExtra` has no dynamic form of
+milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and `instExtra`
+and `termExtra` refuse the dynamic instructions and a nonempty `first`. -/
+theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
+  refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
+  · have hx := h.insts (l, blk) hb i hi
+    cases i with
+    | op i =>
+      simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
+      exact X64.Select.isDyn_of_scaleOkB hx.1
+    | alloc | free => trivial
+    | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
+  · have hx := h.terms (l, blk) hb
+    cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
+
+/-- Units with `ShapeExtra` have no dynamic form (`static_of_funcExtra`). -/
+theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
+    Bridge.StaticProg gs := by
+  intro u fn hf
+  obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
+  exact static_of_funcExtra ((hs g hg).funcs fn hfn)
+
+/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and no
+dynamic form (`Bridge.StaticProg`, milestone 9's interim). -/
+theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
+    (hs : Bridge.StaticProg gs) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
       (∀ d ∈ fn.slots, 0 < d.size ∧ 0 < d.align ∧ 16 % d.align = 0) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
@@ -313,18 +337,19 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
     exact Proof.Opt.retTyped_of ((key u fn hf).2 (l, blk) hb).2
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
-`Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`, the rest the pipeline's
-`progExtra`). -/
+`Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
+sizes the pipeline's `progExtra`; no dynamic form, `ProgOk.static`, its
+`ShapeExtra`, `staticProg_of_shapeExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
-  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp))
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
@@ -366,25 +391,26 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
 
-/-- The bytes the bridge owns under the layout outside the stack (the
-units' defined objects and functions, and every symbol's extent) lie in
-the loaded image's footprint. -/
+/-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
+the loaded image's footprint, for either profile: the bytes the flat
+machine owns (`Cfg.Owned`: the 16 bytes below the stack, the units'
+initialised objects, and their functions' entry addresses), and every
+placed symbol's modelled extent (`Bridge.InSym`, a function's of size
+one; it includes the foreign objects the units declare, outside
+`Owned`). For the linked layout none lies in the stack above
+the margin (`Bridge.FlatLayout.WF.sym`), the stack term a shared
+object's footprint leaves out. -/
 def SymsInFootprint (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) : Prop :=
-  ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top) → Open.footprint L st F x
+  ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → Open.footprint L st F x
 
 /-- **`Bridge.ImageAreaOK` from the statements' premise** that the
-environment's image area covers the loaded image's footprint: the stack
-part directly (the layout's stack is the loader's), the rest by
-`SymsInFootprint`. -/
+environment's image area covers the loaded image's footprint
+(`SymsInFootprint`). -/
 theorem imageAreaOK_of_footprint {gs : List Cfg.Unit} {E : C.EnvSpec} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {objs : List X64.Obj} (hA : ∀ x, Open.footprint L st F x → E.imageArea x)
-    (hs : SymsInFootprint gs (X64.Emit.layout L objs st) L st F) : Bridge.ImageAreaOK gs E (X64.Emit.layout L objs st) := by
-  intro x hx
-  apply hA
-  by_cases hst : (X64.Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (X64.Emit.layout L objs st).top
-  · exact .inl hst
-  · exact hs x hx hst
+    (hs : SymsInFootprint gs (X64.Emit.layout L objs st) L st F) : Bridge.ImageAreaOK gs E (X64.Emit.layout L objs st) :=
+  fun x hx => hA x (hs x hx)
 
 /-! ## Initial states -/
 

@@ -57,7 +57,7 @@ def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.M
 theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
     {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
     {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
-    (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
+    (hnv : NoVolMem m) (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
     (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by
   cases h with
@@ -77,7 +77,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst' hmC⟩
     · exact compound_wrong hT hty hw hpos hv hacc hnc hl
-        (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn))
+        (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_loadV hl hnv))
   | @incDec _ _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
     have har := incEr_arithR inc n₁ wc sc
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -93,7 +93,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         exact .inl ⟨hr, .incDec hty hv hacc hl ha hra hn₀ hst' hmC⟩
     · refine incDec_wrong hT hty hw hpos hv hacc hl ?_
       exact compStage_stuck (f₁ := _) (f₂ := []) har (readsBelow_const _ _) (constOf_one _ _) ha hra hst rfl
-        (instrStuck_memEq hm hn)
+        (instrStuck_memEq hm hn) (noVolMem_loadV hl hnv)
   | ptrCompound hv hacc hnc hl ha hra hn₀ hst hm hend hxr hn₃ =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -112,7 +112,8 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · have hst' := ptrStage_step hst rfl hr hsC
         obtain ⟨pre, hpre⟩ := hend
         exact .inl ⟨hr, .ptrCompound hv hacc hnc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr) hxr hn₃⟩
-    · exact ptrCompound_wrong hT hw hpos hv hacc hnc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
+    · exact ptrCompound_wrong hT hw hpos hv hacc hnc hl
+        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_load hl hnv))
   | @ptrIncDec _ pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -134,7 +135,8 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       · have hst' := ptrStage_step hst rfl hr hsC
         obtain ⟨pl, hpre⟩ := hend
         exact .inl ⟨hr, .ptrIncDec hv hacc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr)⟩
-    · exact ptrIncDec_wrong hT hw hpos hv hacc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
+    · exact ptrIncDec_wrong hT hw hpos hv hacc hl
+        (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn) (noVolMem_load hl hnv))
   | fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst hm =>
     have hty₁ := hty
     rw [← hT] at hty₁
@@ -153,6 +155,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst' hmC⟩
     · exact fcompStage_stuck hty₁ hw hpos hv hacc₁ hnc hl hcy hcz hrd hy ha hra hst rfl (instrStuck_memEq hm hn)
+        (noVolMem_loadV hl hnv)
   | fincDec hv hacc hk hs hl ha hra hn₀ hst hm =>
     have hacc₁ := hacc
     rw [← hT] at hacc₁
@@ -173,5 +176,6 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fincDec hv hacc hk hs hl ha hra hn₀ hst' hmC⟩
     · exact fincStage_stuck hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl (instrStuck_memEq hm hn)
+        (noVolMem_load hl hnv)
 
 end VerifiedCC.Proof.Lower

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Terms
+import VerifiedCC.Proof.Select.Vol
 
 /-!
 # `Select.correct`
@@ -34,7 +35,8 @@ a return resumes the caller under its own saved witness.
 
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of
-  `Proof/Select/Calls.lean`, the terminators of
+  `Proof/Select/Calls.lean`, the volatile accesses of
+  `Proof/Select/Vol.lean`, the terminators of
   `Proof/Select/Terms.lean`.
 * Inside a tile (`R.run` before the end of `stut`) and inside the
   selected entry block (`R.entry`), `Mx` steps silently, the index (the
@@ -64,15 +66,29 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     cases fterm with
     | jump e => exact item_jump hB
     | branch c t f => exact item_branch hgs hB
-    | ret v => exact item_ret hB
+    | ret v first =>
+      cases first with
+      | nil => exact item_ret hB
+      | cons x xs =>
+        -- `termExtra` gives every block's return an empty `first`.
+        obtain ⟨lb, bb, hlb, hbt⟩ := hB.body.term_mem
+        have hx := (fn_facts hgs hB.act.mem).2.terms _ hlb
+        simp [hbt, termExtra] at hx
     | trap => exact item_trap hB
   | .alloc _ :: b, hB => itemOK_lift rfl Cfg.FStep.alloc (itemOK hgs hwf (hB.tail rfl))
   | .free _ :: b, hB => itemOK_lift rfl Cfg.FStep.free (itemOK hgs hwf (hB.tail rfl))
+  | .dynAlloc .. :: b, hB | .alloca .. :: b, hB => by
+    -- `instExtra` refuses the dynamic allocations (milestone 9, interim).
+    obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
+    have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
+    simp [instExtra] at hx
   | .op i :: b, hB => by
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
-    · exact item_instr hgs hB fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩
+    · cases hv : Cfg.isVol i
+      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+      · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/
 theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}

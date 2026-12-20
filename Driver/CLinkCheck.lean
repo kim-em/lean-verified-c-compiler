@@ -848,7 +848,7 @@ what the semantics alone admits. -/
 def wfCoreWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef && L.syms.all (visDefB L U)
+    L.units.all noTlsRef && L.syms.all (visDefB L U) && L.noreturnNamesOK
 
 /-- `wfCoreWith` with the units' reference sets (`useSets`); `problem`
 shares them with its diagnosis (`coreProblemWith`). -/
@@ -905,7 +905,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, wfCoreWith, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨ht, hs⟩, hn⟩, hv⟩ := h
+  obtain ⟨⟨⟨⟨ht, hs⟩, hn⟩, hv⟩, hnr⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -920,7 +920,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
@@ -1054,10 +1054,24 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
   | none, none => none
 
+/-- The first external function declaration of `L` (an entry or another
+C name of its symbol, `functions` or `sharedFunctions`) declared
+`_Noreturn` whose symbol another such declaration has under another C
+name: the symbol and the two names (`Linked.noreturnNamesOK` fails
+exactly when there is one). -/
+def noreturnNamePair (L : Linked) : Option (String × String × String) :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.findSome? fun f =>
+    if f.noreturn then (ext.find? fun g => g.symbol == f.symbol && g.name != f.name).map
+      fun g => (f.symbol, f.name, g.name) else none
+
 /-- Why units fail `wfCore`: a target, the first symbol whose
 declarations do not agree (`symOK`), the first symbol declared hidden,
 by a declaration whose own unit refers to it, that no unit defines
-(`visDefB`), or the first static initialiser
+(`visDefB`), a symbol declared `_Noreturn` with two C names
+(`Linked.noreturnNamesOK`, naming the symbol and both names when
+`noreturnNamePair` finds them), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
@@ -1082,7 +1096,12 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
     | none =>
       match L.syms.find? (!visDefB L U ·) with
       | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
-      | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+      | none =>
+        if !L.noreturnNamesOK then
+          some <| match noreturnNamePair L with
+          | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (at least one of them names the symbol by __asm__ or an alias), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+          | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+        else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
@@ -1091,7 +1110,9 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
-first symbol at fault. It is `none`
+first symbol at fault where its check has one (a target mismatch and
+the generic fallback name none; a thread-local initialiser's names the
+initialised object and the thread-local one). It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
@@ -1112,7 +1133,7 @@ theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Li
   · simp
   · intro h
     simp only at h
-    split at h <;> (try split at h) <;> simp at h
+    split at h <;> (try split at h) <;> (try split at h) <;> simp at h
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
   coreProblemWith_ne_none _ L
@@ -1128,11 +1149,18 @@ theorem problem_eq_none (progs : List Program) :
     cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
-main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the
-two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
-calls the global `main` with no arguments, so a `main(int argc, char
-**argv)` would read whatever the argument registers hold (PR 21's fifth
-review). The definition must be one of the units checked here (compiled
+main(void)` (or `int main()`): `some` message unless the checked units
+define a function of external linkage whose `FunctionDecl.symbol` (its
+assembler name) is `main`, and every such definition has no parameters,
+returns `int` and is not variadic. This is the freestanding driver's
+own restriction, not the target's (`Open.CStep.boot` asks nothing of
+`main`'s type): the freestanding startup (`Driver.startupAsm`) calls
+the global `main` with no arguments, so a `main(int argc, char **argv)`
+would read whatever the argument registers hold (PR 21's fifth review).
+`int main() { ... }` passes this check (no parameters, C17 6.7.6.3p14),
+but intake also needs a prototype (`Slice.checkFunType`), which a
+compatible zero-parameter declaration in the unit gives it through the
+frontend's composite type. The definition must be one of the units checked here (compiled
 in this invocation, or replayed as a checked unit: from an object's unit
 record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would

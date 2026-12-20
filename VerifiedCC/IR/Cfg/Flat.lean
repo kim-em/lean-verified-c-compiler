@@ -416,6 +416,12 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let v ← a.eval FL p
       pure (a.temps.set x (fconvBits f f' v), m)
   | .vload .. | .vstore .. => none
+  /- Milestone 9's dynamic pointer arithmetic: refused until milestone
+  9's PR 4a, so it steps to `.wrong` (`FStep.instrWrong`; the dynamic
+  allocations and a return with a nonempty `first`, which have no rule,
+  are stuck instead). `Bridge.ProgOk.static` excludes both, until PR 4a
+  narrows it and PR 4b discharges it. -/
+  | .ptrAddDyn .. | .ptrDiffDyn .. => none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
@@ -601,7 +607,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | retInternal {a v r stk m m' c dst rest term temps} :
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → setDst c.temps dst r = some temps →
-      FStep (.run a [] (.ret v) (.internal c dst rest term :: stk) m) none
+      FStep (.run a [] (.ret v []) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- Returning to the environment, which resumes with the free-stack
   bound it had when it called in (`callerSp`); the event carries the
@@ -609,7 +615,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | retOut {a v r stk m m' s} : NotInternal stk →
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → SnapAt FL stk a.callerSp a.heap m' s →
-      FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi) s)) (.wait stk m' a.callerSp a.heap)
+      FStep (.run a [] (.ret v []) stk m) (some (.retOut (r.map FVal.abi) s)) (.wait stk m' a.callerSp a.heap)
   /-- A `ret none` of a non-`void` function (it reached the end of its
   body, or ran `return;`) returns bits of the function's type that mean
   nothing, any of them: the source returns `.void`, which only a use by
@@ -619,12 +625,12 @@ inductive FStep : FState → Option C.Event → FState → Prop
   a caller of the units ... -/
   | retInternalMissing {a t x stk m m' c dst rest term temps} : a.fn.sig.ret = some t →
       FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
-      FStep (.run a [] (.ret none) (.internal c dst rest term :: stk) m) none
+      FStep (.run a [] (.ret none []) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- ... and to the environment. -/
   | retOutMissing {a t x stk m m' s} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
       SnapAt FL stk a.callerSp a.heap m' s →
-      FStep (.run a [] (.ret none) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)) s)) (.wait stk m' a.callerSp a.heap)
+      FStep (.run a [] (.ret none []) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)) s)) (.wait stk m' a.callerSp a.heap)
   /-- A return whose value is undefined or not of the function's type. -/
   | retWrong {a v stk m} :
       (¬ ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
@@ -632,7 +638,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
           (setDst c.temps dst r).isSome) →
       (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst (some ⟨t, x⟩)).isSome) →
-      FStep (.run a [] (.ret v) stk m) none .wrong
+      FStep (.run a [] (.ret v []) stk m) none .wrong
   /-- A trap (`Cfg.Step.trap`). -/
   | trap {a stk m} : FStep (.run a [] .trap stk m) none .trapped
   -- The environment.

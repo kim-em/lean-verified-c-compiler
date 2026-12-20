@@ -436,7 +436,7 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
-    simp [ptrVal.eq_2, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    simp [ptrVal.eq_5, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
   have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
@@ -471,6 +471,396 @@ theorem a2_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : M
   all_goals (try simp only [valOf, hv, Option.getD_some])
   all_goals first | exact .done rfl | trivial
 
+
+/-! ### Unary operators
+
+`return -n;`, `return !n;` and `return ~u;`, as the frontend gives them:
+unary minus and complement (`Red.unary`, `intUnary`) and logical negation
+(`Red.logNot`) of an integer are `pureVal`'s. `-n` has no value when it
+overflows (`n` is `INT_MIN`). -/
+
+def posU (c : Nat) : SrcPos := { file := "u.c", line := 1, col := c, offset := c - 1 }
+def tUInt : QualType := .mk (.int .uint) {} none
+def rdU (x : String) (t : QualType) (c : Nat) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false) t .rvalue (posU c)
+def negE : Expr := .mk (.unary .neg (.signed 32) (rdU "n" tInt 24)) tInt .rvalue (posU 23)
+def notE : Expr := .mk (.logNot (rdU "n" tInt 24)) tInt .rvalue (posU 23)
+def complE : Expr := .mk (.unary .bitNot (.unsigned 32) (rdU "n" tUInt 34)) tUInt .rvalue (posU 33)
+
+def bodyU? (src : String) : Option Stmt :=
+  match parse' "u.c" src with
+  | .ok p => ((p.functions.toList.find? (·.name == "f")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard bodyU? "int f(int n) { return -n; }" == some (.block #[] #[.ret (some negE)])
+#guard bodyU? "int f(int n) { return !n; }" == some (.block #[] #[.ret (some notE)])
+#guard bodyU? "unsigned f(unsigned n) { return ~n; }" == some (.block #[] #[.ret (some complE)])
+
+/-- `-n` is the negation of `n`, when that fits `int`. -/
+theorem neg_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n)
+    (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) : pureVal ⟨L, a⟩ m negE = some (-n) := by
+  have ht : intTy tInt = true := rfl
+  have hf : FitsSigned 32 (-n) := ⟨by simp; omega, by simp; omega⟩
+  simp [negE, rdU, pureVal, Ast.Expr.ty, ht, hr, arithIntOf, intUnary, checkS, hf]
+
+/-- `!n` is 1 exactly when `n` is 0. -/
+theorem not_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
+    pureVal ⟨L, a⟩ m notE = some (if n = 0 then 1 else 0) := by
+  have ht : intTy tInt = true := rfl
+  simp [notE, rdU, pureVal, Ast.Expr.ty, ht, hr]
+
+/-- `~u` is `u`'s bits flipped. -/
+theorem compl_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tUInt = some n) :
+    pureVal ⟨L, a⟩ m complE = some ((~~~(BitVec.ofInt 32 n)).toNat) := by
+  have ht : intTy tUInt = true := rfl
+  simp [complE, rdU, pureVal, Ast.Expr.ty, ht, hr, arithIntOf, intUnary]
+
+/-- `-1U` wraps (C17 6.2.5p9). -/
+example {L : Linked} {a : Act} {m : Mem} :
+    pureVal ⟨L, a⟩ m (.mk (.unary .neg (.unsigned 32) (.mk (.intConst 1) tUInt .rvalue (posU 2))) tUInt .rvalue
+      (posU 1)) = some (2 ^ 32 - 1) := rfl
+
+/-- `~0` of a signed `int` is -1 (C17 6.5.3.3p4) in the model's 32-bit
+two's complement `int` (C17 6.2.6.2p2 allows others). -/
+example {L : Linked} {a : Act} {m : Mem} :
+    pureVal ⟨L, a⟩ m (.mk (.unary .bitNot (.signed 32) (.mk (.intConst 0) tInt .rvalue (posU 2))) tInt .rvalue
+      (posU 1)) = some (-1) := rfl
+
+/-- `return -n;` returns `-n`. -/
+theorem neg_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (-n)) k a stk m) (.stmt (.ret (some negE)) k a stk m) :=
+  exec_ret (neg_val hr h0 h1) (.done rfl)
+
+/-- `return !n;` with `c_exec`: logical negation is a shape its screening
+admits (`pureShape`). -/
+theorem not_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
+    Exec L E log (fun st => st = .ret (.int (if n = 0 then 1 else 0)) k a stk m) (.stmt (.ret (some notE)) k a stk m) := by
+  have hv := not_val (L := L) (a := a) (m := m) hr
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-- `return -n;` with `c_exec`. -/
+theorem neg_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (-n)) k a stk m) (.stmt (.ret (some negE)) k a stk m) := by
+  have hv := neg_val (L := L) (a := a) (m := m) hr h0 h1
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-- `-INT_MIN` overflows: it has no value. -/
+def negMinE : Expr := .mk (.unary .neg (.signed 32) (lit (-2147483648) 1)) tInt .rvalue (pos 1)
+
+theorem negMin_none {X : Ctx} {m : Mem} : pureVal X m negMinE = none := by
+  simp [negMinE, lit, pureVal, Ast.Expr.ty, intTy, tInt, arithIntOf, intUnary, checkS, FitsSigned]
+
+/-! ### A read through a pointer variable
+
+`int f(int *p) { return *p; }`, as the frontend gives it: the read of
+the pointer variable `p` (`readPtr`: its cell's whole pointer,
+`ptrCellAt`), then an integer read where it points (`pureVal`'s `*p`
+case, `cellValAt`), in any live object. -/
+
+def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false) tPInt .rvalue (posU 25)
+def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false) tInt .rvalue (posU 24)
+
+#guard bodyU? "int f(int *p) { return *p; }" == some (.block #[] #[.ret (some derefPE)])
+
+/-- The pointer `p` holds, read whole. -/
+theorem rdP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp : BlockId} {q : Ptr}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m rdP = some q := by
+  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPInt = true := rfl
+  simp [rdP, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `*p` reads the integer where `p` points. -/
+theorem derefP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b off : Nat}
+    {v : Int} (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    pureVal ⟨L, a⟩ m derefPE = some v := by
+  have hv : volFree ⟨L, a⟩ (.mk (.deref rdP false) tInt .lvalue (posU 24)) = true := by
+    simp [volFree, namedObj, ptrObj, rdP]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  rw [derefPE, pureVal.eq_3]
+  simp [hv, rdP_val hT hbp hd hp, ha, hc]
+  rfl
+
+/-- `return *p;` with `c_exec`: the read of a pointer variable is a shape
+its screening admits (`ptrVarShape`). -/
+theorem derefP_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp b off : Nat} {v : Int}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some derefPE)) k a stk m) := by
+  have hv := derefP_val hT hbp hd hp hc
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-! ### Conditions: pointer comparison and `&&`
+
+`int f(int *p, int *e, int v) { while (p != e && *p != v) p++; return 0; }`,
+the scan of `find` in ptrdiff.c. Its test is a condition (`condVal`):
+`p != e` compares two pointers into one live block by their offsets
+(`Red.ptrEq`, which records the comparison, `Observed`), and `*p != v`
+is evaluated only if `p != e`. -/
+
+def ptrRd (x : String) (c : Nat) : Expr := rdU x tPInt c
+def neE : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 39) (ptrRd "e" 44) false) tInt .rvalue (posU 41)
+def starP : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false) tInt .rvalue (posU 49)
+def neV : Expr := .mk (.cmp .ne (.signed 32) starP (rdU "v" tInt 55) false) tInt .rvalue (posU 52)
+def findC : Expr := .mk (.logAnd neE neV) tInt .rvalue (posU 46)
+def incP : Stmt := .expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tPInt .lvalue (posU 58)) 4) tPInt .rvalue (posU 59))
+
+#guard bodyU? "int f(int *p, int *e, int v) { while (p != e && *p != v) p++; return 0; }" ==
+  some (.block #[] #[.while findC incP, .ret (some (.mk (.intConst 0) tInt .rvalue (posU 70)))])
+
+/-- A pointer variable read whole. -/
+theorem ptrRd_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat}
+    {bp : BlockId} {q : Ptr} (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false)
+    (hp : ptrCellAt m bp 0 8 = some q) : ptrVal ⟨L, a⟩ m (ptrRd x c) = some q := by
+  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPInt = true := rfl
+  simp [ptrRd, rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `p != e` for two pointers into one live block: their offsets differ. -/
+theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
+    (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b) :
+    condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
+  have hl : m.aliveB b = true := aliveB_iff.mpr hal
+  have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
+  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hl]
+  by_cases h : o = oe <;> simp [h, hne]
+
+/-- Two pointers into different blocks are outside `condVal` (their
+comparison may depend on the placement, `Mem.PtrEq.unknownMay`). -/
+theorem neE_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b b' o oe : Nat}
+    (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (he : ptrCellAt m be 0 8 = some (.blk b' oe)) (hb : b ≠ b') :
+    condVal ⟨L, a⟩ m neE = none := by
+  simp [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hb]
+
+/-- `*p != v`. -/
+theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b o : Nat} {x v : Int}
+    (hbp : a.locals "p" = some bp) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (hx : cellValAt m b o 4 true 4 = some x)
+    (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
+    pureVal ⟨L, a⟩ m neV = some (if x = v then 0 else 1) := by
+  have hvf : volFree ⟨L, a⟩ (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) = true := by
+    simp [volFree, namedObj, ptrObj, ptrRd, rdU]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  have hs : pureVal ⟨L, a⟩ m starP = some x := by
+    rw [starP, pureVal.eq_3]
+    simp [hvf, ptrRd_val hT hbp hdp hp, ha, hx]
+    rfl
+  have hr : pureVal ⟨L, a⟩ m (rdU "v" tInt 55) = some v := hv
+  have hti : intTy tInt = true := rfl
+  rw [neV, pureVal.eq_7]
+  simp only [Ast.Expr.ty, starP, rdU, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
+  rw [← starP, ← rdU, hs, hr]
+  by_cases h : x = v <;> simp [h, cmpNum]
+
+/-- **The test of the scan**: 0 at the end, else whether `*p` is not `v`
+(`*p` is read only before the end). -/
+theorem findC_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
+    {x v : Int} (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be)
+    (hdp : declVol ⟨L, a⟩ (.local "p") = false) (hde : declVol ⟨L, a⟩ (.local "e") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b)
+    (hx : o ≠ oe → cellValAt m b o 4 true 4 = some x) (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
+    condVal ⟨L, a⟩ m findC = some (if o = oe then 0 else if x = v then 0 else 1) := by
+  have hn := neE_val hT hbp hbe hdp hde hp he hal
+  by_cases h : o = oe
+  · simp [findC, condVal, hn, h]
+  · have hw := condVal_of_pureVal (neV_val hT hbp hdp hp (hx h) hv)
+    simp only [findC, condVal, hn, h, ite_false, hw]
+    by_cases h' : x = v <;> simp [h']
+
+/-- **`c_exec` runs the scan's test** (`exec_whileC_auto`): it leaves the
+two branches, each in an observed memory. -/
+theorem find_while_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {a : Act} {m : Mem}
+    {k : Cont} {stk : List Frame} (hv : (condVal ⟨L, a⟩ m findC).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt incP (.loopWhile findC incP k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while findC incP) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
+
+def retNe : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 32) (ptrRd "q" 37) false) tInt .rvalue (posU 34)
+
+#guard bodyU? "int f(int *p, int *q) { return p != q; }" == some (.block #[] #[.ret (some retNe)])
+
+/-- `return p != q;` for `q` one `int` past `p` in one block
+returns 1 (`exec_retC_auto`). -/
+theorem retNe_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b (o + 4))) (hal : m.isAlive b) :
+    Exec L E log (fun st => ∃ m', st = .ret (.int 1) k a stk m')
+      (.stmt (.ret (some retNe)) k a stk m) := by
+  have hv : condVal ⟨L, a⟩ m retNe = some 1 := by
+    have hl : m.aliveB b = true := aliveB_iff.mpr hal
+    have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
+    simp [retNe, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, hne]
+  c_exec
+  all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
+
+/-! ### Skipped right operands, `||` and `!` over conditions
+
+`return p != q && p++;` and `return p == q || p++;` for `p` and `q`
+equal: the right operand, outside `condVal`'s forms, is not evaluated
+(C17 6.5.13p4, 6.5.14p4), so `c_exec` takes the condition rule and `p`
+is not incremented. `return !(p == q || n);` skips `n` when `p == q`. -/
+
+def incPU (c : Nat) : Expr :=
+  .mk (.ptrIncDec false true (.mk (.var (.local "p")) tPInt .lvalue (posU c)) 4) tPInt .rvalue (posU (c + 1))
+def andInc : Expr :=
+  .mk (.logAnd (.mk (.cmp .ne .pointer (ptrRd "p" 32) (ptrRd "q" 37) false) tInt .rvalue (posU 34)) (incPU 42))
+    tInt .rvalue (posU 39)
+def orInc : Expr :=
+  .mk (.logOr (.mk (.cmp .eq .pointer (ptrRd "p" 32) (ptrRd "q" 37) false) tInt .rvalue (posU 34)) (incPU 42))
+    tInt .rvalue (posU 39)
+def eqPQ : Expr := .mk (.cmp .eq .pointer (ptrRd "p" 41) (ptrRd "q" 46) false) tInt .rvalue (posU 43)
+def notOr : Expr := .mk (.logNot (.mk (.logOr eqPQ (rdU "n" tInt 51)) tInt .rvalue (posU 48))) tInt .rvalue (posU 39)
+
+#guard bodyU? "int f(int *p, int *q) { return p != q && p++; }" == some (.block #[] #[.ret (some andInc)])
+#guard bodyU? "int f(int *p, int *q) { return p == q || p++; }" == some (.block #[] #[.ret (some orInc)])
+#guard bodyU? "int f(int *p, int *q, int n) { return !(p == q || n); }" == some (.block #[] #[.ret (some notOr)])
+
+/-- **`return p != q && p++;` returns 0** for equal `p` and `q`, the
+increment skipped: the memory returned in only observes the first
+(`Observed`), so `p`'s cell is unchanged. -/
+theorem andInc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    Exec L E log (fun st => ∃ m', Observed m m' ∧ st = .ret (.int 0) k a stk m')
+      (.stmt (.ret (some andInc)) k a stk m) := by
+  have hv : condVal ⟨L, a⟩ m andInc = some 0 := by
+    have hl : m.aliveB b = true := aliveB_iff.mpr hal
+    have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
+    simp [andInc, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, hne]
+  c_exec
+  all_goals first | exact .done ⟨_, ‹_›, by rw [cvalOf_eq hv]⟩ | simp [hv]
+
+/-- **`return p == q || p++;` returns 1** for equal `p` and `q`, the
+increment skipped (the memory only observed, as for `&&`). -/
+theorem orInc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    Exec L E log (fun st => ∃ m', Observed m m' ∧ st = .ret (.int 1) k a stk m')
+      (.stmt (.ret (some orInc)) k a stk m) := by
+  have hv : condVal ⟨L, a⟩ m orInc = some 1 := by
+    have hl : m.aliveB b = true := aliveB_iff.mpr hal
+    have heq : (CmpOp.eq == CmpOp.eq) = true := rfl
+    simp [orInc, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, heq]
+  c_exec
+  all_goals first | exact .done ⟨_, ‹_›, by rw [cvalOf_eq hv]⟩ | simp [hv]
+
+/-- `!(p == q || n)`: 0 for equal pointers (`n` not read), else `!n`. -/
+theorem notOr_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
+    {n : Int} (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq)
+    (hdp : declVol ⟨L, a⟩ (.local "p") = false) (hdq : declVol ⟨L, a⟩ (.local "q") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o₁)) (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hal : m.isAlive b)
+    (hn : o₁ ≠ o₂ → readVal ⟨L, a⟩ m (.local "n") tInt = some n) :
+    condVal ⟨L, a⟩ m notOr = some (if o₁ = o₂ then 0 else if n = 0 then 1 else 0) := by
+  have hl : m.aliveB b = true := aliveB_iff.mpr hal
+  have heq : (CmpOp.eq == CmpOp.eq) = true := rfl
+  by_cases h : o₁ = o₂
+  · simp [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, heq]
+  · have hr : condVal ⟨L, a⟩ m (rdU "n" tInt 51) = some n := condVal_of_pureVal (hn h)
+    have hb : (o₁ == o₂) = false := by simpa using h
+    simp only [notOr, eqPQ, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, h, hr, heq, hb]
+    by_cases h' : n = 0 <;> simp [h']
+
+/-- **`return !(p == q || n);` returns 0** for equal `p` and `q`,
+whatever `n` (`c_exec` through `!` and `||`). -/
+theorem notOr_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hal : m.isAlive b) :
+    Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some notOr)) k a stk m) := by
+  have hv : condVal ⟨L, a⟩ m notOr = some 0 := by
+    simpa using notOr_val (n := 0) hT hbp hbq hdp hdq hp hq hal (fun h => absurd rfl h)
+  c_exec
+  all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
+
+/-! ### Pointer subtraction
+
+`long f(int *p, int *q) { return p - q; }`: the element distance of two
+pointers into one live object (`Red.ptrDiff`, C17 6.5.6p9), a pure
+expression (`pureVal`). -/
+
+def tLong : QualType := .mk (.int .long) {} none
+def subPQ : Expr := .mk (.ptrDiff (ptrRd "p" 33) (ptrRd "q" 37) 4) tLong .rvalue (posU 35)
+
+#guard bodyU? "long f(int *p, int *q) { return p - q; }" == some (.block #[] #[.ret (some subPQ)])
+
+/-- `p - q` for `p` and `q` into one live object, a whole number of
+`int`s apart, is that number. -/
+theorem subPQ_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hl : m.isLiveObject b) (hd : ((o₁ : Int) - o₂) % 4 = 0)
+    (hr : InRange L.target .long (((o₁ : Int) - o₂) / 4)) :
+    pureVal ⟨L, a⟩ m subPQ = some (((o₁ : Int) - o₂) / 4) := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal,
+    liveObjB_iff.mpr hl, hd, hr]
+
+/-- Pointers into different blocks have no difference (C17 6.5.6p9). -/
+theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b b' o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    pureVal ⟨L, a⟩ m subPQ = none := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal, hb]
+
+/-- The other refusals of `ptrDiffVal`: a common block that is no live
+object (C17 6.2.4p2), a byte distance no multiple of the element size,
+and a quotient outside the result type (C17 6.5.6p9). -/
+example {m : Mem} {b : BlockId} (hd : liveObjB m b = false) :
+    ptrDiffVal .x86_64_linux m .long 4 (.blk b 8) (.blk b 0) = none := by
+  simp [ptrDiffVal, hd]
+
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 4 (.blk b 2) (.blk b 0) = none := by
+  simp [ptrDiffVal]
+
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 1 (.blk b (2 ^ 63)) (.blk b 0) = none := by
+  have : ¬ InRange .x86_64_linux .long ((((2 ^ 63 : Nat) : Int) - ((0 : Nat) : Int)) / ((1 : Nat) : Int)) := by
+    decide
+  simp only [ptrDiffVal, ite_eq_right_iff]
+  exact fun h => absurd h.2.2.2.2 this
+
+/-- **`c_exec` runs `return p - q;`** for `p` two `int`s past `q`: it
+returns 2. -/
+theorem subPQ_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b (o + 8)))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hl : m.isLiveObject b) :
+    Exec L E log (fun st => st = .ret (.int 2) k a stk m) (.stmt (.ret (some subPQ)) k a stk m) := by
+  have h2 : (((o + 8 : Nat) : Int) - (o : Nat)) / 4 = 2 := by omega
+  have hr : InRange L.target .long ((((o + 8 : Nat) : Int) - (o : Nat)) / 4) := by
+    rw [hT, h2]; decide
+  have hv := subPQ_val hT hbp hbq hdp hdq hp hq hl (by omega) hr
+  rw [h2] at hv
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
 
 /-! ### A `for` loop
 
@@ -735,6 +1125,85 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
 
 
+/-! ### Pointer cells and statements
+
+A memory with an `int t[4]` (block 0) and an `int *p` (block 1) holding
+`&t[0]`: the pointer's cell reads back what was stored, a store
+elsewhere keeps it, and `p++` (`exec_ptrIncDecStmt`) on it, with its
+premises met concretely, leaves `&t[1]` in the cell. -/
+
+def tIntPtr : QualType := .mk (.pointer tInt) {} none
+def lvP : LocalVar := { name := "p", source := "p", type := tIntPtr, align := 8, loc := pos 1 }
+def aP : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvP], body := .null },
+                  locals := fun x => if x = "p" then some 1 else none, va := none }
+/-- `t`, then `p`'s cell, its bytes not yet set. -/
+def mP₀ : Mem := ((Mem.empty.alloc 16 4 []).1.alloc 8 8 []).1
+/-- `p = &t[0]`. -/
+def mP : Mem := storePtrMem mP₀ 1 0 (.blk 0 0)
+
+theorem mP₀_slot : SlotAt mP₀ 1 0 8 8 :=
+  slotAt_of_cellAt (cellAt_alloc (m := (Mem.empty.alloc 16 4 []).1) (size := 8) (align := 8) (owner := .unit)
+    (rl := false) (n := 8) (al := 8) (by decide) (by decide) (by decide) (by decide))
+
+/-- A stored pointer reads back. -/
+theorem mP_cell : ptrCellAt mP 1 0 8 = some (.blk 0 0) := ptrCellAt_storePtrMem mP₀_slot.readAt _
+
+/-- A pointer slot not yet set (its bytes `.undef`, `Decode.ptrIndet`)
+holds no pointer `readPtr` reads. -/
+example : readPtr ⟨LW, aP⟩ mP₀ (.local "p") tIntPtr = none := by decide
+
+/-- Nor do eight integer zero bytes (`Decode.ptrInts`): `readPtr` reads a
+whole pointer's fragments only. -/
+example : readPtr ⟨LW, aP⟩ (storeMem mP₀ 1 8 0) (.local "p") tIntPtr = none := by decide
+
+/-- A store into another block keeps the pointer's cell. -/
+example (n : Nat) (v : Int) : ptrCellAt (storeMem mP 0 n v) 1 0 8 = some (.blk 0 0) := by
+  rw [ptrCellAt_storeMem_ne (by decide)]; exact mP_cell
+
+/-- `p++` moves `p` by one `int`, within `t`. -/
+theorem mP_add : addPtr mP (.blk 0 0) (incBy true 4) = some (.blk 0 4) := by decide
+
+/-- `p++;` on `p`, its premises met: every execution stores `&t[1]`, which
+then reads back. -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
+    Exec LW E log (fun st => st = .stmt .null k aP stk (storePtrMem mP 1 0 (.blk 0 4)) ∧
+        ptrCellAt (storePtrMem mP 1 0 (.blk 0 4)) 1 0 8 = some (.blk 0 4))
+      (.stmt (.expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tIntPtr .lvalue (pos 1)) 4) tIntPtr .rvalue
+        (pos 2))) k aP stk mP) := by
+  have hslot : SlotAt mP 1 0 8 8 := by unfold mP; exact slotAt_storePtrMem mP₀_slot
+  refine exec_ptrIncDecStmt (pre := false) ⟨⟨.local "p", tIntPtr, pos 1, rfl, rfl, by decide, rfl, rfl⟩, mP_cell, hslot,
+    mP_add⟩ (.done ⟨rfl, ptrCellAt_storePtrMem hslot.readAt _⟩)
+
+/-- `int *e = <pure pointer>;` stores the pointer: its cell then reads it. -/
+example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
+    {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} (hb : a.locals "e" = some b) (hlv : a.localVar "e" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hc : SlotAt m b 0 8 8) (hv : ptrVal ⟨L, a⟩ m e = some q) :
+    Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q)
+      (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
+  exec_initPtr hb hlv hcomp hbf hacc hvol hc.readAt hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc.readAt q⟩)
+
+/-- `int *const e = <pure pointer>;` initialises a read-only block too
+(`ReadAt`: no writability, C17 6.7.3p6 and 6.7.9p11). -/
+example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
+    {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} {blk : Block} (hb : a.locals "e" = some b)
+    (hlv : a.localVar "e" = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hblk : m.blocks b = some blk) (hok : ReadOK blk 0 8 8) (hro : blk.isWritable = false)
+    (hv : ptrVal ⟨L, a⟩ m e = some q) :
+    Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q ∧ ¬ SlotAt m b 0 8 8)
+      (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
+  exec_initPtr hb hlv hcomp hbf hacc hvol ⟨blk, hblk, hok⟩ hv
+    (.done ⟨_, rfl, ptrCellAt_storePtrMem ⟨blk, hblk, hok⟩ q,
+      fun ⟨blk', hb', _, hw⟩ => by rw [hblk] at hb'; cases hb'; simp [hro] at hw⟩)
+
+/-- `const long d = 7;` into a readable block reads back 7
+(`cellValAt_storeMem_eq`). -/
+example {m : Mem} {b : BlockId} (h : ReadAt m b 0 8 8) : cellValAt (storeMem m b 8 7) b 0 8 true 8 = some 7 :=
+  cellValAt_storeMem_eq h (by decide)
+
 /-! ### `c_exec` at its edges -/
 
 section Edges
@@ -808,6 +1277,397 @@ example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a s
     Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
   c_exec
   exact h
+
+/-- `return -INT_MIN;` has no value, so `c_exec` leaves the goal as it is
+rather than applying `exec_ret_auto` with a side condition that is false. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some negMinE)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some negMinE)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `-x` of a floating kind is outside `pureVal` (`arithIntOf`), whatever
+its operand's type: `c_exec` leaves the goal as it is (`pureShape`'s
+screening of the kind; the operand's type `tp` is unknown, so no side
+condition would be decided false). -/
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `return *p;` for a `volatile` pointer variable `p` is outside
+`pureVal` (`readPtr` reads no `volatile` object): `c_exec` leaves the
+goal as it is (`ptrTyShape`; the pointee type `tq` is unknown, so no side
+condition would be decided false). -/
+example {Q : State → Prop} {tq : QualType}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A relational pointer comparison is no condition `condVal` takes:
+`c_exec` leaves the `while` as it is (the side condition is decided
+false). -/
+example {Q : State → Prop} {body : Stmt}
+    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
+      body) k a stk m)) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
+      body) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer comparison with an operand outside `ptrVal` (a null pointer
+constant, `nullToPointer`) is no condition `condVal` takes: `c_exec`
+leaves the `while` as it is (`condShape`; `p`'s cell is unknown, so the
+side condition would not be decided false). -/
+example {Q : State → Prop} {body : Stmt}
+    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      body) k a stk m)) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      body) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer difference with an operand outside `ptrVal` (a null pointer
+constant, `nullToPointer`) is no pure expression: `c_exec` leaves the
+`return` as it is (`pureShape`; `p`'s cell is unknown, so the side
+condition would not be decided false). -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+-- The screens of both operands of a pointer comparison and of a pointer
+-- difference, checked directly (not through a side condition decided
+-- false): a null pointer constant on either side is refused, two pointer
+-- reads are not.
+run_elab do
+  let shape (f : Lean.Expr → Lean.Meta.MetaM Bool) (stx : Lean.Term) : Lean.Elab.Term.TermElabM Bool := do
+    let e ← Lean.Elab.Term.elabTerm stx (some (Lean.mkConst ``LeanCFrontend.Ast.Expr))
+    Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing
+    f (← Lean.instantiateMVars e)
+  let ok ← shape VerifiedCC.Logic.CExec.condShape
+    (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1) (ptrRd "q" 2) false) tInt .rvalue (pos 1)))
+  let l ← shape VerifiedCC.Logic.CExec.condShape
+    (← `(.mk (.cmp .ne .pointer (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1))
+      (ptrRd "p" 2) false) tInt .rvalue (pos 1)))
+  let r ← shape VerifiedCC.Logic.CExec.condShape
+    (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1)))
+  unless ok && !l && !r do throwError "condShape: pointer comparison operands ({ok}, {l}, {r})"
+  let ok ← shape VerifiedCC.Logic.CExec.pureShape
+    (← `(.mk (.ptrDiff (ptrRd "p" 1) (ptrRd "q" 2) 4) tLong .rvalue (pos 1)))
+  let l ← shape VerifiedCC.Logic.CExec.pureShape
+    (← `(.mk (.ptrDiff (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1)) (ptrRd "p" 2) 4)
+      tLong .rvalue (pos 1)))
+  let r ← shape VerifiedCC.Logic.CExec.pureShape
+    (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4)
+      tLong .rvalue (pos 1)))
+  unless ok && !l && !r do throwError "pureShape: pointer difference operands ({ok}, {l}, {r})"
+  -- The operand of `!` and the left operand of `&&` and `||` are
+  -- evaluated, so are screened: `!p++`, `p++ && 0` and `p++ || 1` are not
+  -- conditions.
+  let n ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logNot (incPU 1)) tInt .rvalue (pos 1)))
+  let an ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logAnd (incPU 1) (lit 0 4)) tInt .rvalue (pos 1)))
+  let o ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logOr (incPU 1) (lit 1 4)) tInt .rvalue (pos 1)))
+  unless !n && !an && !o do throwError "condShape: !, && and || operands ({n}, {an}, {o})"
+
+def orOne : Expr := .mk (.logOr (lit 1 1) (incPU 6)) tInt .rvalue (pos 3)
+
+/-- `if (1 || p++)`: the condition's value is computed (`condVal`, `p++`
+skipped), and the `else` closed without an equation in the context. -/
+example {Q : State → Prop} {t e : Stmt} (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m')) :
+    Exec L E log Q (.stmt (.ite orOne t e) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `while (1 || p++)`. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile orOne body k) a stk m')) :
+    Exec L E log Q (.stmt (.while orOne body) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `for (; 1 || p++;)`. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopFor (some orOne) none body .none k) a stk m')) :
+    Exec L E log Q (.stmt (.for (some orOne) none body .none) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The discharger sees the side condition as it is first, about the
+observing memory `m` (not the observed `m₀`): the discharger here closes
+only that exact goal, from a hypothesis no evaluation uses. -/
+example {Q : State → Prop} {m₀ : Mem} {x y : Expr} {t e : Stmt} (_ho : Observed m₀ m)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec (disch := (guard_target =~
+    ((condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome = true); exact hv))
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
+
+/-- The same for a pure `return`. -/
+example {m₀ : Mem} {x : Expr} (_ho : Observed m₀ m) (hv : (pureVal ⟨L, a⟩ m x).isSome = true) :
+    Exec L E log (fun st => ∃ v, st = .ret (.int v) k a stk m) (.stmt (.ret (some x)) k a stk m) := by
+  c_exec (disch := (guard_target =~ ((pureVal ⟨L, a⟩ m x).isSome = true); exact hv))
+  exact .done ⟨_, rfl⟩
+
+/-- A rule whose side condition is false in the memory observed
+(`condVal … m₀ c = none`, `Observed m₀ m`) is not applied: the goal is
+left as it was. -/
+example {Q : State → Prop} {m₀ : Mem} {x y : Expr} {t e : Stmt} (_ho : Observed m₀ m)
+    (_hn : condVal ⟨L, a⟩ m₀ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = none)
+    (h : Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m)) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact h
+
+/-- The same for a pure `return` (`pureVal … m₀ x = none`). -/
+example {Q : State → Prop} {m₀ : Mem} {x : Expr} (_ho : Observed m₀ m) (_hn : pureVal ⟨L, a⟩ m₀ x = none)
+    (h : Exec L E log Q (.stmt (.ret (some x)) k a stk m)) : Exec L E log Q (.stmt (.ret (some x)) k a stk m) := by
+  c_exec
+  exact h
+
+/-! The normal form (`CExec.normalize`): facts about any memory a chain of
+observations relates to the current one, and condition values stated with
+either evaluator. -/
+
+/-- A fact at the middle of a chain `m₀ → m₁ → m` decides the test in `m`:
+its side condition and its refuted branch. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hv : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- The same for an integer test, `if (n)`. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hv : pureVal ⟨L, a⟩ m₁ (rdU "n" tInt 1) = some 0) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  c_exec
+  exact hf
+
+/-- A fact on another observation of a common origin `m₀`. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₀ m)
+    (_hv : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- A side condition false at the middle of a chain: the rule is rolled
+back. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hn : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = none)
+    (h : Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m)) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A repeated test entered in an observed memory (`Observed m₀ m`): the
+outer branch hypothesis and the inner one meet in the normal form, so the
+inner `else` is refuted. -/
+example {Q : State → Prop} {m₀ : Mem} {x y : Expr} (_ho : Observed m₀ m)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → ∀ m'', Observed m' m'' → Exec L E log Q (.stmt .null k a stk m''))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))
+      (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) .null (.ret none)) .null) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› _ ‹_› | exact hf _ ‹_›
+
+/-- `if (n)`, a pure test, decided by a `condVal` fact
+(`condVal_eq_pureVal`). -/
+example {Q : State → Prop} {t e : Stmt} (_hz : condVal ⟨L, a⟩ m (rdU "n" tInt 1) = some 0)
+    (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  c_exec
+  exact hf
+
+/-! Failing checks are skipped: `c_exec` finishes and leaves the goals. -/
+
+/-- A cycle of observations (`Observed m n`, `Observed n m`): the normal
+form's rewriting reaches the recursion depth, and is skipped, in the
+discharge, the rollback and the refutation alike. -/
+example {Q : State → Prop} {n : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m n) (_ho₂ : Observed n m)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec (disch := fail)
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
+  · exact hv
+
+/-- An equation that rewrites to itself (`condVal_cvalOf`: `condVal … c`
+is `some (cvalOf … c)`, whose unfolding is `condVal … c` again): the
+evaluation reaches the recursion depth, and is skipped. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  have _h := condVal_cvalOf hv
+  c_exec (disch := fail)
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
+  · exact hv
+
+/-- The same for a pure test (`pureVal_valOf`). -/
+example {Q : State → Prop} {t e : Stmt} (hv : (pureVal ⟨L, a⟩ m (rdU "n" tInt 1)).isSome = true)
+    (ht : Exec L E log Q (.stmt t k a stk m)) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  have _h := pureVal_valOf hv
+  c_exec (disch := fail)
+  · exact ht
+  · exact hf
+  · exact hv
+
+/-- A memory with `n` more records of the same same-block comparison. -/
+def chainObs : Nat → Mem → Mem
+  | 0, m => m
+  | n + 1, m => (chainObs n m).observe (.blk 0 0) (.blk 0 0) true
+
+set_option maxRecDepth 128 in
+/-- An observation whose two memories are only told apart by a deep
+unfolding: collecting the normal form's rewrites (`observedLemmas`)
+reaches the recursion depth, and is skipped. -/
+example {Q : State → Prop} {t e : Stmt} (_ho : Observed (chainObs 299 m) (chainObs 300 m))
+    (hv : (pureVal ⟨L, a⟩ m (rdU "n" tInt 1)).isSome = true)
+    (ht : Exec L E log Q (.stmt t k a stk m)) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  c_exec (disch := fail)
+  · exact ht
+  · exact hf
+  · exact hv
+
+/-! Evaluation (`CExec.evalPrep`): a short circuit computed from the
+expression, and an operand's value given by the context, inside a larger
+condition. -/
+
+def mul23 : Expr := .mk (.arith .mul (.signed 32) (lit 2 1) (lit 3 2) false) tInt .rvalue (pos 1)
+def orMulN : Expr := .mk (.logOr mul23 (rdU "n" tInt 5)) tInt .rvalue (pos 3)
+
+/-- `if (2 * 3 || n)`: `n` skipped, the `else` impossible. -/
+example {Q : State → Prop} {t e : Stmt} (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m')) :
+    Exec L E log Q (.stmt (.ite orMulN t e) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `while (2 * 3 || n)`: no exit. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile orMulN body k) a stk m')) :
+    Exec L E log Q (.stmt (.while orMulN body) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `for (; 2 * 3 || n;)`. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopFor (some orMulN) none body .none k) a stk m')) :
+    Exec L E log Q (.stmt (.for (some orMulN) none body .none) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- `if (c || p++)` with `c`'s value 1 given: the side condition and the
+`else` are decided by `c`'s value. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.logOr (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) (incPU 6))
+      tInt .rvalue (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- `if (c && p++)` with `c`'s value 1 given: `p++` is needed, outside
+`condVal`, so the side condition is false and the rule is not applied. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (h : Exec L E log Q (.stmt (.ite (.mk (.logAnd (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))
+      (incPU 6)) tInt .rvalue (pos 3)) t e) k a stk m)) :
+    Exec L E log Q (.stmt (.ite (.mk (.logAnd (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) (incPU 6))
+      tInt .rvalue (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (!c)` with `c`'s value 1 given: the side condition and the `then`
+are decided. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.logNot (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))) tInt .rvalue
+      (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- A branch refuted by a condition's value in the context
+(`condVal … = some 0`): only the `else` is left. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (hz : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- The same the other way round (`some 0 = condVal …`), the side
+condition too (by evaluation, `CExec.evalPrep`). -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hz : some 0 = condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- **A repeated condition**, `if (c) { if (c) ; else return; }`: the
+inner test is in a memory observing the outer's, which keeps `c`'s value
+(`Observed.condVal_eq`), so its side condition is the outer's and its
+`else` is refuted. -/
+example {Q : State → Prop} {x y : Expr}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → ∀ m'', Observed m' m'' → Exec L E log Q (.stmt .null k a stk m''))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))
+      (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1)) .null (.ret none)) .null) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› _ ‹_› | exact hf _ ‹_›
+
+/-- A `for` on a pointer comparison takes the condition rule: each
+branch is in an observed memory. -/
+example {Q : State → Prop} {x y : Expr}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q
+      (.stmt (.for (some (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))) none .null .none) k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q
+      (.stmt (.for (some (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))) none .null .none) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
+
+/-- A pointer comparison of operands of unknown shape is a condition, not
+a pure expression (`pureShape`): `c_exec` takes the condition rule. -/
+example {Q : State → Prop} {x y : Expr} {body : Stmt}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q
+      (.stmt body (.loopWhile (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) body k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) body) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
 
 /-- A `for` step that is not a constructor: no rule, and the goal left. -/
 example {Q : State → Prop} {st : Option Expr}
@@ -957,7 +1817,6 @@ example {e : Expr} (hz : some 0 = pureVal ⟨L, a⟩ m e) :
     Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e (.expr incS) .null) k a stk m) := by
   c_exec
   exact .done rfl
-  simp [← hz]
 
 /-- An expression whose node is stuck on a variable is unknown, not
 outside the rules: with its value given, `return` runs. -/

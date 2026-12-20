@@ -471,7 +471,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 
 | Construct | Today on x86-64 | First AArch64 phase | Reason on AArch64 |
 |---|---|---|---|
-| floating objects, values, named-parameter signatures and operations, as the integer slice (`checkAt false`) refuses them (not `sizeof` of a floating type, and not a floating member that only occupies storage, as in `struct S { double x; } g; int main(void) { return sizeof g; }`, which the x86-64 intake accepts and is a parity fixture) | accepted since #692's S3b (`Slice.check` is `checkAt true`; `long double` values and standalone objects, arrays of floating types as objects, floating element accesses, pointers to floating types and qualified ones stay refused, a structure's or union's floating array member being admitted as storage), so the AArch64 refusal is by target | F1 | Kraken has no FP model on AArch64 |
+| floating objects, values, named-parameter signatures and operations, as the integer slice (`checkAt false`) refuses them (not `sizeof` of a floating type, not a floating member that only occupies storage, as in `struct S { double x; } g; int main(void) { return sizeof g; }`, which the x86-64 intake accepts and is a parity fixture, and, since #869, not arrays of `float` and `double` and pointers to them, which `checkAt false` admits as storage and addresses, though no floating value: their element reads and writes need the flag, and a floating element's designator is refused even under `&`, so `&a[1]` and `&*p` are refused there while `a + 1` and `p` are not) | accepted since #692's S3b (`Slice.check` is `checkAt true`), and since #869 arrays of floating types, their element accesses and pointers to them too (`long double` values and standalone objects and qualified floating types stay refused), so the AArch64 refusal is by target | F1 | Kraken has no FP model on AArch64 |
 | unnamed floating arguments of a variadic call (`sink(0, x)` with `float x`) | refused even with the floats flag (`checkVaArgs`) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
@@ -1956,8 +1956,9 @@ reviewed differences.
   (section 2.3), inserted under today's condition: a final `-nostdlib`
   link that contains C compiled in the invocation or discovered unit
   records, so that an assembly-only link with its own `_start` gets no
-  second one. B5b also owns the `-g` change: today `verifiedUnhonoured`
-  (Driver/Build.lean) refuses `-g` for a C input, so B5b makes the
+  second one. B5b also owns the `-g` change: `verifiedUnhonoured`
+  (Driver/Build.lean) accepts `-g` (levels 1 and 2) for x86-64 C input
+  since M11 D1b3a, with line rows from the x86-64 emitter; B5b makes the
   AArch64 target honour it with the debug information B4 supplies, and
   the unwinding gate compiles ordinary C input under `-g`.
 - **B6.** The AArch64 theorems proved (refinement, no unexpected stuck

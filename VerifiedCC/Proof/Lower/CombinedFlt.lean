@@ -503,7 +503,7 @@ theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (hrd : ReadsBelow n₂ er) (hy : er.eval G ρ = some yv) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : FCompStage ρ n₂ a al tl fo er cy cz yv x cs ρ') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : NoVolMem m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m := by
   have hag := fcompStage_agree h
   have hfo := fbinOf_op hty.op
@@ -546,7 +546,7 @@ theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     obtain ⟨bs, he⟩ := encode_lcv hzv
     obtain ⟨m₄', hst'⟩ := store_val hst he
     exact hn ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha)
-      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst'⟩
+      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst' (hnv.hit _ _ _)⟩
 
 /-- **The lowered store of a floating compound assignment is the C
 step**: in the memory before the combined step, the redex steps to the
@@ -663,7 +663,7 @@ theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt f) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : FIncStage ρ n₁ a al f inc x cs ρ') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') :
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : NoVolMem m₁) :
     C.RedWrong ⟨L, A⟩ (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m := by
   have hag := fincStage_agree h
   refine (combinedLoadUB ⟨L, A⟩).fincDec hw hpos hv hacc hs hl fun ht => ?_
@@ -680,7 +680,7 @@ theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     obtain ⟨bs, he⟩ := encode_fltArith hfa'
     obtain ⟨m₂', hst'⟩ := store_val hst he
     exact hn ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha)
-      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst'⟩
+      (by simp only [Expr.eval, Cfg.Temps.set, ite_true]) hst' (hnv.hit _ _ _)⟩
 
 /-- **The lowered store of a floating `++`/`--` is the C step**, or the
 redex is undefined. The value is the new one for a prefix operator, the

@@ -262,8 +262,8 @@ test; it was refused, `slice.type`, before
 that slice), and so are the functions with `void *` and `const void *`
 parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`, `free`,
 `fread`, `fwrite`). Those still refused fail for other reasons:
-`double` results (`atof`, `strtod`) and `_Noreturn`
-(`abort`, `exit`); the variadic ones (`printf`, `sprintf`, `snprintf`)
+`double` results (`atof`, `strtod`); `abort` and `exit`, refused as
+`_Noreturn` before, are in since *`_Noreturn` functions*, below; the variadic ones (`printf`, `sprintf`, `snprintf`)
 are in since *Calls of variadic functions*, below.
 
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
@@ -435,8 +435,8 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
-are only of integer, pointer, array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, floating,
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
@@ -456,7 +456,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);
@@ -546,11 +546,12 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   the function (`[slice.goto]`), one that jumps into the scope of an
   object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
-  one that goes back (its label at or before it) while a block around
-  both has an object declared without an initialiser
-  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
-  but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  one that goes back (its label at or before it) to before the
+  declaration of an object declared without an initialiser in a block
+  it stays in, or inside a block with an object that has no declaration
+  among its items (`[slice.goto-back]`: C17 6.8p3 makes the object
+  indeterminate again when its declaration is reached again;
+  docs/C-SEMANTICS.md, *A declaration reached again*), or over the
   initialisation of a structure, union or array whose block it stays in
   (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or
@@ -872,7 +873,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   buf[8]`, recorded alignment 1, unless a placement or a comparison has
   fixed its alignment) has no step, where C17 defines the placements
   that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-  (blocking, issue #433), a class already admitted through a checked
+  (blocking, issue #925), a class already admitted through a checked
   conversion from an equal-alignment source. Through `void *`
   (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
   later operation that needs the alignment (an `int` load), not at a
@@ -1258,8 +1259,13 @@ relocation label's (that the label has an address is the loaded image's,
   copied from `grw`), the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
-  designated out of order, refused as a hoisted value, see
-  `Slice.checkHoisted`, `slice.init-order`), `tests/lean/IntakeTests.lean`
+  designated out of layout order, refused as a value naming a structure,
+  `Slice.compSelfUseAt?`, whose writes are to character elements that
+  earlier string steps write but no earlier `.store` step stores (a
+  string step adds no path to `selfReadAt?`'s stored list) and no later
+  step stores a nonzero constant into,
+  and beside string steps, see
+  `Slice.checkInitOrder`, `slice.init-order`), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their
   mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,
@@ -1464,10 +1470,272 @@ refused at the definition and the call). `scripts/tracker/classics/powkr.c`, wit
 definitions, is the functions unblocker's only-blocker demo now that
 `gcdkr.c` compiles.
 
+## `_Noreturn` functions (the `functions` unblocker)
+
+The intake accepts functions declared `_Noreturn` (C17 6.7.4p8) or with
+GNU's `noreturn` attribute, which the frontend merges into
+`FunctionDecl.noreturn` over a unit's declarations (the attribute in the
+declaration specifiers or after the declarator, `int f(void)
+__attribute__((noreturn))`; the pinned frontend drops one after a `*`,
+`int *__attribute__((noreturn)) f(void);`, which GCC honours, so that
+function is only more defined here): declarations without
+a body (the C library's `exit` and `abort`, which glibc declares
+`__attribute__((__noreturn__))`; C17 7.22.4.4p1 and 7.22.4.1p1 make them
+`_Noreturn`) and definitions in the units alike. `Slice.checkFunction`
+no longer refuses `f.noreturn`. (C23's `[[noreturn]]` sets the same flag
+in the AST, but the driver does not accept it: it refuses `-std=c23`, and
+the attribute syntax in its default GNU17 dialect.)
+
+The return rules do not change (the restrictions below, at the intake,
+the driver and the link, are new). The C semantics already makes a return from such
+a function undefined: `Step.retNoreturnUB` for a function of the units,
+also one only another unit declares so (`Linked.NoreturnFn`, which reads
+the link's entries, `funDecls`, so a flag held only on another C name of
+a symbol, in `sharedFunctions`, is not seen; the intake refuses that
+case, below). `Step.extRetNoreturnUB` is for one the environment
+defines: it applies to a return that `Step.extRet` would take, one that
+its contract allows, whose operations succeed on memory (`EnvOps`),
+whose result decodes as an ABI value of the result type (`OfAbiRet`),
+and which leaves no live announcement meeting `[lo, sp)` (`¬ RetBreach`,
+#645): when the trace's innermost call in progress (a call in) waits for
+a call out with stack witness `sp`, from that call's `lo`; with no such
+call (a closed `main` calling out, no call in before it) there is no
+range and no breach. A return outside it is the
+environment's violation (`envBad`, `EnvViolation`) when it has the shape
+`RetShape` asks (that of the pending call's result, or, with no pending
+external call at the head of the stack, any shape but `unread`) and
+either its operations are bad (`EnvBadOps`) or they succeed and there is
+no pending external call to return from, the contract refuses it, its
+result does not decode, or it leaves such an announcement (`RetBreach`). An
+allowed, well-shaped return whose result decodes in the memory before
+its operations, and whose operations fail only at placement with no
+successful outcome, is `Step.envPlaceUB` (`EnvRespOK`). A return of the
+wrong shape has no step. So has one whose operations read a byte other
+than memory's before any environment violation (neither `EnvOps` nor
+`EnvBadOps`; `EnvBadOps` takes the first bad operation, so a write to an
+unshared address before such a read makes the return the environment's
+violation), unless a placement fails before that read
+(`Mem.EnvPlaceFail` stops at the first operation whose placement fails):
+then it is `Step.envPlaceUB` when the contract allows it and its result
+decodes in the memory before its operations, and otherwise has a step
+only when `envBad`'s own premises hold. A return whose operations fail
+only at placement, but which the contract refuses or whose result does
+not decode before them, likewise has no `envPlaceUB` step, and is
+`envBad` only under that rule's premises.
+See docs/C-SEMANTICS.md, *Returning from a `_Noreturn` function*. The
+proofs already cover those steps (`Proof/Lower/Progress.lean`, and the
+preservation proofs), and the lowering compiles the calls and returns of
+a `_Noreturn` function as any function's: it does not use the promise.
+
+Refused (`Slice.checkNoreturn`), for every function of the unit given
+to `Slice.check` (the driver checks the unit after pruning: it drops an
+unused internal definition of a system header, with the declarations
+merged into its entry and its shared names, `Slice.prune`, so those are
+not seen; an entry without a body is never pruned, so a standalone
+`_Noreturn int main(void);` is checked even if nothing uses it, though a
+bodyless other C name of a pruned definition's symbol, `static void
+g(void) __asm__("f");` beside an unused `static void f(void) {}` in a
+system header, is pruned with it), its
+entries and the other C names of their symbols (`sharedFunctions`), used
+or not:
+
+* `main` declared `_Noreturn` (or with GNU's attribute), by its C name
+  (`slice.function`, "is _Noreturn; C17 6.7.4p4 forbids a function
+  specifier on main"). 6.7.4p4 is a constraint in a hosted environment.
+  The closed start `closedInitA` gives such a program none
+  (`Linked.noInlineMain`) when the marked `main` is an entry of its unit;
+  `noInlineMain` does not read `sharedFunctions`, where the frontend
+  keeps a marked `main` whose symbol another name also has
+  (`int main(void) __asm__("foo"); _Noreturn int main(void); int
+  foo(void) { return 0; }`), and the
+  intake refuses that one too. The intake also refuses a `_Noreturn`
+  function whose symbol is `main` under another C name
+  (`int entry(void) __asm__("main")`, "is _Noreturn and has the symbol
+  'main'", an intake restriction, not 6.7.4p4; `closedInitA`
+  refuses it too, `main_asm_refused`), even an internal helper
+  `closedInitA` would allow beside another unit's `main`.
+* A `_Noreturn` function whose symbol is not its C name, or whose symbol
+  another C name of the unit shares (`__asm__` labels;
+  `slice.asm-shared`), whatever its linkage: a static one is refused too.
+  The semantics finds the promise by symbol (`Linked.NoreturnFn`), while
+  GCC keeps it on the declarations of the name, so a return from a call
+  through another name of the symbol would be undefined in the model and
+  not in GNU C.
+
+Refused by the driver when it reads C source, an additional source
+check whose refusals the driver lists after the intake's
+(`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`; a frozen unit's
+AST, `Driver.FrozenIntake`, is taken as given), conservatively, until
+the frontend records only the effective promise (lean-c-frontend #379;
+the rules are then deleted; temporary until the frontend pin reaches
+lean-c-frontend d2e1ee74 (#379)): a `noreturn` that GCC can ignore, and then
+compile the function's return. Five checks. The first two are over the
+preprocessed tokens cut into pieces at `;`, `{` and `}` at depth zero: outside
+parentheses and brackets (a statement expression, or a compound literal
+under `sizeof` or `__typeof__` or in an array bound), a structure,
+union or enumeration body, and, for a `{`, after an `=` in the piece
+(an initialiser, compound literals in it included); a declaration, or a
+prototype-form definition's part before its body, is in one piece (an
+old-style definition's parameter declarations, C17 6.9.1, are cut at
+their `;`, the first sharing a piece with the function's header), which may hold more, as a `for` header does, so adding only
+refusals:
+
+* a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
+  `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
+  `copy`) in a piece with a `noreturn` attribute, a `_Noreturn` or the
+  name of a function with the flag (which of the two GCC ignores depends
+  on their order and positions; a parameter or member of that name
+  counts too);
+* a GNU `noreturn` in a piece with `typedef` or a parenthesised pointer
+  declarator, where it can be in a type position;
+* (over the elaborated unit's names) a function with the flag whose name
+  GCC declares as a built-in with a conflicting attribute, with nothing in the source to say so
+  (`__attribute__((noreturn)) int abs(int);`, `abs` being `const`; the
+  explicit spelling `__builtin_abs` too), the
+  union of the names probed from GCC 11.5 and 14
+  (`scripts/probe-noreturn-builtins.sh`, which writes
+  `scripts/noreturn-builtins.txt` and the table
+  `Driver/NoreturnBuiltins.lean`; `tests/run.sh` checks the table is the
+  list's rendering), whatever the promise's spelling; the probe counts
+  GCC's warning in its built-in form and, for the built-in candidates,
+  its plain conflict form (`realloc` and `__builtin_realloc`, with
+  `alloc_size` and `warn_unused_result`), and fails, writing nothing,
+  on a compile exit status above 1 under `-pass-exit-codes`, a fatal
+  diagnostic, a pass that stops before its end marker, a missing
+  control or a compiler that is not its slot's release (GCC 11 and GCC
+  14, by `-dumpfullversion`), staging both files beside their
+  destinations under unique names before renaming them, one run at a
+  time;
+* (over the tokens) the name of a function with the flag not followed
+  by `(`, anywhere:
+  its type can come from a typedef name or `__typeof__` carrying a
+  conflicting attribute the pieces do not show (`typedef int Fn(void)
+  __attribute__((warn_unused_result)); Fn f __attribute__((noreturn));`,
+  or `__typeof__(realloc) f`), so a declaration through a typedef name or
+  `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
+  the name used as a value are all refused, conservatively, the scan
+  not telling these forms apart;
+* (over the built-in preprocessor's feature queries) a query whose
+  answer can differ from GCC's and select a promise or a conflict GCC
+  does not see the same way: every `__has_attribute`,
+  `__has_c_attribute` or `__has_cpp_attribute` query on `noreturn` (or
+  `_Noreturn`), and a scoped (`gnu::`, `__gnu__::`) or
+  `__has_cpp_attribute` query on a conflicting attribute
+  (`NoreturnAttr.queryRefused`). A plain `__has_attribute` on a
+  conflicting attribute, which GCC 11.5 and 14 answer 1 in every
+  dialect and the frontend 0, is answered 1 by the driver
+  (`NoreturnAttr.queryAnswer?`), so the unit (glibc's `<sys/cdefs.h>`
+  among them) selects GCC's declarations and the piece check sees their
+  attributes; a plain `__has_c_attribute` on one is 0 for both.
+
+Tests: `tests/run.sh` (each attribute but `copy`, which the pinned
+frontend refuses first, in both orders, a redeclaration, a
+type position, a structure body in the declaration, `abs`, `strlen`,
+`realloc` and `__builtin_realloc`, a typedef name and `__typeof__`
+carrying a conflict, feature queries selecting a conflict or a promise,
+GCC's returning compilation of the structure, built-in, `realloc`,
+typedef and query cases, and the controls, `exit` among them) and `DriverTests.noreturn_attrs` (`copy`
+in both orders, an initialiser's braces and a compound literal in one,
+compound literals and a statement expression inside parentheses) and
+`noreturn_builtins` (the refused names, `__builtin_abs` and `realloc`
+among them) and `noreturn_bare_name` (the name without a `(`: typedef
+and `__typeof__` declarations, `__typeof__(g)`, `(h)`, a value use; and
+calls, which are not refused) and `noreturn_queries` (which queries are
+refused and which answered). The driver is untrusted, so these rules have no
+mutations.
+
+Refused at the link, which no unit's intake can see when the marked
+declaration and the other C name are in different units: a symbol that any
+declaration in the units declares `_Noreturn` with more than one C name
+there, over the external-linkage entries and the `sharedFunctions` of
+every unit (a `static f` and another unit's external `r` with assembler
+name `f` are separate functions, C17 6.2.2p2–3, and pass)
+(`Linked.noreturnNamesOK`, the field `Linked.WF.noreturnNames`: the
+refinement theorem's premise `(srcOf T units).WF` and the source
+semantics' start, `openInit`, exclude such a link, and the driver's link
+check, `CLinkCheck.wfCore`, refuses it on a checked link (one the driver
+checks; a hosted link it reports as unchecked, such as one with
+`-Wl,-z,lazy`, skips it, and `-fvcc-require-image-check` makes such a
+link fail instead) and when replaying an image of C units only (a replay
+mixing a registry unit skips the C well-formedness check), `tests/run.sh`; **model restriction**, issue #875 would admit it
+by matching the promise by identifier). An
+example is `__attribute__((noreturn)) int f(int);` in one unit and
+`int r(int) __asm__("f"); int r(int n) { ... }` in another, in either
+order and with the attribute on either name, and with the mark only on a
+`sharedFunctions` entry (`SemTestsLinkAttrs.noreturn_two_names_refused`,
+`noreturn_two_names_shared_refused`; mutations
+`la-noreturn-names-any`, `la-noreturn-names-shared`). The same pair
+without the attribute, and a `_Noreturn` `f` with another unit's
+definition of `f`, are admitted (`noreturn_names_admitted`). Two of the refused
+examples (the promise on the assembler-named `r`, and a mark only on a
+`sharedFunctions` entry) are also refused by that unit's intake
+(`checkNoreturn`); they test the link guard on its own. A foreign
+object's definition has no C name and is not checked.
+
+An alias is not a second C name: resolution redirects an alias's
+declarations to its target (`Linked.resolveFun`): every entry
+(`functions`) of the identifier of an alias definition of the symbol
+(`Linked.aliasCName`), in any unit and under any assembler name
+(`void stop_alias(void);` in another unit, C17 6.2.2p2), takes the C
+name of the target's definition (`Linked.defCName`, which is not its
+symbol for `_Noreturn void stop(void) __asm__("t")` with an alias of
+`"t"`). So `_Noreturn void stop(void)` with `void stop_alias(void)
+__attribute__((alias("stop")));` links, also with a prototype of
+`stop_alias` in another unit, and with `void a(void) __asm__("b")
+__attribute__((alias("stop")));` and another unit's `void a(void)
+__asm__("b");` (`SemTestsLinkAttrs.noreturn_alias_resolved`,
+`noreturn_alias_decls_resolved`, `noreturn_alias_identifier`; mutations
+`la-alias-name`, `la-alias-decls`, `la-alias-identifier`,
+`la-alias-defname`). Any other declaration with the alias's symbol keeps
+its own C name, which is a second C name of the target's symbol: one
+with it as its assembler name (`void r(void) __asm__("stop_alias");`,
+or `void b(void) __asm__("b");` beside the alias `a` above), the C name
+of a second alias definition of the symbol (a weak one another
+overrides, `noreturn_alias_overridden`), and the unit's other C names of
+the symbol (`sharedFunctions`, the alias's identifier among them), whose
+symbols resolution redirects too (`Linked.resolveShared`,
+`noreturn_alias_shared`, `la-alias-shared`). An identifier spelled as
+the target's own (`void stop(void) __asm__("b");` beside the alias `a`)
+is no second C name: it is the target's identifier, the same function
+by 6.2.2p2, whose promise is its own. In the other order of the units,
+`aliasCName` can pick such a declaration if it is itself an alias
+definition, and then the link is refused, conservatively
+(`noreturn_alias_target_spelling`).
+Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
+not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
+the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and
+an inline-only entry declared `_Noreturn` or reached by such a
+declaration (`ResolveOK.inlineNoreturn`, which reads the link's entries).
+The intake refuses an inline-only entry of the unit (`checkFunction`) and
+calls through another name of a shared symbol (`checkCallee`,
+`slice.asm-shared`). An inline-only body in `sharedFunctions` that no
+call reaches (`int g(void) __asm__("f"); int g(void) { return 2; }
+inline int f(void) { return 1; }`) is checked by neither: no
+inline-specific link rule reads it (`inlineNoreturn` and
+`Linked.WF.noInlineOnly` read only the entries), and no execution
+reaches it. The `_Noreturn` rules still read it: marked (`inline
+_Noreturn int f(void)`), it is refused by the intake (`checkNoreturn`,
+its symbol having another C name) and by the link
+(`Linked.WF.noreturnNames`), whether a call reaches it or not.
+
+Tests: `tests/intake/accept-libc/noreturn.c` (replacing the rejection
+fixture `noreturn.c`: `exit` and `abort` called, a `_Noreturn`
+declaration of a definition without the specifier, and a static
+function with GNU's attribute; run against gcc, with its library calls:
+execution coverage for `exit`, compile coverage only for `abort`, whose
+call is on a path the run does not take),
+`tests/intake/reject/noreturn-main.c` and the GNU-attribute form of it
+in `tests/run.sh`, each checked by its message, and
+`tests/lean/IntakeTests.lean` (`noreturn_checked`,
+`noreturn_checked_names`, with the mutations `nr-main-accepted`,
+`nr-main-symbol`, `nr-main-name`, `nr-asm-accepted`,
+`nr-shared-accepted` and `nr-unused-decls`).
+
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
 The intake accepts objects whose type is an array of arrays of an
-integer or pointer type of the slice, to any depth (`int m[2][3]`,
+integer or pointer type of the slice (and since #869 of an unqualified
+`float` or `double`, docs/design/FLOATS.md section 17), to any depth (`int m[2][3]`,
 `unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
 (`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
 state_t[4][4]`), with what C17 does with them: the decay of an array of
@@ -1480,7 +1748,8 @@ while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it 
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
-  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  target only, never a value's type (as `Slice.Ty.flt` is, since #869,
+  for an unqualified `float` or `double` element or target). `Slice.QualType.elem?` gives it: a
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and
