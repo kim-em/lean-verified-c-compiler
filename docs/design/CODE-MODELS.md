@@ -1149,28 +1149,25 @@ names another, and that PR may refine, merge or replace them.
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
-  creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify.
-  The R3 premise (docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a) states which: while an announcement
-  is live, no byte in its range belongs to an object or subobject whose
-  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
-  6.7.3). For example, a caller's `volatile int x` passed as
-  `(int *)&x` is not announced: the export would get an unqualified
-  writable block, and a read through a non-volatile lvalue, which C17
-  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
-  no type, so the source events cannot tell a qualified announcement
-  from an unqualified one; the premise restricts which real executions
-  the guarantee covers instead of being a source-level `envBad` case.
-  (#645's Q2 made a breach of a caller-side premise the environment's
-  violation, `envBad`; for qualified objects ruling R3(a) keeps the
-  premise instead. An allocation over a held range, after operations
-  that are each possible, is a bad operation (`EnvBadOps.allocBad`),
-  and the two stack-ownership breaches below need a response of an
-  admissible shape whose operations have an outcome; each is then
-  `envBad`.)
-  Carrying source-level qualifiers in the announcement is the later
-  alternative, through Kim's review with the D4 text. Once announced,
+  creates a writable source block with no volatile bytes, also when
+  the announced storage is a host object defined `const` or `volatile`
+  (a caller's `volatile int x` passed as `(int *)&x`, say). The source
+  is then more defined than C17 6.7.3p7 makes it: a store with the
+  `const` cast away, or a read of `x` through a non-volatile lvalue, is
+  defined (docs/C-SEMANTICS.md, row c17-60 and restriction 8 (a)). That
+  is sound: the compiled code makes the same plain accesses, read-only
+  storage cannot be announced (`Open.Ops.alloc`), and changes outside
+  the modelled steps are outside the guarantee (docs/TRUST.md,
+  *Volatile objects*). The R3 premise #645's PR C2a added for this
+  case was removed (ledger 173 B), as no proof or soundness argument
+  used it. (#645's Q2 made a breach of a caller-side premise the
+  environment's violation, `envBad`. An allocation over a held range,
+  after operations that are each possible, is a bad operation
+  (`EnvBadOps.allocBad`), and the two stack-ownership breaches below
+  need a response of an admissible shape whose operations have an
+  outcome; each is then `envBad`.)
+  A read-only announcement, so that `const` input in read-only storage
+  can be passed, is restriction 8 (a)'s TODO (#926). Once announced,
   a stack buffer is a shared object. It must keep its contents between
   calls except for listed writes, and it must stay mapped with the
   access the contract grants it (read and write) until the

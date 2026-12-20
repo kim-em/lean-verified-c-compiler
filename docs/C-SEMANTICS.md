@@ -12865,7 +12865,13 @@ justified*):
    subsequent call to `strerror` may overwrite it) can be writable memory of the C library's,
    which an allocation can announce where the allocation's guards allow
    (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
-   writable in the source, where C17 forbids the program to modify it; (b) foreign data inside the
+   writable in the source, where C17 forbids the program to modify it.
+   The same holds of a host object defined `const` in writable storage
+   (a caller's automatic `const int a[4]`, passed as `(int *)a`): its
+   announced block is writable, so a store through the pointer, which
+   6.7.3p6 makes undefined, is defined here, and a
+   read is defined, as in C17. A host object defined `volatile` gets
+   no volatile bytes (`c17-60`, *Volatile accesses*); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
