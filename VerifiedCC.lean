@@ -148,10 +148,12 @@ import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
 import VerifiedCC.Compile.PosTests
+import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Compile.OpenLoadedTests
@@ -174,6 +176,7 @@ import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
@@ -294,6 +297,7 @@ import VerifiedCC.Proof.Select.Rel
 import VerifiedCC.Proof.Select.Sim
 import VerifiedCC.Proof.Select.Calls
 import VerifiedCC.Proof.Select.Terms
+import VerifiedCC.Proof.Select.Vol
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.State
@@ -477,6 +481,7 @@ import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.SemTestsLostFrag
+import VerifiedCC.C.SemTestsLostFragAgg
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot

@@ -96,6 +96,11 @@ def directOf : Ast.Expr → Option String
   | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
   | _ => none
 
+/-- A structure the lowering of an assignment copies (`rvalueNode`): one
+the slice assigns (`Slice.copyOk`, so of no padding byte), of size `sz`. -/
+def AggCopy (X : ECtx) (k sz : Nat) : Prop :=
+  Frontend.Slice.copyOk X.P.composites k = true ∧ C.objSize X.T X.P.composites (.composite k) = some sz
+
 mutual
 /-- `rvalue X e`, from fresh temporary `n`: emits `code`, returns `r`,
 next fresh temporary `n'`. -/
@@ -228,6 +233,14 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | assign {fl lv rv ty c l n cl a n₁ t cr v n₂ al} : LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
       LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
       LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
+  /-- A structure assignment `lv = e` (`e` under its lvalue conversion,
+  `Red.loadAgg`, then `Red.assignAgg`): the two addresses, then the `copy`
+  of the structure's size. No result: `Typed` admits it only where its
+  value is discarded. -/
+  | assignAgg {fl lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe) rty c' l' →
+      lv.ty.ty = .composite k → LowLAt X fl lv n cl a n₁ → LowLAt X fl e n₁ ce b n₂ →
+      AggCopy X k sz →
+      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
   | compound {fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       LowLAt X fl lv n cl a n₁ → LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →

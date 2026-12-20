@@ -145,8 +145,26 @@ theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.IS
     MxSyms G (selInstr opt i k).1 := by
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
     rintro _ _ _ _ rfl; exact hc
-  rw [selInstr_tile opt hnc]
-  exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
+  cases hv : Cfg.isVol i
+  · rw [selInstr_tile opt hnc hv]
+    exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
+  · cases i with
+    | vload x p al q =>
+      rw [selInstr_vload]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      exact (MxSyms.of_codeIn ha.1).append (MxSyms.one fun g hg => by
+        rw [instrSyms_eq] at hg; exact ha.2.2 g (by simpa [Mx.Instr.refSyms] using hg))
+    | vstore p v al =>
+      rw [selInstr_vstore]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+      have hv' := selExpr_syms opt v (selAddr (ET opt) p k).2.2 h.2
+      refine ((MxSyms.of_codeIn ha.1).append hv'.1).append (MxSyms.one fun g hg => ?_)
+      rw [instrSyms_eq] at hg
+      simp only [Mx.Instr.refSyms, List.mem_append] at hg
+      rcases hg with hg | hg
+      · exact ha.2.2 g hg
+      · revert hg hv'; cases (ET opt _ v (selAddr (ET opt) p k).2.2).2.1 <;> simp [OpNoMem, Mx.Opnd.refSyms]
+    | _ => simp [Cfg.isVol] at hv
 
 end
 
