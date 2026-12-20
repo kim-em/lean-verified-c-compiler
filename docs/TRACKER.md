@@ -926,8 +926,9 @@ program has:
   (a unit's, one of foreign code the units' memory includes, or one the
   environment announced) that the library uses after `setvbuf(stdout,
   buf, …)` or `setbuf(stdout, buf)` supplied it (defined C17 when made
-  first on the stream, with a writable array of the size passed, or
-  `BUFSIZ`, that lives long enough, 7.21.5.6p2, 7.21.5.5p2), which `putchar` would then write, or read to flush it:
+  first on the stream, but for an unsuccessful `setvbuf`, with a
+  writable array of the size passed, or `BUFSIZ`, that lives until the
+  stream is closed, 7.21.5.6p2, 7.21.5.5p2), which `putchar` would then write, or read to flush it:
   outside the contract from the first such access (the programs call no
   `setvbuf`); foreign code may run inside the library's startup and
   `exit` (a constructor or `atexit` handler, a signal handler, code the
@@ -938,9 +939,10 @@ program has:
   only response after the call in is `.exit`, once `main` has returned,
   with `main`'s value: no `_Exit` from a constructor, no `_Exit` with
   another value or `abort()` ending the process abnormally from an
-  `atexit` handler; so the `.exit` response carries the value `main`
-  returned; whether the process then ends, or blocks in `exit`'s flush,
-  the theorems do not say), and makes only operations the environment may
+  `atexit` handler; so an `.exit` response carries the value `main`
+  returned; `exit`'s flush may instead block after `main` returns, and
+  the trace then ends at the return with no `.exit`; whether the
+  process ends, the theorems do not say), and makes only operations the environment may
   make (`Mem.EnvOps`: it starts no thread, among others); foreign code
   that runs inside a call of `putchar` (a signal handler, a stream with
   user callbacks) adds no operation the model lists to the call's own
@@ -950,9 +952,9 @@ program has:
   the byte written and returned, or `EOF` with that byte written or
   nothing); the rest of the library's state that `putchar` touches (the
   pointer object `stdout`, the stream's control object and its error
-  indicator) is not modeled memory when `putchar` touches it (no unit
-  uses a declaration of it, or holds a pointer to it that foreign code
-  handed over); and no
+  indicator) is not modeled memory when `putchar` touches it (no block
+  covers it: no unit uses a declaration of it, and the environment
+  announced none of it); and no
   signal ends the process during a call, at
   startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets

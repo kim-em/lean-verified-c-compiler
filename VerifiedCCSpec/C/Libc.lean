@@ -80,8 +80,8 @@ environment announced, `EnvOp.alloc`). A buffer supplied with
 `setvbuf` or `setbuf` can be such memory: on the open stream, before
 any other operation on it but an unsuccessful `setvbuf`,
 `setvbuf(stdout, buf, mode, size)` with a non-null `buf` pointing to a
-writable array of at least `size` bytes that lives as long as the
-stream uses it (or `setbuf(stdout, buf)`, the same
+writable array of at least `size` bytes that lives until the stream
+is closed (footnote 277; or `setbuf(stdout, buf)`, the same
 with `_IOFBF` and `BUFSIZ`, 7.21.5.5p2) is defined C17, and may have the
 library use that array as the stream's buffer (7.21.5.6p2: whether it
 does is the library's choice). When that array is modeled memory, the
@@ -91,7 +91,7 @@ stored before to flush them, 7.21.3p3) are reads and writes
 not allow: from the first call that makes one, the run is outside the
 contract, and the guarantee ends there. A buffer that is not modeled
 (the library's own, or foreign storage the units' memory does not
-include) keeps the contract, whoever installed it. And the call
+include) meets this premise, whoever installed it. And the call
 returns: a
 signal that ends the process during the call (`SIGPIPE`, at its default
 action, writing to a pipe whose reader has closed; 7.14) is outside the
@@ -120,18 +120,20 @@ contracts hold, provided it
    which skips the remaining handlers (whether it flushes the streams
    is implementation-defined, 7.22.4.5p2; glibc's does not): the
    response is still `.exit` with that value, which the contract
-   accepts whatever its operations, so the theorems do not require
-   what the skipped handlers or flush would have written.
+   accepts when its operations meet 1 and the paragraph below, so the
+   theorems do not require what the skipped handlers or flush would
+   have written.
 
 Its operations must also be ones the environment may make
 (`Mem.EnvOps`, as for any response: it starts no thread and does not
 end the main thread while the process goes on, `EnvBadOps`). An
-`atexit` handler that, say, writes to a file a line from storage the
-operations do not model, or frees storage of its own (a listed
-`EnvOp.free` if the environment announced it), keeps these. So do the toolchain's
+`atexit` handler keeps these, whatever it writes to files, when its
+operations, those of any flush its writes trigger included, read no
+modeled memory and are admissible. So do the toolchain's
 own startup and exit hooks in an ordinary link of the programs these
 contracts are used with: the C runtime objects it brings in (GCC's
-`crtbegin.o`, or `crtbeginS.o` in a position-independent executable:
+`crtbegin.o`, `crtbeginS.o` in a position-independent executable, or
+`crtbeginT.o` in a static one:
 `frame_dummy` in `.init_array`, `__do_global_dtors_aux` in
 `.fini_array`), which call no function of the units and return
 control; any code they dispatch (a destructor `__cxa_finalize` runs) is
@@ -160,13 +162,13 @@ own, outside the memory the operations model: the pointer object
 object it points to (on glibc, `_IO_2_1_stdout_` at startup) and its
 error indicator (C17 7.21.1p2, 7.21.7.3p3), and its buffer under the
 premise above. A call of `putchar` that accesses that state while it
-is modeled memory is outside the contract. A unit makes it modeled
-memory through a name (`stdout`; or, on glibc, a declaration of the
-reserved identifier `_IO_2_1_stdout_`, 7.1.3p1): the named object is
-modeled from startup when the unit uses the declaration (references
-it, so that it is one of the unit's symbols, `C.unitSyms`). Or foreign
-code makes it modeled from the point it hands a unit a pointer to it.
-An unused declaration does not (C17 6.9p5): fib's
+is modeled memory is outside the contract. It is modeled while a block
+of the semantics' memory covers it: from startup, when a unit uses a
+declaration of it (`stdout`; or, on glibc, of the reserved identifier
+`_IO_2_1_stdout_`, 7.1.3p1), referencing it so that it is one of the
+unit's symbols (`C.unitSyms`); or from the point the environment
+announces it (`EnvOp.alloc`; a pointer foreign code hands a unit has a
+block only where one covers its address). An unused declaration does not (C17 6.9p5): fib's
 unit declares glibc's `stdout`, through `<stdio.h>`, and never refers
 to it. That argument is about the units' accesses only: it does not
 cover a buffer that `setvbuf` or `setbuf` supplied, which the library
