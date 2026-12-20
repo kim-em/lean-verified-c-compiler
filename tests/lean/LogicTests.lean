@@ -702,6 +702,55 @@ theorem retNe_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   c_exec
   all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
 
+/-! ### Pointer subtraction
+
+`long f(int *p, int *q) { return p - q; }`: the element distance of two
+pointers into one live object (`Red.ptrDiff`, C17 6.5.6p9), a pure
+expression (`pureVal`). -/
+
+def tLong : QualType := .mk (.int .long) {} none
+def subPQ : Expr := .mk (.ptrDiff (ptrRd "p" 33) (ptrRd "q" 37) 4) tLong .rvalue (posU 35)
+
+#guard bodyU? "long f(int *p, int *q) { return p - q; }" == some (.block #[] #[.ret (some subPQ)])
+
+/-- `p - q` for `p` and `q` into one live object, a whole number of
+`int`s apart, is that number. -/
+theorem subPQ_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hl : m.isLiveObject b) (hd : ((o₁ : Int) - o₂) % 4 = 0)
+    (hr : InRange L.target .long (((o₁ : Int) - o₂) / 4)) :
+    pureVal ⟨L, a⟩ m subPQ = some (((o₁ : Int) - o₂) / 4) := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal,
+    liveObjB_iff.mpr hl, hd, hr]
+
+/-- Pointers into different blocks have no difference (C17 6.5.6p9). -/
+theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b b' o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    pureVal ⟨L, a⟩ m subPQ = none := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal, hb]
+
+/-- **`c_exec` runs `return p - q;`** for `p` two `int`s past `q`: it
+returns 2. -/
+theorem subPQ_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b (o + 8)))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hl : m.isLiveObject b) :
+    Exec L E log (fun st => st = .ret (.int 2) k a stk m) (.stmt (.ret (some subPQ)) k a stk m) := by
+  have h2 : (((o + 8 : Nat) : Int) - (o : Nat)) / 4 = 2 := by omega
+  have hr : InRange L.target .long ((((o + 8 : Nat) : Int) - (o : Nat)) / 4) := by
+    rw [hT, h2]; decide
+  have hv := subPQ_val hT hbp hbq hdp hdq hp hq hl (by omega) hr
+  rw [h2] at hv
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
 /-! ### A `for` loop
 
 `int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,
@@ -1096,6 +1145,18 @@ example {Q : State → Prop} {body : Stmt}
     Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
       (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
       body) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer difference with an operand outside `ptrVal` (a null pointer
+constant, `nullToPointer`) is no pure expression: `c_exec` leaves the
+`return` as it is (`pureShape`; `p`'s cell is unknown, so the side
+condition would not be decided false). -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 

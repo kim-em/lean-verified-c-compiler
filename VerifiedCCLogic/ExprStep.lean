@@ -68,6 +68,10 @@ theorem plugRet_PE {X : Ctx} {m : Mem} {r râ‚€ x r' : RExpr} (hp : PlugRet r râ‚
     | logNot _ hk' =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih hk'
+    | ptrDiff _ ha hb =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih ha
+      | 1, hk => simp at hk; subst hk; exact ih hb
   | seqd _ _ => intro e he; cases he
   | pend _ _ => intro e he; cases he
 

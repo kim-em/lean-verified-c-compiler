@@ -301,6 +301,8 @@ partial def pureShape (e : Expr) : MetaM Bool := do
       kh == .anonymous do return false
     operandShape pureShape (argN nargs 2)
   | ``LeanCFrontend.Ast.ExprNode.logNot => operandShape pureShape (argN nargs 0)
+  | ``LeanCFrontend.Ast.ExprNode.ptrDiff =>
+    return (← ptrShape pureShape (argN nargs 0)) && (← ptrShape pureShape (argN nargs 1))
   | .anonymous => return true
   | _ => return false
 
