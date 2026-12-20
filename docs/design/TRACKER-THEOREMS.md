@@ -211,7 +211,13 @@ positive fixture. That compatibility is a fact the AST keeps; which header the
 declaration came through is not (`DeclProvenance` records the file, not
 the include chain), so it is not part of the rule. A unit with only a
 compatible non-prototype declaration does not count (C17 6.2.7,
-6.7.6.3p15). `WorldFits` checks that such a unit exists.
+6.7.6.3p15). `WorldFits` checks that such a unit exists, and also that
+every unit's declaration of the function, and of `stdout`, is
+compatible with glibc's type in that unit's own table: a home with an
+incomplete `struct _IO_FILE` is compatible with a unit that completes
+the same tag with other members, which glibc's is not (C17 6.2.7p1–2,
+6.5.2.2p9), and `ExtDefOK` compares that unit against the home's type
+only. The two-unit fixture is refused in both link orders.
 The `extDefs` records of section 8.4 use the same home.
 
 ### 3.2 Symbol addresses
@@ -319,8 +325,9 @@ startup `c₀` and `syms` with `C.openInit S c₀` and `SymsAt`, some
 execution in `envOf W S syms A` makes an entry of the world's top-level
 caller and reaches its return: F's `retOut` for `.call`, `main`'s return
 for the hosted starts. For a world with output functions, that execution
-has no failed output call (`¬ OutFailed`, section 5), so the universal
-conjunct gives its written text the fact. Without that, a contract that
+has no failed output call (`¬ OutFailed`, section 5), so, for a hosted
+start's `Says` fact, the universal conjunct gives its written text the
+fact; for `.call`, the witness's return is what `Leaves` is about. Without that, a contract that
 admitted only failing outputs would still have a returning execution,
 with `written = []`, a prefix of any text (PLAN.md asks for a successful
 output witness for this reason; its milestone also asks for the process
@@ -418,7 +425,9 @@ the corollary's proof keeps that case. A
 response with no source step at all is not a violation: one of the wrong
 ABI shape (`RetShape`; a call-in's shape, checked as rule 1 of section
 4.1 says), one whose read disagrees with memory before any violating
-operation, or a refused one whose read's exposure has no placement. `EnvViolation`'s design makes it impossible rather
+operation whatever placements its exposures take, or a refused one
+whose read's exposure has no placement (rule 1 of section 4.1 states the
+quantifier). `EnvViolation`'s design makes it impossible rather
 than `envBad`, so that the source cannot pick a response that says
 nothing about the machine's values. So it ends no guarantee: the
 matching relation still has to cover the machine run there.
@@ -460,8 +469,11 @@ fact. Two repairs are implementable:
   - the top-level caller's allocations. `hostedTopAt` and `hostedTopS`,
     like `hostedTop`, admit read-free allocations in the entry, which
     could take the last interval a later exposure (times' `row`) needs.
-    So under this alternative the hosted callers admit no allocation in
-    the entry (a conditional change to their proposed definitions), and
+    So under this alternative the hosted callers of worlds that need
+    the reservation (a row with an exposure) admit no allocation in the
+    entry, a separate caller variant; other worlds, fib's and hanoi's
+    among them, keep `hostedTopAt` with its entry allocations, so their
+    admitted executions do not change. And
     the `argv` and library callers' allocations must leave the reserved
     intervals. The tests include a startup that passes the initial check
     followed by an entry allocation that takes the last eligible interval
@@ -798,10 +810,18 @@ The rules every contract follows:
      `m₁`, an `.envStep []` with no pending call under an accepting top
      contract, and `callInUncovered` in both directions.
 
-     Anything else has no source step through `envBad`: a read that
-     disagrees with memory before any bad operation, or a read whose
-     exposure has no placement (neither arm holds; `Step.envPlaceUB`
-     applies only to a response the contract accepts). A call in whose
+     Anything else has no source step through `envBad`. Both arms are
+     existential over the placements a read's exposure can choose, so a
+     response has no `envBad` step only when no outcome witnesses either
+     arm: one disagreeing read on one placement is not enough. A first
+     read that exposes its target at `0x1000` or at `0x2000`, then
+     `read 0x1000 1`, disagrees on the first placement and is a bad read
+     on the second, so a refused response of that form steps to
+     `envBad` (a fixture with both placements). With that, the no-step
+     cases are a read that disagrees with memory before any bad
+     operation on every outcome, or a read whose exposure has no
+     placement (`Step.envPlaceUB` applies only to a response the
+     contract accepts). A call in whose
      reads make a private zero-parameter function callable, passing it
      one argument, is no breach (`VerifiedCC/C/SemTestsCallInVis.lean`).
      The tests take the same two operations, a bad write and a
@@ -919,9 +939,10 @@ The rules every contract follows:
    responses, and the reads are optional, so a real run that blocks after
    reading is described by the behaviour that omits them. A run whose
    environment reports a read-only response anyway is `envBad` there when
-   its reads complete (`EnvOps`), and the guarantee ends before it; a
-   read that disagrees with memory, or whose exposure has no placement,
-   leaves it with no source step. The tests include all three.
+   its reads complete (`EnvOps`) on some outcome, and the guarantee ends
+   before it; when on every outcome a read disagrees with memory, or an
+   exposure has no placement, it has no source step (rule 1). The tests
+   include all three.
 
 ### 4.2 `putchar`, and `stdout` as an object
 
@@ -1794,10 +1815,16 @@ blocks, bytes, arguments and operations can differ in private blocks and
 placement constraints. And `CImplementsFrom` quantifies over every
 waiting memory with `Inv`, so a hypothesis `R` at the bridge's use would
 not establish it. So, under the headroom alternative, the capacity
-predicate `R` (aligned intervals left for the call's exposures, after
-the entry's operations) is a conjunct of the invariant the bridge is
+predicate `R` is a conjunct of the invariant the bridge is
 instantiated with, `Inv ∧ R`, preserved through the body and at each
-yield. `StartupEstablishes` is then not available for that conjunct, and
+yield. At a fresh entry, `R` asks for aligned intervals for the call's
+exposures still to come; at a yield inside the call, it counts the
+exposures already placed (the `Md5Context` passed to `memcpy` now
+occupies its interval) as satisfied, and asks only for those still to
+come. So `R` is relative to the call's progress, not "the same free
+intervals again": with exactly one eligible interval at entry, the
+context takes it at the `memcpy` call, and the yield's `R` holds (the
+last-eligible-interval fixture). `StartupEstablishes` is then not available for that conjunct, and
 the generic lemma takes instead a proof that `Inv ∧ R` holds at every
 entry admitted from a startup that satisfies the world's headroom
 premise:
@@ -2041,6 +2068,10 @@ The row's `math` and `fact` fields name the module and the theorem.
 
 - **The math module's import closure** has no module of `VerifiedCCSpec`,
   `VerifiedCC`, `Main`, `VerifiedCCLogic` or `TrackerTheorems/Logic`.
+- **The fact is declared in the math module.** The elaborated `fact`
+  constant's declaring module is the row's `math` module, as the checker
+  already checks the declaring module of `program`. A fixture moves the
+  correctly named `fact` into the proof module, refused.
 - **The proofs use the fact.** `c_spec` and `machine_spec` are defined,
   as written, as `c_run.mono (says_of_outcome _ fact)` and
   `machine_run.mono (says_of_outcome _ fact)`, or the conjunction's or
