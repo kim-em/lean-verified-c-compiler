@@ -234,10 +234,10 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
   refine reach_of_rule (fun h => exec_block_nil (exec_nullSeq h)) hP₀ ?_
   -- `hanoi(27, 0, 2, 1)`
   obtain ⟨pl, X, hpre⟩ := pre_of_memOK hL hok₀ hhb₀ hN₀
-  have hes : pureVals ⟨L, mAct u⟩ m₀ (mainArgs l).toList = some [((27 : Nat) : Int), ((0 : Nat) : Int),
-      ((2 : Nat) : Int), ((1 : Nat) : Int)] := by
+  have hes : argVals ⟨L, mAct u⟩ m₀ (mainArgs l).toList = some [.int ((27 : Nat) : Int), .int ((0 : Nat) : Int),
+      .int ((2 : Nat) : Int), .int ((1 : Nat) : Int)] := by
     rw [show (mainArgs l).toList = [cI 27 l[0]!, cI 0 l[1]!, cI 2 l[2]!, cI 1 l[3]!] from rfl]
-    simp only [pureVals, pv_const]; rfl
+    simp only [argVals, argVal, pv_const]; rfl
   refine Exec.reach (exec_hanoiCall (n := 27) (s := 0) (d := 2) (v := 1) (A := 0) (C := 0)
     (Q := fun st => ∃ M, st = .stmt .null _ (mAct u) [] M ∧ Ends bm bk m₀ pl 27 0 2 1 0 0 M) hL
     (body_spec hL E log₀ 27 (by decide)) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) rfl

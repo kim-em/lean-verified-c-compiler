@@ -132,15 +132,15 @@ theorem pv_sepC (l : List SrcPos) :
 
 /-- The first loop's arguments of `blend`. -/
 theorem pv_blend1 (l : List SrcPos) :
-    pureVals (mX L u b) M (blend1Args l).toList = some (bArgs 255 128 0 0 64 255 x) := by
-  simp only [pureVals, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 255) (by decide),
+    argVals (mX L u b) M (blend1Args l).toList = some ((bArgs 255 128 0 0 64 255 x).map .int) := by
+  simp only [argVals, argVal, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 255) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 128) (by decide), pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 0) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 64) (by decide), pv_rdA hT hc]
   rfl
 
 /-- The second loop's arguments of `blend`. -/
 theorem pv_blend2 (hx : x ≤ 255) (l : List SrcPos) :
-    pureVals (mX L u b) M (blend2Args l).toList = some (bArgs x (u32 (255 + 2 ^ 32 - x)) (x / 2) 17 34 51 x) := by
+    argVals (mX L u b) M (blend2Args l).toList = some ((bArgs x (u32 (255 + 2 ^ 32 - x)) (x / 2) 17 34 51 x).map .int) := by
   have hsub : pureVal (mX L u b) M (opU .sub (constU 255 l[2]!) (rdU "a" l[3]! l[4]!) l[5]!) =
       some ((u32 (255 + 2 ^ 32 - x) : Nat) : Int) := by
     rw [pureVal, pv_rdA hT hc]
@@ -150,7 +150,7 @@ theorem pv_blend2 (hx : x ≤ 255) (l : List SrcPos) :
       some ((x / 2 : Nat) : Int) := by
     rw [pureVal, pv_rdA hT hc]
     simp [pureVal, intTy, arithIntOf, intArith, Expr.ty, QualType.ty, QualType.quals, uint_ne_bool]
-  simp only [pureVals, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 17) (by decide),
+  simp only [argVals, argVal, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 17) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 34) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 51) (by decide),
     pv_rdA hT hc, hsub, hdiv]
