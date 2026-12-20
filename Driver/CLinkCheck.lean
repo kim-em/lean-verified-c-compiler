@@ -725,105 +725,59 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
-/-- `volRangesWith`, with an array whose element has some volatile bytes
-but not all kept as its element's size and ranges, not repeated over its
-elements: a summary that two objects of one size share only when their
-ranges agree (`volRangesWith_summ`), so that comparing the ranges of a
-large common array costs no more than comparing one element's. -/
-def volSumm (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat) :
-    QualType → List (Nat × Nat) ⊕ (Nat × List (Nat × Nat))
-  | t@(.mk (.array e _) q _) =>
-    if q.volatile then .inl (wholeRange size) else
-    match typeSize T cs e with
-    | some sz =>
-      if sz = 0 then .inl [] else
-      let rs := volRangesWith T cs tab sz e
-      if rs = [] then .inl []
-      else if rs = [(0, sz)] then .inl (wholeRange (size / sz * sz))
-      else .inr (sz, rs)
-    | none => .inl (volRangesWith T cs tab size t)
-  | t => .inl (volRangesWith T cs tab size t)
+/-- The composite at the end of an array chain of `t`, atomic or not
+(not through a pointer). -/
+def volHeldComp : QualType → Option Nat
+  | .mk (.array e _) _ _ => volHeldComp e
+  | .mk (.composite c) _ _ => some c
+  | .mk (.atomic (.composite c) _ _) _ _ => some c
+  | _ => none
 
-/-- The ranges a summary stands for. -/
-def volExpand (size : Nat) : List (Nat × Nat) ⊕ (Nat × List (Nat × Nat)) → List (Nat × Nat)
-  | .inl rs => rs
-  | .inr (sz, rs) => ((List.range (size / sz)).flatMap fun k => rs.map (shiftRange (k * sz))).foldr pushRange []
+/-- The composites still to look at (`todo`) have a member with a
+volatile part (`C.hasVolatile` of its type, or a composite it holds,
+at any depth): a walk of the table `cs` with the composites seen
+(`seen`), each looked at once, so its cost is the members of the
+composites it reaches. Out of fuel it answers `true` (the caller then
+refuses). -/
+def volMembersB (cs : Array Composite) : Nat → List Nat → Std.HashSet Nat → Bool
+  | 0, _, _ => true
+  | _ + 1, [], _ => false
+  | fuel + 1, c :: todo, seen =>
+    if seen.contains c then volMembersB cs fuel todo seen else
+    match cs[c]? with
+    | none => volMembersB cs fuel todo (seen.insert c)
+    | some k =>
+      k.members.any (fun m => hasVolatile m.type) ||
+        volMembersB cs fuel (k.members.toList.filterMap (volHeldComp ·.type) ++ todo) (seen.insert c)
 
-theorem volRangesWith_summ (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat)
-    (t : QualType) : volRangesWith T cs tab size t = volExpand size (volSumm T cs tab size t) := by
-  rcases t with ⟨ty, q, a⟩
-  cases ty with
-  | array e n =>
-    simp only [volSumm, volRangesWith]
-    by_cases hq : q.volatile = true
-    · simp [hq, volExpand]
-    · simp only [hq, Bool.false_eq_true, if_false]
-      cases typeSize T cs e with
-      | none => rfl
-      | some sz =>
-        simp only
-        by_cases h0 : sz = 0
-        · simp [h0, volExpand]
-        · by_cases h1 : volRangesWith T cs tab sz e = []
-          · simp [h0, h1, volExpand]
-          · by_cases h2 : volRangesWith T cs tab sz e = [(0, sz)]
-            · simp [h0, h2, volExpand]
-            · simp [h0, h1, h2, volExpand]
-  | _ => rfl
+/-- An object of type `t`, with the table `cs`, has a volatile part at
+any depth (`C.VolPart`), or the walk ran out of fuel: decided at the
+cost of the members of the composites it holds, with no volatile ranges
+computed. The fuel covers every composite once and every member's push
+once. -/
+def volPartB (cs : Array Composite) (t : QualType) : Bool :=
+  hasVolatile t ||
+    volMembersB cs (cs.size + cs.foldl (fun n k => n + k.members.size) 0 + 2) (volHeldComp t).toList {}
 
-/-- The largest common object, in bytes, whose volatile bytes the link
-check compares with another common definition's exactly (`volEqB`): 4
-MiB. Above it, only arrays whose element is at most this size, by their
-summaries (`volSumm`); any other pair is refused, a completeness limit
-(docs/COMPLETENESS.md, *Refused: common definitions above the
-comparison cap*; #979). -/
-def commonsCap : Nat := 4194304
-
-/-- The summary of an object of type `t` costs at most an element of
-`commonsCap` bytes: an array, volatile itself, of an element of that
-size or less, or of an element `typeSize` does not size. -/
-def summCheap (T : Target) (cs : Array Composite) : QualType → Bool
-  | .mk (.array e _) q _ =>
-    q.volatile || match typeSize T cs e with
-      | some sz => decide (sz ≤ commonsCap)
-      | none => true
-  | _ => false
-
-/-- `volRanges T cs' n t' = volRanges T cs n t`, decided, at a bounded
-cost: exactly for an object of at most `commonsCap` bytes; above it, by
-the summaries (`volSumm`) when both are cheap (`summCheap`), and
-otherwise refused. -/
-def volEqB (T : Target) (cs' cs : Array Composite) (n : Nat) (t' t : QualType) : Bool :=
-  if n ≤ commonsCap then decide (volRanges T cs' n t' = volRanges T cs n t)
-  else summCheap T cs' t' && summCheap T cs t &&
-    decide (volSumm T cs' (volTable T cs' t') n t' = volSumm T cs (volTable T cs t) n t)
-
-theorem volEqB_sound {T : Target} {cs' cs : Array Composite} {n : Nat} {t' t : QualType}
-    (h : volEqB T cs' cs n t' t = true) : volRanges T cs' n t' = volRanges T cs n t := by
-  unfold volEqB at h
-  split at h
-  · exact of_decide_eq_true h
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [volRanges, volRangesWith_summ, h.2]
-
-/-- Some common definition of `s` is larger than `commonsCap`. -/
-def commonsBigB (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).any fun d => d.2.common &&
-    match objSize L.target (L.comps d.1) d.2.type.ty with
-    | some n => decide (commonsCap < n)
-    | none => false
+/-- Some common definition of `s` has a volatile part (`volPartB`). -/
+def commonsVolB (L : Linked) (s : Sym) : Bool :=
+  (L.objDecls s).any fun d => d.2.common && volPartB (L.comps d.1) d.2.type
 
 /-- `C.Linked.WF.commons` on the symbol `s`, decided. A declaration is
 not compared with itself (its index in `objDecls`), so a lone common
 object computes no volatile ranges (`volRanges` of a large array of
-structures with a volatile member has a range per element), and two
-compare at a bounded cost (`volEqB`, `commonsCap`). -/
+structures with a volatile member has a range per element). Two are
+compared only when neither has a volatile part (`volPartB`): their
+volatile ranges are then empty, and computing them costs no more than
+their types' members (with a volatile part, the link is refused, a
+limit of this check: docs/COMPLETENESS.md, #979). -/
 def commonsOKB (L : Linked) (s : Sym) : Bool :=
   let ds := (L.objDecls s).zipIdx
   ds.all fun (d, i) => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
     match objSize L.target (L.comps d.1) d.2.type.ty with
     | some n => ds.all fun (d', j) => !d'.2.common || (decide (d'.2.align = d.2.align) &&
-        (i == j || volEqB L.target (L.comps d'.1) (L.comps d.1) n d'.2.type d.2.type))
+        (i == j || (!volPartB (L.comps d'.1) d'.2.type && !volPartB (L.comps d.1) d.2.type &&
+          decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type))))
     | none => false)
 
 theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
@@ -854,7 +808,7 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     refine ⟨hal, ?_⟩
     rcases hv with rfl | hv
     · rw [hi] at hj; cases hj; rfl
-    · exact volEqB_sound hv
+    · exact hv.2
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
@@ -1224,10 +1178,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else if symOKPre true KC L s && !commonsOKB L s then
-        if commonsBigB L s then
-          s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size, or they are larger than Driver.CLinkCheck.commonsCap ({commonsCap} bytes) and the check cannot compare their volatile bytes by one array element (a limit of this check, #979: C.Linked.WF.commons)"
+        if commonsVolB L s then
+          s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
         else
-          s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+          s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

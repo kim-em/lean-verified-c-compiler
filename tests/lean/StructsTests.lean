@@ -615,35 +615,43 @@ theorem link_commons :
       Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
   decide +kernel
 
-/-- Two units, each with `struct F c` (with `data[1]`) of type `t`,
-common. -/
-def commonsOf (t : QualType) : C.Linked :=
+/-- Two units, each with a common `c` of type `t` and the composite
+table `cs`. -/
+def commonsOf (cs : Array Composite) (t : QualType) : C.Linked :=
   C.SemTestsLinkAttrs.LOf
-    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with
-        composites := #[C.SemTestsCommon.fComp false] },
-      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with
-        composites := #[C.SemTestsCommon.fComp false] }]
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs }]
 
-/-- `struct F c[1 << 24];` (with `data[1]`: 256 MiB, a volatile byte in
-each element), common, in two units: above `commonsCap`, the link check
-compares the two definitions' volatile bytes by one element's
-(`volSumm`), not by the 2^24 ranges of each. -/
+/-- `struct N { struct N *next; long v; }`: it refers to itself through
+a pointer, and has no volatile part. -/
+def nComp : Composite :=
+  { tag := some "N", isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[
+      { name := some "next", type := .mk (.pointer (.mk (.composite 0) {} none)) {} none, offset := 0, align := 8 },
+      { name := some "v", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- `struct N c[1 << 24];` (256 MiB), common, in two units: no volatile
+part, so the link check compares the two definitions' volatile bytes
+(none) at the cost of `struct N`'s members, not of its elements, and the
+walk (`volPartB`) ends though `struct N` refers to itself. -/
 theorem link_commons_big :
     Driver.CLinkCheck.wfCheck
-      (commonsOf (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
+      (commonsOf #[nComp] (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
   decide +kernel
 
-/-- `struct F c[2][1 << 23];`: above `commonsCap`, with an element (`struct
-F[1 << 23]`, 128 MiB) above it too, so the check refuses the link
-without computing the ranges (a completeness limit, #979). -/
-def commonsNested : C.Linked :=
-  commonsOf (.mk (.array (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 23))) {} none) (.fixed 2)) {} none)
+/-- `struct F c[2];` (with `data[1]`, a volatile member), common, in two
+units: the link check refuses common definitions with a volatile part,
+though they agree (a limit of the check, #979). -/
+def commonsVol : C.Linked :=
+  commonsOf #[C.SemTestsCommon.fComp false]
+    (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none)
 
-theorem link_commons_cap : Driver.CLinkCheck.wfCheck commonsNested = false := by
+theorem link_commons_vol : Driver.CLinkCheck.wfCheck commonsVol = false := by
   decide +kernel
 
--- The refusal names the cap.
-#guard (((Driver.CLinkCheck.coreProblem commonsNested).getD "").splitOn "commonsCap").length == 2
+-- The refusal names #979.
+#guard (((Driver.CLinkCheck.coreProblem commonsVol).getD "").splitOn "#979").length == 2
 
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/

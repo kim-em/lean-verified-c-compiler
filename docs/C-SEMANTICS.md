@@ -10426,7 +10426,8 @@ from a header neither needs a type of the slice nor a startup block
 program, used or not, takes part in the compatibility check below.
 
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
-symbol in the program (6.9p5); a symbol is an object or a function, not
+symbol in the program (6.9p5), counting the definitions `Linked.objDefs`
+keeps (one of a symbol's common definitions: *Common symbols*); a symbol is an object or a function, not
 both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
 type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
@@ -10881,7 +10882,9 @@ The frontend's units record GCC's symbol attributes (`SymbolAttrs`:
 (`GlobalVar.common`) and whether a function definition is only an
 inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
-the attributes and inline-only definitions (`Linked.WF`). Common
+the attributes, but for an explicit default or hidden visibility
+(`SymbolAttrs.visOnly`, with `Linked.WF.visDef`: *Visibility and
+interposition*), and inline-only definitions (`Linked.WF`). Common
 symbols (`GlobalVar.common`): *Common symbols*, under *Linking*; the
 intake rejects them.
 Units that have the attributes get their meaning from **symbol
