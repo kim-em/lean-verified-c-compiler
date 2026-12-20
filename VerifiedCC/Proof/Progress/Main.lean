@@ -62,7 +62,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress (fl := false) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
+  refine progress (fl := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP

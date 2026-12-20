@@ -17,8 +17,7 @@ assume (`Link`, `PLink`), computed: its symbols are `moves` and `check`
 literals, and `main` is its only definition with no parameters, the only
 one the environment can call in with none (`funDefIn_main`). The source
 link is well formed (`linked_wf`), its startup is defined (`startupOK`: the statics
-have no explicit initialisers, so start at zero), and the image's placement facts name only the
-symbols' blocks (`pins_below`).
+have no explicit initialisers, so start at zero).
 -/
 
 namespace TrackerTheorems.Hanoi
@@ -314,24 +313,5 @@ theorem linked_wf : (linked o).WF where
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 end
-
-/-- The image's placement facts name only the startup blocks of the
-units' symbols. -/
-theorem pins_below {o : Compile.Opts} (L : VerifiedCC.Target.Link.Linked) :
-    ∀ c ∈ pins Target.x86_64_linux [(o, program)] L, PtrBelow 6 c.p ∧ PtrBelow 6 c.q := by
-  intro c hc
-  unfold pins at hc
-  obtain ⟨⟨s, b⟩, hsb, hc⟩ := List.mem_filterMap.1 hc
-  obtain ⟨l, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  obtain ⟨a, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  cases hc
-  have hlt := (List.mem_zipIdx hsb).2.1
-  rw [Linked.statics_length] at hlt
-  refine ⟨?_, trivial⟩
-  show b < 6
-  have : (srcOf Target.x86_64_linux [(o, program)]).syms.length +
-      (srcOf Target.x86_64_linux [(o, program)]).strs.length = 6 := by
-    rw [linked_syms o, linked_strs o]; rfl
-  omega
 
 end TrackerTheorems.Hanoi

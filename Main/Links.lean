@@ -893,7 +893,7 @@ theorem Setting.at_of_ps (hS : Setting units lcs objs bases) {i : Nat} {P : Ast.
   exact ⟨o', U, obj, b, hA⟩
 
 theorem At.lowU {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
-    Lower.unit Target.x86_64_linux P = .ok U := (lower_ok hA.low).2.2
+    Lower.unit Target.x86_64_linux P true = .ok U := (lower_ok hA.low).2.2
 
 theorem mOf_funcs (o : Opts) (U : Lc.Unit) :
     (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (postFunc o U f)) :=

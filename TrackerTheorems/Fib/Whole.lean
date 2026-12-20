@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Main
 import TrackerTheorems.Fib.Spec
-import TrackerTheorems.Logic.Top
+import TrackerTheorems.Top.Startup
 import TrackerTheorems.Says
 
 /-!
@@ -19,7 +19,7 @@ A startup memory of the link (`C.InitMem`) has the startup the program
 needs (`StartupOK`, `startupOK`), holds the functions' blocks and the
 environment's own static storage only, and is one the proofs start
 from (`memOK_start`), also with the image's placement facts recorded
-(`Main.pin`, `pins_below`).
+(`Main.pin`, which name only those blocks: `Top.pins_below`).
 -/
 
 namespace TrackerTheorems.Fib
@@ -232,22 +232,6 @@ end
 section
 variable {o : Compile.Opts} {m : Mem}
 
-/-- A symbol's block at startup is its function's. -/
-theorem init_sym (hm : InitMem (linked o) m) {b : Nat} {s : Sym} (hs : (linked o).syms[b]? = some s) :
-    ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.died = none ∧ blk.size = 1 ∧ blk.isWritable = false ∧
-      blk.owner ≠ .envHeap ∧ ((∃ u f body, (linked o).funDefs s = [(u, f, body)] ∧ blk.kind = .function (some u) s.name) ∨
-        ((linked o).funDefs s = [] ∧ blk.kind = .function none s.name)) := by
-  obtain ⟨blk, hb, hi, hal, -, hd⟩ := hm.blocks b s hs
-  have hod := objDecls_nil o s (List.mem_of_getElem? hs)
-  refine ⟨blk, hb, hal, hd, ?_⟩
-  cases hi with
-  | fnUnit hf hk ho hsz =>
-    exact ⟨hsz, by simp [Block.isWritable, hk], by simp [ho], .inl ⟨_, _, _, hf, hk⟩⟩
-  | fnEnv _ hf hk ho hsz =>
-    exact ⟨hsz, by simp [Block.isWritable, hk], by simp [ho], .inr ⟨hf, hk⟩⟩
-  | objUnit hd' => unfold Linked.objDefs at hd'; rw [hod] at hd'; cases hd'
-  | objEnv hd' => rw [hod] at hd'; cases hd'
-
 /-- **Every block at startup** is a function's, or the environment's own
 static storage. -/
 theorem init_block (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.blocks b = some blk) :
@@ -257,7 +241,7 @@ theorem init_block (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.b
   · have hs : ∃ s, (linked o).syms[b]? = some s := by
       rw [linked_syms]; exact ⟨_, List.getElem?_eq_getElem (by simpa using h4)⟩
     obtain ⟨s, hs⟩ := hs
-    obtain ⟨blk', hb', -, hd, hsz, -⟩ := init_sym hm hs
+    obtain ⟨blk', hb', -, hd, hsz, -⟩ := Top.init_fn hm hs (objDecls_nil o s (List.mem_of_getElem? hs))
     rw [hb] at hb'; cases hb'
     exact .inl ⟨h4, hsz, hd⟩
   · obtain ⟨blk', hb', he⟩ := hm.envStatic b (by rw [linked_syms, linked_strs]; simpa using h4) hlt
@@ -309,22 +293,6 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
       · exact .sym hs hu
       · exact .env htb ho
 
-/-- The image's placement facts name only the startup blocks of the
-units' symbols. -/
-theorem pins_below (L : VerifiedCC.Target.Link.Linked) : ∀ c ∈ pins Target.x86_64_linux [(o, program)] L, PtrBelow 4 c.p ∧ PtrBelow 4 c.q := by
-  intro c hc
-  unfold pins at hc
-  obtain ⟨⟨s, b⟩, hsb, hc⟩ := List.mem_filterMap.1 hc
-  obtain ⟨l, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  obtain ⟨a, -, hc⟩ := Option.bind_eq_some_iff.1 hc
-  cases hc
-  have hlt := (List.mem_zipIdx hsb).2.1
-  rw [Linked.statics_length] at hlt
-  refine ⟨?_, trivial⟩
-  show b < 4
-  have : (srcOf Target.x86_64_linux [(o, program)]).syms.length + (srcOf Target.x86_64_linux [(o, program)]).strs.length = 4 := by
-    rw [linked_syms o, linked_strs o]; rfl
-  omega
 end
 
 end TrackerTheorems.Fib

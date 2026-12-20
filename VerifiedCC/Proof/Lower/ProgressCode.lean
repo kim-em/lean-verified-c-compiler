@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lc.Jump
 /-!
 # The code still to run has a next step
 
-What the target's progress (`StmtFacts.progress`) needs of the lowered
+What the target's progress (`BSim.progress` of `bsimAt`) needs of the lowered
 code a related state still runs: every `Lc` statement has a step (or a
 step to undefined behaviour) except an `exit n` whose continuation has
 fewer than `n + 1` enclosing `block`s and `loop`s, and a `scope` with an
