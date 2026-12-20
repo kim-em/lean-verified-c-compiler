@@ -12,9 +12,11 @@ Milestone 3 (`docs/design/COMPILER-ARCH.md`, *Assignment and emission*).
 The frame layout of a function under an assignment, the prologue, the
 epilogue and the System V call sequence, as Kraken directives. They move
 to the asm library's proved frames and calls (kim-em/lean-verified-asm
-milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`;
-everything that knows the frame's shape is in this file, so the switch is
-local.
+milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`.
+The frame's shape is defined in this file; `Emit.funcItems` also relies
+on it: when `cfiFits` holds it splits the emitted code at the prologue
+and the epilogues to interleave the CFI (`prologueCfi`, `epilogueCfi`),
+and otherwise emits the code as it is. The switch touches both.
 
 ## The frame
 
@@ -78,9 +80,17 @@ into it with P2b1 (the mode itself comes with P1).
   registers are written, so the callee-saved ones survive the callee
   (psABI §3.2.1); the result's store after it may write any home.
 
-Every displacement and immediate has a general lowering: a frame offset
+Every frame offset and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
-register (`ldHome`, `stHome`, `leaRsp`), so no frame is too large.
+register (`ldRsp`, `stRsp`, `leaRsp`), so no frame is too large. A
+label's PC-relative displacement has none: a direct call (`relTo`) and
+the RIP-relative `lea` of a label (`leaLabel`, which the code's branches
+use: a block or trampoline address loaded, then an indirect jump) keep a
+signed 32-bit field. The assembler refuses a locally resolved
+displacement out of that range; one it leaves to the linker as a
+relocation (a call to an external symbol, `R_X86_64_PLT32`) fails at
+the link instead (docs/COMPLETENESS.md, *Failures at their own
+boundaries*).
 -/
 
 namespace VerifiedCC.Backend.X64
