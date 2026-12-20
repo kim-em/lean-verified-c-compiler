@@ -1502,9 +1502,10 @@ assumes of the other code in the process:
   below it (`Abi.outWitness`, 128 bytes) is the environment's while the
   call waits, and the compiler keeps no live data there across the call
   (the frame's homes, save slots and return address lie above it,
-  `FrameLayout.WF.out`); the resumed call may reuse that storage once
-  the announcement ends, and a return that leaves one below the witness
-  is a violation (`RetBreach`). `Event.callInUncovered` carries no
+  `FrameLayout.WF.out` for the units' slots, `Frame.ofFunc` for the
+  back end's save slots and outgoing area); the resumed call may reuse
+  that storage once the announcement ends, and a return that leaves one
+  meeting `[lo, sp)` is a violation (`RetBreach`, as above). `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.
@@ -3180,8 +3181,11 @@ test) and which the reader then accepts, with its dynamic linking
 information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
 refused). The statements cover a shared object as the profile `lib`
 (`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
-*Executables and shared objects*), for the start only: the caller-owned
-stack buffers that change the transitions after the start are #645's.
+*Executables and shared objects*); since #645's PR C2b a shared
+object's caller may announce its own stack's objects: its footprint
+keeps only the 16 bytes below its stack (`Link.Linked.profile`), and
+the held ranges keep our frames (*caller-side stack witnesses*,
+above).
 The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
 objects*), and checks it with this reader and check (the checker's
 shared-object profile) and with the checks on its link below;
@@ -4114,10 +4118,10 @@ None of them is used by `spike_correct`:
   primitives;
 - the remaining linker and loader facts: TLS (but another object's
   `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
-  lazy binding, and the shared-object statement beyond its start (the
-  start-only library statement, PIC PR 5, and the checked `-shared`
-  delivery, PIC PR 6b, are in use: their trusted facts are under
-  *Shared objects* above; the work after the start is #645) (milestone 3 models static non-PIC
+  and lazy binding (the library statement, PIC PR 5, with its caller's
+  announcements of its own stack's objects since #645's PR C2b, and the
+  checked `-shared` delivery, PIC PR 6b, are in use: their trusted facts
+  are under *Shared objects* above) (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);

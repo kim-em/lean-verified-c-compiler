@@ -877,9 +877,10 @@ announcements off our frames: between calls into the library it has
 no live frame; while a call into it runs or waits on a call out, the
 frames it holds lie in `EnvSpec.area`, where an announcement the
 response's operations reach is a bad operation (`EnvBadOps.allocBad`),
-and a response that leaves one where its frames go is a violation
-(`RetBreach`, `Mem.EnvMeets`), each for a response of an admissible
-shape. -/
+and a response that leaves one meeting `[lo, top)` at a call in or
+`[lo, sp)` at a return is a violation (`Mem.EnvMeets`, `RetBreach`),
+each under the qualifications above (an admissible shape, operations
+with an outcome). -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack

@@ -1127,9 +1127,10 @@ names another, and that PR may refine, merge or replace them.
 * **The caller's objects on the same stack.** A C caller may pass `&x`,
   for a live automatic object `x` of its own, to an export such as
   `void increment(int *p) { ++*p; }`. `x` lies on the stack our code
-  runs on. Today's `Open.footprint` reserves the whole modelled stack,
-  so the environment cannot announce `x` (`C.EnvOps.alloc`), and the
-  argument has no provenance in the source. A smaller fixed stack does
+  runs on. Before PR C2b, `Open.footprint` reserved the whole modelled
+  stack, so the environment could not announce `x` (`C.EnvOps.alloc`),
+  and the argument had no provenance in the source; since PR C2b a
+  shared object's footprint keeps only the 16 bytes below its stack. A smaller fixed stack does
   not help: a shallow call can need a stack top above a later, deeper
   caller's local. So the D4 statement takes each call's stack top from
   the caller's stack pointer at that call. Calls nest: an export may
@@ -1190,13 +1191,18 @@ names another, and that PR may refine, merge or replace them.
   address refuses the later buffer, and leaving it unreserved does not
   protect the earlier frame. Since PR C2a the step rules pass the
   source's `C.EnvSpec.area log` to the operation rules instead: the
-  image's area together with the stack the calls in progress hold. The
-  linked theorem still asks the `imageArea` component to cover the whole
-  stack. So the draft makes the environment's area
-  depend on the state. The open LTS tracks the active calls (each
-  one's top and lowest frame) and the live announcements, and `alloc`
-  and `Scribble` test that state, not a fixed set. This is a trace
-  invariant over the transitions, proposed for Kim with the D4 text.
+  image's area together with the stack the calls in progress hold.
+  Until PR C2b the linked theorem asked the `imageArea` component to
+  cover the whole stack; since then a shared object's asks only the 16
+  bytes below it. So the draft makes the environment's area
+  depend on the state. In the draft the open LTS tracks the active
+  calls (each one's top and lowest frame) and the live announcements,
+  and `alloc` and `Scribble` test that state, not a fixed set; this was
+  proposed for Kim with the D4 text. As shipped, the source does the
+  test (`C.EnvSpec.area`, `C.RetBreach`, `C.Mem.EnvMeets`, PR C2a), the
+  machine's `Open.Ops.alloc` checks no frame range, its `Scribble`
+  spares the live recorded allocations (PR C1), and the simulation
+  relates the two (PR C2b-i).
 
   PLAN.md asks for the environment to be specified at the source
   level, and a C state has neither the caller's `%rsp` nor the lowest
@@ -1238,9 +1244,10 @@ names another, and that PR may refine, merge or replace them.
   admits any witness (PR C may confine it to the stack), and the simulation fixes it to the
   machine's, as it fixes other compiler-chosen addresses. Two runs with
   the same trace and witness give the environment the same freedom,
-  and the contracts see the same log whatever the witness. The machine
-  checks frame ranges: the open LTS's `alloc` and `Scribble` guards
-  test the same ranges, read off the machine's state at each event. The
+  and the contracts see the same log whatever the witness. In the
+  draft the machine checks frame ranges too, its `alloc` and `Scribble`
+  guards testing the same ranges, read off the machine's state at each
+  event; as shipped only the source does (above). The
   simulation relates the two through the witness, and it shows that
   the machine's frames stay within the witnessed ranges. The witness
   stays out of `Contract.pre` and `Contract.allowed`, but refinement
@@ -1269,10 +1276,11 @@ names another, and that PR may refine, merge or replace them.
   side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
   outside the live recorded allocations (`Open.FreeStack`), so an
   announced stack buffer keeps its bytes but for listed writes, as the
-  draft above asks. The footprint still reserves the whole stack, so no
-  announcement can meet it yet; PR C2 permits announcements in the
-  caller-owned ranges, under the state-dependent check (a suspended
-  frame of ours stays the units' and cannot be announced).
+  draft above asks. The footprint then still reserved the whole stack,
+  so no announcement could meet it; PR C2 permits announcements in the
+  caller-owned ranges of a shared object's stack (PR C2b-ii), under the
+  state-dependent check (a suspended frame of ours stays the units' and
+  cannot be announced).
   PR C2a gives the source that check. `C.activeCalls` reads the calls in
   progress off the trace's witnesses (a call in's `[lo, top)`; while it
   waits for a call out with witness `sp`, `[sp, top)`, a narrowing on the
@@ -1317,10 +1325,13 @@ names another, and that PR may refine, merge or replace them.
   incoming argument area is not empty in general: it runs from the
   pre-call `%rsp` up by the call's stack-argument size (eight bytes per
   INTEGER parameter past the sixth; one eightbyte for a callback with
-  seven), and ends there. That incoming footprint, the one this premise
-  concerns, is a second bound kept apart from the first: no live
-  announcement may intersect it either, and its end is that area's end,
-  not the pre-call `%rsp`. The other direction is a different extent:
+  seven), and ends there. In the draft that incoming footprint, the one
+  this premise concerns, is a second bound kept apart from the first:
+  no live announcement may intersect it either, and its end is that
+  area's end, not the pre-call `%rsp`. As shipped, `C.Mem.EnvMeets`
+  checks only `[lo, top)`, up to the pre-call `%rsp`; the arguments are
+  read at the call in (`Abi.ArgsInAt`), and the callee's prologue moves
+  them into their homes, inside its frame. The other direction is a different extent:
   a pending call out from our code (stack arguments since
   call-stack-args) gives the environment the fixed 128-byte outgoing
   window `Open.argWindow` from the caller's body `%rsp` (its
@@ -1389,7 +1400,8 @@ names another, and that PR may refine, merge or replace them.
   shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`, and the
   environment's area `C.EnvSpec.area`, which keeps an announcement off
   the held stack while a call is suspended), and the linked
-  footprint still reserves the whole stack. The
+  footprint there still reserves the whole stack (PR C2b-ii drops it
+  for a shared object, below). The
   flat and `Mx` semantics give the environment the free stack and every
   pending call's argument window, outside the live allocations
   (`Flat.EnvFree`, `Mx.EnvStack.windows`), so an announced stack buffer
@@ -1424,8 +1436,9 @@ names another, and that PR may refine, merge or replace them.
   (`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`, `C.CallInShape`,
   `C.RetShape`; `C.SemTestsStackOwn.alloc_nested_frames_envBad` during
   a callback); a response of an admissible shape whose operations have
-  an outcome and leave a live announcement where a call's frames go is
-  one too (`C.RetBreach`, `C.Mem.EnvMeets`). An executable keeps its
+  an outcome and leave a live announcement meeting a call in's `[lo,
+  top)`, or at a return the innermost waiting call's `[lo, sp)`, is one
+  too (`C.Mem.EnvMeets`, `C.RetBreach`; above). An executable keeps its
   stack, as before: it is the process's own from startup, and the
   planned closed corollary calls `main` silently (`Open.CStep.boot`), a
   call no held range records. The bridge needs the image's area

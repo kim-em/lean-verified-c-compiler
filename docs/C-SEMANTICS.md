@@ -12746,10 +12746,12 @@ justified*):
    stack, which lifts the fixed whole-stack reservation: the caller may
    announce its own stack's objects outside the ranges our calls in
    progress hold. The checks on ranges a response itself hands over
-   remain: a call in after which a live announcement meets the callee's
-   `[lo, top)` (`Mem.EnvMeets`), and a return from a call out after which
-   one meets the resumed chain's `[lo, sp)` (`RetBreach`), are the
-   environment's violations.
+   remain, for a response of an admissible shape (`CallInShape`,
+   `RetShape`) whose operations have an outcome: a call in after which
+   a live announcement meets the callee's `[lo, top)` (`Mem.EnvMeets`),
+   and a return from a call out after which one meets the innermost
+   waiting call's `[lo, sp)` (`RetBreach`), are the environment's
+   violations.
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a

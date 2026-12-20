@@ -892,8 +892,10 @@ operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
 response of an admissible shape carrying it is `envBad`
 (`C.EnvViolation`, `C.CallInShape`, `C.RetShape`). A response of an
 admissible shape whose operations have an outcome and that leaves a
-live announcement in a call in's `[lo, top)`, or below the resumed
-chain's witness, is `envBad` too (`C.Mem.EnvMeets`, `C.RetBreach`). An
+live announcement meeting a call in's `[lo, top)` (`C.Mem.EnvMeets`),
+or, at a return from a call out, the innermost waiting call's `[lo,
+sp)`, from its `lo` to the call out's witness `sp` (`C.RetBreach`), is
+`envBad` too. An
 executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls
 `main` silently (`CStep.boot`), a call no held range records. Then the

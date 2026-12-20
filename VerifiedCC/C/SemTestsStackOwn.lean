@@ -325,7 +325,9 @@ theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.are
     by decide⟩, .inr ⟨⟨0x7000, 0x7a00, some 0x7800⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next],
     by decide, by decide⟩⟩
 
-/-- **A library's live frames during a callback** (#645 PR C2b). A
+/-- **A library's live frames during a callback** (#645 PR C2b), over a
+synthetic event history (one pending frame stands for the chain: the
+verdicts read only the log's held ranges). A
 shared object's footprint leaves its stack out but for the 16 bytes
 below it (`Target.OpenTests.footprint_lib_stack`); `EnvSpec.any`, whose
 image area is empty, isolates the held-range check at these addresses.

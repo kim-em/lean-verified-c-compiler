@@ -65,8 +65,10 @@ definitions of `F.objs` and of the external functions, and the
 addresses and alignments of `F.objAligns`, `Open.declsFit`; and the extents of the volatile
 objects, `F.vols`, `Open.volsFit`; each as its definition states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
-`Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
-our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
+`Open.footprint`: for an executable, the stack and the 16 bytes below
+it; for a shared object (`Link.Linked.profile = .lib`), those 16 bytes
+alone; plus the `.text` hull, our pieces and the symbol table's objects
+(decision 12)). Then some initial state `c₀` of the open
 semantics of the source units exists that matches the loaded image
 (`ImageStart`: a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
@@ -120,7 +122,10 @@ return address, and neither its link nor its load asks for one (its
 link takes a label that resolves nowhere, `Link.link_lib_envRet`, and
 its legacy loader image `L.toImageAs prof st` exports nothing, while the
 open image's entries are the interface's); `Open.lts` takes
-each call in's own return address, for either profile. For a shared
+each call in's own return address, for either profile; and the
+footprint's stack, which the link's profile selects
+(`Link.Linked.profile`, `Open.footprint`: an executable's whole stack,
+a shared object's 16 bytes below it). For a shared
 object the initial state is the one after `ld.so` has relocated it and
 applied its `PT_GNU_RELRO` protection, before it dispatches any
 initialiser of this load; the facts about the real load that this relies
@@ -130,10 +135,10 @@ stack, imports resolving outside our pieces, no tail-jump re-entry that
 keeps a return address of ours) are premises of the trusted base, not
 hypotheses of the theorems (docs/TRUST.md, *Shared objects*). The link
 binds a library's calls to functions it defines to its own definitions
-(D1), whatever an executable's lookup would find for the same name. The
-statements generalise the start only: the caller-owned stack buffers of
-section 10, which change the transitions after the start, are not yet
-modelled (#645).
+(D1), whatever an executable's lookup would find for the same name. A
+shared object's caller may announce its own stack's objects (#645 PR
+C2b; the footprint keeps only the 16 bytes below a shared object's
+stack).
 
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call

@@ -494,8 +494,9 @@ the target of its simulation).
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
   environment never allocates, contains `Owned` (the 16 bytes below the
   stack, the units' initialized objects and their functions) and the
-  extents of the symbols they declare; the linked footprint today also
-  reserves the whole stack),
+  extents of the symbols they declare; an executable's linked footprint
+  also reserves the whole stack, a shared object's only the 16 bytes
+  below it, `Open.footprint`),
   for units with `ProgOk gs`, `FuncSymsUnique gs` and
   `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
