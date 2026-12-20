@@ -436,7 +436,7 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
-    simp [ptrVal.eq_3, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    simp [ptrVal.eq_5, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
   have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
@@ -663,7 +663,7 @@ theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
     rfl
   have hr : pureVal ⟨L, a⟩ m (rdU "v" tInt 55) = some v := hv
   have hti : intTy tInt = true := rfl
-  rw [neV, pureVal.eq_6]
+  rw [neV, pureVal.eq_7]
   simp only [Ast.Expr.ty, starP, rdU, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
   rw [← starP, ← rdU, hs, hr]
   by_cases h : x = v <;> simp [h, cmpNum]
