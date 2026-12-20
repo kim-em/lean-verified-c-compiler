@@ -16,10 +16,15 @@ caller's contract (`EnvSpec.topLevel`) permits no more than `E`'s.
 The semantics reads `topLevel` in one place: `ContractOK` at the empty
 stack, the environment's responses while nothing is pending. So:
 
-* `step_of_tl`: a step in `E'` is a step in `E`, or the environment's
-  violation (`Step.envBad`, to `.envWrong`, which has no step): at the
-  empty stack, `E'`'s `ContractOK` gives `E`'s, and a response `E'`
-  forbids and `E` permits is a violation in `E'` only;
+* `step_of_tl`: a step in `E'` is a step in `E`, or a step to
+  `.envWrong` (`Step.envBad`), which has no step. At the empty stack,
+  `E'`'s `ContractOK` gives `E`'s, so every rule that asks for it
+  transfers. `Step.envBad` is the one rule that can read it negated
+  (`EnvViolation`): narrowing `topLevel` can add `envBad` steps where
+  `EnvViolation`'s other conditions hold, the response's operations
+  being admissible among them (a response whose operations disagree with
+  memory has no step in either environment), and the lemma does not ask
+  which `envBad` steps `E` has;
 * `step_tl_of_ne`: a step in `E` from a state that is no waiting state
   with the empty stack is a step in `E'`: there the two `ContractOK`s
   agree. A waiting state with the empty stack is final (`openLTS`), so
@@ -29,8 +34,9 @@ An execution in `E'` that does not end in `.envWrong` is therefore one
 in `E` (`star_of_tl`, `InfExec.ofTl`), and a state of an execution of `E`
 that is stuck in `E'` is stuck in `E`. Every field of `CallInTotal` and
 `KeepsInv` transfers, and so do the entry premises (`ContractOK` of the
-entry by `contractOK_of_tl`; `SymAddr`, `CallAdmits` and `EnvSpec.area`
-read only the image area).
+entry by `contractOK_of_tl`; of the fields of `EnvSpec`, `SymAddr` and
+`CallAdmits` read only `imageArea`, and `EnvSpec.area` reads `imageArea`
+and the trace).
 -/
 
 namespace VerifiedCC.Proof.CallSpec
@@ -50,7 +56,9 @@ section
 variable {L : Linked} {c : String → Contract} {a : AsmInfo → AsmContract} {i : Nat → Prop}
   {tl tl' : List Event → SharedView → Event → Prop}
 
-/-- The environment `E` with the top-level caller's contract `tl`. -/
+/-- The environment with the external functions' contracts `c`, the
+`asm` blocks' contracts `a`, the image area `i` and the top-level
+caller's contract `tl`. -/
 abbrev envWith (c : String → Contract) (a : AsmInfo → AsmContract) (i : Nat → Prop)
     (tl : List Event → SharedView → Event → Prop) : EnvSpec :=
   { contract := c, asm := a, imageArea := i, topLevel := tl }
@@ -68,8 +76,9 @@ theorem contractOK_tl_of_ne {log : List Event} {m : Mem} {stk : List Frame} {ev 
   match stk, hne with
   | f :: _, _ => cases f <;> exact Iff.rfl
 
-/-- `ContractOK` under a top-level caller's contract that permits no
-more. -/
+/-- `ContractOK` carries from the stricter top-level caller's contract
+`tl'` to the more permissive `tl` (`ht`); at a nonempty stack the two
+are the same check. -/
 theorem contractOK_of_tl (ht : ∀ log V ev, tl' log V ev → tl log V ev) {log : List Event} {m : Mem}
     {stk : List Frame} {ev : Event} (h : ContractOK L (envWith c a i tl') log m stk ev) :
     ContractOK L (envWith c a i tl) log m stk ev := by
