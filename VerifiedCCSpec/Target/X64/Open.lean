@@ -58,20 +58,25 @@ the volatile accesses (`Abi.AccsMatch`).
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`), judged in the memory after the operations the call
-  in bundles when they are permitted (`C.Mem.EnvOps`; `C.Step.callIn`,
-  so a call whose own read exposes its callee enters it,
-  `C.SemTestsCallInVis.callIn_after_reads`). A call in elsewhere (no `C.CallInTarget` in that
-  memory) is the environment's violation there (`C.EnvViolation`), as
+  in bundles when they are permitted (`C.Mem.EnvOps`; `C.Step.callIn`).
+  So a call whose own read shares its callee can make it a target there,
+  and the call enters it when the other checks after the operations
+  hold (`C.SemTestsCallInVis.callIn_after_reads`; with an argument the
+  callee does not take, no step takes it,
+  `C.SemTestsCallInVis.callIn_after_reads_arity`). A call in of the
+  right shape (`C.CallInShape` in that memory) elsewhere (no
+  `C.CallInTarget` there) is the environment's violation (`C.EnvViolation`), as
   is, whatever its target, a call in of the right shape
   (`C.CallInShape` in the memory before its operations) whose operations are
   themselves a violation (`C.Mem.EnvBadOps`). Along one derivation the
   operations decide in order: a violation, such as a write to a byte of
-  no writable shared block, `EnvBadOps.writeBad`, decides the verdict
-  before any later operation is reached, and a read that `C.Mem.ReadOK`
-  does not admit (it disagrees with memory, or fails at the byte's
-  exposure or closure) ends the derivation. A response with no
-  derivation of either (each way of placing what its reads expose
-  reaches such a read before any violation) is no violation; its only
+  no writable shared block, `EnvBadOps.writeBad`, or a read of an
+  address no shared block holds, `EnvBadOps.readBad`, decides the
+  verdict before any later operation is reached, and a read of a shared
+  byte that `C.Mem.ReadOK` does not admit (it disagrees with memory, or
+  fails at the byte's exposure or closure) ends the derivation. A
+  response with no derivation of either (each way of placing what its
+  reads expose reaches such a read before any violation) is no violation; its only
   possible source step is `C.Step.envPlaceUB`, which judges the target
   and arguments in the memory before the operations (`C.EnvRespOK`)
   and applies when the operations fail at a read's exposure or closure

@@ -482,8 +482,9 @@ them, `sizeof`, integer suffixes).
    `launch-fail`, at once: the seed ends there, before step 5, even when
    step 2 has recorded a failure.
 5. If step 2 compiled, it links the compiler under test's object with
-   gcc and `rt.o` and runs that executable; then, unless `--no-deliver`
-   is given, it has the compiler under test deliver the program itself
+   gcc and `rt.o` and, if that link succeeds, runs that executable;
+   then, whether or not that link succeeded, unless `--no-deliver` is
+   given, it has the compiler under test deliver the program itself
    (`CC prog.c rt.o -o prog`, *The compiler under test*) and runs the
    delivered executable. A failed link or delivery is recorded, and
    classified at step 9. Each run of steps 4 and 5 has the timeout
@@ -527,8 +528,10 @@ them, `sizeof`, integer suffixes).
    `cut-compile-fail`, else `cut-link-fail`, else `cut-deliver-fail`,
    unless an earlier step has already given the class (step 4's
    `invalid` or `launch-fail` for the reference, a compiled program's
-   `launch-fail`, an interpreter's `invalid` or `interp-error`, or a
-   sanitizer build's `invalid`). Otherwise, a compiled or delivered program with an
+   `launch-fail`, an interpreter's `invalid` or `interp-error`, or step
+   8's verdicts on a sanitizer build: `invalid` when it does not build,
+   reports an error or has an observation that is not permitted, and
+   `launch-fail` when it cannot be started). Otherwise, a compiled or delivered program with an
    observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes
    both. A reference outside a conclusive verdict is `interp-disagree`.

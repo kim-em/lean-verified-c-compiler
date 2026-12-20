@@ -1109,9 +1109,11 @@ is `e` (equal as terms; the frontend's `BEq` on expressions is opaque to
 the logic, so it is not used). This is the hold step's sharing rule
 (`Red.litHold`). The frontend replicates the value of a GNU range
 designator whose value its conservative classifier deems free of side
-effects: each element gets a store of the same expression, at the same
-source position (`[0 ... 1] = i`), so the model evaluates it once and
-holds the value for every element (the frontend gives an expression it
+effects: each element of the range that no later designator of the
+list overrides (C17 6.7.9p19) gets a store of the same expression, at
+the same source position (`[0 ... 1] = i`), so the model evaluates it
+once, if any such store remains, and holds the value for each of those
+stores (the frontend gives an expression it
 deems effectful, in a range over more than one element, a temporary
 instead, `RangeTemp`). Two expressions written separately differ in their
 positions (`Expr.loc`), but terms the frontend synthesizes at the default

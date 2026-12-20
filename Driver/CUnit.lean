@@ -619,9 +619,9 @@ use; another unit's use does not select it), for the prototype comparison
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
 C3, in a check given the C units' prototypes (`--c-unit`; a mixed
 `--check-image` with a registry `--unit` passes none), `--foreign=get:1`
-against the units' `int get(void);`, in a unit that refers to `get` (a
-prototype in a unit that does not contributes nothing), is still
-refused. -/
+against the units' `int get(void);`, in a unit that refers to `get`, is
+still refused (a unit with no retained reference to `get` contributes
+no prototype for it, even when another unit refers to `get`). -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 

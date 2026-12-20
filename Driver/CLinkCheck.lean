@@ -1129,8 +1129,10 @@ theorem problem_eq_none (progs : List Program) :
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
 main(void)` (or `int main()`): `some` message unless the checked units
-define at least one function `main` with external linkage, and every
-such definition has no parameters (`FunctionBody.params` empty), returns
+define at least one function with external linkage whose symbol is
+`main` (`FunctionDecl.symbol`, the assembler name: a function `entry`
+declared `__asm__("main")` counts, a `main` renamed by an `__asm__`
+label does not), and every such definition has no parameters (`FunctionBody.params` empty), returns
 `int` and is not variadic. This is the freestanding driver's own source
 restriction, not the target's: the target's boot (`Open.CStep.boot`)
 calls the label `main` silently and asks nothing of its type, and

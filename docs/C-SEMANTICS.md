@@ -2353,9 +2353,10 @@ union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
 collects the candidate pairs of those (`Driver.CLinkCheck.memberPairs`)
-and compares them (`Linked.CompatTy`): member by member, by names,
-offsets, bit-field layouts and types (`C.memberMatch`), and with the
-same size and alignment (`C.CompMatch`). That is C17 6.2.7p1 with this
+and compares them (`Linked.CompatTy`, `C.CompMatch`): by tag and kind,
+and, where both are complete, member by member, by names, offsets,
+bit-field layouts and types (`C.memberMatch`), and with the same size
+and alignment. That is C17 6.2.7p1 with this
 model's layout requirement added (`struct S { char tag; char data[]; }`
 and the same with `char data[1]` are compatible in C17, of sizes 1 and 2,
 and not compatible here) and the members' alignment specifiers left out, which
@@ -9214,9 +9215,11 @@ review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory of the main statements (`Main.ImageStart`)
-has only the static objects' blocks, one per symbol of the link,
-functions included, and one per string literal of the units
-(`Linked.statics`; `Main.ImageMem` puts `m.next` at their number). A
+has only the static objects' blocks, one per symbol of the source link
+model (`C.Linked.syms`, functions included; not the ELF symbol table,
+whose foreign objects can have extents in `Open.objRanges` and no
+block), then one per string literal of the units (`C.Linked.strs`;
+`Linked.statics`; `Main.ImageMem` puts `m.next` at their number). A
 startup memory with `C.InitMem` alone may also hold blocks of the
 environment's own storage (`EnvStatic`), shared and exposed, one of
 which a return of `&x` could rebuild with no announcement; `ImageMem`
@@ -9814,9 +9817,12 @@ template rather than through an operand. Two cases:
   which finds only exposed objects (an earlier conversion of `&s` to an
   integer, C17 6.3.2.3p6, exposes `s` in the model's provenance rules,
   `Mem.PtrToInt`; the output is then rebuilt to `s` where `s` is the
-  only candidate, and to an ambiguity, `.amb`, whose later uses settle
-  on one of the two blocks, where an exposed object ends at `s`), so `p` does not designate `s` (at most it is one past an exposed neighbour that ends
-  there, restriction 8 (d)), and dereferencing it to reach `s` is
+  only candidate, and where an exposed object ends at `s`, to an
+  ambiguity, `.amb`, which a use that needs a block can resolve to one of
+  the two, while `p + 0` keeps it, `Mem.PtrAdd.ambZero`, and `if (p)`
+  tests it without choosing, `Mem.ptrTruth`), so `p` does not designate
+  `s` (at most it is one past an exposed neighbour that ends there,
+  restriction 8 (d)), and dereferencing it to reach `s` is
   undefined in the semantics, although it is `s` in
   the compiled program. Such a program is not covered past that use
   (restriction 15).
@@ -11641,8 +11647,14 @@ definition, and every symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
 that a definition refers to, but a lone `visibility` of `default` or
 `hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).
-An `aligned` attribute is no symbol attribute; it is recorded in the
-alignment, which the layout checks judge (`Slice.checkAlign`). It does not
+An `aligned` attribute is no symbol attribute. On an object it is
+recorded in the object's alignment, which the layout checks judge
+(`Slice.checkAlign`; for a structure or union, or an array of them,
+also `Slice.checkCompObj`, against its layout's alignment); on a
+function it is a requested code alignment (`FunctionDecl.align`), which
+`Slice.checkFunction` refuses on a definition (`slice.align`) and
+admits on a declaration only (C17 6.7.5p2 forbids `_Alignas` on a
+function). It does not
 look at the attributes of other declarations. Those that are inert in
 the link (`Linked.inertObj`, `Linked.inertFun`: no typed initialiser
 refers to them and their symbol is no symbol of the link) have no
@@ -12298,8 +12310,11 @@ undefined). Model choices are marked *(choice)*.
   GCC 11.5 accepts, C17 6.5.13p4; and where later designators override
   every element that reads it (6.7.9p19), `{ [0 ... 1] = 0 && g(), [0]
   = 1, [1] = 2 }`, the initialiser folds to `{1, 2}` but the temporary
-  stays a local of the function, which the intake refuses,
-  `slice.range`, `Slice.checkLocal`): the
+  stays a local of the function, which the AST intake refuses,
+  `slice.range`, `Slice.checkLocal`; the source path refuses this one
+  before that check, at the token `g` of an integer object's static
+  initialiser, `driver.bool-init`, *Restrictions of the supported
+  domain*): the
   frontend evaluates `x` once, into a temporary `__range.N`
   (`isRangeTempVar`) that the first store of the range assigns and the
   later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
@@ -12752,7 +12767,12 @@ justified*):
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (`EnvSpec.area log`: the image's, and since
    #645's PR C2a the stack the calls in progress hold) is a contract
-   violation, and the main statements and the bridge ask the image's
+   violation (`EnvBadOps.allocBad`) in a response of an admissible shape
+   (`RetShape`, `CallInShape`) and after a permitted prefix of its
+   operations: a response of the wrong shape, or one whose earlier
+   operation is impossible (a read reporting a shared byte's wrong
+   value), is no step, and the allocation is never reached (*The
+   decision-72 refusals*). The main statements and the bridge ask the image's
    fixed area, `E.imageArea`, to cover the whole stack (`Open.footprint`
    includes `[stackLo - 16, top)`; `Bridge.Correct`, `ImageAreaOK`; the
    trace's held ranges do not count toward it), so a foreign function's
@@ -14013,13 +14033,21 @@ initialiser of an integer object outside an allowlist of tokens
 representations of a static initialiser: the flattened bytes
 (`GlobalInit.flat`), which hold the folded value, and the typed
 initialiser (`GlobalInit.typed`), whose expressions `C.InitExprsOK`
-evaluates. A conversion of a pointer to `_Bool` that is the whole
+evaluates, asking that no reachable reduction of them be undefined
+(`StaticExprUB`, `RedWrong`), not that they reduce to a value. A conversion of a pointer to `_Bool` that is the whole
 initialiser of a `_Bool` scalar (an object, or a `_Bool` member or
 element of an aggregate) stays in the typed part (since
 kim-em/lean-c-frontend#68): `int a[2]; _Bool f = a + 100;` has the
 flattened byte 1 and the typed `(_Bool)(a + 100)`, whose 6.5.6p8
 violation `InitExprsOK` sees, and so does `struct S { _Bool b; };
-struct S s = { a + 100 };`. A conversion to `_Bool` that is not the
+struct S s = { a + 100 };`. That needs a block for `a`: the symbols a
+unit declares and uses are those its function bodies and its
+initialisers' flattened addresses name (`C.usedSyms`), not its typed
+initialisers, so for `extern int a[2]; _Bool f = a + 100;`, with `a`
+defined only by foreign code and named by nothing else, `a` has no
+block, the typed expression stops at `a` (`Red.globalVar` resolves no
+block) before the addition, and `InitExprsOK` holds (TODO: the typed
+initialisers' references among the used symbols). A conversion to `_Bool` that is not the
 top-level conversion of a scalar leaf but an operand the constant folder
 evaluates (`StaticInit.evalArith`: of an arithmetic operator, a
 comparison, a conversion, `!`, `&&`, `||` or a conditional), or that is
@@ -14113,8 +14141,9 @@ short-circuited one, `0 && (_Bool)(a + 100)`, which stays unevaluated),
 as it does for the whole initialiser
 of a `_Bool` scalar, aggregate leaves included, and for a pointer
 converted to an integer, then
-a repin, after which the token check is needed only for what the typed
-part still loses); a GNU `case`
+a repin; the token check can then be narrowed only for what the typed
+part keeps and `InitExprsOK` reaches, which also needs the symbols the
+kept operands name to have blocks, above); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`

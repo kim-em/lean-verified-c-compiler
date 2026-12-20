@@ -1685,11 +1685,15 @@ A GNU range designator (`[lo ... hi] = x`) gets a `__range.N` temporary
 (`lo < hi`) and the frontend's conservative classifier deems `x` to have
 side effects (it deems every ordinary call, a `.call` node, to have
 them, even one with none; a builtin such as `__builtin_bswap32(x)` it
-may judge by its arguments). Otherwise the frontend replicates `x`: an
-expression becomes a store of the same elaborated `x` at each element
-of the range, at the same position (a string literal initialising a
-character array becomes a string step, `InitStep.string`, at each
-instead), so in the initialiser of an automatic object's declaration a
+may judge by its arguments). Otherwise the frontend replicates `x`
+before the list's later designators override parts of it (C17
+6.7.9p19): an expression becomes a store of the same elaborated `x` at
+each element of the range that is not overridden, at the same position
+(in `{[0 ... 1] = i, [1] = 5}` one store of `i` remains), and a string
+literal initialising a character array becomes a string step
+(`InitStep.string`) at each such element instead, or a store per code
+unit at one a later designator writes a code unit of
+(`{[0 ... 1] = "abc", [1][0] = 'd'}`), so in the initialiser of an automatic object's declaration a
 replicated expression store is evaluated once per element (the steps
 below; a compound literal's pending stores of one term share one
 evaluation instead, `Red.litHold`, and a static object's initialiser

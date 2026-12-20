@@ -445,8 +445,10 @@ Steps:
   `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` and it has no segment
   override (`OnStack`; any index and displacement, and `StackAddr` then
-  checks the address; an `fs:` or `gs:` operand adds that segment's
-  base, so `fs:[rsp]` is not on the stack); or the fault is that of the instruction's
+  checks the address; any segment override excludes the explicit
+  operand, whatever the segment's base: `gs:[rsp]` is not on the stack
+  even with a zero `gs` base, when it accesses the bytes `[rsp]` does);
+  or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -1394,12 +1396,15 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 A volatile event of the C semantics has one of two forms:
 `C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
-or, for a volatile atomic exchange the frontend keeps as an operation,
-its one event `C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`:
-an `.atomicExchange` without `buffer`, as for a lock-free object with a
-memory order known at translation time; one lowered to a `libatomic`
-call, `__atomic_exchange`, is a call instead; docs/C-SEMANTICS.md,
-*Atomics*). Which accesses make events is the
+or, for a volatile atomic exchange of the form without `buffer`
+(`.atomicExchange` with `buffer = false`, as for a lock-free object with
+a memory order known at translation time), its one event
+`C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`;
+docs/C-SEMANTICS.md, *Atomics*). A buffer-form exchange (GCC's generic
+`__atomic_exchange` on a lock-free object) has no rule and is stuck, a
+coverage restriction (docs/C-SEMANTICS.md, *The profile and its
+costs*), and one lowered to a `libatomic` call (`__atomic_exchange`)
+is a call instead. Which accesses make events is the
 profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)):
 the initialisation of a volatile structure or union object, for one,

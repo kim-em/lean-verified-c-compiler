@@ -8,7 +8,10 @@ run: no compiler with -ftrivial-auto-var-init, no sanitizer build) and
 exits non-zero if any fails. Two checks the host cannot run print PASS
 instead, with "(skipped: ...)" in the line: the declarations-only
 object check without a built lean-cc, and the French-diagnostics
-control when gcc gives no French diagnostics.
+control when gcc gives no French diagnostics. And without a compiler
+with -ftrivial-auto-var-init, the init guard's run-to-run variation
+test prints SKIP, and its later test (a delivered program that
+crashes) prints no line at all.
 
 Usage: python3 -I harness_test.py
 """

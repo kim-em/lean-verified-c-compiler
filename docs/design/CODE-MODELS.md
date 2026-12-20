@@ -1463,8 +1463,11 @@ in the rebased image is the rebased object address. The library's
 transfer is that same theorem (PIC PR 4b), so it keeps this property.
 At the PLT entry the machine emits an address-based `callOut`, and
 `AbiMatch` relates it to the source's `extCall` through `Ctx.addr`,
-whose address for an import in a PIE or a library is its PLT entry
-(docs/design/ABI-MATCH.md). This needs no PLT-specific exception.
+the symbol's resolved address in the linked image (`Open.addrNat`):
+for an import the ELF reader gives a PLT symbol (`Elf.File.pltSymbols`)
+that is its PLT entry, and for a foreign function linked into the image
+the function's own address (docs/design/ABI-MATCH.md). This needs no
+PLT-specific exception.
 
 ### Decisions
 

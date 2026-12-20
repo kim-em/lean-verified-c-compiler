@@ -864,8 +864,10 @@ design note before its first PR*.
   stronger than 16, and `allocaAlign + vlaBytes n ≤ addrBound`, that is
   `16 + vlaBytes n`, for `alloca`; outside it a hand-built request such
   as `UINT64_MAX`, if its size were rounded up to 16 modulo `2 ^ 64`
-  first, adding 15 and masking, would become a zero distance and need
-  not fault, while the companion's sequence given it unrounded borrows
+  first, adding 15 and masking, would become a size of 0, a zero
+  distance (when the old `%rsp` already has the block's alignment and
+  the outgoing area `O` is 0; otherwise the distance is the rounding
+  and `O`) that need not fault, while the companion's sequence given it unrounded borrows
   on `%rsp - size` and takes its `ud2` path, `dynHead`), whose
   reservation does not fit the machine stack reaching the
   witnessed guard fault, and restoration on the scope exits

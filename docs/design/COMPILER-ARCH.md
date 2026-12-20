@@ -505,12 +505,14 @@ the target of its simulation).
   closed by the block semantics: such an allocation meets the image's
   area (`ImageAreaOK`), and, when the response's operations before it
   can be run (`Mem.EnvBadOps`'s rules for them: a read before it that
-  disagrees with memory makes the response impossible instead), it is a
-  bad operation (`Mem.EnvBadOps.allocBad` over the environment's
-  forbidden area, `C.EnvSpec.area`). The response is then the
-  environment's violation if it also has the shapes its event asks for
-  (`C.EnvViolation`: `RetShape` for a return, `CallInShape` for a call
-  in; a response without them is impossible). That area has a second
+  disagrees with memory, with no operation before that read already
+  bad, makes the response impossible instead), it is a bad operation
+  (`Mem.EnvBadOps.allocBad` over the environment's forbidden area,
+  `C.EnvSpec.area`). The response is then the environment's violation
+  if it also has the shapes its event asks for (`Cfg.EnvViolation`,
+  with `Cfg.RetShape` for a return and `Cfg.CallInShape` for a call in,
+  the counterparts of `C.EnvViolation`'s; a response without them is
+  impossible). That area has a second
   part, separate from the fixed image area: the stack each call in
   progress holds after the trace (`C.ActiveCall.Holds`), an allocation
   meeting which is, on the same conditions, a violation too. Theorem 2
@@ -893,12 +895,16 @@ source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
 stuck; safety's, a source behaviour that the target's matches
 (`SameBy`), or an environment violation (`envBad`) after a matched
 prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since no foreign
-arity enters the statements: the interface (`Open.ifaceOf`) supplies the
+arity enters the boundary relation: the interface (`Open.ifaceOf`) supplies the
 external functions' names and the declared objects' sizes, alignments
 and volatile extents, the ABI relation reads each boundary event's
 argument values at the widths of the C event's values (`Abi.AbiMatch`:
 `ArgsAt`, `ArgsInAt`), and whether a call in reaches an admissible
-entry is the C semantics' (`C.CallInTarget`, `C.EnvViolation`); and `Accepted` is a
+entry is the C semantics' (`C.CallInTarget`, `C.EnvViolation`). The
+link model's arity gates remain until ABI-MATCH's PR C3 removes them:
+`Link.link` refuses a referenced foreign function with no arity
+(`LinkError.noArity`), `Linked.wfErrors` bounds a foreign arity, and
+Theorem 1's `ForeignFor.arity` and `hasArity` mirror them; and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
 `TotalIntakeStatement` (`Intake p ∧ Bounds p ∧ Names p`,
 `Main.compile_total`) and `TotalWTStatement` (`WellTyped
