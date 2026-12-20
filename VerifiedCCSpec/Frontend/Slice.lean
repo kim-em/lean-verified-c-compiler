@@ -1075,31 +1075,6 @@ def nullStart : Expr → Bool
   | _ => false
 termination_by structural q => q
 
-/-- Whether `e` is the null pointer constant `(void *)0` (C17 6.3.2.3p3:
-an integer constant expression of value 0 cast to `void *`, unqualified),
-as the frontend gives it: a `nullToPointer` conversion to `void *`. -/
-def nullVoidConst : Expr → Bool
-  | .mk (.conv .nullToPointer _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq
-  | _ => false
-
-/-- Whether a comparison's operands are `(void *)0 == p` for a pointer
-to a function `p`, which the frontend gives as the constant compared
-with `p` converted to `void *` (not from a cast), rather than as the
-constant's conversion (C17 6.3.2.3p3, 6.5.9p2). -/
-def nullCmpRev (a b : Expr) : Bool :=
-  nullVoidConst a && match b with
-    | .mk (.conv .pointerToPointer x false _) bty _ _ => CType.isFnPtr x.ty.ty && CType.isVoidPtr bty.ty
-    | _ => false
-
-/-- The check `r` of a comparison's right operand `b`, unless the
-comparison is `(void *)0 == p` (`nullCmpRev`), which is refused as such,
-until lean-c-frontend#327 with the frontend's fix (its pin bump) (its conversion of `p` to `void *`
-is not walked). -/
-def checkCmpR (loc : SrcPos) (a b : Expr) (r : Result) : Result :=
-  if nullCmpRev a b then
-    reject "slice.conv" loc "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until lean-c-frontend#327"
-  else r
-
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): as
 every identity pointer cast is, a pointer to a function's included
 (#808, which fn-ptr F3b-i, lifting the other conversions between
@@ -1119,11 +1094,8 @@ pointer constants, casts to `void`, conversions between integer types
 slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
 a scalar to `_Bool`. A function designator's decay (C17 6.3.2.1p4) is
 admitted to a pointer to its own function type of the slice (`Ty.fn`,
-fn-ptr F3a), as a callee (`checkCallee`) or as a value. `nullSrc` says
-the operand is the null pointer constant `(void *)0`
-(`nullVoidConst`), for the messages. -/
-def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
-    (nullSrc : Bool := false) : Result :=
+fn-ptr F3a), as a callee (`checkCallee`) or as a value. -/
+def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
@@ -1159,20 +1131,16 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, one of them a function type outside the slice{why}, is outside the slice"
     | true, _ | _, true =>
-      -- A frontend before the pin of #887 converts a null pointer constant
+      -- The pinned frontend (since #887) converts a null pointer constant
       -- `(void *)0` compared with a function pointer, or cast to one, by
-      -- `pointerToPointer`, not by `nullToPointer` (C17 6.3.2.3p3): refused
-      -- naming fn-ptr F3b (`(void *)0 == p`, where it converts `p`, is
-      -- `checkCmpR`'s). The pinned frontend gives `nullToPointer`. Any other conversion between a pointer to a
-      -- function and one to an object or `void`, by a cast or implicitly
+      -- `nullToPointer` (C17 6.3.2.3p3), the first arm. Any conversion
+      -- between a pointer to a function and one to an object or `void`, by a cast or implicitly
       -- (a constraint violation then, 6.5.16.1p1, 6.5.9p2, 6.5.15p3), is
       -- no C17 conversion of a non-null value (6.3.2.3p1, p8; a null
       -- pointer converts to a null pointer, p4) but a common extension
       -- (J.5.7); the slice refuses it whatever the value.
-      reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until lean-c-frontend#327"
-      else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice"
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
@@ -1858,7 +1826,7 @@ def calleeDirect : Expr → Bool
 /-- The reason a node whose own type is refused (`checkExpr`, which then
 walks no further) has from its operation as well, for the messages:
 arithmetic on a pointer to a function (a GNU extension), a conversion
-from or to one (`checkConv`'s reason: J.5.7's, lean-c-frontend#327's or
+from or to one (`checkConv`'s reason: J.5.7's or
 F5's; an identity cast of one, `identityMsg`, #808's). (The address of a function, `&f`, is in the slice since fn-ptr
 F3b-i: its own refusal is removed, and `&f` and its designator are
 checked as any other expression, for its type and, say, a designator
@@ -1873,7 +1841,7 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .conv k e _ _ =>
     if (k == .pointerToPointer || k == .pointerToInt || k == .intToPointer) &&
         (CType.isFnPtr e.ty.ty || CType.isFnPtr ty.ty) then
-      checkConv loc k e.ty ty (nullSrc := nullVoidConst e)
+      checkConv loc k e.ty ty
     else ok
   | _ => ok
 
@@ -1986,7 +1954,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator loc e fl
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -2017,13 +1985,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a ++ checkCmpR loc a b (checkExpr b)
+      checkFnCmp loc op a ++ checkExpr a ++ checkExpr b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp op k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer, floating and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkCmpR loc a b (checkExpr b (floats := true))
+      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete

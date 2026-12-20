@@ -589,10 +589,6 @@ check("classify: fn-ptr's refusals (F3b-ii, F5, a second blocker, the frontend's
       ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
           "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
           "the slice until fn-ptr F5") == ["fn-ptr"]
-      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type' of "
-              "the null pointer constant '(void *)0', compared with a function pointer or cast to one, which the frontend "
-              "makes rather than its conversion as a null pointer constant (C17 6.3.2.3p3), is outside the slice until "
-              "lean-c-frontend#327") == ["fn-ptr"]
       and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
               "slice; it also has a member holding a pointer to a function type outside the slice, a second blocker (such as "
               "a variadic or unprototyped one, or one taking or returning a pointer to a structure or union, which is "
@@ -630,10 +626,6 @@ check("classify: a pointer to a qualified function type is gnu-ext alone",
 # tests/intake/accept/fnptr-arrays2d.c is the fixed-array
 # control); `int (* volatile p)() = 0;`; a call through `int (*q)()`;
 # and `volatile F p` called.
-check("classify: a comparison of (void *)0 with a function pointer is fn-ptr",
-      ca_("slice.conv", "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which "
-          "the frontend gives as the function pointer converted to 'void *' rather than as the constant's "
-          "conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until lean-c-frontend#327") == ["fn-ptr"])
 check("classify: a qualified function type reached through a conversion between function pointer types or a "
       "structure member is gnu-ext alone, as the type itself is",
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to const a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)), is outside the slice") == ["gnu-ext"] and
@@ -657,7 +649,6 @@ check("classify (round 5): a by-value nested unprototyped member is functions at
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the source type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)), is outside the slice") == ['functions'] and
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)), is outside the slice") == ['fn-ptr'] and
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to void', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ['gnu-ext'] and
-      ca_('slice.conv', "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until lean-c-frontend#327") == ['fn-ptr'] and
       ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
       ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
 check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "

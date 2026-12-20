@@ -3328,28 +3328,19 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- The address of a function-pointer member, and a call through it.
 #guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
 -- The null pointer constant compared with a function pointer or cast to
--- one names lean-c-frontend#327 as its blocker; an ordinary conversion
--- between a function pointer and 'void *' is no C17 conversion.
-#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return p == (void *)0; }"
-  "is outside the slice until lean-c-frontend#327" == some true
-#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)0; return q != 0; }"
-  "is outside the slice until lean-c-frontend#327" == some true
-#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }"
-  "until lean-c-frontend#327" == some true
+-- one is admitted (the pinned frontend, since #887, converts it by
+-- `nullToPointer`, C17 6.3.2.3p3); an ordinary conversion between a
+-- function pointer and 'void *' is no C17 conversion.
+#guard ids? "typedef int (*F)(int); F p; int h(void) { return p == (void *)0; }" == some []
+#guard ids? "typedef int (*F)(int); int h(void) { F q = (F)(void *)0; return q != 0; }" == some []
+#guard ids? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }" == some []
 #guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }" "no C17 conversion" == some true
-#guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }"
-  "is outside the slice until lean-c-frontend#327" == some false
 #guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }" "no C17 conversion" == some true
-#guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }"
-  "is outside the slice until lean-c-frontend#327" == some false
 -- Only `(void *)0` itself is the null pointer constant (C17 6.3.2.3p3):
 -- a null pointer of another type, or through a conversion, is not.
-#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(int *)0; return q != 0; }"
-  "is outside the slice until lean-c-frontend#327" == some false
-#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(const void *)0; return q != 0; }"
-  "is outside the slice until lean-c-frontend#327" == some false
-#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)(int *)0; return q != 0; }"
-  "is outside the slice until lean-c-frontend#327" == some false
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(int *)0; return q != 0; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(const void *)0; return q != 0; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)(int *)0; return q != 0; }" "no C17 conversion" == some true
 -- A nested signature's message names its leaf reason (`Slice.fnSigWhy`).
 #guard anyMsg? "struct S; int (*p)(int (*)(struct S *)); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true
 #guard anyMsg? "struct S; int (*(*p)(void))(struct S *); int h(void) { return 0; }" "until fn-ptr F3b-ii" == some true

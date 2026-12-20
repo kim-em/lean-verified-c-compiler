@@ -72,8 +72,8 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
-theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
-    (h : (Slice.checkConv loc k e.ty ty true (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
+theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType}
+    (h : (Slice.checkConv loc k e.ty ty true).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
     rcases intConv_ok hk h with h' | h'
@@ -264,7 +264,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     first
       | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
       | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2,
-          scE_of b (fun x h => hl x (.inr h)) (VerifiedCC.Proof.WellTyped.cmpR_ok hc.2)⟩
+          scE_of b (fun x h => hl x (.inr h)) hc.2⟩
   | .assign a b, _, _, _, B, hl, hc => by
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]

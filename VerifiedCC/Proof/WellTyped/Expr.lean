@@ -633,7 +633,7 @@ theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe 
   | cmp hC hok ha hb =>
     obtain ⟨hcat, hac, hbc, hT, -, -, hab, hm⟩ := hok
     obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
-    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child (cmpR_ok hn.2) hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
     refine Res.rv hcat ?_ hv
     have hi : Typed.qIsInt ty = true := qIsInt_of (P := Γ.prog) hv hT
     rw [hS.target] at hm
@@ -1306,9 +1306,9 @@ theorem flt_of_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩ <;> rfl
 
-theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {n : Bool}
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
-    (h : (Slice.checkConv loc k a b true (nullSrc := n)).rejections.isEmpty = true) :
+    (h : (Slice.checkConv loc k a b true).rejections.isEmpty = true) :
     Slice.intToIntConv a b = true ∨ Slice.fltConvOk k a b = true := by
   revert h
   cases hi : Slice.intToIntConv a b
@@ -1417,8 +1417,8 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {ty : QualType
         · cases hm
     all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
 
-theorem ptrToPtr_of {loc : SrcPos} {a b : QualType} {n : Bool}
-    (h : (Slice.checkConv loc .pointerToPointer a b (nullSrc := n)).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
+theorem ptrToPtr_of {loc : SrcPos} {a b : QualType}
+    (h : (Slice.checkConv loc .pointerToPointer a b).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
   simp only [Slice.checkConv] at h
   cases hp : Slice.ptrToPtrConv a b
   · rw [hp] at h
@@ -1454,7 +1454,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty true (nullSrc := Slice.nullVoidConst x)).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty true).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid) true).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0

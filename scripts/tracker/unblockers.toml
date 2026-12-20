@@ -474,20 +474,10 @@ also = true
 
 # '&*' of a call returning a pointer to a function, refused until the
 # semantics cancels '&*' before the dereference (#908, c17-162), ahead of
-# the generic rules: fn-ptr's, as #327's is.
+# the generic rules: fn-ptr's.
 [[rule]]
 code = "slice.expr"
 match = "outside the slice until the semantics cancels '&\\*' before the dereference"
-unblocker = "fn-ptr"
-alone = true
-
-# The null pointer constant '(void *)0' compared with a function pointer
-# (either operand first) or cast to one, which the frontend converts by
-# pointerToPointer until lean-c-frontend#327 (its pin bump is fn-ptr's),
-# ahead of void-ptr's and gnu-ext's rules.
-[[rule]]
-code = "slice.conv"
-match = "outside the slice until lean-c-frontend#327"
 unblocker = "fn-ptr"
 alone = true
 
