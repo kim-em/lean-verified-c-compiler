@@ -55,7 +55,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "dsum": ("dsum.c", "floats"),
+    "dnorm": ("dnorm.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
@@ -75,8 +75,9 @@ DEMOS = {
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
 # fn-ptr F3a; qsort: a function-pointer parameter, fn-ptr F3b-i; mandel:
-# double scalars, #692's S3b; heapsort: structure assignment, #771).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "mandel", "heapsort"]
+# double scalars, #692's S3b; dsum: arrays of
+# double and pointers to them, #869; heapsort: structure assignment, #771).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "mandel", "dsum", "heapsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1553,10 +1554,10 @@ try:
 
         strict_bad_ = []
         # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3;
-        # rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; mandel, #692's S3b) keeps its strict check.
+        # rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; mandel, #692's S3b; dsum, #869) keeps its strict check.
         for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"),
                                                                      ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"),
-                                                                     ("mandel", "mandel.c")]:
+                                                                     ("mandel", "mandel.c"), ("dsum", "dsum.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1565,7 +1566,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records and mandel classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel and dsum classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1700,8 +1701,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words",
-                                    "records", "rpn", "qsort"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "dsum", "mandel"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5194,6 +5194,17 @@ try:
           and not any(nopie_ in x for x in p41.get("other_errors", []))
           and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
           == {"pic"})
+    # ... and one whose location a `#line` name holding a newline split
+    # (C17 6.10.4): the refusal read from the joined record, and neither
+    # piece kept under the other messages.
+    nopie2_ = nopie_.replace("lean-cc: wc.c:5:3: ", "", 1)
+    _, c42 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "part.c:5:3: {nopie2_}" >&2; exit 1\n', "c42.json")
+    p42 = c42["programs"][0]
+    d42 = [d for d in p42.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a link refusal a #line name split over lines is one refusal, and no piece of it is another message",
+          p42["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d42) == 1 and d42[0].get("line") == 5
+          and not any("generated" in x or "part.c:5:3" in x for x in p42.get("other_errors", [])))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'

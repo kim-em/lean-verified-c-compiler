@@ -921,7 +921,7 @@ def resolve_slice(a, scratch):
     argv = harness.slice_argv(a.slice_check)
     st, why = harness.probe_slice(argv, scratch)
     if st == "ready":
-        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only")
+        print(f"difftest: slice check: {' '.join(argv)} -fsyntax-only FILE {' '.join(harness.CODE_MODEL_CC)}")
         return argv
     if a.slice == "on" or st == "broken" and (a.slice_check or os.environ.get("SLICE_CHECK")):
         print(f"difftest: --slice on, but the slice check is {st}: {why}", file=sys.stderr)

@@ -121,8 +121,12 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 `-fvisibility=hidden`, tests/visibility) can still refuse a source that
 `-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
+It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
+given after the file), whatever the checker's default: the verdict
+depends on it, since a non-PIE compile refuses an imported function's
+address (`[driver.fn-addr-nopie]`) and `__PIE__` selects source.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `double` function) with a `[slice.*]`
+reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);

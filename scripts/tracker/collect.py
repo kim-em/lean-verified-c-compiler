@@ -1201,8 +1201,11 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                     x["message"] = strip_paths(x["message"], prog.roots)
                     x["unit"] = "link"
                     diags.append(x)
+                # From the records join_refusals made, as the refusal was
+                # read, so no line of one a `#line` name split is kept twice.
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
-                          for line in lines_of(err) if line.strip() and line != refusal]
+                          for line in (join_refusals(lines_of(err)) if lean else lines_of(err))
+                          if line.strip() and line != refusal]
     return res, exe, diags, other
 
 

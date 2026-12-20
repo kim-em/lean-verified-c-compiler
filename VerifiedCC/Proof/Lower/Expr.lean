@@ -41,6 +41,9 @@ def sty : Ty → Sty
   | .fn _ _ => .ptr
   -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
   | .arr _ _ => .ptr
+  -- Only a pointer's target or an array's element, never a value's type
+  -- (`Slice.Ty.flt`: a floating value's type is `Slice.QualType.flt?`'s).
+  | .flt _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -91,9 +94,15 @@ theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
-/-- A pointer of the slice: to a structure or union, to `void`, or to a
-slice type or an array of a fixed, positive length of them
-(`Slice.QualType.elem?`). -/
+/-- A slice type is not a floating type (`Slice.Ty.flt`, only a pointee
+or an array's element, #869). -/
+theorem slice_ne_flt {q : QualType} {k : FloatKind} (h : Slice.QualType.slice? q = some (.flt k)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A pointer of the slice: to a structure or union, to `void`, to a
+slice type, to an unqualified `float` or `double` (#869), or to an array
+of a fixed, positive length of them (`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
@@ -150,6 +159,8 @@ theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
       · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
       · cases h
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | float k =>
+    cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h <;> cases h
   | _ =>
     simp only [Slice.QualType.elem?] at h
     split at h
@@ -355,6 +366,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | void => simp [Typed.arithOk] at hk
   | fn _ _ => simp [Typed.arithOk] at hk
   | arr _ _ => simp [Typed.arithOk] at hk
+  | flt _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :

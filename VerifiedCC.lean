@@ -19,6 +19,7 @@ import VerifiedCC.C.SemTestsMInv
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsIndetScalar
+import VerifiedCC.C.SemTestsIndetFloat
 import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall

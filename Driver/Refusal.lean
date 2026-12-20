@@ -39,12 +39,15 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
-  /-- The address of a function with external linkage in a PIC compile
+  /-- The address of a function with external linkage in a PIC compile,
+  or taken by a C unit of a shared object at its link or `--check-image`
   (`Driver.FnAddr`; docs/design/CODE-MODELS.md §10). -/
   | fnAddrPic
   /-- The address of a function the unit only declares, with external
-  linkage, in a non-PIE compile (`Driver.FnAddr`; docs/design/CODE-MODELS.md
-  §2). -/
+  linkage, in a non-PIE compile, or, in a dynamically linked non-PIE
+  executable, of a function no kept lean-cc C unit of the link defines,
+  at its link or `--check-image` (`Driver.FnAddr`;
+  docs/design/CODE-MODELS.md §2). -/
   | fnAddrNoPie
   deriving DecidableEq, Repr
 

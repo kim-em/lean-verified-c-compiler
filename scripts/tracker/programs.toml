@@ -472,10 +472,10 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). dsum, the floats demo since #692's S3b
-# (mandel, the demo before it, compiles), relies on the intake naming the
-# array of double and the pointer to double it is refused for; a result
-# with aggregates for it is a regression.
+# later stages may refuse it). dnorm, the floats demo since #869 (dsum,
+# the demo before it, compiles, as mandel, the one before that, does since
+# #692's S3b), relies on the intake naming the pointer to const double it
+# is refused for; a result with aggregates for it is a regression.
 
 [[program]]
 name = "collatz"
@@ -554,6 +554,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["dsum.c"]
+link = true
+run = true
+
+[[program]]
+name = "dnorm"
+title = "Squared length of a vector of doubles (pointer to const double)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dnorm.c"]
 link = true
 run = true
 witness = "floats"
