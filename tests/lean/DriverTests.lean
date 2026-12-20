@@ -1812,8 +1812,10 @@ in it (written, through a typedef name, or by `typeof`) is refused
 of integer type is scanned as an integer object's initialiser, the
 element found by the position the typed initialiser gives it, through
 designators, nested braces and brace elision; a pointer member naming
-objects (`&g`, a decayed array) is not scanned, and neither is an
-overridden element of an object holding a pointer. -/
+objects (`&g`, a decayed array) gets no integer allowlist scan, and
+neither does a wholly overridden element of an object holding a pointer
+(both still get the aggregate-wide checks: `{ .p = (_Bool)0, .p = 0 }`
+is refused at `_Bool`). -/
 theorem bool_init_comp : True := by
   -- (`missing` is a static object in these cases, so defined: they are
   -- token-scan regressions; tests/run.sh's ri-agg-and has the undefined
@@ -2028,6 +2030,11 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2]; struct { int *p; int x; } s[2] = { a, 7, a+1, 0 && &a };") (some [(1, 63)])
   run_tac expectEq (boolInitCols "int a[2]; struct I { int *p; int x; }; struct { struct I in; } s = { .in.p = a, .in.x = 0 && &a };") (some [(1, 95)])
   run_tac expectEq (boolInitCols "struct S { int *p; } s = { .p = (_Bool)0, .p = 0 };") (some [(1, 34)])
+  -- An element a later positional initialiser overrides (C17 6.7.9p17
+  -- to p19: `.a = 1` sets the position, the final `0` overrides `.p`;
+  -- Codex round 12 on PR #848), as a designated override is treated.
+  run_tac expectEq (boolInitCols "int x; struct S { int a; int *p; } s = { .p = &x, .a = 1, 0 };") (some [])
+  run_tac expectEq (boolInitCols "static int v; struct S { int a; int b; } s = { .b = 0 && &v, .a = 1, 0 };") (some [(1, 59)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
   -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above).

@@ -51,9 +51,15 @@ declarators of static objects nested in its array bounds, Codex round 6),
 plus the array depths of the objects' types (`boolInitPtrs`), and
 the refusals put in source order by bucketing on their token index;
 and for a structure or union a pass over its typed initialiser as the
-frontend expands it, `scalars`, and when some aggregate has a non-zero
-initialiser the composite worklist, `nonIntComps`), with the pragmas
-the parser lifts out taken out first. A definition with no explicit
+frontend expands it, `scalars`, and when some declared aggregate, not a
+compound literal's object, has a typed initialiser other than `.zero`
+(`struct S s = {0};` included) the composite worklist, `nonIntComps`).
+Counted in hash-map operations: each one hashes a whole `SrcPos` or
+identifier, so its cost grows with the length of the position's presumed
+file name (one `#line` name of `F` bytes shared by `t` tokens costs `t *
+F` to index, and a GNU range's `S` copies of a scalar `S * F` to match:
+Codex round 12 on PR #848) and of the identifier. The pragmas
+the parser lifts out are taken out first. A definition with no explicit
 initialiser (zero-initialised, C17 6.7.9p10, a tentative definition
 included, 6.9.2p2) passes, as does a declaration that defines nothing. The
 allowlists:
@@ -163,8 +169,9 @@ scan; its pointer members get no scan of their own, as a pointer
 object's initialiser gets none (the keyword check covers the whole
 aggregate, pointer members included), and in an object holding a
 pointer (or another non-integer) anywhere, neither does a source
-element no typed scalar survives from (one later designators overrode
-wholly: a GNU range's element with a surviving copy is scanned), whose
+element no typed scalar survives from (one later initialisers overrode
+wholly, designated or positional, C17 6.7.9p17 to p19: a GNU range's
+element with a surviving integer copy gets the integer scan), whose
 member is not known. A compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
 S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one whose static
@@ -592,8 +599,9 @@ structure TdFrame where
   or in any group inside it. -/
   any : Bool := false
   /-- 1 after a `struct`, `union` or `enum` keyword at this level, 2
-  after its tag, kept by attributes and parenthesised groups (`struct
-  __attribute__((packed)) S`): a `{` now opens its member or enumerator
+  after its tag, kept by GNU attributes and their parenthesised
+  arguments only (`struct __attribute__((packed)) S`; any other `(`
+  clears it): a `{` now opens its member or enumerator
   list; 0 otherwise (a second identifier, as in `struct S f(void) {`,
   ends it). Only GNU attributes' parentheses keep it: C23's `[[...]]`
   and an enumeration's fixed underlying type (`enum E : int {`), which
@@ -1034,10 +1042,12 @@ def intLeafTy : CType → Bool
   | .atomic b _ _ => intLeafTy b
   | _ => false
 
-/-- The type holds a leaf (a scalar subobject, through arrays, structures
-and unions) of a type `intLeafTy` does not admit (a pointer, a floating
-type, ...), given `s`, the composites known to: an array by its
-element, a composite if `s` has it. A structure whose members are
+/-- The type holds a leaf of a type `intLeafTy` does not admit (a
+pointer, a floating type, ...), given `s`, the composites known to: the
+walk follows arrays (by their element) and unwrapped composites (by
+`s`), and classifies every other constructor with `intLeafTy` (so an
+`_Atomic(struct I)` member is a non-integer leaf, whatever `I` holds;
+the slice refuses atomic aggregates). A structure whose members are
 structures of integers holds none. -/
 def holdsNonInt (s : Std.HashSet Nat) : CType → Bool
   | .array (.mk t _ _) _ => holdsNonInt s t
@@ -1057,9 +1067,9 @@ def directComp : CType → Option Nat
   | _ => none
 
 /-- The composites of `comps` (by index, their `CompositeId`) holding, at
-any depth, a leaf (a scalar member, through arrays and nested
-composites, which are walked through, not counted) of a type other than
-an integer type (`holdsNonInt`): a worklist from the composites with such a member of
+any depth, a leaf of a type other than an integer type (`holdsNonInt`'s
+walk: through arrays and unwrapped composites, every other constructor
+classified by `intLeafTy`): a worklist from the composites with such a member of
 their own, up the members' containment edges (Codex round 3 on PR #848:
 not a fixpoint of whole sweeps, which was quadratic). Each member pushes
 at most one entry, so the loop's `members + 1` steps empty the list: a
@@ -1201,11 +1211,13 @@ that fails its check, the earliest in source order of:
   the frontend gives it, `idx`) is not of an integer type: a pointer
   member is not scanned, as a pointer object's initialiser is not
   (issue #807). An element no typed scalar is placed in that is a
-  string literal, parenthesised or not (`strElem`: it initialises a
-  character or wide array, C17 6.7.9p14 and p15), is not scanned; one
+  string literal, parenthesised or not (`strElem`, a spelling rule
+  motivated by character and wide arrays, C17 6.7.9p14 and p15), is not
+  scanned; one
   the typed initialiser places as a scalar (a `_Bool` member's `"x"`)
-  gets its member's scan. Any other element no scalar is placed in, one a later
-  designator overrode (C17 6.7.9p19), is scanned as an integer's when
+  gets its member's scan. Any other element no scalar is placed in, one later
+  initialisers overrode wholly, designated or positional (C17 6.7.9p17
+  to p19: `{ .p = &x, .a = 1, 0 }` overrides `.p`), is scanned as an integer's when
   the object's type holds only integers (`ni` false), and not scanned
   otherwise: its member is not known, and may be a pointer (`.buf =
   buf0, .buf = buf1`, Claude stand-in for Codex round 2 on PR #848), so
@@ -1276,7 +1288,9 @@ def zeroInit : Option GlobalInit → Bool
   | some i => (i.typed matches .zero)
   | none => true
 
-/-- For each object of `p` with static or thread storage duration (C17
+/-- (The bounds below count hash-map operations; each hashes a whole
+`SrcPos`, presumed file name included: see the module doc.)
+For each object of `p` with static or thread storage duration (C17
 6.2.4p3 and p4) holding integers, or
 structures or unions (`compInitBad`: the fold of a member's initialiser
 is the same `staticScalar`), and with an initialiser, whose initialiser (in `toks`, found from the object's

@@ -1031,7 +1031,7 @@ initializer is checked as its values (`checkStaticInit`). Through lean-cc, the d
 long t = (unsigned long)&x;` (an object's name) and `long t = (long)(int
 *)0;` (a pointer declarator) before the slice check, and a surviving
 integer member initialiser of a structure or union the same way (RC-1b,
-issue #807; not a source element no typed scalar survives from, one later designators override wholly, in an aggregate holding a non-integer) (docs/C-SEMANTICS.md, *Restrictions
+issue #807; not a source element no typed scalar survives from, one later initialisers, designated or positional, override wholly, in an aggregate holding a non-integer) (docs/C-SEMANTICS.md, *Restrictions
 of the supported domain*). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
