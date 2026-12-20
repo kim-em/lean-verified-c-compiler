@@ -1128,7 +1128,7 @@ names another, and that PR may refine, merge or replace them.
   for a live automatic object `x` of its own, to an export such as
   `void increment(int *p) { ++*p; }`. `x` lies on the stack our code
   runs on. Today's `Open.footprint` reserves the whole modelled stack,
-  so the environment cannot announce `x` (`C.EnvOps.alloc`), and the
+  so the environment cannot announce `x` (`C.Mem.EnvOps.alloc`), and the
   argument has no provenance in the source. A smaller fixed stack does
   not help: a shallow call can need a stack top above a later, deeper
   caller's local. So the D4 statement takes each call's stack top from
@@ -1148,7 +1148,7 @@ names another, and that PR may refine, merge or replace them.
   to a host function, and `x` lives on while the host calls a second
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
-  may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
+  may announce them (`C.Mem.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block with no volatile bytes, also when
   the announced storage is a host object defined `const` or `volatile`
   (a caller's initialised `volatile int x = 1` passed as `(int *)&x`,
@@ -1172,9 +1172,11 @@ names another, and that PR may refine, merge or replace them.
   each possible, is a bad operation (`EnvBadOps.allocBad`), and the
   two stack-ownership breaches below need a response of an admissible
   shape whose operations have an outcome; each is then `envBad`. The
-  writability premise is not one of them: an announcement of a
-  read-only page outside the image's read-only data has no `envBad`
-  step.)
+  writability premise is not one of them: that a page is physically
+  read-only gives an announcement over it no `envBad` step of its own,
+  while the ordinary allocation and response checks still apply, so an
+  announcement over a read-only page that `E.imageArea` reserves is
+  still `allocBad`.)
   A read-only announcement, so that a unit can dereference read-only
   foreign storage that needs an announcement to get a block, is
   restriction 8 (a)'s TODO (#926). Once announced,
@@ -1183,8 +1185,9 @@ names another, and that PR may refine, merge or replace them.
   access the contract grants it (read and write) until the
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
-  permits fault on the machine, and that is the environment's contract
-  violation too. Before PR C1, at the top level, `Open.bound` was
+  permits fault on the machine; that host breaks the ongoing premise
+  that announcements are of storage the process can write
+  (docs/TRUST.md), and no modelled step records it. Before PR C1, at the top level, `Open.bound` was
   the fixed stack top, `Open.Scribble` allowed unlisted changes below
   it, and `Open.EnvMem` ran it again after the listed operations. The
   draft therefore keeps `Scribble` off every live announced range, as
@@ -2024,7 +2027,7 @@ Each PR is reported before it starts.
    buffer) may touch them either, so a trace that changes them, by a
    listed write or an unlisted one, is outside the guarantee. They are
    reserved against announcements too, on both sides of the allocation
-   contract. The source's `C.EnvOps.alloc` and the machine's
+   contract. The source's `C.Mem.EnvOps.alloc` and the machine's
    `Mem.EnvOps.alloc` refuse an announced buffer that meets them, as
    they refuse one in our image. Otherwise a host could announce the
    bytes of a read-only `.dynsym` outside RELRO, which

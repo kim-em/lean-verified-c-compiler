@@ -12858,7 +12858,8 @@ justified*):
    (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
    `const char *name(void) { return "abc"; }`, whose string literal is
    there) cannot be announced: an allocation at the target names no
-   read-only byte (`Open.Ops.alloc`, `alloc_not_readOnly`), and the
+   byte of the image's modelled read-only data (`Open.Ops.alloc`,
+   `alloc_not_readOnly`; other read-only mappings, below), and the
    source's allocation is always writable (`.object true`). Storage the
    program must not modify need not be read-only data: `strerror`'s
    string (C17 7.24.6.2p4: the program shall not modify it, and a
