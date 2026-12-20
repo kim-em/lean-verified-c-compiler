@@ -96,7 +96,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
     | conv _ _ hx => cases hx <;> first | exact rfl | exact trivial
     | neg => first | exact rfl | exact trivial
   | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl
-  | copy h => left; cases h; first | exact rfl | exact trivial
+  | copy h => left; cases h <;> first | exact rfl | exact trivial
   | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
@@ -210,7 +210,7 @@ theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comp
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-  have hn := hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
@@ -361,7 +361,8 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-  have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m := ⟨hAt, rfl, hmi, hinv.pos m rfl⟩
+  have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m :=
+    ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
