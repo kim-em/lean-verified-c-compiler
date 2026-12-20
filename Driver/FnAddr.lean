@@ -70,8 +70,10 @@ ext;`, a discarded decay, 6.3.2.2p1, whose output names no `ext`), and it
 does not see a reference in neither its bodies nor its flattened
 initialisers' address items, such as a static initialiser's constant
 condition the frontend folds (`static F p = ext ? impl : 0;` and `(&ext
-!= 0) ? impl : 0` are admitted, their output naming no `ext`: #862; the
-slice refuses `&ext ? impl : 0`, `slice.expr`). It reads every global name the unit's function bodies refer to
+!= 0) ? impl : 0` are admitted, their output naming no `ext`: #862;
+`&ext ? impl : 0` too since fn-ptr F3b-i, whose slice admits `&ext` in
+the retained condition, while this scan sees only `impl` in the
+flattened initialiser). It reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of
 its object definitions' flattened initialisers. A body's reference is
 reported at its own position; an initialiser's address item, which the

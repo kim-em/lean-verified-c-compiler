@@ -1554,8 +1554,9 @@ external linkage, by a conservative scan of the elaborated bodies and
 the flattened static initialisers (it refuses `(void)ext;`, whose
 address lowering drops, and does not see a static initialiser's
 condition the frontend folds: `static F p = ext ? impl : 0;` and `(&ext
-!= 0) ? impl : 0` are admitted under `-fPIC`, #862; `&ext ? impl : 0` the
-slice refuses) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
+!= 0) ? impl : 0` are admitted under `-fPIC`, #862, and so, since F3b-i,
+is `&ext ? impl : 0`: the slice admits `&ext` in the retained condition,
+and the scan sees only `impl`) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
 shared object, whatever the units' code model). A non-PIE build refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md

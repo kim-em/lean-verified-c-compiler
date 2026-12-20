@@ -3246,6 +3246,12 @@ theorem fnptr_call_bounds :
 #guard ids? "typedef int (*F)(int); static F make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : make()); (void)&*(0, make()); return 0; }" == some ["slice.expr", "slice.expr"]
 #guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : g); (void)&*(make(), g); return 0; }" == some []
+-- `&*p` reads no object through `p` (C17 6.5.3.2p3), so it is no union
+-- access beside a union member's write (`Expr.facts`); `*p == 0` and a
+-- `*q` load are the controls.
+#guard ids? "typedef int (*F)(int); static int id(int x) { return x; } int h(void) { union { int n; unsigned u; } a = {0}; F p = id; return (a.n = 1) + (&*p == 0); }" == some []
+#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + (&*q == 0) + (&q[0] == 0); }" == some []
+#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some ["slice.union-unseq"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); static F *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*(&make)(); return 0; }" == some ["slice.expr"]

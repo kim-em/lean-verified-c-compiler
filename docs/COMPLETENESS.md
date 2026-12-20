@@ -299,8 +299,9 @@ elaborated function bodies and the flattened static initialisers, not of
 the output: `(void)ext;` is refused though lowering emits no address of
 `ext`, and a static initialiser's condition that the frontend folds is in
 neither, so `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
-are admitted, with no reference to `ext` in the output, #862; `&ext ?
-impl : 0` the slice refuses, `slice.expr`). Under `-fpic` or `-fPIC` (and so in a
+are admitted, with no reference to `ext` in the output, #862; so is
+`&ext ? impl : 0` since fn-ptr F3b-i: the slice admits `&ext` in the
+retained condition, and the scan sees only `impl`). Under `-fpic` or `-fPIC` (and so in a
 `-shared` link of C sources), a unit that forms the address of a
 function with external linkage, defined in it or only declared, is
 refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
@@ -714,7 +715,9 @@ function pointer
 pointer's conversion is inside another, as `(void *)fp` as the source
 is, which the frontend converts again to `const void *`, the inner cast
 gets its own J.5.7 message, without the suggestion (a copy of a function pointer object's bytes through `unsigned char`
-storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`
+storage is another matter, docs/C-SEMANTICS.md, *Pointers through
+bytes*: `c17-152` for a partly overwritten representation, `c17-157`
+for a whole copy's provenance). `Typed`
 refuses it too (the operand's conversion needs an object pointer), so
 the intake refuses it first. F3a also refused a function pointer as a
 variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,

@@ -4421,6 +4421,11 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- the pointer operand's own accesses count (fn-ptr F3a's eighteenth
   -- review).
   | .conv .functionDecay (.mk (.deref e _) _ _ _) _ _, _ => Expr.facts cs addr track e
+  -- `&*E`, of an object or a function pointer: `&` and `*` cancel (C17
+  -- 6.5.3.2p3), so it reads no object through the pointer; only `E`'s own
+  -- accesses (its subscript arithmetic, say) count (fn-ptr F3b-i; a
+  -- call-valued `E` is refused apart, `derefCallCheck`).
+  | .addrOf (.mk (.deref e _) _ _ _), _ => Expr.facts cs addr track e
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false

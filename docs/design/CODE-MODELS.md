@@ -1944,9 +1944,11 @@ PLT-specific exception.
   default's, as an alias can be, glibc 2.34's
   `pthread_create@GLIBC_2.2.5`, and another version need not be,
   `realpath@GLIBC_2.2.5`; an earlier provider in the global lookup
-  scope supplies its body only if it defines the version the relocation
-  requires; either way recovery must follow the definition and version
-  the relocation resolved, not map the address to what a bare `dlsym`
+  scope supplies its body if it defines the version the relocation
+  requires, or if it has no version table at all, an unversioned
+  interposer, which glibc 2.34's `check_match` accepts for a versioned
+  reference; either way recovery must follow the address the loader
+  resolved, not map it to what a bare `dlsym` on the provider's handle
   returns), and a consumer naming `f`
   only in a static initialiser gets a loader-resolved word
   (`fa-dso-data`, §2), neither of them this case; when one does (another
