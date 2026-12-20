@@ -62,6 +62,10 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
+* milestone 9's dynamic allocations and a return with a nonempty `first`
+  have no flat step (`dyn_alloc_stuck`, `ret_first_stuck`), and its
+  dynamic pointer operations step to `.wrong` (`dyn_ptr_wrong`), until
+  milestone 9's PR 4a;
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the free stack `[stackLo, sp)` and the reserved
   bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
@@ -956,5 +960,27 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat
   by_cases h : x = x₀
   · subst h; simp [hx, hw] at hr
   · simp [h]
+
+/-! ### Milestone 9's dynamic forms (interim)
+
+Until milestone 9's PR 4a, the flat machine has no step at a dynamic
+allocation (`dynAlloc`, `alloca`) or at a return with a nonempty
+`first`: those states are stuck. A dynamic pointer operation has a step,
+to `.wrong` (`FAct.instr` gives it none). -/
+
+theorem dyn_alloc_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (s : SlotId) (n : Expr .size)
+    (x : Temp .ptr) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
+    ¬ FStep gs FL (.run a (.dynAlloc s n :: b) t stk m) l t' ∧ ¬ FStep gs FL (.run a (.alloca x n :: b) t stk m) l t' :=
+  ⟨fun h => (by cases h), fun h => (by cases h)⟩
+
+theorem ret_first_stuck (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (v : Option AExpr) (s : SlotId)
+    (first : List SlotId) (stk : List FFrame) (m : FMem) (l : Option C.Event) (t' : FState) :
+    ¬ FStep gs FL (.run a [] (.ret v (s :: first)) stk m) l t' := fun h => by cases h
+
+theorem dyn_ptr_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p q : Expr .ptr) (k : Expr .cint)
+    (st : Expr .size) (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
+    FStep gs FL (.run a (.op (.ptrAddDyn ⟨0⟩ p k false st) :: b) t stk m) none .wrong ∧
+      FStep gs FL (.run a (.op (.ptrDiffDyn ⟨0⟩ p q st) :: b) t stk m) none .wrong :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
 
 end VerifiedCC.Bridge.FlatTests
