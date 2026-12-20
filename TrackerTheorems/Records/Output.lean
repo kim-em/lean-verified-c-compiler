@@ -16,8 +16,10 @@ Linux target), `step s k v` one iteration of
 result over the 6 records, and `output` what `main` passes to
 `putchar`: the checksum's 8 hexadecimal digits (`Common.hex8`) and a
 newline. The proofs' full description is of this output (the C half
-shows the program attempts to write it, each call of `putchar` answered
-as its contract allows); the statements state one fact about it, its
+shows the program attempts to write it: in a complete run each call of
+`putchar` is answered as its contract allows, and `Common.Outcome` also
+admits a prefix when the environment stops, idles or breaks its contract
+in a call); the statements state one fact about it, its
 line 0, proved here by computation on the specification
 (`output_line0`).
 -/
@@ -29,10 +31,13 @@ open TrackerTheorems.Common
 /-- The `key` `main` stores in `recs[i]`: `0x9e3779b9u * (unsigned)(i + 1)`. -/
 def key (i : Nat) : Nat := u32 (0x9e3779b9 * (i + 1))
 
-/-- The `val` `main` stores in `recs[i]`: `0x85ebca6bu ^ (unsigned)i`. -/
+/-- The `val` `main` stores in `recs[i]`: `0x85ebca6bu ^ (unsigned)i`,
+for the loop's `i < 6` (for `i ≥ 2 ^ 32` the C conversion would drop
+high bits this does not). -/
 def val (i : Nat) : Nat := 0x85ebca6b ^^^ i
 
-/-- One iteration of `checksum`'s loop: `(s << 7 | s >> 25) ^ (k * 31u + v)`. -/
+/-- One iteration of `checksum`'s loop: `(s << 7 | s >> 25) ^ (k * 31u + v)`,
+as C computes it for `s, k, v < 2 ^ 32` (32-bit `unsigned` operands). -/
 def step (s k v : Nat) : Nat := rotl32 7 s ^^^ u32 (u32 (k * 31) + v)
 
 /-- `checksum` over the first `n` records, from `s = 0`. -/

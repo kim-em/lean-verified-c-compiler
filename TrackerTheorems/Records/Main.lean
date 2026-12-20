@@ -17,8 +17,9 @@ its contract (`main_spec`). The steps:
   bytes set to zero (`exec_initRecs`; the explicit `0` reaches
   `recs[0].key` by brace elision, C17 6.7.9p20, the rest is initialised
   implicitly, p10, p21, and with no padding in this layout every byte is
-  zero), those of `s`
-  and `i` left as they are or indeterminate (6.7.9p10), and `i` set to 0;
+  zero), the values of `s` and `i` indeterminate (6.7.9p10; the model's
+  `ResetOf` either leaves the fresh blocks' `.undef` bytes as they are or
+  resets them), and `i` set to 0;
 * the fill loop stores `key k` in `recs[k].key` and `val k` in
   `recs[k].val`, silently (`fill_loop`);
 * `s = checksum(recs, 6);` stores `sumTo 6` in `s`, silently
@@ -46,8 +47,8 @@ section
 variable {L : Linked} {E : EnvSpec} {u bb bk bc bh N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
 /-- **`main` makes the calls of `putchar` for `output`** (module
-documentation): from its entry in `m₀` (sound, with no definition of
-`putchar` fixed but one the calls may fix, the blocks of `bytes_of`,
+documentation): from its entry in `m₀` (sound, with any definition of
+`putchar` already fixed one the calls agree with, the blocks of `bytes_of`,
 `checksum` and `putchar` live and `hex`'s holding the digits, all below
 `N ≤ m₀.next`), with the traces of those calls in progress allowed (`P`)
 and every state waiting in a call of `putchar` allowed (`W`), a

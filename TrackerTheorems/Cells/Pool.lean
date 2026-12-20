@@ -102,7 +102,8 @@ end
 /-- **Cell `j` is tagged a link to `&pool[j + 1]`**: its `is_link` is 1
 and its `v.next` holds the pointer `16 * (j + 1)` bytes into the pool.
 That pointer is a successor cell only for `j < 63` (for `j = 63` it is
-one past the end, C17 6.5.6p8); `Links` and `Chain` use it so. -/
+one past the end, C17 6.5.6p8, with no cell after it); `Link` itself
+does not bound `j`, and the loop and `Chain` use `Links` only up to 63. -/
 def Link (bp : BlockId) (m : Mem) (j : Nat) : Prop :=
   cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)))
 

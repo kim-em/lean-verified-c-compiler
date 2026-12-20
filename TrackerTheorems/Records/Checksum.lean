@@ -298,8 +298,9 @@ variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State �
 /-- **`checksum(recs, 6)` returns `sumTo 6`**: from its entry, with the
 caller's memory `m` sound, `bytes_of`'s block live and `recs` the start
 of the caller's 6 records, the body returns `sumTo 6` (C17 6.8.6.4p3),
-silently, the caller's memory kept once the frame (the two parameters,
-then `s` and `i`) dies (C17 6.2.4p2). -/
+silently, the caller's memory kept once the frame dies (C17 6.2.4p2;
+the model frees the body's locals `s` and `i` first, then the two
+parameters' blocks). -/
 theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hbo : BoBlock u bb m)
     (hD : RecBlock bd m) {stk : List Frame}
     (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = ckDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →

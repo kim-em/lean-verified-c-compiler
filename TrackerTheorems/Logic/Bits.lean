@@ -11,7 +11,7 @@ The `unsigned` (32-bit) operations of `intArith` on values below
 `2 ^ 32`, as operations on natural numbers: `|` and `^` (C17 6.5.12p4
 and 6.5.11p4, on the unsigned representation, 6.2.6.2p1: `bitOr_nat`,
 `bitXor_nat`),
-and `<<` and `>>` by a constant below the width (6.5.7p3–5: the left
+and `<<` and `>>` by a count below the width, constant or not (6.5.7p3–5: the left
 shift reduced modulo `2 ^ 32`, `intArith_shl_u32`; the right shift a
 quotient, `intArith_shr_u32`). And the reads of a cell (`cellVal`,
 `cellValAt`, `ptrCellAt`, `CellAt`) depend only on its block

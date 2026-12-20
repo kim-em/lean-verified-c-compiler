@@ -39,8 +39,8 @@ is.
 
 What the proof may assume: of the link, `PlLink` (unit `u` defines
 `print_long`, whose block is `bp`; `putchar` resolves to `bc`, with its
-contract); of the entry memory, `MemOK`, no definition of `putchar`
-fixed but one the calls may fix (`ExtInv`), and the live blocks of
+contract); of the entry memory, `MemOK`, any definition of `putchar`
+already fixed one the calls agree with (`ExtInv`), and the live blocks of
 `print_long` and `putchar` (`PlBlocks`).
 -/
 
@@ -135,8 +135,8 @@ theorem PlBlocks.keeps {u bp bc : Nat} {m m₂ : Mem} (h : PlBlocks u bp bc m) (
 (module documentation): for the link and environment `L`, `E` with
 `print_long`'s block `bp` and `putchar`'s `bc` in unit `u`, from
 `print_long`'s entry for a call with the `long` argument `n < 2 ^ 63`
-from the caller's memory `m` (sound, `MemOK`; with no definition of
-`putchar` fixed but one the calls may fix, `ExtInv`; with the blocks
+from the caller's memory `m` (sound, `MemOK`; with any definition of
+`putchar` already fixed one the calls agree with, `ExtInv`; with the blocks
 `PlBlocks`), with the traces of those calls in progress allowed (`P`)
 and every state waiting in a call of `putchar` allowed (`W`), a
 derivation of `Reach` to its return of no value, in any activation of

@@ -22,7 +22,7 @@ After `j` passes, `i` holds `j` and cells `0` to `j - 1` each link to
 the next (`Links`); the loop runs by induction on the passes left
 (`loop1_spec`).
 
-The second loop writes the output:
+The second loop makes the calls of `putchar` for the output:
 
     for (i = 0; i < N; i += 9) {
       print_long(sum_chain(&pool[i]));
@@ -113,8 +113,9 @@ end
 
 /-! ### The second loop -/
 
-/-- The first `k` lines: those of the chains from cells `0, 9, …,
-9 (k - 1)`. -/
+/-- The first `k` lines (for `k ≤ 8`): those of the chains from cells
+`0, 9, …, 9 (k - 1)`. For `k > 8` it goes on past the loop's last
+start, 63. -/
 def out2 (k : Nat) : List Char := (((List.range k).map (· * 9)).map line).flatten
 
 theorem out2_succ (k : Nat) : out2 (k + 1) = out2 k ++ line (k * 9) := by
@@ -143,8 +144,8 @@ variable {L : Linked} {E : EnvSpec} {u bpool bs bp bc N : Nat} {b : BlockId} {P 
 
 /-- **`main`'s second loop**, after `k` passes, makes the calls of
 `putchar` for the rest of the output, or the environment idles or
-breaks its contract during one; then the continuation `hk` goes on,
-with `i` holding 72. -/
+breaks its contract during one; when all eight passes complete, the
+continuation `hk` goes on, with `i` holding 72. -/
 theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u bp bc) (hS : SumSpec L E u bpool)
     (hW : ∀ c, PutW c → W c) (log₀ : List Event) (hP : ∀ p, WritesPre (out2 8) p → P (log₀ ++ p))
     (hk : ∀ evs M, Writes (out2 8) evs → CInv L E u bpool bs bp bc N b 72 M →

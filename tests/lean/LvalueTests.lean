@@ -235,8 +235,8 @@ end
 `void f(void) { struct r rs[2] = {0}; unsigned d[3]; }`, as the frontend
 gives it: `rs`'s steps are a store of `0` into `rs[0].k` and zero steps
 for `rs[0].v` and `rs[1]` (`exec_initZeroAgg`: every byte zero after,
-on both the immediate-store path, `Step.initStore`, and the held-value
-path, `Step.initEarly`), and `d` has none (`exec_initNone`, an array of
+on both the in-turn path, `Step.initStore` then `Step.initV`, and the
+held-value path, `Step.initEarly`), and `d` has none (`exec_initNone`, an array of
 integers). -/
 
 def src3 : String := "struct r { unsigned k; unsigned v; }; void f(void) { struct r rs[2] = {0}; unsigned d[3]; }"
@@ -356,11 +356,16 @@ example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slot
 
 `memberPtr` refuses a structure that does not fit the object from the
 pointer on (C17 6.5.2.3p4 designates a member of an object of the
-structure's type), even when the selected member alone would fit, and
-`castPtr` a pointer misaligned for the new pointee (6.3.2.3p7), by its
-offset or by its block's recorded alignment, after first trying the
-qualifier-only case (6.3.2.3p2). Dropping any of these checks makes one
-of them fail. -/
+structure's type), even when the selected member alone would fit, and a
+block that is dead or not an object, and `castPtr`, outside the
+qualifier-only case (6.3.2.3p2, tried first), refuses a pointer whose
+offset or whose block's recorded alignment is not a multiple of the new
+pointee's alignment, or whose block is dead. These are the helpers'
+checks, not C's: a block whose recorded alignment is 1 may still be
+placed at an address aligned for the pointee, where 6.3.2.3p7 permits
+the conversion; `castPtr` covers only the conversions that are aligned
+in every placement. Dropping any of these checks makes one of them
+fail. -/
 
 /-- A block of 12 bytes holds no `struct s` (16 bytes). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
@@ -373,8 +378,10 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
-/-- Offset 0 of a live block whose recorded alignment is 1: no conversion
-of `unsigned char *` to `unsigned *` (the block's alignment check). -/
+/-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
+gives no conversion of `unsigned char *` to `unsigned *` (its check that
+4 divides the recorded alignment; the block may still be placed at an
+address that is a multiple of 4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
     (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
@@ -389,13 +396,37 @@ example {a : Act} {m : Mem} {b : BlockId} :
       some (.blk b 2) :=
   castPtr_addsQuals (by decide)
 
-/-- Offset 2 is misaligned for `unsigned` (4 bytes): no conversion of
-`unsigned char *` to `unsigned *` there. -/
+/-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
+gives no conversion of `unsigned char *` to `unsigned *` there (its
+offset check; the resulting address is aligned only in some placements
+of the block). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk) :
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
   simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
   simp (config := { decide := true }) [h4]
+
+/-- A dead block of 16 bytes holds no `struct s`, though it is big
+enough: refused (the liveness check). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hs : blk.size = 16) (hd : blk.alive = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, hd]
+
+/-- A live block of 16 bytes that is not an object (a function's block,
+say) holds no `struct s`: refused (the object check). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hs : blk.size = 16) (ho : blk.isObject = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, ho]
+
+/-- Offset 0 of a dead block whose recorded alignment is 4: no
+conversion of `unsigned char *` to `unsigned *` (the liveness check). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (_hal : blk.align = 4) (hd : blk.alive = false) :
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0) = none := by
+  have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
+  have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  simp [hd]
 
 end VerifiedCC.LvalueTests

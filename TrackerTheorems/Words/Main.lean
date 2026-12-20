@@ -13,8 +13,10 @@ From its entry, every execution of `main`'s body makes the calls of
 in control during a call of `putchar`, idles there for ever or breaks
 its contract (`main_spec`). The steps:
 
-* `data`, `s` and `i` are allocated (`allocLocals_memOK`), their bytes
-  left as they are or indeterminate (C17 6.7.9p10), and `i` set to 0;
+* `data`, `s` and `i` are allocated (`allocLocals_memOK`), their values
+  indeterminate (C17 6.7.9p10; the model's `ResetOf` either leaves the
+  fresh blocks' `.undef` bytes as they are or resets them), and `i` set
+  to 0;
 * the fill loop stores `word k` in `data[k]`, silently (`fill_loop`);
 * `s = checksum(data, 8);` stores `sumTo 8` in `s`, silently
   (`exec_asgCallVStmt` with `ckCallee`);
@@ -41,8 +43,8 @@ section
 variable {L : Linked} {E : EnvSpec} {u bb bk bc bh N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
 /-- **`main` makes the calls of `putchar` for `output`** (module
-documentation): from its entry in `m₀` (sound, with no definition of
-`putchar` fixed but one the calls may fix, the blocks of `bytes_of`,
+documentation): from its entry in `m₀` (sound, with any definition of
+`putchar` already fixed one the calls agree with, the blocks of `bytes_of`,
 `checksum` and `putchar` live and `hex`'s holding the digits, all below
 `N ≤ m₀.next`), with the traces of those calls in progress allowed (`P`)
 and every state waiting in a call of `putchar` allowed (`W`), a

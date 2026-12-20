@@ -16,8 +16,10 @@ of its call of `print_long`.
   pool's block, is `sEntry`'s cell (`bindParams_sum`), and only that
   (`bindParams_sum_inv`).
 * A ready call of `sum_chain`'s block with that pointer has a silent
-  step into the body (`callStep_sum`): the pointer is to a live block,
-  so the argument is passable (C17 6.5.2.2p4, 6.2.4p2).
+  step into the body (`callStep_sum`): the argument, already evaluated,
+  is a pointer backed by the pool's live block, so it is passable (C17
+  6.5.2.2p4, 6.2.4p2); the step does not check its offset, and the
+  argument's range comes from `ptrVal_addrE` and `sumCallee`.
 * With `SumSpec`, the call meets the generic callee interface
   (`sumCallee`), returning `chainSum i`, from every memory with
   `sum_chain`'s block live and the pool's block holding the chain
@@ -33,7 +35,9 @@ block `bs` live, the pool's block `bp` live (`PoolBlock`), holding the
 chain (`Chain`). -/
 def SumInv (u bs bp : Nat) (m : Mem) : Prop := SumBlock u bs m ∧ PoolBlock bp m ∧ Chain bp m
 
-/-- `SumInv` holds of every memory that keeps one it holds of. -/
+/-- `SumInv` holds of every memory that keeps one it holds of, given
+`sum_chain`'s block and the pool's block below that memory's `m.next`
+(`Keeps` fixes only those). -/
 theorem SumInv.keeps {u bs bp : Nat} {m M : Mem} (h : SumInv u bs bp m) (hbs : bs < m.next) (hbp : bp < m.next)
     (hk : Keeps m M) : SumInv u bs bp M := by
   obtain ⟨⟨blk, hb, hal, hkd⟩, hp, hc⟩ := h
@@ -66,7 +70,8 @@ theorem bindParams_sum_inv (hT : L.target = Target.x86_64_linux) {p : Ptr} {a' :
 
 /-- **A ready call of `sum_chain` has a step**: into the body, from a
 memory with a stack slot (`CallSlot`), `sum_chain`'s block live, its
-argument a pointer into the pool's live block, of type `struct cell *`. -/
+argument an already evaluated pointer `16 * i` bytes on in the pool's
+live block (its offset not checked here), of type `struct cell *`. -/
 theorem callStep_sum (hL : SumLink L u bs) (ha : a.unit = u) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) (hI : SumInv u bs bp m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}

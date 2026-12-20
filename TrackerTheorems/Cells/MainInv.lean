@@ -9,8 +9,8 @@ import TrackerTheorems.Logic.PutcharCall
 /-!
 # The memory of `main`'s loops
 
-`CInv` says what `main`'s loops keep of the memory: it is sound, with no
-definition of `putchar` fixed but one the calls may fix, the blocks of
+`CInv` says what `main`'s loops keep of the memory: it is sound, with any
+definition of `putchar` already fixed one the calls agree with, the blocks of
 `print_long`, `putchar`, `sum_chain` and `pool` are live, and `i` holds
 `x`. Calls keep `CInv` (`CInv.keepsE`, `CInv.keeps`, `CInv.bindExt`),
 and so do the stores to `i` (`CInv.storeI`) and to the pool
@@ -23,8 +23,8 @@ namespace TrackerTheorems.Cells
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 /-- **The memory of `main`'s loops**, with `i` (in the block `b`)
-holding `x`: sound, with no definition of `putchar` fixed but one the
-calls may fix; the blocks of `print_long`, `putchar`, `sum_chain` and
+holding `x`: sound, with any definition of `putchar` already fixed one
+the calls agree with; the blocks of `print_long`, `putchar`, `sum_chain` and
 `pool` live; the globals below `N ≤ b`; `i`'s block live and private. -/
 structure CInv (L : Linked) (E : EnvSpec) (u bpool bs bp bc N : Nat) (b : BlockId) (x : Int) (M : Mem) : Prop where
   target : L.target = Target.x86_64_linux

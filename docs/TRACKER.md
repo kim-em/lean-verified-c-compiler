@@ -921,8 +921,8 @@ program has:
   that element (or one past the table, for a value not there), and
   `main` subtracts the table's start from that pointer to get the
   index, reporting -1 when it is 12, past the table; for cells,
-  `Common.Piece '\n' 0 "63042"`: line 0 is `63042`, the chain from the
-  pool's first cell, 63 links each counted 1000 and the 42 in its last
+  `Common.Piece '\n' 0 "63042"`: line 0 is `63042`, the sum of the chain
+  from the pool's first cell, 63 links each counted 1000 and the 42 in its last
   cell, `sum_chain` following the pointer member of a union in each
   link cell;
   for words, `Common.Piece '\n' 0 "45442d69"`: line 0 is the checksum's

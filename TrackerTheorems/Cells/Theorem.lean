@@ -16,9 +16,10 @@ import TrackerTheorems.Cells.Sum
 and line 0 of `output` (`output_line0`: `63042`). `c_run_of` is
 `Top.c_run` of the program's facts (`facts_of`): its link
 (`TrackerTheorems/Cells/Whole.lean`), the memory at `main`'s entry
-(`MainPre`, `mainPre_start`), and `main`'s specification (`MainSpec`,
-which makes the calls of `sum_chain`, `print_long` and `putchar` for
-`output` and returns 0), given `print_long`'s (`printSpecOK`, proved)
+(`MainPre`, `mainPre_start`), and `main`'s specification (`MainSpec`:
+the calls of `putchar` for `output`, and the continuation at `return 0`;
+the internal calls of `sum_chain` and `print_long` are in its proof,
+`Main.lean`, not in what it states), given `print_long`'s (`printSpecOK`, proved)
 and `sum_chain`'s (`SumSpec`). The proofs of `main` and `sum_chain` are
 the two hypotheses; `c_spec` is `c_spec_of` of their proofs,
 `main_spec` (`Main.lean`) and `sumSpecOK` (`Sum.lean`).

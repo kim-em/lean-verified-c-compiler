@@ -20,11 +20,15 @@ Two declarations of a local object that is not a scalar:
   integer `0` into an integer first scalar and ordinary zero steps
   (`ZeroStepOK`) for the rest (C17 6.7.9p10, p21): `Step.initAgg` first
   sets every byte of the object to zero, padding included (the model's
-  prefill; C leaves padding unspecified, 6.2.6.1p6), the store writes a
-  zero, and each zero step zero bytes within the object, so every
-  execution ends with the object all zero bytes (`zeroMem`), on both of
-  the semantics' paths: the store made immediately (`Step.initStore`) or
-  its value held first (`Step.initEarly`) (`exec_initZeroAgg`). Arrays
+  prefill: C17 6.7.9p10, p21 already make the padding of an omitted
+  subaggregate zero bits, and the model also zeroes the padding of the
+  explicitly initialized object, which 6.2.6.1p6 leaves unspecified), the
+  store writes a zero, and each zero step zero bytes within the object,
+  so every execution ends with the object all zero bytes (`zeroMem`), on
+  both of the semantics' paths: the store's value evaluated in its turn
+  (`Step.initStore` starts the evaluation, `Step.initV` writes the
+  bytes) or evaluated early and held for its turn (`Step.initEarly`;
+  C17 6.7.9p19, p23) (`exec_initZeroAgg`). Arrays
   of scalars (`unsigned a[3] = {0};`, `holdsComp` false) and a first
   scalar that is a pointer are not covered.
 -/
@@ -236,9 +240,11 @@ theorem notAsm_initHold {b ty pre path e post} : NotAsm (.initHold b ty pre path
 them** (`holdsComp`; not an array of scalars): steps a store of `0` into
 an integer subobject (the first scalar) and zero steps (`ZeroStepOK`)
 for the rest. Every execution leaves the object's `n` bytes zero
-(`zeroMem`), padding included by `Step.initAgg`'s zero prefill (the
-model's choice for bytes C17 6.2.6.1p6 leaves unspecified), on both the
-immediate-store path (`Step.initStore`) and the held-value path
+(`zeroMem`), padding included by `Step.initAgg`'s zero prefill (zero
+bits for an omitted subaggregate's padding, C17 6.7.9p10, p21, and the
+model's choice for the explicitly initialized object's padding, which
+6.2.6.1p6 leaves unspecified), on both the in-turn path
+(`Step.initStore`, then `Step.initV`) and the held-value path
 (`Step.initEarly`). -/
 theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array SubobjectStep} {e : Ast.Expr}
     {zs : List InitStep} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar}

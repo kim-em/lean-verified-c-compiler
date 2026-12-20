@@ -20,8 +20,10 @@ parameter's block pushed, up to the definitions bound, `PushedE`), the
 body calls itself on `n / 10` if `n ≥ 10`, which makes the calls for the
 decimal digits of `n / 10` (the induction hypothesis), and calls
 `putchar` for `n`'s last digit. At the end the parameter's block dies
-and the caller's memory is kept but for the definitions the calls bind
-(`KeepsE.frame_keeps`: the recursive call kept the frame).
+and the caller's memory is kept with its whole external-definition map
+left out of the equality (`KeepsE`; `KeepsE.frame_keeps`: the recursive
+call kept the frame); that the definitions agree with the calls is a
+separate fact (`ExtInv`).
 -/
 
 namespace TrackerTheorems.Cells
@@ -32,8 +34,8 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-! ### The frame -/
 
 /-- **The memory of `print_long`'s body**, from the caller's `m`, its
-parameter's cell holding `x`: sound and with no definition of `putchar`
-but one the calls fix; the parameter's block `m.next` pushed onto `m`,
+parameter's cell holding `x`: sound and with any definition of
+`putchar` already fixed one the calls agree with; the parameter's block `m.next` pushed onto `m`,
 up to the definitions bound; the cell holding `x`, its block live and
 private. -/
 structure PlInv (L : Linked) (E : EnvSpec) (u : Nat) (m : Mem) (x : Int) (M : Mem) : Prop where
@@ -62,7 +64,8 @@ theorem PlInv.entry (hT : L.target = Target.x86_64_linux) (hok : MemOK m) (hext 
     simpa using this
   · simp [plEntry, plBody_params, pushArgs, pushVal, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
-/-- The caller's blocks are as they were. -/
+/-- The blocks of `print_long` and `putchar` (`PlBlocks`) are as they
+were. -/
 theorem PlInv.blocks (h : PlInv L E u m x M) (hf : VerifiedCC.Logic.Mem.Fresh m) {bp bc : Nat}
     (hb : PlBlocks u bp bc m) : PlBlocks u bp bc M := by
   have hlt : ∀ {b blk}, m.blocks b = some blk → b < m.next := fun hb =>

@@ -43,8 +43,9 @@ only.
 * `Arrays`: the read of an element of a named array, `a[k]`.
 * `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
   `*p` (`locVal`); integer reads through `*p` and through a member
-  (of integer bytes), pointer reads of a member only (of a whole stored
-  pointer's fragments; no pointer-valued `*p`); `&e`; and conversions
+  (of integer bytes), pointer reads of an object or `void` pointer member
+  only (of a whole stored pointer's fragments; no pointer-valued `*p`,
+  no function pointer member); `&e`; and conversions
   between object pointer types in a supported subset (`castPtr`:
   adding qualifiers, for any pointer, null and foreign ones included,
   or otherwise a block pointer whose offset and block's recorded

@@ -27,8 +27,9 @@ by.
   (`intArith`).
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
-  `ptrCellAt`, `readPtr`) or of a pointer member (`ptrCellAt` at the
-  member's location; there is no pointer-valued read of `*p`), the
+  `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
+  (`ptrCellAt` at the member's location; there is no pointer-valued read
+  of `*p` or of a function pointer member), the
   decay of a named array of fixed length (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
   `&e` (`locVal`), and a conversion between object pointer types
@@ -359,7 +360,8 @@ variable's block, the value of `p` for `*p` (possibly null or otherwise
 not an object: C17 6.5.3.2p3 permits `&*p`, p4 forbids the access), a
 member of the structure or union such an lvalue designates
 (`memberPtr`, which checks the composite fits). Loads and stores check
-access separately (`ReadOK`). -/
+access separately: a load by `ReadOK`, a store by `SlotAt` (`ReadOK` and
+a writable block). -/
 def locVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.var r) _ .lvalue _ => (refBlock X r).map fun b => .blk b 0
   | .mk (.deref p _) _ .lvalue _ => ptrVal X m p

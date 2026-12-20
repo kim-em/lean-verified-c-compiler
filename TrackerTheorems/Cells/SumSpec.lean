@@ -26,8 +26,9 @@ what `main`'s proof assumes of it (`SumSpec`), not its proof: from
 `sum_chain`'s entry for `main`'s call `sum_chain(&pool[i])`, `i ≤ 63`,
 its parameter `c` in a fresh cell at the caller's `m.next` (in the
 activation `sAct`) holding the pointer `16 * i` bytes into `pool`'s
-block `bp`, with the pool as `main`'s first loop and the two stores
-after it leave it (`Chain`: cell `j < 63` links to cell `j + 1`, cell 63
+block `bp`, the caller's memory sound (`MemOK`), `bp` a pool block
+(`PoolBlock`) holding what `main`'s first loop and the two stores after
+it leave (`Chain`: cell `j < 63` links to cell `j + 1`, cell 63
 holds 42), every execution returns `chainSum i` (`Output.lean`),
 silently, in any activation of `sum_chain`, the caller's memory, once the
 frame's blocks die at the return, kept (`Keeps`), and sound.

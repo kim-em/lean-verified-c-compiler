@@ -15,10 +15,12 @@ reaches its `return 0`, or the environment, in control during a call of
 ptrdiff's `main_spec` is, for any link and environment with what the
 proofs assume of them (`MainLink`: `SumLink` for `sum_chain`, `PlLink`
 for `print_long` and `putchar`, the unit is `program`, `pool`'s block
-`bpool`, and the globals below `N`), from any entry memory with the
-blocks of `print_long`, `putchar`, `sum_chain` and `pool` (`PlBlocks`,
-`SumBlock`, `PoolBlock`: the pool's contents are not assumed, since
-`main` writes every byte it reads), and in its continuation any
+`bpool`, and the globals below `N`), from any entry memory that is
+sound (`MemOK`), with any fixed definition of `putchar` one the calls
+agree with (`ExtInv`), `N ≤ m₀.next`, and the blocks of `print_long`,
+`putchar`, `sum_chain` and `pool` (`PlBlocks`, `SumBlock`, `PoolBlock`:
+the pool's contents are not assumed, since `main` writes every byte it
+reads), and in its continuation any
 activation of `main`. `MainSpecOK`, the hypothesis `Theorem.lean`
 takes, is that it holds given the specifications of `print_long` and
 `sum_chain` (`PrintSpec`, `SumSpec`).
@@ -41,8 +43,8 @@ structure MainLink (L : Linked) (E : EnvSpec) (u bpool bs bp bc N : Nat) : Prop 
   globals : ∀ s b, L.resolve u s = some b → b < N
 
 /-- **`main` makes the calls of `putchar` for `output`** (module
-documentation): from its entry in `m₀` (sound, with no definition of
-`putchar` fixed but one the calls may fix, the blocks of `print_long`,
+documentation): from its entry in `m₀` (sound, with any definition of
+`putchar` already fixed one the calls agree with, the blocks of `print_long`,
 `putchar`, `sum_chain` and `pool` live, and the next block id past the
 globals'), with the traces of those calls in progress allowed (`P`) and
 every state waiting in a call of `putchar` allowed (`W`), a derivation

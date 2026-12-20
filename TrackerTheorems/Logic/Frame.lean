@@ -547,9 +547,10 @@ theorem CallSlot.of_memOK {m : Mem} (hok : MemOK m) : ∃ pl X, CallSlot m pl X 
 section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
-/-- `X` rounded up to a multiple of `al`, for `0 < al`: the lowest
-address at or above `X` a block aligned to `al` may start at (`alignUp X
-0` is 0, so the allocation lemmas ask `0 < al`). -/
+/-- `X` rounded up to a multiple of `al`, for `0 < al`: the least
+multiple of `al` at or above `X` (`alignUp X 0` is 0, so the allocation
+lemmas ask `0 < al`; `alignUp 0 al` is 0, no block address, and the
+allocation lemmas take a positive `X` from `CallSlot.pos`). -/
 def alignUp (X al : Nat) : Nat := (X + al - 1) / al * al
 
 theorem le_alignUp (X : Nat) {al : Nat} (h : 0 < al) : X ≤ alignUp X al := by
@@ -575,8 +576,10 @@ theorem alignUp_mod8 {X al : Nat} (h : 0 < al) (hX : X % 8 = 0) (h8 : al ∣ 8 �
   · rw [alignUp_of_mod h (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero hX)))]; exact hX
   · exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero (alignUp_mod X al)))
 
-/-- The bytes a block of `n` bytes takes on the stack: `n` rounded up to
-a multiple of 8, so that the next slot is aligned to 8 again. -/
+/-- The increment from a block's aligned placement to the next slot in
+`CallSlot.allocAligned`: `n` rounded up to a multiple of 8, so that the
+next slot is aligned to 8 again (the proof's placement, not the
+backend's frame layout, which may pack slots more tightly). -/
 def slotSize (n : Nat) : Nat := 8 * ((n + 7) / 8)
 
 theorem le_slotSize (n : Nat) : n ≤ slotSize n := by unfold slotSize; omega
@@ -938,9 +941,10 @@ theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Blo
     · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
 
 /-- **A block of automatic objects entered, in a sound memory**: as
-`allocLocals_slots`, from a memory with `MemOK` (`main`'s entry, which
-has no stack slot to start from), the memory after the allocations
-sound (`MemOK`, with no slot witness). -/
+`allocLocals_slots`, from a memory with `MemOK` (`main`'s entry), the
+memory after the allocations sound (`MemOK`). It requires no slot
+witness: soundness is carried through each allocation (`MemOK.alloc`),
+though `CallSlot.of_memOK` would give one from the same premise. -/
 theorem allocLocals_memOK : ∀ {xs : List String} {a : Act} {m : Mem},
     (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → MemOK m →
     ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧

@@ -92,8 +92,10 @@ theorem resolve_lt {u : Nat} {s : String} {b : BlockId} (h : (linked o).resolve 
 
 theorem resolve_pool : (linked o).resolve 0 "pool" = some 0 := by rfl
 
-/-- `struct cell` (entry 10) and `union value` (entry 11), the unit's
-structure and union types, each match themselves (C17 6.2.7p1). -/
+/-- `struct cell` (entry 10) and `union value` (entry 11), the two
+composite types the program defines and uses, each match themselves
+(C17 6.2.7p1); the table's other entries, such as the headers'
+`struct _IO_FILE`, are not covered here. -/
 theorem cells_match : ∀ a ∈ [10, 11], ∃ c, ((linked o).comps 0)[a]? = some c ∧
     CompMatch (selfRel [10, 11]) ((linked o).enumRel 0 0) c c := by
   intro a ha

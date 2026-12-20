@@ -31,8 +31,10 @@ the pending store over the value.
 * `cellValAt_setMem_self`, `cellValAt_setMem_disjoint`,
   `ptrCellAt_setMem_disjoint`, `ptrCellAt_storePtrMem`: what the object
   reads back, and the objects of its block whose bytes are disjoint from
-  the write unchanged (an overlapping object, such as another member of
-  a union, is not: C17 6.5.2.3p3, footnote 97, 6.2.6.1p6, p7).
+  the write unchanged. These lemmas say nothing of an overlapping object,
+  such as another member of a union: its read depends on the bytes
+  actually written (C17 6.5.2.3p3, footnote 97, 6.2.6.1p7), and may be
+  unchanged.
 -/
 
 namespace VerifiedCC.Logic

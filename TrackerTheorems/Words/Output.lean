@@ -15,8 +15,10 @@ iteration of `checksum`'s loop, `(s << 5 | s >> 27) ^ w`, `checksum`
 its result over the 8 words, and `output` what `main` passes to
 `putchar`: the checksum's 8 hexadecimal digits (`Common.hex8`) and a
 newline. The proofs' full description is of this output (the C half
-shows the program attempts to write it, each call of `putchar` answered
-as its contract allows); the statements state one fact about it, its
+shows the program attempts to write it: in a complete run each call of
+`putchar` is answered as its contract allows, and `Common.Outcome` also
+admits a prefix when the environment stops, idles or breaks its contract
+in a call); the statements state one fact about it, its
 line 0, proved here by computation on the specification
 (`output_line0`).
 -/
@@ -28,7 +30,8 @@ open TrackerTheorems.Common
 /-- The word `main` stores in `data[i]`: `0x9e3779b9u * (unsigned)(i + 1)`. -/
 def word (i : Nat) : Nat := u32 (0x9e3779b9 * (i + 1))
 
-/-- One iteration of `checksum`'s loop: `(s << 5 | s >> 27) ^ w`. -/
+/-- One iteration of `checksum`'s loop: `(s << 5 | s >> 27) ^ w`, as C
+computes it for `s, w < 2 ^ 32` (32-bit `unsigned` operands). -/
 def step (s w : Nat) : Nat := rotl32 5 s ^^^ w
 
 /-- `checksum` over the first `n` words, from `s = 0`. -/

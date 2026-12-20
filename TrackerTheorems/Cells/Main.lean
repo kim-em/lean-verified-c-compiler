@@ -12,13 +12,15 @@ body makes the calls of `putchar` for `output` and reaches its
 `return 0`, or the environment, in control during a call of `putchar`,
 idles there for ever or breaks its contract. The steps:
 
-* `i` is allocated (`allocLocals_main`); `int i;` leaves its bytes as
-  they are or indeterminate;
+* `i` is allocated (`allocLocals_main`); `int i;` leaves its value
+  indeterminate (C17 6.7.9p10; the model's `ResetOf` either keeps the
+  fresh block's `.undef` bytes or resets them);
 * `i = 0;`, then the first loop links cells 0 to 62, silently
   (`loop1_spec`);
 * `pool[N - 1].is_link = 0;` and `pool[N - 1].v.num = 42;` end the
   chain (`Chain.of_stores`);
-* `i = 0;`, then the second loop writes the output (`loop2_spec`);
+* `i = 0;`, then the second loop attempts the output with `putchar`
+  (`loop2_spec`);
 * `return 0`.
 -/
 

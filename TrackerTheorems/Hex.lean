@@ -17,7 +17,7 @@ digits of the low 32 bits of `v`, most significant first (of a 32-bit
 `unsigned`, all of it), which
 
     for (i = 28; i >= 0; i -= 4)
-      putchar(hex[(s >> i) & 15u]);
+      putchar(hex[(v >> i) & 15u]);
 
 passes to `putchar`. `u32` and `rotl32` are the `unsigned` arithmetic
 (modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,

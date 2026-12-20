@@ -14,12 +14,15 @@ an object: C17 6.5.3.2p3 permits `&*p` then, p4 forbids the access), and
 the member `e.i` (and `p->i`, which the frontend gives as `(*p).i`) the
 location of `e` moved by the member's offset (`memberPtr`, C17
 6.5.2.3p3, p4, 6.7.2.1p15, p16). Whether the designator can be accessed
-is checked separately, by `memberPtr` for a member and by the read and
-store checks (`ReadOK`) for a load or store. `PE` evaluates them step by
-step (`PE.mloc`, `PE.member`) and reads through them: an integer read of
-`*p` or of a member (`PE.mload`), and a pointer read of a member only
-(`PE.mpload`; there is no pointer-valued read of `*p`, such as `*pp`
-for `long **pp`). `&e` is `e`'s location as a pointer value
+is checked separately, by `memberPtr` for a member, by the read check
+(`ReadOK`) for a load and by the slot check (`SlotAt`: `ReadOK` and a
+writable block, C17 6.5.16p2) for a store. `PE` evaluates them step by
+step (`PE.dloc`, `PE.deref`, `PE.mloc`, `PE.member`) and reads through
+them: an integer read of `*p` (`PE.dload`) or of a member (`PE.mload`),
+and a pointer read of a member only, of an object or `void` pointer
+type (`PE.mpload`; there is no pointer-valued read of `*p`, such as
+`*pp` for `long **pp`, nor of a function pointer member, whose access
+chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
 (`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types
 leaves the value unchanged (`PE.pconv`, 6.3.2.3p2, p7) in the cases
 `castPtr` supports.
@@ -32,7 +35,8 @@ This module gives the equations the program proofs rewrite with:
 * `pureVal_memberInt`, `ptrVal_memberPtr`: integer and pointer reads of
   a member, the first of integer bytes only, the second of the eight
   fragments of one stored pointer only (`ptrCellAt`: zero bytes, such as
-  `{0}` leaves in a pointer member, are not covered);
+  `{0}` leaves in the omitted member `p` of
+  `struct S { int n; int *p; } s = {0};`, are not covered);
 * `ptrVal_addrOf`: `&e`;
 * `castPtr_addsQuals`, `castPtr_aligned`, `ptrVal_pconv`: pointer
   conversions, adding qualifiers (6.3.2.3p2) or to a type the
@@ -98,8 +102,9 @@ theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualTy
 /-- **The pointer read of a member** `e.i` (or `p->i`), of a pointer type
 `t` whose access is a pointer chunk at alignment `al`: `ptrCellAt`,
 defined only when the eight bytes are the fragments of one stored
-pointer. Zero integer bytes (a pointer member of `struct S s = {0};`,
-null under C17 6.7.9p10, p21) are not covered: `C.Step` reads them by
+pointer. Zero integer bytes (the omitted member `p` of
+`struct S { int n; int *p; } s = {0};`, null under C17 6.7.9p10, p21)
+are not covered: `C.Step` reads them by
 `Mem.Decode.ptrInts`, which also changes the memory (`ambNext`). -/
 theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}

@@ -35,7 +35,8 @@ gives it), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
   6.5.10p4, 6.5.2.1p2);
 * `hexLoop_spec`: from an invariant `Inv` the caller chooses, with
   `hinv` projecting its `HexFacts` (after `j` passes, the counter
-  `hexI n j = 4 (n - 1 - j)`, `x`'s value `v`, the memory sound,
+  `hexI n j`, which is `4 * (n - 1 - j)` in `Int` (so `-4` at `j = n`),
+  `x`'s value `v`, the memory sound,
   `putchar` and `hex` as they were), the loop makes the calls of
   `putchar` for `hexText (hexShifts n) v` (`Common.Writes`, each
   answered as the contract allows), then the continuation goes on, or
@@ -66,7 +67,9 @@ abbrev hxPCC : QualType := .mk (.pointer hxCC) {} none
 /-- `putchar`'s type, `int (int)`, with a prototype. -/
 abbrev hxPcFty : FunType := .mk hxI [hxI] false true
 
-/-- The rvalue of the local `x` of type `t`. -/
+/-- The rvalue of the local `x` of an unqualified type `t` (the loop's
+`int` and `unsigned`; for a qualified `t` the lvalue conversion's type
+would drop the qualifiers, C17 6.3.2.1p2, and this form is not it). -/
 abbrev hxRd (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂
 
@@ -303,7 +306,7 @@ structure HexLink (L : Linked) (E : EnvSpec) (u bc bh : Nat) : Prop where
 /-- **The invariant's facts the loop reads**, after `j` passes of an
 `n`-digit loop printing `v`: the memory sound, any fixed definition of
 `putchar` one the calls agree with (`ExtInv`); the counter's cell
-`bi` holding `4 (n - 1 - j)`; `x`'s cell `bv` holding `v`; `putchar`'s
+`bi` holding `hexI n j`; `x`'s cell `bv` holding `v`; `putchar`'s
 block live; `hex` a table. -/
 structure HexFacts (L : Linked) (E : EnvSpec) (u bc bh bv bi n v j : Nat) (M : Mem) : Prop where
   ok : MemOK M
@@ -322,12 +325,14 @@ the counter `iv` (`HexVars`) in an activation of unit `u`, and an
 invariant `Inv` the caller chooses, holding after `j` passes the facts
 the loop reads (`hinv`) and kept by a pass (`hstep`: the call of
 `putchar`, which may fix its definition, then the store of
-`4 (n - 1 - (j + 1))` to the counter): from `Inv j M`, `j ≤ n`, with the
+`hexI n (j + 1)` to the counter): from `Inv j M`, `j ≤ n`, with the
 calls for `pre` and the first `j` digits made (`evs`), and the traces of
 the calls of `full = pre ++ hexText (hexShifts n) v ++ rest` in progress
 allowed (`P`), every state waiting in a call of `putchar` allowed (`W`),
 the loop makes the calls for the rest of the digits, and the
-continuation `hk` goes on from `Inv n`. -/
+continuation `hk` goes on from `Inv n` once every call has returned;
+the environment may instead idle in a call (a state allowed by `W`) or
+break its contract, and then `hk` is never reached. -/
 theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u)
     {x iv : String} {bv bi : BlockId} (hx : HexVars L a x iv bv bi) {n v : Nat} (hn : n ≤ 8)
     (Inv : Nat → Mem → Prop) (hinv : ∀ j M, Inv j M → HexFacts L E u bc bh bv bi n v j M)

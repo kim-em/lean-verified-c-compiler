@@ -7,10 +7,12 @@ import TrackerTheorems.Records.MainFacts
 /-!
 # The memory of `main`'s body
 
-`WInv` says what `main`'s body keeps of the memory: it is sound, with no
-definition of `putchar` fixed but one the calls may fix; the blocks of
-`bytes_of`, `checksum` and `putchar` are live, and `hex`'s holds the
-digits, all below `N ≤ b`; the locals' blocks `b`, `b + 1`, `b + 2`
+`WInv` says what `main`'s body keeps of the memory: it is sound, with any
+definition of `putchar` already fixed one the calls agree with
+(`ExtInv`); the blocks of `bytes_of`, `checksum` and `putchar` are live,
+and `hex`'s holds the digits; `N ≤ b` (that the symbols' blocks are
+below `N` is not part of `WInv`: the lemmas that need it take it as the
+separate premise `hlt`); the locals' blocks `b`, `b + 1`, `b + 2`
 (`recs`, `s`, `i`) are cells of 48, 4 and 4 bytes, private. Writes to
 the locals keep it (`WInv.setMem`, `WInv.storeMem`, `WInv.resetOf`), and
 so do calls (`WInv.keeps`, `WInv.bindExt`).

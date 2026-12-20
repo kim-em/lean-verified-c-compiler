@@ -8,7 +8,9 @@ import TrackerTheorems.Logic.Frame
 /-!
 # A call whose value is used whole
 
-The call `g(e₁, …, eₙ)` of a function of the units, its arguments pure
+The direct call `g(e₁, …, eₙ)` of a function defined in one of the
+units (`g` the function's designator, not a function pointer object
+read first), its arguments pure
 (`CallN`), as a whole expression or as the right operand of an
 assignment, its value used as it is:
 
@@ -42,8 +44,8 @@ theorem argKids_done {kas : List RExpr} (hav : ArgVals kas vs) :
 
 /-- **The call `g(e₁, …, eₙ)` reaches its value**: for `g` meeting
 `CalleeSpec` with its arguments' values `vs` and its result `w`, from a
-sound memory `m₀` with the callee's precondition `I` (in every memory
-that keeps `m₀`), every execution makes the call and reaches the value
+sound memory `m₀` with the callee's precondition `I` (in every sound
+memory that keeps `m₀`), every execution makes the call and reaches the value
 `w`, in a sound memory `M` that keeps `m₀`. -/
 theorem exec_callV {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
     (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs w) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
@@ -92,9 +94,10 @@ theorem exec_callV {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
 /-- **`T *x = g(e₁, …, eₙ);`**: the declaration of a pointer local `x`
 (`PtrVar`) whose object is the cell `b` of the caller's memory,
 initialised by a call of `g` returning the pointer `q` (C17 6.7.9p11),
-as in `exec_callV`: every execution makes the call and stores `q` in the
-cell, in a sound memory `M` that keeps the caller's
-(`storePtrMem M b 0 q`), and goes on from there. -/
+as in `exec_callV`: every execution makes the call, which returns in a
+sound memory `M` that keeps the caller's, then stores `q` in the cell,
+and goes on from `storePtrMem M b 0 q` (of which `MemOK` and `Keeps`
+are not claimed: the store changes the cell, C17 6.7.9p11). -/
 theorem exec_initPtrCall {Q : State → Prop} {x : String} {k : Cont} {stk : List Frame} {m₀ : Mem} {b : BlockId}
     {lv : LocalVar} {q : Ptr}
     (hs : CalleeSpec L E log a I bg es ftyg vs (.ptr q)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
@@ -140,8 +143,9 @@ end
 whose object is the cell `b` (`AsgVar`) and `g` returning the integer
 `v` with its arguments as in `exec_callV` (`CalleeSpec`), from a sound
 memory `m₀` the caller's variables are in, every execution makes the
-call of `g` and stores `v` in the cell, in a sound memory `M` that keeps
-`m₀` (`storeMem M b n v`), the assignment's value `v`. The right operand
+call of `g`, which returns in a sound memory `M` that keeps `m₀`, then
+stores `v` in the cell of `M` (`storeMem M b n v`, C17 6.5.16p3), the
+assignment's value `v`. The right operand
 is the bare call, with no separate assignment conversion in the AST: the
 C reading (C17 6.5.16.1p2, 6.5.16p3) holds when the frontend needs none,
 `v` already of `x`'s type. -/
