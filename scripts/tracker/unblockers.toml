@@ -482,8 +482,10 @@ match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
 # A call without a prototype that is not a direct call of a static
-# definition of the unit with matching parameters (Slice.unprotoCallOk):
-# the functions unblocker's remaining forms.
+# definition of the unit, whose merged type has no prototype, with
+# matching parameters (Slice.unprotoCallOk; "a call without a prototype
+# of 'f', whose merged type has one" for the merged-prototype
+# restriction): the functions unblocker's remaining forms.
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype\\b"

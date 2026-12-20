@@ -2637,13 +2637,22 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
       (if notBoolTy p.var.type then ok else
         reject "slice.type" p.var.loc s!"a _Bool parameter of {what} is outside the slice") ++
       -- They differ only in a K&R definition, for a parameter the default
-      -- argument promotions change (`char`, `short`, `float`).
-      (match floats with
-        | false => if QualType.slice? p.incoming == QualType.slice? p.var.type then ok else
-          reject "slice.function" p.var.loc s!"a parameter of {what} is passed with another type"
+      -- argument promotions change (`char`, `short`, `float`): its types
+      -- differ up to typedef names (`CType.erase`, qualifiers apart), at
+      -- either flag. When they agree there and only their slice types
+      -- differ (a `volatile int` parameter, passed as an `int`), the
+      -- declared type is outside the slice, which `checkLocal` reports,
+      -- so the refusal names the type, not the passing.
+      (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
+       let why : String × String := if sameTy then
+           ("slice.type", s!"a parameter of {what} has type '{QualType.show p.var.type}', outside the slice")
+         else ("slice.function", s!"a parameter of {what} is passed with another type")
+       match floats with
+        | false => if QualType.slice? p.incoming == QualType.slice? p.var.type && sameTy then ok else
+          reject why.1 p.var.loc why.2
         | true => if QualType.slice? p.incoming == QualType.slice? p.var.type &&
-            QualType.flt? p.incoming == QualType.flt? p.var.type then ok else
-          reject "slice.function" p.var.loc s!"a parameter of {what} is passed with another type") ++
+            QualType.flt? p.incoming == QualType.flt? p.var.type && sameTy then ok else
+          reject why.1 p.var.loc why.2) ++
       -- Its conversion at entry in the scope of `FENV_ACCESS`; also a
       -- K&R definition's.
       (if p.fenvAccess then
@@ -2958,7 +2967,9 @@ each of a type compatible with its parameter's unqualified type. C17
 6.5.2.2p6 compares the promoted argument with the *promoted* parameter
 type; the slice keeps only parameters the promotions leave unchanged
 (`checkFunction` refuses a parameter passed with another type, as
-`char x`, whose calls C17 defines: a slice restriction), so the two
+`char x`: a call `f(3)` of it C17 defines, the promoted argument
+matching the promoted parameter type, and `f(3L)` it makes undefined; a
+slice restriction), so the two
 comparisons agree, and the call is lowered at the definition's
 signature. A call C17 makes undefined (another number of arguments, or
 a promoted type incompatible with its promoted parameter's) or defines
@@ -2986,13 +2997,25 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
     | none => fty.prototyped
   | _ => fty.prototyped
 
+/-- The general refusal of `checkUnprotoCall`. -/
+def unprotoMsg : String :=
+  "a call without a prototype (of a function declared without one, or through a type without one) that is not a direct call of a definition of the unit whose parameters its arguments match in number and type is outside the slice"
+
 /-- The refusal of a call without a prototype that `unprotoCallOk`
-does not take. -/
+does not take, naming the merged-prototype restriction when that is the
+reason. -/
 def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
-    reject "slice.call" loc
-      "a call without a prototype (of a function declared without one, or through a type without one) that is not a direct call of a definition of the unit whose parameters its arguments match in number and type is outside the slice"
+    reject "slice.call" loc (match fn with
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+        match fs.toList.find? (·.symbol == f) with
+        | some d =>
+          if d.type.prototyped && !fty.prototyped then
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one, so declare the prototype before the call"
+          else unprotoMsg
+        | none => unprotoMsg
+      | _ => unprotoMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, the structure or union
@@ -3992,13 +4015,16 @@ type or parameters `C.DefCovered` does not cover. The environment may
 call any shared definition, and a call in to an uncovered one is the
 environment's violation (`C.Event.callInUncovered`), whatever the
 compiled code does, so the compiler keeps such a definition out. The
-rest of the slice already rejects most of what `DefCovered` excludes
-(structures, unions, enumerated, floating and atomic parameters and
-results, an atomic K&R parameter the promotions change, and variadic
-definitions); this rejects the rest, a `va_list` parameter
-(`C.isVaListParam`). An external K&R definition, which `DefCovered`
-covers, is refused by `checkFunction`, an intake restriction, not by
-this check. -/
+rest of the slice already rejects most of what `DefCovered` excludes,
+by its own conditions on the result and the parameters (among them
+enumerated parameters and results, an atomic K&R parameter the
+promotions change, and variadic definitions); this rejects the rest, a
+`va_list` parameter (`C.isVaListParam`). The slice also refuses much
+that `DefCovered` covers (structures and unions as values, floating
+types without the flag, atomics). An external K&R definition is
+refused by `checkFunction`, an intake restriction independent of this
+check, whatever `DefCovered` says of it (with a structure parameter it
+gets both refusals). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else

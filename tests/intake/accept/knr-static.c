@@ -24,11 +24,19 @@ static int deref(p)
   return *p;
 }
 
+static int isnull(p)
+  int *p;
+{
+  return p == 0;
+}
+
 int main(void) {
   int v = 3;
   signed char c = -2;
   /* c is promoted to int (6.3.1.1p2); sub's result needs 64 bits, and
      swapped parameters would negate it. */
   long d = sub(0x500000000L, 1L);
-  return twice(c) != -4 || seven() != 7 || d != 0x4ffffffffL || deref(&v) != 3;
+  /* A typed null pointer is an int *, as the parameter (f(0) would pass
+     an int: knr-int-zero.c). */
+  return twice(c) != -4 || seven() != 7 || d != 0x4ffffffffL || deref(&v) != 3 || !isnull((int *)0);
 }

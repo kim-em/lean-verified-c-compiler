@@ -386,7 +386,9 @@ theorem _root_.VerifiedCC.C.Mem.MemEq.envBadOps {A} {mC mL : C.Mem} (hm : MemEq 
 
 theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
-/-- **Every step of the C semantics keeps the function blocks** (`FunBlocks`). -/
+/-- **Every step of the C semantics keeps the function blocks**
+(`FunBlocks`), from a state satisfying the slice's invariant and with no
+entry into a variadic definition (`hnv`). -/
 theorem funBlocks_step
     (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :

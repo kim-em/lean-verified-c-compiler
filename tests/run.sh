@@ -4169,6 +4169,11 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
+# knr-later-proto.c's refusal names the merged-prototype restriction.
+e="$out/reject-knr-later-proto.c.err"
+if [ -f "$e" ] && has -F -- "a call without a prototype of 'f', whose merged type has one" < "$e"; then
+  pass "intake: knr-later-proto.c's refusal names the merged prototype"
+else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(head -3 "$e" 2>/dev/null)"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4227,15 +4232,17 @@ elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" =
   pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
 else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A static K&R definition and its direct call (Bounds at Slice.defType
-# and Slice.callType): 22 int parameters are within both bounds; 23 get
-# bounds.params at the definition (line 1) and at the call (line 2), and
-# nothing else.
+# and Slice.callType): 22 int parameters are within both bounds, and the
+# compiled call passes the seventh and the 22nd (on the stack) where the
+# definition reads them; 23 get bounds.params at the definition (line 1)
+# and at the call (line 2), and nothing else.
 for k in 22 23; do
-  printf 'static int f(%s) %s{ return p1; }\nint main(void) { return f(%s) != 1; }\n' \
-    "$(seq -s, -f 'p%g' 1 $k)" "$(for i in $(seq 1 $k); do printf 'int p%d; ' "$i"; done)" "$(seq -s, 1 $k)" > "$out/knr-params$k.c"
+  printf 'static int f(%s) %s{ return p7 * 100 + p%d; }\nint main(void) { return f(%s) != 722; }\n' \
+    "$(seq -s, -f 'p%g' 1 $k)" "$(for i in $(seq 1 $k); do printf 'int p%d; ' "$i"; done)" "$k" "$(seq -s, 1 $k)" > "$out/knr-params$k.c"
 done
-if "$cc" -fsyntax-only "$out/knr-params22.c" 2>"$out/s1.err"; then
-  pass "intake: a direct call of a static K&R definition with 22 int parameters is accepted"
+rm -f "$out/knr-params22"
+if "$cc" "$out/knr-params22.c" -o "$out/knr-params22" 2>"$out/s1.err" && "$out/knr-params22"; then
+  pass "intake: a direct call of a static K&R definition with 22 int parameters compiles and passes its seventh and 22nd"
 else fail "intake: knr-params22.c: $(head -3 "$out/s1.err")"; fi
 if "$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; then fail "intake: knr-params23.c must be refused"
 elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ] \
@@ -4243,6 +4250,21 @@ elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" =
      && [ "$(grep -cE 'knr-params23\.c:2:[0-9]+: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a static K&R definition with 23 int parameters gets bounds.params at the definition and at its call"
 else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
+# A K&R parameter's refusal names its cause: a volatile int, passed as an
+# int, is a type outside the slice (slice.type, 'volatile int'), not a
+# parameter passed with another type; without the floats flag a float
+# one, passed as a double, is (slice.function), and a double one is not.
+knr_param() {  # NAME SOURCE WANT-PASSED(yes|no)
+  printf '%b' "$2" > "$out/knr-param.c"
+  if "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; then fail "intake: $1 must be refused"
+  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
+       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ]; }; then
+    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
+knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+knr_param "a K&R double parameter" 'static int f(x) double x; { return 0; }\nint main(void) { return 0; }\n' no
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

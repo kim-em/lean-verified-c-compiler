@@ -1907,8 +1907,8 @@ New trusted content, each item in a TRUSTED commit with its reason:
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
     floats, and in signatures); unprototyped calls, but for direct calls
-    of a static definition of the unit (a K&R `float` parameter
-    refused); and, with section
+    of a static definition of the unit whose merged type has no
+    prototype (a K&R `float` parameter refused); and, with section
     3's `<fenv.h>` proposal (not implemented), its `[floats.fenv]`
     rejection, its UB rule, and its restrictions;
   - a note that default control modes at every entry into compiled

@@ -8,10 +8,12 @@ import VerifiedCCSpec.Frontend.Slice
 # Facts about `Slice.callType`
 
 The type a call passes its arguments as (the varargs calls slice): its
-result, prototype and named parameters are the call's type's, and it is
-the call's type when that is prototyped and not variadic; for a type
-without a prototype, its parameters are the arguments' types (promoted
-by the frontend); it is always prototyped. Also the type a definition is
+result is the call's type's; its parameters are the call type's named
+parameters followed, for a variadic type or one without a prototype, by
+the trailing arguments' types (all the arguments' types, promoted by the
+frontend, without a prototype); and it is always prototyped and not
+variadic, so it is the call's type exactly when that is prototyped and
+not variadic. Also the type a definition is
 entered at (`Slice.defType`), and what a direct call's callee satisfies
 (`Slice.CallDefOK`).
 -/

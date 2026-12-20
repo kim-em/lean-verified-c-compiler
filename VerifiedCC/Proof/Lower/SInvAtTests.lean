@@ -184,6 +184,30 @@ a `float`, promoted to `double` (6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
   some (true, false)
 
+/-- The lowered signatures at the flag of a unit's definitions (their
+parameters and result). -/
+def knrSigsAt (src : String) : Option (List (List IR.Sty × Option IR.Sty)) :=
+  match parse src with
+  | .ok p => match lowerAt true p with
+    | .ok U => some (U.funcs.map fun fn => (fn.sig.params, fn.sig.ret))
+    | .error _ => none
+  | .error _ => none
+
+/- The K&R `double` definition is lowered at `double` (`.flt .f64`),
+parameter and result, as the call passing a promoted `float` is. -/
+#guard knrSigsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
+  some [([.flt .f64], some (.flt .f64)), ([.flt .f32], some (.flt .f64))]
+
+/- The SSE bound of a static K&R definition and its direct call: eight
+`double` parameters are admitted at the flag; nine get `bounds.params`
+at the definition and at the call. -/
+#guard StepAtTests.rejectsAt ("static double f(" ++ ",".intercalate ((List.range 8).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 8).map (s!"double a{·}; ")) ++ "{ return a7; } double g(double x) { return f(" ++
+  ",".intercalate ((List.range 8).map fun _ => "x") ++ "); }") = some #[]
+#guard StepAtTests.rejectsAt ("static double f(" ++ ",".intercalate ((List.range 9).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; } double g(double x) { return f(" ++
+  ",".intercalate ((List.range 9).map fun _ => "x") ++ "); }") = some #["bounds.params", "bounds.params"]
+
 /-! ### The definitions' facts at the flag -/
 
 /-- `f` lowers at the flag. -/

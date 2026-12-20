@@ -1316,17 +1316,19 @@ Refused, with their C17 status:
   (6.5.2.2p6, the definition's type including a prototype), a slice
   restriction (`knr-later-proto.c`);
 * a parameter the promotions change (`static int f(x) char x; { ... }`,
-  `short`, `float`): its calls are defined by C17 (6.5.2.2p6 compares
-  with the promoted parameter type, and 6.9.1p10 converts the value on
-  entry), a slice restriction, as before (`knr-char-param.c`);
+  `short`, `float`): a call whose promoted argument matches the
+  promoted parameter type (`f(3)`, subject to 6.5.2.2p6's exceptions)
+  is defined by C17 (6.9.1p10 converts the value on entry), `f(3L)` is
+  not; refused either way, a slice restriction, as before
+  (`knr-char-param.c`);
 * a K&R definition of a function declared with a prototype (`static int
   f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
-  composite type, 6.2.7p3), a slice restriction (`knr-proto.c`);
+  composite type, 6.2.7p3), a slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`);
 * a call with another number of arguments, including one with arguments
   of a function defined with `()`: undefined (6.5.2.2p6;
   `knr-arity.c`, `knr-empty-args.c`);
 * a call passing a promoted type incompatible with its parameter's:
-  undefined (6.5.2.2p6; `knr-long-arg.c`, `f(1L)` for an `int`
+  undefined (6.5.2.2p6; `knr-long-arg.c`, `f(1L)` for an `int`, and `knr-int-zero.c`, `f(0)` for an `int *`
   parameter), except for its two exceptions, which C17
   defines and the slice refuses (a restriction: the C semantics has them,
   `C.ArgsOK`, but the proof does not cover them yet): a signed integer
@@ -1342,21 +1344,28 @@ The proof needs no change to a trusted definition of the C semantics or
 of Lc. A direct call's callee is found by symbol in the unit
 (`Typed.calleeCompat`), and the block the call reaches at run time is a
 function block of that symbol: `Proof/Lower/FunBlocks.lean` states, of
-every function symbol, that its block is the link's definition of it or
-the environment's (`FunBlocks`, an invariant of `InvAt`, `InvAt.funs`, for
-every function symbol so that other callers can use it), and
+every function block that exists, that it is the link's definition of
+its symbol or the environment's (`FunBlocks`, an invariant of `InvAt`,
+`InvAt.funs`, for every function symbol so that other callers can use
+it; that the blocks exist at startup is `InitMem`'s), and
 `Proof/Lower/CallTarget.lean` shows that for a static definition the
 definition the call reaches is the unit's own (`callTarget`), at the
 type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
 and `()` definitions, an `int` passed a promoted `signed char`, an
 order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
-run against gcc), the reject fixtures above (`knr-long-arg.c` with the
-call in an initialiser), `tests/run.sh`'s parameter bounds of a K&R
-definition and its call (22 `int` parameters accepted, 23 refused at
-both), `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+a typed null pointer, run against gcc), the reject fixtures above
+(`knr-long-arg.c` with the call in an initialiser, `knr-int-zero.c` an
+integer zero for a pointer parameter, `knr-proto-after.c` the prototype
+after the definition), `tests/run.sh`'s parameter bounds of a K&R
+definition and its call (22 `int` parameters compiled and run, the
+seventh and 22nd observed, 23 refused at both), its K&R parameter
+refusals (a `volatile int` for its type alone, a `float` without the
+flag as passed with another type, a `double` not), the merged-prototype
+diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the
-flag). `scripts/tracker/classics/powkr.c`, with external K&R
+flag, at `double` signatures; eight `double` parameters admitted, nine
+refused at the definition and the call). `scripts/tracker/classics/powkr.c`, with external K&R
 definitions, is the functions unblocker's only-blocker demo now that
 `gcdkr.c` compiles.
 
