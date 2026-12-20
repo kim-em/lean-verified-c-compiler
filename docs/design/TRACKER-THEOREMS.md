@@ -185,8 +185,8 @@ contract of the function called, at that call.
   (section 4.2). A function not in `W.libc` gets `Contract.any` in every
   world, so there is one rule for each function.
 - When `fputs ∈ W.libc`, `printf` and `puts`, if listed, likewise admit
-  reads of `stdout`. `getchar` does not (its responses have exactly the
-  input operation), and no row lists `getchar` with `fputs`, so
+  reads of `stdout`. `getchar` does not (its responses have one input
+  operation, or none at end of file, section 4.6), and no row lists `getchar` with `fputs`, so
   `WorldFits` refuses that combination. The top-level caller admits no
   write to `stdout`: `Libc.hostedTopS fm so`, over `hostedTopAt fm`, for
   `.main`, and `hostedTopArgv`'s
@@ -224,7 +224,7 @@ The hosted start matches `main`'s definition: `.main` for `int
 main(void)`, `.argv rest` for `int main(int, char **)` (C17
 5.1.2.2.1p1). A world
 with `getchar` has a stdin (`stdin ≠ none`). For `.call sym c`, `c` fits the
-entry's declared type (section 8.1). For `.argv rest`, no string of
+entry's incoming parameter list (section 8.1). For `.argv rest`, no string of
 `rest` has a null byte and `rest.length + 1 < 2^31`. Decidable on the
 units' ASTs. -/
 def WorldFits (S : C.Linked) (W : World) : Prop
@@ -615,183 +615,87 @@ PR rewrites it to generate independent negative rows:
   both name `["c_spec", "machine_spec"]` in their own namespace;
 - a row without `summary`.
 
-**`theorem-ast.py`** is generalised from bench workloads to programs.toml
-rows:
+**Generation, replay and attachment: requirements only.** This part is a
+labelled sketch. It states what PR 2 must establish, not how: the
+manifest's fields, path normalisation, the gate's order and trigger
+paths, dependency sampling, host eligibility and their fixtures are
+PR 2's design, under its own review. `theorem-ast.py` is generalised
+from bench workloads to programs.toml rows, compiling each unit as
+collect.py does (`lean-cc -O1 -std=gnu17 DEFS -I… -c`, with the row's
+include directories and generation directory), reading a fetched
+record's sources from `$BENCH_CACHE` after bench/fetch.sh's digest
+check. The requirements:
 
-- a row with `bench` keeps today's path;
-- a row with `srcs`, `repo_srcs` and `defs` is compiled per unit as
-  collect.py compiles it (`lean-cc -O1 -std=gnu17 DEFS -I… -c`, with the
-  row's `incs`, `repo_incs` and generation directory);
-- a source of a manifest record is read from `$BENCH_CACHE`, after
-  bench/fetch.sh's digest check.
-
-**What a module records.** The AST record names only the system files a
-unit's tokens come from (`intakeInputs`). A quoted header of macros only
-leaves no trace in the AST. So the list of the non-system files a unit's
-preprocessing read comes from the preprocessing that produced the AST:
-the frontend's own reads (`Intake.reads`, what lean-cc's `-MD` writes,
-docs/DRIVER.md), with the same flags and include order. The driver today
-refuses `-fvcc-ast-record=…` together with dependency output
-(`Driver.astRecordRefusal?`), and two separate compiles would lose the
-one-elaboration guarantee. So PR 2 has a driver prerequisite: the AST
-record carries `Intake.reads`, so that one compilation yields both the
-document and its read list. The record's producer and its verifier
-(`--check-ast-record`, `Driver/AstRecord.lean`) change together, and the
-tests run both an existing-format record and a newly emitted one through
-the normal verifier. A host `gcc -MD` is not used: it
-predefines other macros (`__OPTIMIZE__` at `-O1`) and reads other
-headers, so it can list a different set. A file only asked about
-(`__has_include`) is not read, and is not listed: adding one can change
-the AST with every listed digest unchanged, between collection and
-replay as much as between generation and replay. So no file inventory
-fixes what collection compiled. collect.py records instead the SHA-256 of
-the AST document its own lean-cc elaboration produced (the document
-`theorem-ast.py` writes the module from, by the same entry point), and
-the page requires it to equal the manifest's.
-
-The recording compile is not the timed one: producing the record (two
-AST round trips, an object read, digests) would add to the published
-compile time of rows with theorems only. collect.py makes the recording
-compile as a separate, untimed invocation with the same flags, and
-requires its object to be byte-identical to the timed compile's. The
-module is generated at `-O1`, and lean-cc records the effective level in
-the object, so the claim is for the row's `-O1` measurement only: the
-`-O1` timed attempts are compared with the `-O1` recording, and the
-page attaches the theorem to that column (tested with a row collected at
-two levels). With
-`--reps N`, the build overwrites one object per attempt, keeps the
-minimum time and links the last object, so collect.py keeps the object
-digest and dependency inventory of every timed attempt, and requires all
-of them equal to the recording compile's; a faster attempt that produced
-a different object attaches no theorem (tested). That establishes that the recorded AST produces the measured object. It does
-not establish that the timed invocation elaborated the same AST: a
-`__has_include` answer that controls only an unused declaration can
-change the AST and leave the object unchanged. The guarantee is stated at
-the object level: the theorem is about the recorded AST, which compiles
-to the object that was measured, and, for a linked row, run. A
-compile-only row (group D) is measured and not run.
-
-Committed bench rows (fib, hanoi) keep today's attachment predicate
-unchanged (the page section below states both predicates). Their modules
-record the headers of the host that generated them, which can differ
-from the collector's, so an AST-digest comparison would detach their
-theorems. PR 2 tests a real fib and hanoi collection as a positive
-migration fixture. The module records:
-
-- the SHA-256 of the source, and of every file in that list (a
-  header-only library's `utf8.h` included by our `unit.c`);
-- the record's revision;
-- the system headers, as today;
-- the SHA-256 of the AST document.
-
-The tests include a nested header of macros only. Paths are recorded
-relative to one of three logical roots: the record's root, the
-repository, or the generation directory, written `generated/` as
-collect.py spells it (`Program.generate` creates the directory under the
-collection's scratch directory, which changes each run). Source paths,
-dependency paths and AST locations all use them. System headers are
-the exception: those under the public system roots the tracker already
-permits keep their literal path (`/usr/include/stdio.h`); the headers
-lean-cc supplies itself, which it reports under
-`$XDG_CACHE_HOME/cfrontend/include-…` or `$HOME/.cache/…`
-(docs/DRIVER.md), get a fourth logical root, `frontend/`, resolved
-locally, so no committed entry holds a user's home path and two users
-with the same compiler and header bytes get the same entry. Both are the
-eligibility check's reference (below); the relocation fixture includes
-the frontend's `<stddef.h>`, which md5-driver.c includes. So a relocated
-`$BENCH_CACHE` or scratch directory gives the same module. That holds for
-the AST's locations, not for a program's own use of its path: a string
-initialised by `__FILE__` (C17 6.10.8.1) keeps the path the preprocessor
-saw. So collection and replay preprocess each source through the same
-logical path (`$BENCH_CACHE` mounted at one fixed path, the generation
-directory at `generated/`). None of the group C or D sources uses
-`__FILE__`. The AST document's presumed file
-names are written the same way.
-
-**A committed manifest.** Since the generated modules are not committed
-(below), a committed manifest, `TrackerTheorems/Generated.toml`, records
-for each generated module:
-
-- its path, its program row and its unit's position;
-- the digests of the unit's source and of every file in its dependency
-  list, with the record's revision;
-- its defines, and the world's inputs (stdin digest or absence, args);
-- the system headers the generating host's preprocessing read, with
-  their paths and SHA-256s, the reference a host's eligibility is
-  decided against (below);
-- the SHA-256 of the AST document it was written from;
-- the SHA-256 of the generated module itself.
-
-**Where `--check` runs.** Rows whose sources are all in the repository
-(`record = "repo"`: hello, wc, strrev) need no fetched record, and are
-replayed in full from the checkout on a host whose headers match. For
-the others, without the record in the cache, `--check`
-checks the manifest against the row fields and against the repository's
-own files (our drivers and `unit.c`s, the stdin files, the args), and
-reports SKIP for everything about the generated module. With the cache,
-it regenerates the whole manifest entry from the verified inputs, every
-field the page consumes included (the AST document's digest, the
-dependency digests, the inputs), and requires it equal to the committed
-entry, so a changed AST on replay is caught, and so is an entry whose
-module digest is right and whose AST digest is stale (tested).
-
-A full replay needs both the verified cache and the module's system
-headers. So one designated environment is the replay host for these
-rows: the tracker collection job's, whose headers generate the modules.
-
-- **Before merge.** A PR that adds or changes such a row or a module they
-  import, changes any affected row's generation or proof inputs (a
-  driver such as `scripts/tracker/packages/crypto/md5-driver.c`, a
-  row-specific header, a generator input, a package pin, its
-  `tests/MANIFEST` record, `TrackerTheorems/Generated.toml` itself; tested with a driver-only and a manifest-only diff through the selector), or changes
-  an input every such proof depends on
-  (theorem-proofs.py, theorem-ast.py, `scripts/audit.sh`, the lakefile's
-  targets, `lean-toolchain`, the lean-cc frontend), runs a gate in that
-  environment, in this order: run the whole-entry `--check` above, which
-  regenerates the modules and every manifest field and compares them with
-  the committed entries (a manifest whose only change is a stale AST
-  digest fails here, a fixture run through the gate's own entry point);
-  build the full proof closure at that
-  revision; then run theorem-proofs.py on every row (the statement,
-  unit-order, world, `WorldFits` and fact-form checks for each row,
-  drafts included, and the proof checks, each named proof's type against
-  the row's statements, world and math theorem, where `proofs` is
-  present) and the semantic audit. The probes inspect what was just
-  built, not older `.olean`s. That gate is the PR's merge gate, as
-  merges are gated by local checks.
-- **After merge.** The collection workflow repeats the same check as a
-  replay, and attaches no theorem if it fails.
-
-Reproducing the AST has the same host-dependence as fib's and hanoi's
-today. The proofs differ: fib's and hanoi's modules are committed, so
-another host still builds and audits them, while a generated row's proof
-closure is skipped on an ineligible host (below).
+1. **The proved AST is the measured compilation's.** One elaboration
+   yields both the AST document and the list of files its preprocessing
+   read. The AST record names only the system files a unit's tokens come
+   from, so a quoted header of macros only would leave no trace; the
+   read list comes from the frontend's own reads (`Intake.reads`), not
+   a host `gcc -MD`, which predefines other macros and reads other
+   headers. That is a driver prerequisite: today the driver refuses an
+   AST record together with dependency output
+   (`Driver.astRecordRefusal?`). The record's producer and its verifier
+   (`--check-ast-record`) change together. Since a file only asked about
+   (`__has_include`) is not read, no file inventory fixes the AST, so
+   the page compares an identity of the AST document itself, one that
+   is the same on two hosts with the same inputs: host paths (the
+   frontend's own header cache under `$XDG_CACHE_HOME` or `$HOME`
+   included) must not enter it, either by producing the document with
+   stable path spellings or by recording a normalised identity whose
+   relation to the raw document is checked. A program's own `__FILE__`
+   keeps the path the preprocessor saw (C17 6.10.8.1), so sources are
+   preprocessed through fixed paths; no group C or D source uses it.
+2. **The theorem attaches to the object that was measured.** The
+   recording compile is untimed, with the timed compile's flags, and
+   its object equals every timed attempt's object at the module's
+   level, `-O1` (lean-cc records the level in the object); the theorem
+   attaches to that column only. The guarantee is about the object: a
+   `__has_include` answer that changes only an unused declaration can
+   change the AST and not the object.
+3. **The measured row is the approved row.** The result's build mode
+   (`build.link`, `build.run`) is the row's in programs.toml, and for a
+   runnable row its lean-cc run was reached; a compile-only collection
+   of hello from another table attaches nothing. Its ordered units, their
+   source digests, its non-system inputs, defines, stdin and arguments
+   equal the recorded ones. Arguments and defines are compared as their
+   bytes before the collector's path redaction (strrev with `/var/hello`
+   displays as `hello`), and absent `args` is kept apart from `[]`.
+4. **Inputs are stable at the sampling points.** collect.py samples the
+   stdin file and every dependency around each use. Each compiler's
+   inventory comes from its own preprocessing (gcc's and clang's may read
+   headers lean-cc's does not), and lean-cc's list is the authority for
+   the AST. A disagreement at a sampling point attaches no theorem. A
+   change made and undone wholly between two samples is not seen, as for
+   the sources today (docs/TRACKER.md).
+5. **Third-party ASTs are replayed, not committed** (below). A committed
+   manifest, `TrackerTheorems/Generated.toml`, holds enough to
+   regenerate every generated module and every field the page consumes,
+   and a replay compares all of them before anything is built. A merge
+   gate on one designated replay host (the tracker collection job's
+   environment) runs replay, then the build of the proof closure, then
+   theorem-proofs.py on every row, then the semantic audit, for any PR
+   that changes an affected row, its generation or proof inputs, or the
+   manifest. Elsewhere a row whose prerequisites are missing (a fetched
+   record, the replay host's headers) is SKIP; rows built only from
+   repository sources need no fetched record. On the gate, a missing
+   prerequisite is fatal and reported apart from a mismatch.
+6. **Committed rows keep today's predicate.** Fib and hanoi (a `bench`
+   workload, a committed AST) attach as they do now, with none of the
+   generated-row evidence; a real fib and hanoi collection is a positive
+   migration fixture. A statement link at a revision keeps today's
+   checks, with the manifest committed there in place of a committed AST
+   for a generated row.
+7. **Section 2's gap is fixed.** collect.py extends the ordered digest
+   list after a generation step adds units, before the first build.
 
 **Third-party code is not committed.** A module generated from a
-third-party source reproduces that source as an AST. PLAN.md's ground
-rules say that third-party material is fetched and never committed. So
-these modules are not committed:
-
-- `theorem-ast.py` writes them into a git-ignored directory
-  (`TrackerTheorems/Generated/`) from the verified cache;
-- the modules that import them, those rows' `Spec.lean` and proofs, are
-  a separate Lake library, `TrackerTheoremsGen`, which is not a default
-  target. `scripts/audit.sh`'s enumeration of library modules, CI's
-  default build and theorem-proofs.py's umbrella import cover it per
-  closure: a generated row is eligible on a host only when every
-  external (fetched) record its closure imports is in the cache, an
-  empty set for a repository-only row (hello, the clean-cache positive
-  fixture), and the host's system headers have
-  the manifest's recorded paths and digests (so a differing header is
-  told apart from a bad replay with no generated module present,
-  tested). An ineligible row is SKIP locally (a
-  checkout that fetched only `wjcryptlib` builds the WjCryptLib rows and
-  skips the rest), and the rest is built and audited. On the designated
-  merge gate, a missing prerequisite is fatal, and is reported apart from
-  a digest mismatch with prerequisites present. The three entry points
-  are exercised from a clean checkout, a partial cache, a full cache, and
-  a host with different headers;
-- the replay host builds and audits it in full (above).
+third-party source reproduces that source as an AST, and PLAN.md's
+ground rules say that third-party material is fetched and never
+committed. So these modules are written into a git-ignored directory
+(`TrackerTheorems/Generated/`), and the modules that import them, those
+rows' `Spec.lean` and proofs, are a separate Lake library,
+`TrackerTheoremsGen`, outside the default target, built and audited
+where their prerequisites are present (requirement 5).
 
 The program's own modules (statements, models, proofs) are original work,
 and are committed. Section 13, Q4 asks whether to keep this or to seek an
@@ -806,71 +710,6 @@ generated artifact:
 - amosnier's sha-2 is `Unlicense OR 0BSD` except for material reproduced
   from Wikipedia in `sha-256.c` (tests/MANIFEST), so that exception
   decides what notice the artifact needs.
-
-**The page.** generate.py's `theorem_of` is generalised in the same PR,
-with one attachment predicate per kind of row:
-
-- **a committed row** (fib, hanoi: a `bench` workload, committed AST)
-  attaches by today's predicate, unchanged: the workload, the units and
-  their source digests, and the defines against the committed module.
-  It has no manifest entry, and none of the generated-row evidence below
-  is required of it;
-- **a generated row** attaches by all of the following.
-
-For a generated row:
-
-- the result's ordered `units` and `unit_sha256` must equal the
-  manifest's sources and digests;
-- the result's non-system inputs and their digests must equal the
-  manifest's: collect.py records lean-cc's dependency list;
-- for a generated row, the result's AST document digest, per unit, must
-  equal the manifest's;
-- the statement link at a revision keeps today's checks of the table and
-  the statement file committed at that revision. A row with a committed
-  AST keeps the committed-AST check too. A row with a generated AST
-  requires the manifest committed there instead, and a row that names a
-  world file requires that file; a row without one needs none. Tests
-  cover a generated row's link, a default-world row's, and a table
-  changed since the revision (no link).
-- the result's defines must equal the manifest's;
-- the inputs are compared in both directions: the result has a stdin
-  digest exactly when the manifest does, and then the same one, and has
-  arguments exactly when the manifest does, and then the same list. So a
-  result with an extra input attaches no theorem. collect.py records the
-  `args` presence bit from the TOML: today it normalises absent and `[]`
-  to one list, and the PR keeps them apart.
-
-collect.py records the digests of the stdin file and of every dependency
-around every use: each compiler invocation, the reference run, each
-compiler and level's run, and each timing repetition. A compile's own
-dependency list arrives after it, too late for a before-digest of a
-header it first discovers, so each compiler's inventory is taken first,
-by that compiler's own preprocessing: for gcc and clang a `-M` pass with
-the same flags; for lean-cc a preliminary compile whose record gives the
-frontend's reads, since lean-cc's `-M` for C delegates to the host gcc
-and would list other files (under `#ifdef __OPTIMIZE__`, and other
-built-in header paths). The before-digests are of that list. If the compile's own list differs from
-it, the row gets no theorem. As for the sources today (docs/TRACKER.md),
-the guarantee is about the bytes at the sampling points: a file changed
-and restored inside one invocation is not detected. Each compiler's
-build is bracketed by its own dependency list: gcc's (`-MD`) for the gcc
-reference build, which may read a header under `#ifdef __OPTIMIZE__`
-that lean-cc never reads, clang's for the clang build (`#ifdef
-__clang__`), and lean-cc's for its own. A change to a file in any of the
-three lists during its build, seen as a differing digest at a sampling
-point, drops the row's theorem; the tests include
-one for each. lean-cc's list
-stays the authority for the theorem's AST. On any
-disagreement it records none, so an input changed between invocations
-and restored afterwards attaches no theorem when a probe sampled the
-changed value (the fixture holds it through a named probe); a change
-made and undone wholly between two probes is not seen. The tests include a
-changed-between-runs case for each, and extra and missing inputs through
-`theorem_of`. A result without these records shows no theorem.
-
-The same PR fixes the gap section 2 notes: collect.py extends the
-ordered digest list after a generation step adds units, before the first
-build.
 
 ## 4. Libc contracts
 
@@ -1339,10 +1178,17 @@ requires. So `memcpy((void *)const_array, src, 0)` fails `pre`.
     also has an integer value in the view, so the contract alone would
     accept copying it, and a later load of the copy would rebuild
     provenance that can gain a candidate the source pointer never had.
-    PLAN.md rejects every pointer fragment in a library copy until a
-    preserving copy exists. So `CallsOK` adds that the source range holds
-    integer bytes in the units' memory, no pointer fragment (section
-    4.10);
+    PLAN.md requires the shared `memcpy` contract's own `pre` to reject
+    every pointer fragment, through a per-byte fragment tag in the
+    contract view, until a preserving copy exists. This note does not
+    implement that tag. So the contract proposed here is a separate,
+    tracker-only one (`Libc.memcpyT`, its docstring saying it is sound
+    only with `CallsOK`'s clause), installed only by tracker worlds,
+    whose statements all carry `CallsOK`, which adds that the source
+    range holds integer bytes in the units' memory, no pointer fragment
+    (section 4.10). PLAN.md's shared contract stays outstanding. The
+    copy-of-a-pointer fixture is refused by `CallsOK`, and accepted by
+    `Libc.memcpyT.pre`, so the test says which of the two refuses it;
 - `allowed`: the operations are reads within the source range and writes
   within the destination range, in any order and number. Each write of
   destination byte `i` writes source byte `i`, and every destination byte
@@ -1554,8 +1400,10 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   takes `written` of the prefix before the breach: a partial `printf`
   `envStep`, then a breaching one whose byte is incompatible with the
   featured text, which must still satisfy the fact. The test asserts
-  the exact `written` (the good `h` kept), so dropping the whole pending
-  call is caught.
+  the exact `written` (the good `h` kept), and, on the same behaviour, a
+  negative `¬ Says W (Piece '\n' 0 "yellow") b`, which holds only if
+  `h` is kept: so a `Says.envBad` that drops the whole pending call is
+  caught.
 - The environment may idle in any contracted call (`strlen`, `malloc`,
   `memcpy`, …), not only in an output call. So `Says` admits a trace that
   ends with any call of `W.libc`, and takes the world as a parameter.
@@ -1684,7 +1532,9 @@ argument strings and the `argv` array on the initial stack, above
   outside the executable's footprint, and disjoint from the entry's
   interval and from every nested return's. Either a loader boundary
   that puts `st.top` below the argument area, or a change to the
-  executable footprint, whose statement text goes to Kim's review.
+  executable footprint, whose statement text goes to Kim's review. The
+  real run's application instantiates `A := Open.footprint …`, since
+  `EnvBadOps.allocBad` tests membership in `A` itself.
 
 The strrev PR checks this first. It then either states the C theorem
 with the corollary marked as depending on that condition, or waits for
@@ -1749,9 +1599,13 @@ caller, in `Libc.lean`. Here `c : CallIn` lists:
 - the output extents, `outs`: each a buffer index, an offset and a
   length, the bytes the featured fact is about (section 3.6).
 
-`WorldFits` checks `c` against the entry's declared type: the number of
-arguments equals the number of parameters; each argument's ABI shape is
-the one `CallInShape` demands for its parameter (a pointer parameter gets
+`WorldFits` checks `c` against the entry's definition, through the same
+incoming parameter list `CallInShape` uses (`body.params`, each
+parameter's `incoming.ty`), not the declared function type or the
+parameters' local types: `int f(x) char x; { return x; }` receives a
+promoted `int` (C17 6.5.2.2p6), so a 32-bit scalar fits it (a positive
+fixture). The number of arguments equals the number of parameters; each
+argument's ABI shape is the one `CallInShape` demands for its parameter (a pointer parameter gets
 a buffer argument, an `int` parameter a 32-bit scalar); each scalar's
 value decodes at its parameter's type (`OfAbiList`: a `_Bool` takes 0 or
 1 only); each buffer index, offset and output extent is inside its
@@ -2187,7 +2041,8 @@ describe it, and that PR records the source it uses.
   `ExposeClosure []` (from that later memory, `Mem.ReadOK`) can fail on
   a pointer inside `x`. So the row proves that every byte its contracts
   permit the environment to read (the format, `%s`'s, `puts`'s,
-  `fputs`'s and `strlen`'s strings) is no such fragment, or that the
+  `fputs`'s and `strlen`'s strings, and `stdout`'s 8 bytes at `so` in a
+  world with `fputs`, which even `putcharS` may read) is no such fragment, or that the
   closure holds after its exposure, as `CallsOK` already requires of a
   `memcpy` source; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
   `readClosure` failure. A compliant return still steps to `.wrong` when a
@@ -2424,7 +2279,8 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 7. **Internal calls with pointers, and eventful function specifications**
    (section 7). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
-   and `BytesAt` `strlen` uses). About 500 lines of contracts,
+   and `BytesAt` `strlen` uses). Its `memcpy` is the tracker-only
+   `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract. About 500 lines of contracts,
    with `CallsOK`'s volatile clause for the memory functions' ranges, and
    1500 of tools. Then **listsort**,
    which also needs PR 7 (about 3000; it is recursive, with 20000 heap
