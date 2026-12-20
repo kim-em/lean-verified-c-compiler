@@ -134,7 +134,7 @@ Fib already has the two-half shape that section 10 asks for:
   return `EOF` and write nothing, section 5);
 - `output_line38` then computes line 38 cheaply (`fibPair`).
 
-Hanoi and rgb have the same shape. In all three, the C-side derivation
+Hanoi, rgb and ptrdiff (#924) have the same shape. In all four, the C-side derivation
 (`Top`'s `reach_init`) is proved from any startup memory with the
 image's placement facts recorded. So it serves both `openInit`'s states and `Main.ImageStart`'s.
 
@@ -1443,6 +1443,16 @@ Its call clauses are stated over the states at each call
 (`CallStep.external`), where the semantics has the argument expressions'
 types and the units' memory. They hold when:
 
+- each library call's type agrees with the library's own elaborated
+  definition (`<stdio.h>` and the others in the library's type table,
+  section 3.1), not only with the installed home type: for a call
+  through an unprototyped declaration, its promoted argument types are
+  compatible with the definition's parameters (C17 6.5.2.2p6, 6.2.7p1).
+  So a unit that completes `struct _IO_FILE` differently and calls
+  `extern int fputs();` with its own `struct _IO_FILE *` fails, though
+  its declaration is compatible with glibc's prototype and the
+  incomplete home type accepts the argument; the fixture pair changes
+  only that argument's type, keeping the stream address;
 - each `printf` argument's promoted type is exactly the conversion's:
   `int` for `%d` and `%c`, `unsigned int` for `%u`, `long` for `%ld`,
   `unsigned long` for `%lu`, and for `%s` a pointer to a character type
@@ -2497,8 +2507,11 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
      through it `Common` and `VerifiedCCSpec`) moves to a math module,
      with the pure decimal definitions and lemmas it needs behind a
      semantics-free import. All four then pass the import check of
-     section 10.1, and both of ptrdiff's proofs and its positive
-     attachment fixture are rechecked;
+     section 10.1. ptrdiff's two published proof bodies, which apply
+     helpers to `main_spec` and `findSpecOK`, are rewritten to the
+     as-written `c_run.mono (says_of_outcome _ fact)` form, and the
+     checker, both proofs and its positive attachment fixture are
+     rechecked;
    - every theorem row registered at PR 2's base migrated, with a
      positive fixture each: fib, hanoi, rgb and ptrdiff today, and the
      P3 rows (cells, words, records) once those land first, as
@@ -2522,9 +2535,10 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
    - the negative-row harness.
 3. **TRUSTED: stdio contracts.** About 700 lines of Lean, mostly
    documentation, plus the render tests:
-   - `printf` with `Fmt` and `StrAt`, `puts` and `fputs`;
+   - `printf` with `Fmt`, `StrAt` and `BytesAt` (with their implication
+     and uniqueness checks; PR 8 reuses them), `puts` and `fputs`;
    - `putcharS` and `hostedTopS`;
-   - in `TrackerTheorems`, `CallsOK`'s printf, `stdout` and
+   - in `TrackerTheorems`, `CallsOK`'s call-type, printf, `stdout` and
      volatile-read clauses (the strings the stdio functions read), and
      the written-text predicates extended to `printf`, `puts` and `fputs`
      (section 5).
@@ -2616,7 +2630,7 @@ below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
   them; the rule they test is selection by exposure, not by the
   functions in `W.libc`, so they include arena, whose world record is
   like fib's, section 3.1, and fizzbuzz, section 3.5);
-- PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
+- PR 3: the stdio contracts, `Fmt`, `StrAt`, `BytesAt`, `putcharS` and `hostedTopS`;
 - PR 6: `getcharFrom`;
 - PR 8: the memfns, `malloc` and `free`;
 - PR 10: `callTop`;
