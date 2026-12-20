@@ -1643,7 +1643,8 @@ sketched:
   `--compress-debug-sections` allows, are recognised in its two zlib
   encodings (the 2.41 manual also lists zstd, which the installed
   linker rejects, lacking zstd support): `zlib-gnu` renames `.debug_line` to
-  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`. Compressed
+  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`, each
+  only for a section that compression makes smaller. Compressed
   sections are refused for now (coordinator ruling Q8 (c), 20 Dec),
   with their own "compressed debug information" verdict, distinct from
   stripped output, rather than decompressed: a trusted inflate would
@@ -1707,7 +1708,10 @@ sketched:
   `debugAsmArgs`, `assembleEnv`, `compDirRefusal?`,
   `compDirFileRefusal?`; `Driver/CUnit.lean`, `debugCompDir`, `debugUnitName`, `file0Asm`;
   tests/debug/run.sh's maps cases, tests/driver/ast-record.sh). D1b3b-ii,
-  the read-back, is not started.
+  the read-back, is implemented: `Driver.DebugRead`, called by the
+  checked link on its C inputs and by `--check-image` on the image
+  (tests/debug/run.sh's readback cases, DriverTests' `DebugVerdict`);
+  compressed sections are refused (#990).
 - **D1b4. Statement positions.** Needs D1b3a and the frontend's statement
   positions (section 8). A bare `return`, `break` or `goto` gets its own
   line; a breakpoint on a standalone `break` stops there.

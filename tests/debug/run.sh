@@ -646,29 +646,61 @@ rbref() {
   else fail "readback: $what: refused otherwise: $(head -2 "$err")"; fi
 }
 (
-cd "$rb" || exit 1
+cd -P "$rb" || exit 1
 "$cc" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && "$cc" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \
   && "$cc" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && "$cc" -g0 -S calls.c -o c0.s 2>> rb.err \
+  && "$cc" -g0 -c calls.c -o c0.o 2>> rb.err \
   && as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \
   && as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \
   && objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \
+  && objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \
   && ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \
+  && ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \
   && rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \
   || { echo "SETUP $(head -2 rb.err)"; exit 1; }
-# The controls: the driver's own object, the -S output assembled as
-# docs/DRIVER.md documents (--gdwarf-4), an ld -r of them, an archive
-# member, a data-only unit (no file table, so no compilation unit) and
-# a unit under a map ending in '/' (GNU as keeps DW_AT_comp_dir's
-# spelling, as with GCC) link checked, run and pass --check-image.
-for c in "c4.o m4.o|own" "c4as.o m4.o|-S then as --gdwarf-4" "r4.o|ld -r" "m4.o lg.a|archive member" \
-         "d.c c4.o m4.o -g|data-only -g unit" "-g -fdebug-prefix-map=$(pwd -P)=/rbmap/ calls.c main.c|a map to a directory ending in '/'"; do
-  IFS='|' read -r args what <<< "$c"
+# Foreign objects beside lean-cc units, from gcc: a thread-local variable
+# (a TLS relocation in a child entry, which is not read) and 64-bit DWARF 3
+# (DW_AT_stmt_list as data8), each in an ld -r object with two records.
+printf '__thread int tv;\nint gt(void) { return tv; }\n' > tls.c
+printf 'int g64(void) { return 1; }\n' > g64.c
+printf 'int unused(void) { return 7; }\n' > u.c
+gcc -g -c tls.c -o tls.o 2>> rb.err && gcc -gdwarf64 -gdwarf-3 -c g64.c -o g64.o 2>> rb.err \
+  && ld -r tls.o c4.o m4.o -o rT.o 2>> rb.err && ld -r g64.o c4.o m4.o -o rG.o 2>> rb.err \
+  && ld -r g64.o c4.o -o rG1.o 2>> rb.err && "$cc" -g -c u.c -o u.o 2>> rb.err \
+  || { echo "SETUP $(head -2 rb.err)"; exit 1; }
+# ctl WHAT ARGS...: a control, which links checked, runs and passes
+# --check-image without a debug note.
+ctl() {
+  local what=$1; shift
   rm -f rb-app
-  # shellcheck disable=SC2086
-  if "$cc" -fvcc-require-image-check $args -o rb-app 2> rb.err && ./rb-app && "$cc" --check-image=rb-app 2>> rb.err \
+  if "$cc" -fvcc-require-image-check "$@" -o rb-app > rb.std 2> rb.err && ./rb-app && "$cc" --check-image=rb-app >> rb.std 2>> rb.err \
      && ! grep -q "debug information" rb.err; then echo "PASS readback: $what: links checked, runs and passes --check-image"
   else echo "FAIL readback: $what: $(head -2 rb.err)"; fi
-done
+}
+# The controls: the driver's own object, the -S output assembled as
+# docs/DRIVER.md documents (--gdwarf-4), an ld -r of them, an archive
+# member, a data-only unit (no file table, so no compilation unit), a
+# unit under a map ending in '/' (GNU as keeps DW_AT_comp_dir's spelling,
+# as with GCC), the two ld -r objects with gcc's units, and a
+# --gc-sections link that discards a -g unit (whose compilation unit the
+# image then lacks: only kept units are checked).
+ctl "own" c4.o m4.o
+ctl "-S then as --gdwarf-4" c4as.o m4.o
+ctl "ld -r" r4.o
+ctl "archive member" m4.o lg.a
+ctl "data-only -g unit" d.c c4.o m4.o -g
+ctl "a map to a directory ending in '/'" -g "-fdebug-prefix-map=$(pwd -P)=/rbmap/" calls.c main.c
+ctl "ld -r with gcc's thread-local unit" rT.o
+ctl "ld -r with gcc's 64-bit DWARF 3 unit" rG.o
+ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
+if command -v clang > /dev/null; then
+  # A foreign clang -g object: its DWARF 5 forms are not read at the
+  # checked link (the output is probed by section headers only).
+  rm -f rb-app
+  if clang -g -c g64.c -o gcl.o 2> rb.err && "$cc" -fvcc-require-image-check c4.o m4.o gcl.o -o rb-app 2>> rb.err && ./rb-app; then
+    echo "PASS readback: a checked link with a clang -g object"
+  else echo "FAIL readback: a checked link with a clang -g object: $(head -2 rb.err)"; fi
+else echo "PASS readback: clang not installed, the clang -g object control is not run"; fi
 ) > rb.out 2>&1
 while IFS= read -r l; do
   case $l in
@@ -677,7 +709,7 @@ while IFS= read -r l; do
     *) fail "readback: setup: $l" ;;
   esac
 done < rb.out
-cd "$rb" || exit 1
+cd -P "$rb" || exit 1
 v4msg="records DWARF version 4, but its compilation unit in"
 rbref "the -S output assembled with --gdwarf-3, at the checked link" rb.err "$v4msg c4v3.o is version 3" \
   "$cc" -fvcc-require-image-check c4v3.o m4.o -o rb-app
@@ -687,12 +719,23 @@ rbref "the --gdwarf-3 object in an ld -r object" rb.err "$v4msg r3.o is version 
   "$cc" -fvcc-require-image-check r3.o -o rb-app
 rbref "the --gdwarf-3 object as an archive member" rb.err "$v4msg l3.a(c4v3.o) is version 3" \
   "$cc" -fvcc-require-image-check m4.o l3.a -o rb-app
-rbref "the -g0 -S output assembled with --gdwarf-5 (a compilation unit the record has none of)" rb.err \
-  "has a compilation unit that is not its lean-cc unit's" "$cc" -fvcc-require-image-check c0v5.o m4.o -o rb-app
+rbref "the -g0 -S output assembled with --gdwarf-5 (debug sections the record has none of)" rb.err \
+  "has debug sections, but its unit calls.c records none" "$cc" -fvcc-require-image-check c0v5.o m4.o -o rb-app
 rbref "the -g object with its debug sections stripped" rb.err "has no debug sections" \
   "$cc" -fvcc-require-image-check c4s.o m4.o -o rb-app
 rbref "the -g object with compressed debug sections" rb.err "its debug sections are compressed" \
   "$cc" -fvcc-require-image-check c4z.o m4.o -o rb-app
+rbref "a stripped ld -r object of two -g units (ld -r -S)" rb.err "rS.o has no debug sections" \
+  "$cc" -fvcc-require-image-check rS.o -o rb-app
+rbref "an ld -r object with two .debug_info sections (ld -r --unique)" rb.err "two sections named .debug_info" \
+  "$cc" -fvcc-require-image-check rU.o -o rb-app
+rbref "a -g0 object given a .debug_line section" rb.err "has debug sections, but its unit calls.c records none" \
+  "$cc" -fvcc-require-image-check c0l.o m4.o -o rb-app
+# An ld -r object of one lean-cc unit and a foreign unit: its one record
+# makes its debug sections the unit's, so the foreign compilation unit is
+# refused (docs/DRIVER.md, *The debug-section read-back*).
+rbref "an ld -r object of one -g unit and gcc's" rb.err "rG1.o: it has a compilation unit that is not its lean-cc unit's" \
+  "$cc" -fvcc-require-image-check rG1.o m4.o -o rb-app
 # --check-image of an image linked otherwise: the --gdwarf-3 unit's.
 rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
 rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 is version 3" "$cc" --check-image=rb-v3

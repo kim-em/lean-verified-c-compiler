@@ -1116,16 +1116,18 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if es.isEmpty then continue
           let some bytes ← UnitRecord.ownerBytes n
             | die s!"lean-cc: {out}: the link included {n}, which has lean-cc unit records, but its bytes cannot be read again for the debug-section check"
-          match DebugRead.read bytes >>= (DebugRead.verdict n · es (rs.length == 1)) with
+          match DebugRead.read bytes >>= (DebugRead.verdict n · es true (rs.length == 1)) with
           | .error e => die (if e.startsWith "lean-cc: " then e else s!"lean-cc: {n}: its debug sections cannot be read: {e}")
           | .ok _ => pure ()
         let allExp := expects.toList.map (·.2)
         if allExp.any (·.present) then
-          match DebugRead.read (← IO.FS.readBinFile path) with
-          | .ok d =>
-            if !d.present then
+          -- Only the section headers: the output's other units' DWARF
+          -- (a foreign compiler's forms) is not read here.
+          match DebugRead.sections (← IO.FS.readBinFile path) with
+          | .ok secs =>
+            unless secs.any (fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name) do
               IO.eprintln s!"lean-cc: {out}: note: the image carries no debug information (the link removed it); its units' debug sections were checked in the link's inputs"
-          | .error e => die s!"lean-cc: {out}: its debug sections cannot be read: {e}"
+          | .error e => die s!"lean-cc: {out}: its section headers cannot be read: {e}"
         -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
         -- PIE or non-PIC unit's code may bind its calls to preemptible
         -- symbols or need text relocations.

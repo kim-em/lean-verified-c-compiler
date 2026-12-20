@@ -312,11 +312,16 @@ the replay regenerates. Two things are read back from the debug
 sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
 the DWARF version, and whether the sections are present, which follows
 from the recorded level and whether the unit has code. The checked link
-reads them in its C inputs, and `--check-image` reads them in the image.
-Each compilation unit is matched to a C unit by its name and directory.
-Only its root entry is read: the version in its header and in its line
-program's header. The rest of the sections is unread. Compressed
-sections are refused, not read (#990). This reader is trusted.
+reads them in its C inputs that carry source records. `--check-image`
+reads them in the image, in its record-based mode, for the source units
+the link kept. Each compilation unit is matched to a C unit by its name
+and directory, which are read from its root entry. The two versions are
+read from separate headers: the unit's header and its line program's
+header. The rest of the sections is unread. An image without debug
+sections gets a note, not a verdict; an input of the checked link
+without them is refused. Compressed sections are refused, not read
+(#990). This reader is trusted (docs/DRIVER.md, *The debug-section
+read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.

@@ -36,20 +36,41 @@ namespace Driver.DebugRead
 open Driver.UnitRecord (readLE isElf cstrAt)
 
 /-- A section of an ELF file: its name, `sh_type`, `sh_flags`, `sh_link`,
-`sh_info` and bytes (empty for `SHT_NOBITS`). -/
+`sh_info`, `sh_entsize` and bytes (empty for `SHT_NULL` and
+`SHT_NOBITS`, and for a section this reader does not read: only the
+debug sections, relocation sections and symbol tables are copied). -/
 structure Section where
   name : String
   type : Nat
   flags : Nat
   link : Nat
   info : Nat
+  entsize : Nat
   data : ByteArray
 
 /-- `SHF_COMPRESSED` (gABI). -/
 def shfCompressed : Nat := 0x800
 
+/-- The NUL-terminated UTF-8 string at `off` of `d`, if it ends in `d`. -/
+def strAt (d : ByteArray) (off : Nat) : Except String String := do
+  let mut i := off
+  let mut out : Array UInt8 := #[]
+  while i < d.size && d.get! i != 0 do
+    out := out.push (d.get! i); i := i + 1
+  unless i < d.size do throw "a string that is not terminated in its section"
+  match String.fromUTF8? ⟨out⟩ with
+  | some s => pure s
+  | none => throw "a string that is not UTF-8"
+
+/-- Whether this reader copies a section of name `n` and type `ty`: a
+debug section, a relocation table (`SHT_RELA`, `SHT_REL`) or a symbol
+table. -/
+def kept (n : String) (ty : Nat) : Bool :=
+  n.startsWith ".debug_" || n.startsWith ".zdebug_" || ty == 4 || ty == 9 || ty == 2
+
 /-- The sections of the ELF file `b` (64-bit, little-endian), in header
-order, with extended section numbering as `UnitRecord.elfScan` reads it. -/
+order, with extended section numbering as `UnitRecord.elfScan` reads it.
+Each section's name is read within the section name table. -/
 def sections (b : ByteArray) : Except String (Array Section) := do
   unless isElf b do throw "not an ELF file"
   unless readLE b 4 1 == some 2 && readLE b 5 1 == some 1 do throw "not a 64-bit little-endian ELF file"
@@ -72,7 +93,7 @@ def sections (b : ByteArray) : Except String (Array Section) := do
   if shnum == 0 then return #[]
   if shoff + shnum * shentsize > b.size then throw "the section header table is outside the file"
   if shstrndx ≥ shnum then throw "the section name table's index is out of range"
-  let hdr (i : Nat) : Except String (Nat × Nat × Nat × Nat × Nat × Nat × Nat) := do
+  let hdr (i : Nat) : Except String (Nat × Nat × Nat × Nat × Nat × Nat × Nat × Nat) := do
     let h := shoff + i * shentsize
     let some nm := readLE b h 4 | throw "a truncated section header"
     let some ty := readLE b (h + 4) 4 | throw "a truncated section header"
@@ -81,42 +102,52 @@ def sections (b : ByteArray) : Except String (Array Section) := do
     let some sz := readLE b (h + 32) 8 | throw "a truncated section header"
     let some lk := readLE b (h + 40) 4 | throw "a truncated section header"
     let some inf := readLE b (h + 44) 4 | throw "a truncated section header"
-    pure (nm, ty, fl, off, sz, lk, inf)
-  let (_, _, _, stroff, strsz, _, _) ← hdr shstrndx
+    let some es := readLE b (h + 56) 8 | throw "a truncated section header"
+    pure (nm, ty, fl, off, sz, lk, inf, es)
+  let (_, _, _, stroff, strsz, _, _, _) ← hdr shstrndx
   if stroff + strsz > b.size then throw "the section name table is outside the file"
+  let strtab := b.extract stroff (stroff + strsz)
   let mut out : Array Section := #[]
-  for i in List.range shnum do
-    let (nm, ty, fl, off, sz, lk, inf) ← hdr i
-    let name := if nm < strsz then cstrAt b (stroff + nm) else ""
-    let data ← if ty == 8 then pure ByteArray.empty else do
+  for i in [0:shnum] do
+    let (nm, ty, fl, off, sz, lk, inf, es) ← hdr i
+    -- Section 0 is the null section (its size field is the extended
+    -- section count, not a payload).
+    if i == 0 then
+      out := out.push { name := "", type := 0, flags := 0, link := 0, info := 0, entsize := 0, data := .empty }
+      continue
+    let name ← match strAt strtab nm with
+      | .ok n => pure n
+      | .error e => throw s!"section {i}'s name: {e}"
+    let data ← if ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
       if off + sz > b.size then throw s!"the section {name} is outside the file"
       pure (b.extract off (off + sz))
-    out := out.push { name, type := ty, flags := fl, link := lk, info := inf, data }
+    out := out.push { name, type := ty, flags := fl, link := lk, info := inf, entsize := es, data }
   return out
 
-/-- The unsigned LEB128 at `off` of `d` and the offset after it. -/
+/-- The unsigned LEB128 at `off` of `d`, at most 64 bits, and the offset
+after it. -/
 def uleb (d : ByteArray) (off : Nat) : Except String (Nat × Nat) := do
   let mut v := 0
   let mut shift := 0
   let mut i := off
-  for _ in List.range 10 do
+  for _ in [0:10] do
     let some c := readLE d i 1 | throw "a truncated LEB128 number"
+    if shift == 63 && c > 1 then throw "a LEB128 number longer than 64 bits"
     v := v + (c % 128) * 2 ^ shift
     i := i + 1
     if c < 128 then return (v, i)
     shift := shift + 7
   throw "a LEB128 number longer than 64 bits"
 
-/-- The NUL-terminated string at `off` of `d`, if it ends in `d`. -/
-def strAt (d : ByteArray) (off : Nat) : Except String String := do
+/-- The offset after the LEB128 number (signed or unsigned, at most ten
+bytes) at `off` of `d`, its value unread. -/
+def lebEnd (d : ByteArray) (off : Nat) : Except String Nat := do
   let mut i := off
-  let mut out : Array UInt8 := #[]
-  while i < d.size && d.get! i != 0 do
-    out := out.push (d.get! i); i := i + 1
-  unless i < d.size do throw "a string that is not terminated in its section"
-  match String.fromUTF8? ⟨out⟩ with
-  | some s => pure s
-  | none => throw "a string that is not UTF-8"
+  for _ in [0:10] do
+    let some c := readLE d i 1 | throw "a truncated LEB128 number"
+    i := i + 1
+    if c < 128 then return i
+  throw "a LEB128 number longer than ten bytes"
 
 /-- A compilation unit of `.debug_info`: its header version, its root
 entry's name and compilation directory (`none` without the attribute),
@@ -130,20 +161,22 @@ structure CU where
   deriving BEq, Repr
 
 /-- What a file's debug sections hold: whether it has `.debug_info` or
-`.debug_line` at all (`present`), whether a debug section is compressed
-(`compressed`), and its compilation units (`units`; empty when
-compressed: they are not read). -/
+`.debug_line` at all, compressed or not (`present`), whether a debug
+section is compressed (`compressed`), and its compilation units
+(`units`; empty when compressed: they are not read). -/
 structure Debug where
   present : Bool
   compressed : Bool
   units : List CU
   deriving Repr
 
-/-- The version of the unit header at `off` of `d` (`.debug_info` or
-`.debug_line`): its `unit_length` (4 bytes, or `0xffffffff` and 8), its
-2-byte version, from 2 to 5; with the header's size and whether it is
-the 64-bit format. -/
-def unitHeader (what : String) (d : ByteArray) (off : Nat) : Except String (Nat × Nat × Nat × Bool) := do
+/-- The header of the unit at `off` of `d` (`.debug_info` or
+`.debug_line`): its `unit_length` (4 bytes, or `0xffffffff` and 8) and
+2-byte version, from 2 to 5; with the length, the size of the length
+field and whether it is the 64-bit format. The unit must hold at least
+`minBody v w64` bytes after its length field (its fixed header fields). -/
+def unitHeader (what : String) (d : ByteArray) (off : Nat) (minBody : Nat → Bool → Nat) :
+    Except String (Nat × Nat × Nat × Bool) := do
   let some l32 := readLE d off 4 | throw s!"a truncated unit header in {what}"
   let (len, hdr, w64) ← if l32 == 0xffffffff then
       match readLE d (off + 4) 8 with
@@ -155,33 +188,105 @@ def unitHeader (what : String) (d : ByteArray) (off : Nat) : Except String (Nat 
   if off + hdr + len > d.size then throw s!"a unit that overruns {what}"
   let some v := readLE d (off + hdr) 2 | throw s!"a truncated unit header in {what}"
   unless 2 ≤ v && v ≤ 5 do throw s!"a unit of DWARF version {v} in {what}, not 2 to 5"
+  unless len ≥ minBody v w64 do throw s!"a unit too short for its header in {what}"
   return (v, len, hdr, w64)
 
-/-- The relocated value of the `n`-byte field at `off` of a section whose
-relocations are `rel` (offset ↦ value, `relocsFor`), else the field's
-bytes. -/
-def fieldAt (d : ByteArray) (rel : Std.HashMap Nat Nat) (off n : Nat) : Except String Nat := do
-  match rel.get? off with
-  | some v => pure v
+/-- The fixed fields of a `.debug_info` unit header after its length:
+version, (DWARF 5) unit type, address size and the abbreviation offset. -/
+def infoMin (v : Nat) (w64 : Bool) : Nat := 2 + (if v == 5 then 2 else 1) + (if w64 then 8 else 4)
+
+/-- The fixed fields of a `.debug_line` header after its length up to
+`header_length`: version, (DWARF 5) address and segment selector sizes,
+and `header_length`. -/
+def lineMin (v : Nat) (w64 : Bool) : Nat := 2 + (if v == 5 then 2 else 0) + (if w64 then 8 else 4)
+
+/-- A relocation of a relocatable object's debug section: its type, its
+symbol's index, and its addend. -/
+structure Rel where
+  type : Nat
+  sym : Nat
+  addend : Nat
+  deriving Repr
+
+/-- The relocation tables of a relocatable object for its section
+`target` (its index): offset ↦ relocation, from the `SHT_RELA` sections
+whose `sh_info` names it, with the symbol table they link. Empty for a
+file that is not relocatable. A `SHT_REL` table for it, a table whose
+size is not a multiple of its 24-byte entries, a link that is not a
+symbol table, or two relocations of one offset, are errors; a
+relocation is interpreted only where a field it applies to is read
+(`fieldAt`). -/
+def relocsFor (b : ByteArray) (secs : Array Section) (target : Nat) :
+    Except String (Std.HashMap Nat Rel × ByteArray) := do
+  unless UnitRecord.elfType b == some 1 do return ({}, .empty)
+  let mut out : Std.HashMap Nat Rel := {}
+  let mut symtab : Option ByteArray := none
+  for s in secs do
+    unless (s.type == 4 || s.type == 9) && s.info == target do continue
+    if s.type == 9 then throw s!"a SHT_REL relocation section {s.name} for a debug section, which this reader does not read"
+    unless s.data.size % 24 == 0 do throw s!"the relocation section {s.name} has a partial entry"
+    let some st := secs[s.link]? | throw "a relocation section whose symbol table is out of range"
+    unless st.type == 2 do throw s!"the relocation section {s.name} does not link a symbol table"
+    if let some t := symtab then
+      unless t == st.data do throw "two relocation sections for one debug section with different symbol tables"
+    symtab := some st.data
+    for k in [0:s.data.size / 24] do
+      let e := k * 24
+      let some off := readLE s.data e 8 | throw "a truncated relocation"
+      let some inf := readLE s.data (e + 8) 8 | throw "a truncated relocation"
+      let some add := readLE s.data (e + 16) 8 | throw "a truncated relocation"
+      if out.contains off then throw "two relocations of one field of a debug section"
+      out := out.insert off { type := inf % 2 ^ 32, sym := inf / 2 ^ 32, addend := add }
+  return (out, symtab.getD .empty)
+
+/-- The relocation context of a section: its relocations, its symbol
+table, and the sections (for a symbol's section). -/
+structure Relocs where
+  rel : Std.HashMap Nat Rel := {}
+  symtab : ByteArray := .empty
+  secs : Array Section := #[]
+
+/-- The value of the `n`-byte field (4 or 8) at `off` of a section, as
+an offset into the section named `into`: with a relocation, the value
+of its symbol, which must be defined in `into`, plus its nonnegative
+addend, for `R_X86_64_32` (10) on a 4-byte field and `R_X86_64_64` (1)
+on an 8-byte one, fitting the field; without, the field's bytes. -/
+def fieldAt (d : ByteArray) (r : Relocs) (off n : Nat) (into : String) : Except String Nat := do
+  match r.rel.get? off with
   | none =>
     let some v := readLE d off n | throw "a truncated attribute"
     pure v
+  | some x =>
+    unless (n == 4 && x.type == 10) || (n == 8 && x.type == 1) do
+      throw s!"a relocation of type {x.type} on a {n}-byte field of a debug section, which this reader does not apply"
+    if x.addend ≥ 2 ^ 63 then throw "a negative addend in a debug section's relocation"
+    let some sv := readLE r.symtab (x.sym * 24 + 8) 8 | throw "a relocation's symbol is outside its symbol table"
+    let some shndx := readLE r.symtab (x.sym * 24 + 6) 2 | throw "a relocation's symbol is outside its symbol table"
+    unless (r.secs[shndx]?.map (·.name)) == some into do
+      throw s!"a relocation of a debug section's offset into {into} against a symbol of another section"
+    let v := sv + x.addend
+    if v ≥ 2 ^ (8 * n) then throw "a relocated offset that does not fit its field"
+    pure v
 
-/-- DWARF attribute codes and forms the root entry reader knows. -/
+/-- DWARF attribute codes the root entry reader reads, and the tag of a
+compilation unit's root. -/
 def atName : Nat := 0x03
 def atStmtList : Nat := 0x10
 def atCompDir : Nat := 0x1b
+def tagCompileUnit : Nat := 0x11
 
 /-- The root entry of the unit at `off` of `.debug_info` `info`, through
 the abbreviation table `abv`: its name, compilation directory and
 statement list offset, read with the forms GNU `as` 2.41 writes for a
 compilation unit (`addr`, `data1`, `data2`, `data4`, `data8`, `udata`,
 `sdata`, `string`, `strp`, `line_strp`, `sec_offset`, `flag`,
-`flag_present`); any other form in it is an error. `rel` relocates the
-fields of a relocatable object (`relocsFor`). -/
-def rootEntry (info abv str lineStr : ByteArray) (rel : Std.HashMap Nat Nat) (off : Nat) :
+`flag_present`; `DW_AT_stmt_list` as `data4`, `data8` or `sec_offset`);
+any other form in it is an error, and so is a root that is not a
+`DW_TAG_compile_unit`. `r` relocates the fields of a relocatable object
+(`fieldAt`). -/
+def rootEntry (info abv str lineStr : ByteArray) (r : Relocs) (off : Nat) :
     Except String (CU × Option Nat × Nat) := do
-  let (v, len, hdr, w64) ← unitHeader ".debug_info" info off
+  let (v, len, hdr, w64) ← unitHeader ".debug_info" info off infoMin
   let osz := if w64 then 8 else 4
   -- The header after the version: DWARF 5 `unit_type`, `address_size`,
   -- `debug_abbrev_offset`; DWARF 2 to 4 `debug_abbrev_offset`,
@@ -191,68 +296,73 @@ def rootEntry (info abv str lineStr : ByteArray) (rel : Std.HashMap Nat Nat) (of
       let some ut := readLE info base 1 | throw "a truncated unit header in .debug_info"
       unless ut == 1 do throw s!"a unit of type {ut} in .debug_info, not a compilation unit"
       let some asz := readLE info (base + 1) 1 | throw "a truncated unit header in .debug_info"
-      let ab ← fieldAt info rel (base + 2) osz
+      let ab ← fieldAt info r (base + 2) osz ".debug_abbrev"
       pure (ab, asz, base + 2 + osz)
     else do
-      let ab ← fieldAt info rel base osz
+      let ab ← fieldAt info r base osz ".debug_abbrev"
       let some asz := readLE info (base + osz) 1 | throw "a truncated unit header in .debug_info"
       pure (ab, asz, base + osz + 1)
   let next := off + hdr + len
+  if dieOff ≥ next then throw "a compilation unit without a root entry in .debug_info"
   let (code, p0) ← uleb info dieOff
   if code == 0 then throw "a compilation unit without a root entry in .debug_info"
   -- The abbreviation of the root entry's code.
   let mut a := abOff
   let mut found : Option Nat := none
-  for _ in List.range abv.size do
+  while found.isNone do
     let (c, a1) ← uleb abv a
     if c == 0 then break
-    let (_, a2) ← uleb abv a1
-    if c == code then found := some (a2 + 1); break
-    -- Skip its attribute specifications.
+    let (tag, a2) ← uleb abv a1
+    if c == code then
+      unless tag == tagCompileUnit do throw s!"the root entry of a unit in .debug_info has tag {tag}, not DW_TAG_compile_unit"
+      found := some (a2 + 1); break
+    -- Skip its attribute specifications (each pair advances `q`).
     let mut q := a2 + 1
-    for _ in List.range abv.size do
+    repeat
       let (atr, q1) ← uleb abv q
       let (fm, q2) ← uleb abv q1
       q := q2
-      if fm == 0x21 then q := (← uleb abv q).2
+      if fm == 0x21 then q ← lebEnd abv q
       if atr == 0 && fm == 0 then break
     a := q
   let some specs := found | throw s!"the root entry's abbreviation {code} is not in .debug_abbrev"
   let mut q := specs
   let mut p := p0
+  if p > next then throw "the root entry overruns its compilation unit"
   let mut name : Option String := none
   let mut dir : Option String := none
   let mut stmt : Option Nat := none
-  for _ in List.range abv.size do
+  repeat
     let (atr, q1) ← uleb abv q
     let (fm, q2) ← uleb abv q1
     q := q2
     if atr == 0 && fm == 0 then break
     -- The value's size and, for the attributes read, the value.
+    let isStmt := atr == atStmtList
     let (sz, val) : Nat × Option (Except String (Sum Nat String)) ← match fm with
       | 0x01 => pure (asz, none)                                   -- addr
       | 0x0b => pure (1, none) | 0x05 => pure (2, none)              -- data1, data2
-      | 0x06 => pure (4, some (.inl <$> fieldAt info rel p 4))       -- data4
-      | 0x07 => pure (8, none)                                     -- data8
+      | 0x06 => pure (4, if isStmt then some (.inl <$> fieldAt info r p 4 ".debug_line") else none)  -- data4
+      | 0x07 => pure (8, if isStmt then some (.inl <$> fieldAt info r p 8 ".debug_line") else none)  -- data8
       | 0x0c => pure (1, none) | 0x19 => pure (0, none)              -- flag, flag_present
       | 0x0f | 0x0d => do                                          -- udata, sdata
-        let (_, p') ← uleb info p
+        let p' ← lebEnd info p
         pure (p' - p, none)
       | 0x08 => do                                                 -- string
         let s ← strAt info p
         pure (s.utf8ByteSize + 1, some (.ok (.inr s)))
       | 0x0e => pure (osz, some (do                                -- strp
-          let o ← fieldAt info rel p osz
+          let o ← fieldAt info r p osz ".debug_str"
           return .inr (← strAt str o)))
       | 0x1f => pure (osz, some (do                                -- line_strp
-          let o ← fieldAt info rel p osz
+          let o ← fieldAt info r p osz ".debug_line_str"
           return .inr (← strAt lineStr o)))
-      | 0x17 => pure (osz, some (.inl <$> fieldAt info rel p osz))   -- sec_offset
+      | 0x17 => pure (osz, some (.inl <$> fieldAt info r p osz ".debug_line"))   -- sec_offset
       | _ => throw s!"the root entry of a compilation unit has an attribute of form {fm}, which this reader does not read"
     if p + sz > next then throw "the root entry overruns its compilation unit"
-    if atr == atName || atr == atCompDir || atr == atStmtList then
-      if let some r := val then
-        match ← r, atr with
+    if atr == atName || atr == atCompDir || isStmt then
+      if let some x := val then
+        match ← x, atr with
         | .inr s, 0x03 => name := some s
         | .inr s, 0x1b => dir := some s
         | .inl n, 0x10 => stmt := some n
@@ -261,32 +371,14 @@ def rootEntry (info abv str lineStr : ByteArray) (rel : Std.HashMap Nat Nat) (of
     p := p + sz
   return ({ version := v, name, compDir := dir, lineVersion := none }, stmt, next)
 
-/-- The relocations of a relocatable object's section `target` (its
-index), from the `SHT_RELA` sections whose `sh_info` names it: offset ↦
-the symbol's value plus the addend, for `R_X86_64_64` (1) and
-`R_X86_64_32` (10). Empty for a file that is not relocatable. Any other
-relocation type in such a section is an error. -/
-def relocsFor (b : ByteArray) (secs : Array Section) (target : Nat) : Except String (Std.HashMap Nat Nat) := do
-  unless UnitRecord.elfType b == some 1 do return {}
-  let mut out : Std.HashMap Nat Nat := {}
-  for s in secs do
-    unless s.type == 4 && s.info == target do continue
-    let some symtab := secs[s.link]? | throw "a relocation section whose symbol table is out of range"
-    for k in List.range (s.data.size / 24) do
-      let e := k * 24
-      let some off := readLE s.data e 8 | throw "a truncated relocation"
-      let some inf := readLE s.data (e + 8) 8 | throw "a truncated relocation"
-      let some add := readLE s.data (e + 16) 8 | throw "a truncated relocation"
-      let ty := inf % 2 ^ 32
-      let sym := inf / 2 ^ 32
-      unless ty == 1 || ty == 10 do throw s!"a relocation of type {ty} in a debug section, which this reader does not apply"
-      let some sv := readLE symtab.data (sym * 24 + 8) 8 | throw "a relocation's symbol is outside its symbol table"
-      -- An addend is signed; these offsets are nonnegative.
-      if add ≥ 2 ^ 63 then throw "a negative addend in a debug section's relocation"
-      out := out.insert off (sv + add)
-  return out
+/-- The sections whose contents this reader reads, by name, each of
+which a file may hold once (`read`). -/
+def readNames : List String :=
+  [".debug_info", ".debug_abbrev", ".debug_str", ".debug_line_str", ".debug_line"]
 
-/-- The debug sections of the ELF file `b` (`Debug`). -/
+/-- The debug sections of the ELF file `b` (`Debug`). A file with two
+sections of one name this reader reads (`ld -r --unique`) is refused:
+which one a unit's offsets name would not be known. -/
 def read (b : ByteArray) : Except String Debug := do
   let secs ← sections b
   let isDebug (n : String) := n.startsWith ".debug_" || n.startsWith ".zdebug_"
@@ -294,6 +386,9 @@ def read (b : ByteArray) : Except String Debug := do
   let present := secs.any fun s => s.name == ".debug_info" || s.name == ".debug_line" ||
     s.name == ".zdebug_info" || s.name == ".zdebug_line"
   if compressed then return { present, compressed, units := [] }
+  for n in readNames do
+    if (secs.filter (·.name == n)).size > 1 then
+      throw s!"two sections named {n}, which this reader does not tell apart"
   let find (n : String) : Option (Nat × Section) :=
     (secs.zipIdx.find? (·.1.name == n)).map fun (s, i) => (i, s)
   let some (ii, info) := find ".debug_info" | return { present, compressed, units := [] }
@@ -301,18 +396,18 @@ def read (b : ByteArray) : Except String Debug := do
   let str := (find ".debug_str").map (·.2.data) |>.getD ByteArray.empty
   let lineStr := (find ".debug_line_str").map (·.2.data) |>.getD ByteArray.empty
   let line := (find ".debug_line").map (·.2.data) |>.getD ByteArray.empty
-  let rel ← relocsFor b secs ii
+  let (rel, symtab) ← relocsFor b secs ii
+  let r : Relocs := { rel, symtab, secs }
   let mut off := 0
   let mut out : Array CU := #[]
-  -- Each unit advances `off` by at least 6 bytes.
-  for _ in List.range info.data.size do
-    if off ≥ info.data.size then break
-    let (cu, stmt, next) ← rootEntry info.data abv str lineStr rel off
+  -- Each unit advances `off` (by at least its 6-byte header).
+  while off < info.data.size do
+    let (cu, stmt, next) ← rootEntry info.data abv str lineStr r off
     -- Its line program's version, through `DW_AT_stmt_list`.
     let lv ← match stmt with
       | none => pure none
       | some o => do
-        let (v, _, _, _) ← unitHeader ".debug_line" line o
+        let (v, _, _, _) ← unitHeader ".debug_line" line o lineMin
         pure (some v)
     out := out.push { cu with lineVersion := lv }
     off := next
@@ -343,49 +438,55 @@ def expectOf (r : UnitRecord.Record) (files : List String) : Expect :=
     version := r.dwarfVersion }
 
 /-- The verdict on the debug sections `d` of `file` holding the C units
-`us`, or why they are refused; `some note` when there are no debug
-sections to give a verdict on. `object` is set for a relocatable input
-of the checked link that holds exactly the units `us` (one unit record):
-its debug sections are then exactly theirs, present when one expects
-them and absent otherwise, and each compilation unit is one of theirs;
-in an image (or an object with several records, `ld -r`) other units'
-compilation units may be present, and none at all is "no debug
-information", which gives no version verdict.
+`us` (one entry per occurrence of a unit's record), or why they are
+refused; `some note` when the sections are absent though a unit expected
+them, in an image. `input` is set for an input of the checked link (an
+object, an `ld -r` object or an archive member), whose debug sections
+must be present when a unit expects them; `exclusive` for one holding
+exactly one unit record, whose debug sections are then exactly its
+unit's: present only if it expects them, and every compilation unit its.
+In an image, or an input with several records, other compilation units
+may be present.
 
-A unit expecting debug sections has a compilation unit of its name and
-directory, and every such one has its DWARF version in its header and in
-its line program's; one expecting none has no compilation unit of its
-name and directory. Two units of one name and directory with different
-versions are refused as ambiguous. Compressed debug sections are refused
-when a unit has a debug level above 0, or for an object: they are not
-read (docs/COMPLETENESS.md). -/
-def verdict (file : String) (d : Debug) (us : List Expect) (object : Bool) : Except String (Option String) := do
+Compressed debug sections are refused whenever there are units to
+check: they are not read (docs/COMPLETENESS.md, #990). Units are grouped
+by the pair (unit name, compilation directory); a group whose units
+differ in whether they expect a compilation unit, or in the DWARF
+version they expect, is refused as ambiguous. A group of `k` units
+expecting one needs at least `k` compilation units of its pair (exactly
+`k` when `exclusive`), each with the recorded version in its header and
+in its line program's; a group expecting none has no compilation unit
+of its pair. -/
+def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bool) :
+    Except String (Option String) := do
   if us.isEmpty then return none
   if d.compressed then
-    if object || us.any (·.present) then
-      throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: link without --compress-debug-sections or -gz)"
-    return none
+    throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: link without --compress-debug-sections, -gz or -Wa,--compress-debug-sections)"
+  let want := us.filter (·.present)
   if !d.present then
-    match us.find? (·.present) with
+    match want.head? with
     | none => return none
     | some u =>
-      if object then
-        throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no debug sections (it was assembled otherwise than lean-cc assembles it)"
+      if input then
+        throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no debug sections (it was assembled, or its debug sections removed, otherwise than lean-cc does)"
       return some s!"lean-cc: {file}: no debug information (the unit {u.what} was compiled with it, at DWARF {u.version}; the link or a later step removed it)"
+  if exclusive && want.isEmpty then
+    throw s!"lean-cc: {file}: it has debug sections, but its unit {", ".intercalate (us.map (·.what))} records none (debug level 0, or no code; assembled otherwise than lean-cc assembles it)"
   for u in us do
-    if us.any fun v => v.name == u.name && v.dir == u.dir && v.present != u.present || (v.present && u.present && v.name == u.name && v.dir == u.dir && v.version != u.version) then
+    let grp := us.filter fun v => v.name == u.name && v.dir == u.dir
+    if grp.any fun v => v.present != u.present || v.version != u.version then
       throw s!"lean-cc: {file}: two units, {u.what} and another, name the compilation unit {repr u.name} in {repr u.dir} with different debug settings, so its debug sections cannot be told apart"
     let ms := d.units.filter fun c => c.name == some u.name && c.compDir == some u.dir
     if u.present then
-      if ms.isEmpty then
-        throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no compilation unit named {repr u.name} in {repr u.dir}"
+      if ms.length < grp.length || (exclusive && ms.length != grp.length) then
+        throw s!"lean-cc: {file}: {grp.length} of its units, {u.what} among them, record DWARF {u.version} debug information, but {file} has {ms.length} compilation units named {repr u.name} in {repr u.dir}"
       for c in ms do
         unless c.version == u.version && c.lineVersion == some u.version do
           throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but its compilation unit in {file} is version {c.version} with a line table of version {(c.lineVersion.map toString).getD "none"} (assembled otherwise than lean-cc assembles it)"
     else if !ms.isEmpty then
       throw s!"lean-cc: {file}: the unit {u.what} records no debug information (debug level 0, or no code), but {file} has a compilation unit named {repr u.name} in {repr u.dir}"
-  if object then
-    let ours := d.units.filter fun c => us.any fun u => u.present && c.name == some u.name && c.compDir == some u.dir
+  if exclusive then
+    let ours := d.units.filter fun c => want.any fun u => c.name == some u.name && c.compDir == some u.dir
     unless ours.length == d.units.length do
       throw s!"lean-cc: {file}: it has a compilation unit that is not its lean-cc unit's ({", ".intercalate (us.map (·.what))}; assembled otherwise than lean-cc assembles it)"
   return none

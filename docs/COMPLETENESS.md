@@ -614,12 +614,24 @@ reads the image's. Both compare each C unit's compilation unit and DWARF
 version with its record (`Driver.DebugRead`). Neither decompresses. A
 debug section with `SHF_COMPRESSED` set (`zlib-gabi`), or one named
 `.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
-compressed". That verdict is given for a C input of the checked link,
-and for an image holding a unit compiled at a debug level above 0. A
-link under `-Wl,--compress-debug-sections` still passes, because its
-inputs are uncompressed. `--check-image` of its output is refused. The
-limit is in completeness only. Lifting it needs a trusted inflate
+compressed", in any C input of the checked link and in any image
+`--check-image` checks against source records. A link under
+`-Wl,--compress-debug-sections` still passes, because its inputs are
+uncompressed. `--check-image` of its output is refused when the linker
+compressed a debug section (it leaves one uncompressed that compression
+would not make smaller). The limit is in completeness only. Lifting it
+needs a trusted inflate
 (#990).
+
+**Refused: an `ld -r` object of one lean-cc unit and foreign
+debug information** (M11 D1b3b-ii). The checked link reads the debug
+sections of an input with exactly one unit record as that unit's alone.
+A compilation unit that is not that unit's is therefore refused, and so
+is any debug section when the unit has none (a level-0 unit's `-S`
+output assembled with `--gdwarf-5`). `ld -r` of such a unit with a
+foreign object that has debug information is refused for the same
+reason. An `ld -r` object holding two or more lean-cc units, or a final
+link with the foreign object as its own input, is accepted.
 
 ## Refusals kept for agreement with GCC
 
