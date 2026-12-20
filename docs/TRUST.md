@@ -3401,9 +3401,9 @@ recorded here.
     and tags, execute for the PLT entries and that code) through its
     last use; those ranges join what `Open.Private` and
     `Open.Scribble` preserve, and the environment announces none of
-    them, a premise of its own (the source's `C.Mem.EnvOps.alloc`
-    refuses only what `E.imageArea` covers, and the machine's
-    `Open.Ops.alloc` only the image's read-only data); our pieces and the whole
+    them, a premise of its own (the allocation guards are
+    `C.Mem.EnvOps.alloc` over `C.EnvSpec.area` and `Open.Ops.alloc`;
+    the reservation is not one of them); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
     run;
   - the import destinations: each modelled import's slot resolves to

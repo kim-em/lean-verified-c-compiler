@@ -2072,13 +2072,14 @@ Each PR is reported before it starts.
    buffer) may touch them either, so a trace that changes them, by a
    listed write or an unlisted one, is outside the guarantee. They are
    reserved against announcements too, as a premise on the concrete
-   environment: the source's `C.Mem.EnvOps.alloc` refuses only what
-   `E.imageArea` covers, and the machine's `Open.Ops.alloc` only the
-   image's read-only data. Without the premise a host could announce the
-   bytes of a read-only `.dynsym` outside RELRO, which
-   `Elf.File.rawSections` omits and `Image.readOnly` does not reserve,
-   and pass them to an export as writable storage. Then the source
-   would have writable storage where the real page is read-only.
+   environment; it is not one of the allocation guards
+   (`C.Mem.EnvOps.alloc` over `C.EnvSpec.area`, and `Open.Ops.alloc`).
+   Where those guards hold, both models admit an announcement of the
+   bytes of a `.dynsym` outside RELRO, which `Elf.File.rawSections`
+   omits and `Image.readOnly` does not reserve; this premise excludes
+   it, and so, for a physically read-only page, does the general
+   premise that announcements are of storage the process can write
+   (docs/TRUST.md).
 
    The compiled image itself is covered the same way, with one
    distinction. Throughout the run, our pieces stay mapped and keep the
