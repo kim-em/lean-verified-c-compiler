@@ -269,7 +269,7 @@ def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : 
     ∀ (A : Nat → Prop) (c₀ : C.State × List C.Event) (syms : String → Nat),
       C.openInit (S os) c₀ → SymsAt (S os) W c₀ syms →
         Safe (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
-        CallsOK (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
+        CallsOK (S os) W syms A c₀ ∧
         ∀ b, Behaves (C.openLTS (S os) (envOf W (S os) syms A)) c₀ b → P b
   -- where S os := srcOf Target.x86_64_linux (os.zip units)
 
@@ -489,9 +489,20 @@ The negative fixtures carry one too. The new fields are:
   - For a library-call row, it is written by hand. It holds the call
     descriptor (section 8.1), and is part of what a reader of the
     statement trusts, as the fact is.
+  - `world.libc` comes from the row's `libc` field in theorems.toml (for
+    wc, `["getchar", "printf"]`; for hello, `["printf"]`), default
+    `["putchar"]`. `CallsOK` proves that every external call is to a
+    listed function, so a list missing a called function fails the
+    theorem. `--check` compares the generated world's list with the row.
   - Without `world`, the world is `{}`.
 
-**What `theorem-proofs.py` checks.**
+**What `theorem-proofs.py` checks.** For every row, drafts without
+`proofs` included, it checks the statement shape below and evaluates the
+decidable `WorldFits` and descriptor checks (by `decide` on the
+elaborated world and units). A draft whose world names a missing entry,
+or whose descriptor has a wrong-width scalar, is refused even though its
+statement is a well-formed, false proposition with no proof to fail.
+The negative fixtures for these are otherwise valid drafts.
 
 - Each statement is, as written, `Common.CSpecOf [M₁.program, …] W FACT`
   and then `Common.MachineSpecOf [M₁.program, …] W FACT`, with the same
@@ -567,7 +578,21 @@ replay as much as between generation and replay. So no file inventory
 fixes what collection compiled. collect.py records instead the SHA-256 of
 the AST document its own lean-cc elaboration produced (the document
 `theorem-ast.py` writes the module from, by the same entry point), and
-the page requires it to equal the manifest's. The module records:
+the page requires it to equal the manifest's.
+
+The recording compile is not the timed one: producing the record (two
+AST round trips, an object read, digests) would add to the published
+compile time of rows with theorems only. collect.py makes the recording
+compile as a separate, untimed invocation with the same flags, and
+requires its object to be byte-identical to the timed compile's, so the
+theorem's AST is the one behind the measured artifact.
+
+Committed bench rows (fib, hanoi) keep today's comparison: units, unit
+digests and defines against the committed module. Their modules record
+the headers of the host that generated them, which can differ from the
+collector's, so an AST-digest comparison would detach their theorems.
+The page does not require it for them, and PR 2 tests a real fib and
+hanoi collection as a positive migration fixture. The module records:
 
 - the SHA-256 of the source, and of every file in that list (a
   header-only library's `utf8.h` included by our `unit.c`);
@@ -616,13 +641,14 @@ rows: the tracker collection job's, whose headers generate the modules.
   import, or changes an input every such proof depends on
   (theorem-proofs.py, theorem-ast.py, `scripts/audit.sh`, the lakefile's
   targets, `lean-toolchain`, the lean-cc frontend), runs a gate in that
-  environment: regenerate the modules,
-  compare their digests with the manifest, run theorem-proofs.py on every
-  row: the statement, unit-order, world and fact-form checks for each
-  row, drafts included, and the proof checks (each named proof's type
-  against the row's statements, world and math theorem) where `proofs`
-  is present; build the full proof closure
-  and run the semantic audit on it. That gate is the PR's merge gate, as
+  environment, in this order: regenerate the modules and compare their
+  digests with the manifest; build the full proof closure at that
+  revision; then run theorem-proofs.py on every row (the statement,
+  unit-order, world, `WorldFits` and fact-form checks for each row,
+  drafts included, and the proof checks, each named proof's type against
+  the row's statements, world and math theorem, where `proofs` is
+  present) and the semantic audit. The probes inspect what was just
+  built, not older `.olean`s. That gate is the PR's merge gate, as
   merges are gated by local checks.
 - **After merge.** The collection workflow repeats the same check as a
   replay, and attaches no theorem if it fails.
@@ -665,7 +691,8 @@ generated artifact:
   manifest's sources and digests;
 - the result's non-system inputs and their digests must equal the
   manifest's: collect.py records lean-cc's dependency list;
-- the result's AST document digest, per unit, must equal the manifest's;
+- for a generated row, the result's AST document digest, per unit, must
+  equal the manifest's;
 - the statement link at a revision keeps today's checks of the table and
   the statement file committed at that revision. A row with a committed
   AST keeps the committed-AST check too. A row with a generated AST
@@ -782,7 +809,10 @@ The rules every contract follows:
    `StrAt` needs the argument's provenance, which only `pre` has
    (`ArgView.ptr`). `allowed` gets the ABI values and the current view,
    so it reads by address: `BytesAt V a s`, the bytes of `s` and its
-   terminator at address `a` in the view. Each contract states the
+   terminator at address `a` in the view, every byte of `s` non-zero, so
+   the terminator is the first null (C17 7.1.1p1) and `s` is unique: in
+   `A, 0, B, 0` only `A` qualifies. `StrAt` requires the same. The tests
+   include an object with two terminators and data between them. Each contract states the
    provenance check in `pre` and its response in terms of `BytesAt` at the
    argument's address, and a lemma shows that on a call `pre` admits,
    `StrAt V p s` gives `BytesAt V p.addr s`, so the two agree. This holds
@@ -933,9 +963,12 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   `CallsOK` (section 4.10).
 - **`allowed`** sees the ABI values. Each conversion's value is read at
   its width (`AbiVal.mk 32` for `%d`, `%u` and `%c`; `AbiVal.mk 64` for
-  `%ld`, `%lu` and `%s`). A response to a call whose widths do not fit
-  is not constrained, but `CallsOK` excludes such a call. The responses
-  are:
+  `%ld`, `%lu` and `%s`). A call whose widths do not fit
+  (`printf("%ld", (int)7)`, whose upper half is unread) admits no
+  response: any response is a breach, so rules 6 and 8 and the no-write
+  guarantee hold for it too. `CallsOK` excludes such a call from a proved
+  sample. The tests check `allowed` on it directly. Otherwise the
+  responses are:
   - while the call is pending, `envStep`s, each with at least one output
     and any reads (a `printf` may write part of its output and block,
     7.21.3p3; rule 8);
@@ -1223,7 +1256,7 @@ conjunct for them:
 /-- In every execution from `c₀`: every external call meets the
 conditions of its contract that need the call's C types or the units'
 own memory, and no step of the units writes `stdout`. -/
-def CallsOK (M : LTS …) (c₀ : …) : Prop
+def CallsOK (S : C.Linked) (W : World) (syms : String → Nat) (A : Nat → Prop) (c₀ : …) : Prop
 ```
 
 Its call clauses are stated over the states at each call
@@ -1234,8 +1267,9 @@ types and the units' memory. They hold when:
   `int` for `%d` and `%c`, `unsigned int` for `%u`, `long` for `%ld`,
   `unsigned long` for `%lu`, and for `%s` a pointer to a character type
   (`char`, `signed char` or `unsigned char`, any qualification but
-  `volatile`), pointing to the initial element of an array (7.21.6.1p8–9,
-  6.2.5p15). The latitude of 7.16.1.1p2 is for `va_arg`, not for
+  `volatile`), pointing to an element of a character array, the string
+  read from there (`printf("%s", a + 1)` of `"abc"` prints `bc`;
+  7.21.6.1p8–9, 7.1.4p1, 6.2.5p15). The latitude of 7.16.1.1p2 is for `va_arg`, not for
   `printf`'s conversions, so `printf("%u", (int)7)` fails;
 - the rendering at those types is at most `INT_MAX` bytes;
 - for a non-zero length, the call accesses no volatile object, judged as
@@ -1251,9 +1285,12 @@ types and the units' memory. They hold when:
 - a string's read extent, for the volatile clause, is its length plus
   its terminator: an empty string's call still reads the null byte.
 
-Its `stdout` clause is over every step, silent ones included: no step of
-the units writes a byte of `stdout`, in a world with `fputs`. A store
-followed by a restoring store is excluded too.
+Its `stdout` clause is over every step, silent ones included: no source
+step of the units stores to a byte of `stdout`, in a world with `fputs`.
+It inspects the step's stores, not memory before and after, so a store
+of the value already there, and a store followed by a restoring store,
+are both excluded. `CallsOK` takes the program, the world and `syms` for
+these clauses.
 
 It is proved by each program's call rules, alongside the precondition
 obligation, and by a no-write invariant carried through `Reach` and
@@ -1666,6 +1703,11 @@ premise:
 
 - it mentions no allocation counter or other part of memory that the
   caller's allocations and writes change;
+- every live exposed object block has positive size. `MInv` permits
+  zero-size ones, and two of them at the base of a new buffer would be
+  candidates (`Cand`) that `IntToPtr.two` could pick, leaving out the
+  buffer itself. Startup and the admitted operations create none
+  (`EnvOps.alloc` refuses size 0); the body preserves it;
 - it includes the ambiguity bookkeeping a fresh decoding needs: `ambNext`
   fresh: for every index `i ≥ ambNext`, `ambChoice i = none` and `ambRep
   i = i` (`ambRep` is total, the identity at startup), with existing
@@ -1687,7 +1729,14 @@ premise:
 `CallSpec.pre` sees the waiting memory before the entry's operations,
 together with those operations (`CallEntry.ops`). So the precondition
 states the input through the operations: the allocations at `bases`, and
-the writes of each buffer's initial bytes. The proof gets the memory
+the writes of each buffer's initial bytes. It also binds the arguments:
+`CallEntry.args` equals the descriptor instantiated at those bases, each
+buffer argument `bases[i] + off` and each scalar its value at its width.
+`CImplementsFrom` quantifies over every caller, a callback through
+`Contract.any` included, and one with the right operations could
+otherwise pass the output buffer in the input's place. The tests include
+correct operations with swapped pointer arguments, and with an altered
+scalar. The proof gets the memory
 predicate after them by replaying `EnvOps`, for every outcome of the
 operations.
 
@@ -1924,9 +1973,12 @@ The infrastructure adds the following:
 
 - **`Reach.loop`.** A loop rule at the `Reach` level whose invariant is
   over the iteration index `i`, the memory and the trace so far. The
-  usual invariant is that the trace since the call in is a segment of the
-  model's output for the first `i` iterations: `Seg W h (outs i) t`, with
-  `h` the trace up to the loop. The
+  usual invariant is that the trace since loop entry is a segment of the
+  model's output for the first `i` iterations: `Seg W h (outs i) t`,
+  with `h` the trace up to loop entry and `h ++ t` the whole history. A
+  program that prints before its loop (zlib-adler32's first checksum) has
+  that output in `h`, composed once with the loop's segment by section
+  5's rule. The
   call in comes before it, and the return and `.exit` are added only when
   the proof reaches `Outcome`. So the C half proves that the output is the
   model's for every `i`, and never unrolls. Group-A programs may use it
@@ -2017,7 +2069,9 @@ needs section 3.5's answer: it converts its static `arena_words` to
 note's subject.
 
 "No extra libc" below means no contract beyond the driver's `putchar`.
-Each `Says` fact is one `Piece` of the whole text, a whole line.
+Each `Says` fact in this table is one `Piece` of the whole text with
+`'\n'` as separator, a whole line. The checker accepts any literal
+separator (hanoi's published fact uses a space).
 
 | Program | Fact | Needs (sections) |
 |---|---|---|
