@@ -544,8 +544,10 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
     "the object's unit record names another tag, optimisation level or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
   -- the dialect, the PIE and PIC levels, the visibility, the stack-clash
-  -- setting and the preprocessing inputs. (`codegen`'s other settings change no compiled
-  -- code and are informational.)
+  -- setting, the debug level and DWARF version (the pair, compared
+  -- exactly, though levels 1 and 2 compile to the same assembly), and the
+  -- preprocessing inputs. (`codegen`'s section switches change no
+  -- compiled code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
       (← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&

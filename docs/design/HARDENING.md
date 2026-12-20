@@ -181,8 +181,8 @@ drops empty parts; GNU `as` 2.41 still writes empty `.text`, `.data` and
 `.bss` section headers, so a unit without code is told by content, not
 by the headers). The ELF object also carries metadata outside the
 model's sections: the unit note `.note.vcc.unit`, `.note.GNU-stack`, and
-an `.eh_frame` when some function gets CFI, and, at a debug level above
-0 (since D1b3a), the DWARF sections GNU `as` writes from the line rows
+an `.eh_frame` when some function gets CFI, and, for a unit with code at
+a debug level above 0 (since D1b3a), the DWARF sections GNU `as` writes from the line rows
 (`.debug_line`, `.debug_info`, `.debug_abbrev`, `.debug_aranges`, their
 string sections and relocations). The compiler writes no property note. On the build hosts
 (binutils 2.41), `as` adds a `.note.gnu.property` with only the "x86 ISA
@@ -1353,7 +1353,10 @@ sketched:
   `-gno-record-gcc-switches`, `-gno-statement-frontiers`,
   `-gno-variable-location-views`, `-gno-inline-points`,
   `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`,
-  `-gno-split-dwarf`; and `-gz=none`, the compression disabler, there
+  `-gno-split-dwarf` (`-gno-as-locview-support` only makes GCC number
+  views itself when views are requested, which D1b3a never does: it is
+  not another spelling of `-gno-variable-location-views`); and
+  `-gz=none`, the compression disabler, there
   being no `-gno-z`; other `-gz=` spellings are refused already) given
   a stated behaviour at a debug level above 0: a positive modifier is
   refused (carried out instead only by a later PR); a negative form

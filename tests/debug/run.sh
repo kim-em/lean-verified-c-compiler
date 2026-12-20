@@ -129,6 +129,8 @@ done <<'EOF'
 -g1 -gdwarf-4|2|4
 -gdwarf-4 -g0|0|-
 -g0 -gdwarf-4|2|4
+-gdwarf-4 -g0 -g|2|4
+-gdwarf-4 -g0 -ggdb|2|4
 -gdwarf-4 -gdwarf|2|4
 -gdwarf-3 -g1|1|3
 -gdwarf-2 -gdwarf-4|2|4
@@ -143,7 +145,8 @@ EOF
 printf 'int datum = 3;\nextern int other;\n' > data.c
 if "$cc" -g -c data.c -o dg.o 2> lv.err && "$cc" -g -S data.c -o dg.s 2>> lv.err && "$cc" -g0 -S data.c -o d0.s 2>> lv.err \
    && f=$(field12 dg.o) && n=$(dbgsecs dg.o) && [ "$f" = g2:5 ] && [ "$n" = 0 ] \
-   && cmp -s <(sed '/\.note\.vcc\.unit/,$d' dg.s) <(sed '/\.note\.vcc\.unit/,$d' d0.s); then
+   && has 'datum' < dg.s && has '.note.vcc.unit' < dg.s && has 'datum' < d0.s && has '.note.vcc.unit' < d0.s \
+   && pg=$(sed '/\.note\.vcc\.unit/,$d' dg.s) && p0=$(sed '/\.note\.vcc\.unit/,$d' d0.s) && [ -n "$pg" ] && [ "$pg" = "$p0" ]; then
   pass "levels: a unit without code at -g records g2:5, has no debug section, and its assembly before the note is -g0's"
 else fail "levels: the unit without code at -g: '${f:-?}', ${n:-?} debug sections: $(head -1 lv.err)"; fi
 
@@ -161,8 +164,8 @@ done
 for m in -gcolumn-info -gstrict-dwarf -grecord-gcc-switches -gstatement-frontiers -gvariable-location-views \
          -ginline-points -gas-locview-support -gz -gz=zlib; do
   rm -f md.o md1.o md0.o
-  if "$cc" -g "$m" -c calls.c -o md.o 2> md.err || "$cc" -g1 "$m" -c calls.c -o md1.o 2>> md.err; then fail "modifiers: -g or -g1 $m was accepted"
-  elif [ "$(grep -cF "lean-cc: '$m' is not supported" md.err)" = 2 ] && [ ! -e md.o ] && [ ! -e md1.o ]; then
+  if "$cc" -g "$m" -c calls.c -o md.o 2> md.err || "$cc" -g1 "$m" -c calls.c -o md1.o 2> md1.err; then fail "modifiers: -g or -g1 $m was accepted"
+  elif has "lean-cc: '$m' is not supported" < md.err && has "lean-cc: '$m' is not supported" < md1.err && [ ! -e md.o ] && [ ! -e md1.o ]; then
     if "$cc" -g0 "$m" -c calls.c -o md0.o 2> md.err && n=$(dbgsecs md0.o) && [ "$n" = 0 ]; then pass "modifiers: $m refused at -g and -g1, accepted at -g0 (no debug section)"
     else fail "modifiers: $m at -g0: $(head -1 md.err)"; fi
   else fail "modifiers: -g $m: $(head -1 md.err)"; fi
@@ -218,8 +221,9 @@ else fail "modifiers: -gno-column-info -gcolumn-info was accepted or refused oth
 # --- -fdebug-prefix-map=: refused at -g (the names are not mapped yet,
 #     D1b3b), accepted at -g0.
 rm -f pm.o
-if ! "$cc" -g -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err && ! "$cc" -g1 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2>> pm.err \
-   && [ "$(grep -cF "'-fdebug-prefix-map=$out=/src' is not supported" pm.err)" = 2 ] && [ ! -e pm.o ]; then
+if ! "$cc" -g -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err && [ ! -e pm.o ] \
+   && ! "$cc" -g1 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm1.err && [ ! -e pm.o ] \
+   && has "'-fdebug-prefix-map=$out=/src' is not supported" < pm.err && has "'-fdebug-prefix-map=$out=/src' is not supported" < pm1.err; then
   if "$cc" -g0 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err; then pass "-fdebug-prefix-map=: refused at -g and -g1, accepted at -g0"
   else fail "-fdebug-prefix-map= at -g0: $(head -1 pm.err)"; fi
 else fail "-fdebug-prefix-map= at -g: accepted or refused otherwise: $(head -1 pm.err)"; fi
@@ -240,6 +244,8 @@ for c in "--emit-c-unit=calls.c -g -o ec.s|--emit-c-unit=FILE takes only" \
 done
 if "$cc" -fsyntax-only -g -fdebug-prefix-map=/a=/b calls.c 2> ep.err; then pass "entry points: -fsyntax-only -g -fdebug-prefix-map= is accepted (nothing is emitted)"
 else fail "entry points: -fsyntax-only -g: $(head -1 ep.err)"; fi
+if "$cc" -fsyntax-only -g -gcolumn-info calls.c 2> ep.err; then pass "entry points: -fsyntax-only -g -gcolumn-info is accepted (nothing is emitted)"
+else fail "entry points: -fsyntax-only -g -gcolumn-info: $(head -1 ep.err)"; fi
 
 # --- The records: a -g unit (calls.c, level 2 at DWARF 4) and a -g0 one
 #     (main.c), linked with the image check required, run, and checked
