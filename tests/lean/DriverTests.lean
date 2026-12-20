@@ -2153,12 +2153,16 @@ def alignDecl (spec : String) : IO String := linkUnit (if spec == "" then "inc-d
 
 /-- Issue #91 (Codex round 1 on PR #102): the link check does not compare
 alignment specifiers, only, as `C.Linked.WF` does, that each
-declaration's alignment divides the definition's. The elaborated units
-keep one effective alignment per object, so they cannot tell `_Alignas`
-(C17 6.7.5p7: equivalent specifiers) from GNU's `aligned` (a minimum),
-an explicit specifier equal to the type's alignment from none, or the
-defining declaration's specifier from an earlier redeclaration's; and no
-link main accepted is refused.
+declaration's alignment divides the definition's. The frontend records,
+for each declaration, the largest nonzero alignment of its `_Alignas`
+specifiers and, apart, the effective request of its GNU `aligned`
+attributes (`DeclLoc.alignas`, `DeclLoc.gnuAligned`; `_Alignas(4)
+_Alignas(16)` gives `some 16`, `_Alignas(0)` alone `none`), but the check reads only the
+effective alignment per object, merged over its declarations, so it does
+not tell `_Alignas` (C17 6.7.5p8: equivalent specifiers) from GNU's
+`aligned` (a minimum), an explicit specifier equal to the type's
+alignment from none, or the defining declaration's specifier from an
+earlier redeclaration's; and no link main accepted is refused.
 - GNU C (gnu17, the frontend's default dialect): `aligned(4)` declared
   against `aligned(16)` defined links, as GCC links it
   (tests/link-units/gnu-aligned-4.c); `aligned(32)` declared does not,
@@ -2192,15 +2196,16 @@ def elabUnitIn? (d : LeanCFrontend.Dialect) (src : String) : Option LeanCFronten
 
 /-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`),
 `_Alignas(4)` declared against `_Alignas(16)` defined is undefined (C17
-6.7.5p7), and the link check accepts it: the units keep only the
-effective alignment, not which specifier was written
-(kim-em/lean-c-frontend#111 asks for the specifier). The frontend
+6.7.5p8), and the link check accepts it: it compares only the effective
+alignment, not which specifier was written (the frontend now records the
+specifier, `DeclLoc.alignas`, kim-em/lean-c-frontend#111, but the check
+does not read it). The frontend
 accepts GNU's `aligned` in this mode too (`gnu := false` does not refuse
 it), so the dialect does not settle the specifier either (issue #121).
 The units are in the slice (tests/link-units/align-arr-decl-4.c, using
 `a`, declared `int a[4]`, and its definition), so it is a link the driver could
-see. When the frontend records the specifier, this test is to change
-with the check. -/
+see. When the check compares the specifiers, this test is to change
+with it. -/
 def alignArrDef : String := "_Alignas(16) int a[4]; int main(void) { return 0; }"
 
 theorem link_align_c17_gap : True := by
@@ -4024,11 +4029,17 @@ theorem timing_appends : True := by
   trivial
 
 /-- The middle end's outcome counts through the object and the report
-(docs/design/OPT.md, section 2.3, *Reporting*): three compilations,
-two of one source under one tag, alike in origin and with a pass of one
-name, so that only the compilation ordinal tells them apart, and between
-them a replay of another source and tag, whose rows must carry its own;
-with different nonempty counts and a fallback among them. The first's counts are attached by hand (`Backend.report`,
+(docs/design/OPT.md, section 2.3, *Reporting*): four recorded groups.
+The first and the fourth reuse one compiled object (tag `u`), reported
+twice with different `fold` counts (`Backend.report`), and are recorded
+alike in source, replay flag and pass name, so that only the ordinal
+distinguishes their compilation identities; between them a compilation of the
+same parsed program with a test pass and another tag, labelled a replay
+of another source (`"g.c"`, `true`) for the reporting test (the driver's
+actual replay path is not exercised), whose rows must carry its own, and a compilation with no
+counts, which writes no row but still takes its ordinal (the fourth's
+rows have ordinal 3); with different nonempty counts and a fallback
+among them. The first's counts are attached by hand (`Backend.report`,
 `X64.Obj.withPasses`); the second's come from a test-only pass list run
 through the pipeline's own attachment (`compileWithPasses`; the
 shipped schedule, constant folding, reports nothing at the default

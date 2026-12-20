@@ -522,9 +522,15 @@ files only. An included file is a system file when:
   a file that may be a user file. Of the rest, a file is a system file
   when a chain of beside hits reaches it from a file with an inclusion
   through a system entry (that file included). So quoted siblings of a
-  system header that include one another, and a header that includes
-  itself inside its include guard, are system files, and a beside hit no
-  system entry leads to is not. The rule takes the record's lookup
+  system header that include one another, and a header found through a
+  system entry that includes itself inside its include guard, are system
+  files when the lookup and identity rules admit them: no inclusion of
+  them is a user one, and no included file of their identity is a user
+  file. (From `src/m.c`, `"../sys/h.h"` is a beside hit of the primary
+  file, `src/../sys/h.h`, so that spelling is a user file even when the
+  guard skips its body, and its identity, shared with `sys/h.h`, vetoes
+  the system spelling.) A beside hit no system entry leads to is not (a guarded user
+  header that includes itself stays a user file). The rule takes the record's lookup
   history as complete, as a pinned run records it: every included file's
   first inclusion is a recorded lookup, so a file with no recorded way in
   (a self-hit alone) does not occur. In a record missing lookups, such a
@@ -532,10 +538,13 @@ files only. An included file is a system file when:
   not taken as a possible includer of the files beside it, which can
   then be system;
 - and no included file with its canonical identity (the record's
-  `identity` observations) is a user file, the primary file
+  `identity` observations; a path with no identity observation is its
+  own identity) is a user file, the primary file
   included; and, where the record lacks the canonical identity of the
   file or of the primary file, its bytes are not the primary file's (the
-  record keeps their digests). The classification treats two known,
+  record keeps their digests): this byte fallback vetoes only when both
+  read digests are present and equal, so a missing digest vetoes
+  nothing. The classification treats two known,
   distinct recorded identities as two files even when their bytes are
   equal (two hard links of one file have distinct real paths, and so
   distinct identities: the record's identity is the evidence it uses),
