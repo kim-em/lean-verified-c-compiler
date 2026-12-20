@@ -39,8 +39,10 @@ static void put(int v) {
   putchar('\n');
 }
 
-/* `&*r` is `r` (6.5.3.2p3); `npick`, counting cpick's one call, is read
-   in the next full expression (6.8p4, 5.1.2.3p4). `&*` of a call itself
+/* `&*(npick = npick + 1, r)` is that comma expression (6.5.3.2p3: the
+   operand is evaluated, its side effect once); `npick`, counting cpick's
+   one call and that increment, is read in the next full expression
+   (6.8p4, 5.1.2.3p4). `&*` of a call itself
    is refused (#908, reject/fnptr-addr-deref-call.c). `none` returns a
    null pointer to a function, and a null one converts to a null one of
    another function pointer type (6.3.2.3p4, p8). */
@@ -86,7 +88,7 @@ int main(void) {
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));
   r = cpick();
-  r = &*r;
+  r = &*(npick = npick + 1, r);
   put((r == dbl) + 10 * npick);
   put((none() == 0) + ((long (*)(long))none() == 0) + 10 * ((long (*)(long))z == 0) + 100 * ((unop)(long (*)(long))z == r));
   put(grid[0][1](3) + grid[1][1](3) + rowcall(grid + 1, 0, 4) + rowcall(&grid[0], 0, 9));

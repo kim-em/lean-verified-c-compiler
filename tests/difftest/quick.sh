@@ -326,6 +326,17 @@ if [ "$real_slice" -eq 1 ]; then
   if dt slice --seeds 0:120 --size large --features +fnptr,+loops,+switch > "$out/real-slice-fnptr.log" 2>&1
   then pass "120 generated programs with function pointers (+fnptr,+loops,+switch, large) pass the real slice check"
   else fail "the real slice check on function pointers: $(tail -1 "$out/real-slice-fnptr.log")"; fi
+  # ... the forms the batch must exercise, pinned by seed: a call of
+  # dt_apply, a function-pointer parameter (medium seed 3), and a
+  # function-pointer local called indirectly (medium seed 81).
+  py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
+  py "$here/gen_slice.py" --seed 81 --size medium --features +fnptr > "$out/fnptr81.c"
+  if [ "$(grep -c 'dt_apply(' "$out/fnptr3.c")" -ge 2 ] \
+     && grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$out/fnptr81.c" && grep -qE '= fp[0-9]+\(' "$out/fnptr81.c" \
+     && dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr3.log" 2>&1 \
+     && dt slice --seeds 81:82 --features +fnptr > "$out/real-slice-fnptr81.log" 2>&1
+  then pass "the real slice check admits a call of dt_apply (medium seed 3) and a function-pointer local called indirectly (medium seed 81)"
+  else fail "the real slice check on the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr3.log" 2>/dev/null) $(tail -1 "$out/real-slice-fnptr81.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
 # --- Self-tests against gcc. The first run also validates every program

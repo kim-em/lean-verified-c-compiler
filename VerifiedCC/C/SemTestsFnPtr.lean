@@ -61,6 +61,11 @@ indeterminate byte:
   `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i). fn-ptr
   F5 flips them (#839).
 
+`indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`,
+`indet_no_toAbiList` and `indet_no_toAbiRet`: nor passing or returning
+it, internally or across the ABI (fn-ptr F3b-i's parameters, results and
+variadic arguments).
+
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
 #859): `no_block_addr`.
@@ -429,6 +434,49 @@ theorem exposed_whole_only {m' : Mem} {v : Val} (h : Mem.Decode eMem .fnPtr aByt
   | fnInts h => rw [hw] at h; cases h
   | fnIndet h => rw [hw] at h; cases h
   | indet _ h => exact absurd rfl h
+
+/-! c17-155's argument, result and variadic uses (fn-ptr F3b-i admits
+function-pointer parameters, results and variadic arguments): the
+`mixed` value of a function pointer holding an indeterminate byte is not
+`Passable`, so an internal call (`ignore(p)`) or return (`return p;`,
+`(void)give()`) of it goes `wrong`, and it has no ABI form at a pointer
+type, so neither has a call of a foreign function (`ToAbiList`, a
+fixed or an unread variadic argument, `sink(1, p)`) nor a return to the
+environment (`ToAbiRet`). C17 passes the unspecified value, possibly the
+null pointer the bytes held (6.5.2.2p4, 6.8.6.4p3). #839 flips them. -/
+
+/-- **Not passable** (`Passable`: an indeterminate value): an internal
+call's argument or a return into the units. -/
+theorem indet_not_passable {m : Mem} : ¬ Passable m (.mixed (iBytes.map wMem.intAByte)) := by
+  simp [Passable, Val.Indet]
+
+/-- **So a return of it into the units goes `wrong`** (`Step.retIndetUB`). -/
+theorem indet_ret_wrong {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont} {a : Act} {e : RExpr}
+    {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} :
+    Step L E log (.ret (.mixed (iBytes.map wMem.intAByte)) k a (.internal e c k' a' :: stk) m) none .wrong :=
+  Step.retIndetUB indet_not_passable
+
+/-- **No ABI form at a pointer type** (`ToAbi.ptr` needs a pointer). -/
+theorem indet_no_toAbi {T : Target} {cs : Array Composite} {es : Array EnumInfo} {m m' : Mem} {q : QualType}
+    {a : AbiVal} : ¬ ToAbi T cs es m (.pointer q) (.mixed (iBytes.map wMem.intAByte)) m' a := by
+  intro h
+  cases h
+
+/-- **So no ABI argument list holding it** (a fixed or a variadic
+argument of a foreign call). -/
+theorem indet_no_toAbiList {T : Target} {cs : Array Composite} {es : Array EnumInfo} {m m' : Mem} {q : QualType}
+    {vs : List (CType × Val)} {as : List AbiVal} :
+    ¬ ToAbiList T cs es m ((.pointer q, .mixed (iBytes.map wMem.intAByte)) :: vs) m' as := by
+  intro h
+  cases h with
+  | cons ha _ => exact indet_no_toAbi ha
+
+/-- **Nor a return of it to the environment** (`ToAbiRet`). -/
+theorem indet_no_toAbiRet {L : Linked} {cs : Array Composite} {es : Array EnumInfo} {m m' : Mem} {q : QualType}
+    {r : Option AbiVal} : ¬ ToAbiRet L cs es m (.pointer q) (.mixed (iBytes.map wMem.intAByte)) m' r := by
+  intro h
+  cases h with
+  | val ha => exact indet_no_toAbi ha
 
 /-! c17-162 (docs/C-SEMANTICS.md, #908): `(void)&*make()` for a `make`
 reaching its closing brace. C17 6.5.3.2p3 cancels `&*`, so the

@@ -33,19 +33,19 @@ static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
 static int cube(int x) { return x * x * x; }
 static int tri(int x) { return 3 * x; }
-static int useven(int a, int b, int c, int d, int e, int f, int (*g)(int)) { return g(a + b + c + d + e + f) + 1000; }
+static int useven(int a, int b, int c, int d, int e, int f, int (*g)(int)) { return g(a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f) + 1000; }
 static int uapply(int (*f)(int), int x) { return f(x) + 100; }
 static int (*upick(int k))(int) { return k ? sq : inc; }
 
 int main(void) {
   int (*k)(int) = fkeep(sq);
   int (*d)(int) = fgetdec();
-  int r = fapply(inc, 1) * 10 + fapply(d, 10) - 18 + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(d)(3);
+  int r = fapply(inc, 1) * 10 + fapply(d, 10) - 18 + fsumv(2, inc, 3, sq, 4) - 24 + k(5) + fkeep(d)(3);
   r += fkeep(inc) == inc;
-  r += fsumv(4, inc, 1, sq, 2, inc, 3, cube, 4) - 74;
+  r += fsumv(4, inc, 1, sq, 2, tri, 3, cube, 4) - 1009;
   r += fdec(1);
-  r += fcall7(useven) - 1020;
-  r += useven(1, 1, 1, 1, 1, 1, tri) - 1018;
+  r += fcall7(useven) - 1090;
+  r += useven(6, 5, 4, 3, 2, 1, tri) - 1168;
   r += fvia(uapply, sq, 3) - 109;
   r += fpick(upick, 1, 3) - 9 + fpick(upick, 0, 30) - 31;
   putchar('0' + r / 10);

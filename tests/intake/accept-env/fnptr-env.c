@@ -16,7 +16,7 @@ int fsumv(int n, ...) {
   va_start(ap, n);
   while (n--) {
     callback f = va_arg(ap, callback);
-    s += f(va_arg(ap, int));
+    s = 7 * s + f(va_arg(ap, int)); /* order-sensitive */
   }
   va_end(ap);
   return s;
