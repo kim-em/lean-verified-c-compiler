@@ -472,9 +472,10 @@ match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside th
 unblocker = "fn-ptr"
 also = true
 
-# '&*' of a call returning a pointer to a function, refused until the
-# semantics cancels '&*' before the dereference (#908, c17-162), ahead of
-# the generic rules: fn-ptr's.
+# '&*' of a call returning a pointer, to a function or to an object (C17
+# 6.5.3.2p3 cancels '&*' for either), refused until the semantics cancels
+# '&*' before the dereference (#908, c17-162), ahead of the generic rules:
+# fn-ptr's.
 [[rule]]
 code = "slice.expr"
 match = "outside the slice until the semantics cancels '&\\*' before the dereference"

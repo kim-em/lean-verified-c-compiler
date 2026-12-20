@@ -1492,8 +1492,9 @@ pointer and `void *` is. `F q = (void *)0;`, `q = 0` and `q == 0` are
 admitted. A known gap: the frontend folds a static initialiser's
 constant condition and keeps only the selected arm, so a refused form
 in the condition, such as a conversion above, reaches no check
-(`static F p = (F)(void *)0 ? f : 0;` is admitted, its value correct; #862, the
-frontend's kim-em/lean-c-frontend#367). Refused for good or until
+(`static F p = ((void *)f != 0) ? f : 0;` is admitted, its value correct,
+while the same initialiser on an automatic `p` is refused, `slice.conv`;
+#862, the frontend's kim-em/lean-c-frontend#367). Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A

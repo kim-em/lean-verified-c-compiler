@@ -585,7 +585,7 @@ check("classify: a structure kept out by a function-pointer member outside the s
       gen.classify("slice.member", "a member of a structure or union with a member holding a pointer to a function type"
                    " outside the slice (such as a variadic or unprototyped one, or one taking or returning a pointer to a structure"
                    " or union, which is fn-ptr F3b-ii's) is outside the slice", rules) == "fn-ptr")
-check("classify: fn-ptr's refusals (F3b-ii, F5, a second blocker, the frontend's null pointer constant) are fn-ptr",
+check("classify: fn-ptr's refusals (F3b-ii, F5, a second blocker) are fn-ptr",
       ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
           "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
           "the slice until fn-ptr F5") == ["fn-ptr"]
@@ -640,7 +640,7 @@ check("classify: a qualified function type nested in a signature or a member is 
       ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'])
 check("classify (round 5): a by-value nested unprototyped member is functions at the object, the access and "
       "the arithmetic; a conversion to or from an unprototyped pointer type is functions alone, a variadic one "
-      "fn-ptr; 'v == f' for a 'void *' v is gnu-ext, '(void *)0 == f' fn-ptr; a pointer to an array of function "
+      "fn-ptr; 'v == f' for a 'void *' v is gnu-ext; a pointer to an array of function "
       "pointers in a structure is aggregates",
       ca_('slice.type', "the global 'o' has the type 'a structure or union type' of a structure or union with a member holding a pointer to a function type outside the slice (a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's))") == ['functions'] and
       ca_('slice.member', "a member of a structure or union with a member holding a pointer to a function type outside the slice (a member of a structure or union it holds has type 'pointer to a function type', a pointer to a function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)) is outside the slice") == ['functions'] and

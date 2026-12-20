@@ -56,8 +56,9 @@ static unop none(void) { return 0; }
 static int (*grid[2][2])(int) = {{inc, dbl}, {dbl, inc}};
 static int rowcall(int (*(*row)[2])(int), int i, int x) { return (*row)[i](x); }
 
-/* A structure whose only member is a function pointer (no padding,
-   6.2.6.1p6), assigned whole (6.5.16.1p2: the copy carries the pointer),
+/* A structure whose only member is a function pointer (no padding in
+   the x86-64 System V layout, though C17 6.7.2.1p17 allows trailing
+   padding; padding would matter to the copy, 6.2.6.1p6), assigned whole (6.5.16.1p2: the copy carries the pointer),
    also through pointers to it (`*d = *s`),
    and a static object initialised from a conversion to another function
    pointer type, converted back before the call (6.3.2.3p8), on the

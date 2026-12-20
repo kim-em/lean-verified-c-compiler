@@ -4558,8 +4558,10 @@ done
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # variadic function type, Slice.checkFunType and the parameter object's
-# check): each is asserted at its own line, so that dropping either one
-# fails. From the loop's run.
+# check): each is asserted at its own line, or, for fnptr-sig-variadic's
+# two at line 9, by its own message fragment (the signature check's and
+# the parameter object's), so that dropping either one fails. From the
+# loop's run.
 dc="'&*' of a function call's result"
 for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
          "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \

@@ -6,9 +6,11 @@
    converted (6.3.2.3p7, 7.19p3). Loads and stores through it are
    ordinary function-pointer object accesses. The objects are the
    foreign component's (accept-env/fnptr-member-cast.c), which reads the
-   stored members back as members, and the tag beside one. A member access (`s->cb`), aggregate
-   assignment and definitions of these types stay refused until fn-ptr
-   F3b. */
+   stored members back as members, and the tag beside one. F3a refused a member access (`s->cb`),
+   aggregate assignment and definitions of these types, hence the object
+   pointer; F3b-i admits them for an admitted member type, and a
+   structure copy under `Slice.copyOk` (accept/fnptr-member-access.c,
+   accept/fnptr-sig.c). */
 typedef int (*F)(int);
 struct S;
 union U;

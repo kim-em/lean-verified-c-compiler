@@ -261,10 +261,7 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
-    first
-      | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
-      | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2,
-          scE_of b (fun x h => hl x (.inr h)) hc.2⟩
+    exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
   | .assign a b, _, _, _, B, hl, hc => by
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]

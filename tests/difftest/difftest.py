@@ -127,7 +127,9 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the slice, as the real check does:
+        """The lexical fallback approximates the real check for the
+        generated forms (it is lexical: `int (*p)() = g;` passes its
+        fnptr allowance and fails intake, see the reducer guard below):
         the integer types (ints), the byte swaps and bit counts (bits),
         __builtin_memcpy (memcpy), the qualifiers const and restrict
         (const), void * (voidptr), char and unsigned char arrays

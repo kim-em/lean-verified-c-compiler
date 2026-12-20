@@ -1663,8 +1663,12 @@ PLT-specific exception.
   -no-pie` consumer goes through the GOT and gets the address that
   `dlsym` returns for `f` on the library's handle, when the global
   lookup and the handle lookup resolve `f` to the same definition and
-  version (a single provider of `f`; with two, the global lookup can
-  find an earlier provider's, by the lookup rules above), unless the
+  version (a single provider of `f`, and the consumer's reference and
+  the handle lookup both selecting its default version: a bare `dlsym`
+  finds the default, and a reference bound to an older version, such
+  as glibc's `realpath@GLIBC_2.2.5`, finds another body; with two
+  providers, the global lookup can find an earlier provider's, by the
+  lookup rules above), unless the
   executable's final link gives `f` a canonical PLT entry (another
   unit's non-PIC body reference), when its GOT slot holds that entry
   too. In the canonical case the two compare unequal
@@ -1922,10 +1926,14 @@ PLT-specific exception.
   the executable gives `f` a canonical PLT entry, a `-fPIC -no-pie`
   consumer goes through the GOT and passes the address `dlsym` returns
   for `f` on the library's handle, as in D1, when the library is `f`'s
-  only provider (with another provider earlier in the global lookup
-  scope, the GOT holds that one's body address, a different function's,
-  and recovery must follow the symbol and version the lookup resolved,
-  not map the address to the library's own `f`), and a consumer naming `f`
+  only provider and the relocation's version is the one that lookup
+  selects, its default (with another provider earlier in the global
+  lookup scope, the GOT holds that one's body address, a different
+  function's; with the relocation bound to a non-default version, as
+  `realpath@GLIBC_2.2.5` is in glibc 2.34, the library's own other
+  body; either way recovery must follow the definition and version the
+  relocation resolved, not map the address to what a bare `dlsym`
+  returns), and a consumer naming `f`
   only in a static initialiser gets a loader-resolved word
   (`fa-dso-data`, §2), neither of them this case; when one does (another
   unit's non-PIC body reference to `f`), the GOT slot and the word hold
