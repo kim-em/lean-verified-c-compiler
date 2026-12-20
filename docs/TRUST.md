@@ -87,8 +87,8 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl lines p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines maps p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines, debugPrefixMap := maps } p)`:
   the profile, the code model, the effective visibility (`hidden`:
   `-fvisibility=hidden`, #245), the optimisation level and the line
   rows (`lines`, *The line rows* below) it is given reach the `Opts` of
@@ -291,10 +291,28 @@ compares the recorded level and version with the unit note's, while the
 checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
 and version 0; and that
 a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
-only value a frozen unit is compiled with. A unit's DWARF version is an
-assembler option (`Build.debugAsmArgs`, `--gdwarf-N`), outside the
-printed assembly and so outside the record's hash; it is recorded but
-not yet read back from the object (docs/design/HARDENING.md, D1b3b).
+only value a frozen unit is compiled with. The same holds of the debug
+prefix maps (`Compile.Opts.debugPrefixMap`, D1b3b), which rewrite the
+file table's names: the statements cover every value; the driver is
+trusted for passing `Codegen.debugPrefixMap` (the `driver-eq` and
+`emit-eq` equations take it as a parameter too), for recording it in the
+unit note (`UnitRecord.Record.debugMaps`) and the AST record
+(`config.codegen.debugPrefixMap`, which the identity names), for the
+replay's compiling with the recorded maps and the AST record's check
+comparing them with the note's, and for `[]` in a frozen compile, in
+`ImageCert.check`'s reconstruction and in `AstRecord.checkFrozen`'s
+requirement. A unit's DWARF version and its compilation directory are
+assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
+compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
+`PWD`), outside the printed assembly and so outside the record's hash,
+and so is the `.file 0` line the driver puts before the printed program
+under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+directory, the source path and the maps) and of the compiled unit, which
+the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
+the debug sections' presence, which follows from the recorded level and
+whether the unit has code, is not yet checked; D1b3b-ii adds both
+checks, at the checked link and at `--check-image`
+(docs/design/HARDENING.md, D1b3b-ii).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.
@@ -2943,7 +2961,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-7`) and the AST record carry the visibility, and the
+  (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4194,7 +4212,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-7`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

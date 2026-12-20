@@ -273,6 +273,7 @@ inductive Step where
   `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C under
   `-save-temps` or `-H`, which writes no dependency file. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
+    (setEnv : Array (String × String) := #[])
   /-- Copy private files, one after the other, to their final place (`-`
   is standard output): a dependency file, published once the compilation
   has succeeded, with the rules of every unit whose dependency file it is
@@ -438,15 +439,69 @@ def generatedAsmArgs (o : Options) : Except String (Array String) := do
       throw s!"lean-cc: assembler option '{w}' applies only to assembly inputs; the compiler's own output is not assembled with user assembler options (accepted with C input: {", ".intercalate asmOkForGenerated})"
   return o.asmArgs
 
-/-- The assembler option that sets the DWARF version of a C unit's line
-table and compilation unit, at a debug level above 0
-(`Codegen.dwarfVersionOf`): GNU `as` 2.41 writes version 3 without it.
-The rows are the assembly's own numbered `.file` and `.loc` directives,
-which name the C source: with them `as` writes no rows for the lines of
-the assembly file (without them, `--gdwarf-N` alone would make it write
-rows naming the `.s` file). -/
-def debugAsmArgs (c : Codegen) : Array String :=
-  if c.debugLines then #[s!"-Wa,--gdwarf-{c.dwarfVersionOf}"] else #[]
+/-- Whether the assembler gets the compilation directory's rule
+(`debugAsmArgs`): at a debug level above 0, when the working directory
+maps to another name. -/
+def compDirRule (o : Options) : Bool := o.codegen.debugLines && CUnit.debugCompDir o != o.cwd
+
+/-- The assembler options of a C unit at a debug level above 0 (none at
+level 0). `--gdwarf-N` sets the DWARF version of its line table and
+compilation unit (`Codegen.dwarfVersionOf`): GNU `as` 2.41 writes
+version 3 without it. The rows are the assembly's own numbered `.file`
+and `.loc` directives, which name the C source (already mapped,
+`Compile.Opts.debugPrefixMap`): with them `as` writes no rows for the
+lines of the assembly file (without them, `--gdwarf-N` alone would make
+it write rows naming the `.s` file). The user's maps are never passed to
+`as` (the compiler maps every name it writes); the compilation directory,
+which `as` takes from `PWD` (the assemble step sets it to the physical
+working directory, `assembleEnv`), gets the single rule
+`--debug-prefix-map=<working directory>=<CUnit.debugCompDir>` when it maps to
+another name (`compDirRule`), as the single operand of `-Xassembler`
+(`-Wa,` would split it at a comma of either directory): with `as` 2.41 neither `.file 0` alone
+(which sets `.debug_line`'s directory 0, not the compilation unit's
+`DW_AT_comp_dir`) nor a rule alone suffices without touching other names
+(docs/design/HARDENING.md, D1b3b). The rule's refusals are
+`compDirRefusal?`'s and `compDirFileRefusal?`'s. -/
+def debugAsmArgs (o : Options) : Array String :=
+  if o.codegen.debugLines then
+    #[s!"-Wa,--gdwarf-{o.codegen.dwarfVersionOf}"] ++
+      (if compDirRule o then #["-Xassembler", s!"--debug-prefix-map={o.cwd}={CUnit.debugCompDir o}"] else #[])
+  else #[]
+
+/-- The environment of a C unit's assemble step: at a debug level above
+0, `PWD` set to the physical working directory (`Options.cwd`), which GNU
+`as` 2.41 writes as the compilation directory before applying the rule
+(`debugAsmArgs`): an inherited `PWD` naming the directory otherwise
+(`$cwd/.`, a symbolic link to it, `/proc/self/cwd`) would escape the
+rule. -/
+def assembleEnv (o : Options) : Array (String × String) :=
+  if o.codegen.debugLines then #[("PWD", o.cwd)] else #[]
+
+/-- Why a C compile under `o` cannot get its compilation directory's rule
+(`debugAsmArgs`), at a debug level above 0, when there is one
+(`compDirRule`): the working directory contains `=`, at which `as` would
+split the rule; or its mapped name still starts with it, so `as` would
+map the name it writes again (with `as` 2.41, mapping `/var/tmp/x` to
+`/var/tmp/x/logical` gives `/var/tmp/x/logical/logical` in the line
+table's directory 0). Nothing to refuse without a rule (a plain `-g`,
+or a map under which the directory maps to itself). -/
+def compDirRefusal? (o : Options) : Option String :=
+  if !compDirRule o then none
+  else if o.cwd.contains '=' then
+    some s!"lean-cc: the working directory '{o.cwd}' contains '=', so the assembler cannot be given the rule that maps the compilation directory under -fdebug-prefix-map= (it splits the rule at the first '='); compile from another directory, or without a map of it"
+  else if o.cwd.isPrefixOf (CUnit.debugCompDir o) then
+    some s!"lean-cc: -fdebug-prefix-map= maps the working directory '{o.cwd}' to '{CUnit.debugCompDir o}', which still starts with it, so the assembler's rule for the compilation directory would map that name again; use a map whose result is outside the working directory"
+  else none
+
+/-- Why the file names a C unit's line table names (`files`, already
+mapped) cannot be assembled under its compilation directory's rule
+(`debugAsmArgs`), when there is one: a mapped name that still starts
+with the physical working directory would be mapped again by `as` (with
+`as` 2.41 the rule also applies to the `.file` names). -/
+def compDirFileRefusal? (o : Options) (path : String) (files : List String) : Option String :=
+  if !compDirRule o then none else
+    (files.find? (o.cwd.isPrefixOf ·)).map fun f =>
+      s!"lean-cc: {path}: the line table names '{f}', which still starts with the working directory '{o.cwd}' after -fdebug-prefix-map=, so the assembler's rule for the compilation directory would map it again; add a map for it, or compile from another directory"
 
 /-- The `-save-temps` option the host gcc gets: the user's effective one,
 as GCC distinguishes them (`-save-temps=cwd` saves in the current
@@ -666,8 +721,8 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   if let some ob := obj then
     let gen ← generatedAsmArgs o
     s := s.push (.host "assemble" "gcc"
-      (#["-c"] ++ toolSelection o ++ gen ++ (if i.lang == .c then debugAsmArgs o.codegen else #[]) ++
-        #["-x", "assembler", asmFile, "-o", ob]))
+      (#["-c"] ++ toolSelection o ++ gen ++ (if i.lang == .c then debugAsmArgs o else #[]) ++
+        #["-x", "assembler", asmFile, "-o", ob]) (setEnv := if i.lang == .c then assembleEnv o else #[]))
   return s ++ publish
 
 /-- The plan for `-E`, `-M` and `-MM`. -/
@@ -748,10 +803,10 @@ def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat
     -- takes, or the compilation's own.
     let mut src := ""
     match st with
-    | .host stg cmd args side =>
+    | .host stg cmd args side env =>
       src := tmp ++ s!"/dep-{n}.d"
       n := n + 1
-      out := out.push (.host stg cmd (args ++ #["-MF", src]) side)
+      out := out.push (.host stg cmd (args ++ #["-MF", src]) side env)
     | .copy ss _ _ => src := ss[0]!
     | _ => out := out.push st
     srcs := srcs.insert key (src :: srcs.getD key [])
@@ -887,10 +942,13 @@ def depWords : Option DepSpec → List String
     (DepFile.orderTargets d.targets).toList.flatMap fun (t, q) => [if q then "-MQ" else "-MT", t]
 
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
-as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
+as the pseudo-command `lean-cc -cc1`; it is not a separate program. A
+host step's environment settings (`PWD` for a C unit's assembly at a
+debug level above 0, `assembleEnv`) come first, as shell assignments. -/
 def showStep : Step → String
   | .compile i out d => " " ++ " ".intercalate ((["lean-cc", "-cc1", i.path, "-o", out] ++ depWords d).map quoteWord)
-  | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
+  | .host _ cmd args _ env => " " ++ " ".intercalate (env.toList.map (fun (k, v) => k ++ "=" ++ quoteWord v) ++
+      (cmd :: args.toList).map quoteWord)
   | .copy srcs dst _ => " " ++ " ".intercalate ((["lean-cc", "-copy"] ++ srcs.toList ++ [dst]).map quoteWord)
 
 /-- The environment of the code-model probe (`hostPieLevel`): the dependency-output
@@ -1096,12 +1154,12 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileO
       let mut b := ByteArray.empty
       for src in srcs do b := b ++ (← IO.FS.readBinFile src)
       if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
-    | .host stage cmd args side =>
+    | .host stage cmd args side setEnv =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       -- The link's messages and map in the C locale, which the driver
       -- reads (`UnitRecord.mapOwners`; PR 61's fourth review).
-      let env := if side then (depEnvVars.map (·, none)).toArray
-        else if stage == "link" then #[("LC_ALL", some "C")] else #[]
+      let env := (if side then (depEnvVars.map (·, none)).toArray
+        else if stage == "link" then #[("LC_ALL", some "C")] else #[]) ++ setEnv.map fun (k, v) => (k, some v)
       timed ref s!"host:{stage}" (runOrDie cmd args env)
 
 /-- Refuse an output path that is also an input, as GCC does: unless the
@@ -1605,7 +1663,10 @@ attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an exte
 contains no `.ident`, and, at a debug level above 0 (`-g`, `-g1`,
 `-g2`, `Codegen.debugLines`), the line rows of its code and their file
 table (`Compile.Opts.debugLines`), assembled under the DWARF version
-`Codegen.dwarfVersionOf` (`debugAsmArgs`), and no other debug
+`Codegen.dwarfVersionOf` (`debugAsmArgs`), with the names under the
+debug prefix maps (`Compile.Opts.debugPrefixMap`, `Codegen.debugPrefixMap`)
+and the compilation directory `CUnit.debugCompDir` (`debugAsmArgs`,
+`file0Asm`), and no other debug
 information (the host `as` adds its own compilation unit), and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note, `UnitRecord.noteAsm`, with its source path, its
@@ -1624,8 +1685,8 @@ the CFI limits (a function past them gets none). It honours every setting
 except: level 3 debug information (`-g3`, `-ggdb3`: macro information),
 at a debug level above 0 a `-g` modifier that turns a feature on
 (`positiveModifiers`: column numbers, views, inline points, recorded
-switches, statement frontiers, strict DWARF, compression) and
-`-fdebug-prefix-map=` (D1b3b), the visibilities `protected` and
+switches, statement frontiers, strict DWARF, compression), the
+visibilities `protected` and
 `internal`, keeping the frame pointer and `-fno-plt`. A negative
 modifier is honoured: the output has none of the feature it turns off.
 Two settings are exceptions to "refused unless carried out", accepted
@@ -1640,8 +1701,7 @@ tuning settings (`Codegen.tuning`, `-funroll-loops` say) are recorded
 only: no backend has to act on them (docs/DRIVER.md). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel ≤ 2 then #[] else #[s!"-g{c.debugLevel}"]) ++
-  (if c.debugLevel == 0 then #[] else
-    positiveModifiers c.debugMods ++ c.prefixMaps.filter (·.startsWith "-fdebug-prefix-map=")) ++
+  (if c.debugLevel == 0 then #[] else positiveModifiers c.debugMods) ++
   (match c.visibility with
     | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++

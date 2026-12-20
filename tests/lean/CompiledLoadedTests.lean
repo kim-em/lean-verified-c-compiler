@@ -52,7 +52,7 @@ open VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.Li
 /-- The source. -/
 def src : String := "void g(void);\nvoid f(void) { g(); }\n"
 
-def opts : Opts := { debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def opts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def subRspFr : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 136))) false
 def probeI : Instr := .regular .W64 .W8

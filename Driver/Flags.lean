@@ -265,6 +265,17 @@ def isDiagnosticF (body : String) : Bool :=
   || body == "record-gcc-switches" || body == "no-record-gcc-switches"
   || body.startsWith "random-seed="
 
+/-- A `-fdebug-prefix-map=` argument's map, `(OLD, NEW)`, split at its
+last `=` as GCC 11.5 splits it (checked on the build host:
+`-fdebug-prefix-map=/d/e=q=/Z` maps `/d/e=q`, and
+`-fdebug-prefix-map=/d=/x=y` maps `/d=/x` to `y`), or none without
+one (an argument GCC refuses). -/
+def debugMapOf? (a : String) : Option (String × String) :=
+  let body := (a.drop "-fdebug-prefix-map=".length).toString
+  match (body.splitOn "=").reverse with
+  | new :: old@(_ :: _) => some ("=".intercalate old.reverse, new)
+  | _ => none
+
 /-- The verdict on an `-f` flag; `body` is the flag without `-f`. -/
 def classifyF (a body : String) : Verdict :=
   let acc := Verdict.accept
@@ -378,6 +389,8 @@ def classifyF (a body : String) : Verdict :=
     if body.startsWith "builtin-" then acc id
     else if body.startsWith "no-builtin-" then
       acc fun c => { c with noBuiltinFns := c.noBuiltinFns.push (drop' body "no-builtin-".length) }
+    else if body.startsWith "debug-prefix-map=" && (debugMapOf? a).isNone then
+      Verdict.reject s!"lean-cc: invalid argument '{(a.drop "-fdebug-prefix-map=".length).toString}' to '-fdebug-prefix-map' (it is OLD=NEW, as GCC requires)"
     else if body.startsWith "file-prefix-map=" || body.startsWith "debug-prefix-map="
         || body.startsWith "macro-prefix-map=" then
       acc fun c => { c with prefixMaps := c.prefixMaps.push a }
@@ -476,6 +489,14 @@ def positiveModifiers (mods : Array String) : Array String := Id.run do
 /-- Whether a C unit compiled under `c` carries line rows
 (`Compile.Opts.debugLines`): its effective debug level is above 0. -/
 def Codegen.debugLines (c : Codegen) : Bool := c.debugLevel > 0
+
+/-- The debug prefix maps a C unit compiled under `c` is compiled with
+(`Compile.Opts.debugPrefixMap`): its `-fdebug-prefix-map=` maps in
+command-line order at a debug level above 0, and none at level 0, where
+no name is written. -/
+def Codegen.debugPrefixMap (c : Codegen) : List (String × String) :=
+  if c.debugLevel == 0 then [] else
+    (c.prefixMaps.toList.filter (·.startsWith "-fdebug-prefix-map=")).filterMap debugMapOf?
 
 /-- The DWARF version a C unit compiled under `c` is assembled with
 (`--gdwarf-N`): `-gdwarf-N`'s, else GCC 11.5's default, 5. -/
