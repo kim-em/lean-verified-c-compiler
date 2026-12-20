@@ -10830,7 +10830,10 @@ of a function with external linkage (`F p = f;`, the decayed designator,
 6.3.2.1p4) is refused in a PIC compile
 (D1; since fn-ptr F3a, by the driver, `Driver.FnAddr`, `[driver.fn-addr-pic]`:
 `= f`, an assignment and a static initialiser naming `f`, and, since
-fn-ptr F3b-i, `&f`, `return f;` and `f` as an argument).
+fn-ptr F3b-i, `&f`, `return f;` and `f` as an argument). The scan
+covers the address references the unit emits; a static initialiser's
+condition the frontend folds emits none (`static F p = ext ? impl : 0;`,
+admitted under `-fPIC` with no reference to `ext`, #862).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 

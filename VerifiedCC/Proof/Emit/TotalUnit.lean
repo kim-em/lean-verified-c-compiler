@@ -578,7 +578,7 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
 theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hd : g.status ≠ .declaration) : (Slice.checkGlobal g true).rejections.isEmpty = true := by
   have hdf := (Proof.Lower.SliceRefs.check_parts h).1
-  unfold Proof.Lower.SliceRefs.defsOf at hdf
+  unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
   rw [← Array.foldl_toList] at hgs

@@ -1685,8 +1685,12 @@ PLT-specific exception.
   `= f`) and explicit `&f`, where `&` suppresses that conversion and
   forms the pointer itself (6.5.3.2p3; the slice admits it since fn-ptr
   F3b-i, and the PIC driver refuses it in the same way for a function of
-  external linkage), but not a direct call `f()`. Tests cover each implicit form separately from an
-  allowed direct call. The address of a `static`
+  external linkage), but not a direct call `f()`. The refusal reads the
+  address references the unit emits: a static initialiser's condition
+  the frontend folds emits none (`static F p = ext ? impl : 0;` and
+  `(&ext != 0) ? impl : 0` are admitted under `-fPIC`, and their output
+  names no `ext`, #862). Tests cover each implicit form separately from
+  an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends
   on the code model, and Theorem 1's totality (`TotalStatement`) gives

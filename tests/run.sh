@@ -4666,6 +4666,14 @@ if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# fnptr-qual-call.c's global declaration gives a slice.type of its own;
+# the call `p(1)` (line 9) must give one too, from checkCallee, naming
+# the qualified function type (fn-ptr F3a's seventeenth review).
+e="$out/reject-fnptr-qual-call.c.err"
+if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$e" \
+     | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
+  pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
+else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).

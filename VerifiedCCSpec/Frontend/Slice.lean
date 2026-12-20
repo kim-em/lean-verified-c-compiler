@@ -71,8 +71,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
   non-variadic, with integer, pointer and function-pointer signatures, as
   parameters, results and members since fn-ptr F3b-i (a member reached
-  through an object pointer, as by a first-member cast, C17 6.7.2.1p15, or
-  a byte offset, is an F3a object load or store), not with a pointer
+  through an object pointer held in an `F *` object, from a first-member
+  cast, C17 6.7.2.1p15, or a byte offset, `F *q = (F *)(b + 8); *q =
+  inc;`, is an F3a object load or store; unheld, `*(F *)(b + 8)`, it is
+  `slice.pun`), not with a pointer
   to a structure or union, F3b-ii's), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
@@ -4876,7 +4878,9 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
 /-- Every reason the translation unit is outside the slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
-internal linkage that the unit uses must be defined (`checkStaticDecl`).
+internal linkage that the unit uses (`C.usedSyms`, or a reference the
+slice records, as of a retained static initialiser) must be defined
+(`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is the language
 the compiler accepts since #692's S3b (`check := checkAt true`). -/
@@ -4885,11 +4889,17 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- The target, and with `floats` the floating environment's pragmas.
   let tgt : Result := if p.target == targetName then fenvPragmas floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
-  let defs : Result :=
+  let defs₀ : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok
+  -- A function with internal linkage is used by the definitions' code
+  -- and flattened initialisers (`C.usedSyms`), and by what the slice
+  -- refers to besides: a function designator a retained typed
+  -- initialiser evaluates though the flattened one drops it (`static F p
+  -- = missing ? impl : 0;`, C17 6.9p3, fn-ptr F3a's seventeenth review).
+  let defs : Result := defs₀ ++
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p ++ defs₀.refs.toList) f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>

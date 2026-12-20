@@ -813,7 +813,8 @@ size, and uses of the value.
 ## `void *` (milestone 4, decision 46)
 
 The intake now accepts `void *` and the conversions between it and the
-other pointer types of the slice (C17 6.3.2.3p1), so that programs using
+slice's object pointer types (C17 6.3.2.3p1; a function pointer's, J.5.7's
+extension, is refused, below), so that programs using
 the C library's allocation and memory functions compile. The conversion
 rule needed no change: `Conv.ptrToPtr` keeps a pointer value (its
 premises: see `Conv.ptrToPtr` and docs/C-SEMANTICS.md, *Alignment*), and `nullToPointer` gives the null pointer for
@@ -1411,8 +1412,10 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   (*p)(41)`, for `struct S { F cb; }` or a union holding an `F`), or a
   character pointer to it advanced by the member's offset and converted
   (6.3.2.3p7, 7.19p3: `(F *)((unsigned char *)s + offsetof(struct S,
-  cb))`). Loads and stores through it alike are ordinary F3a object
-  accesses at `C.Chunk.fnPtr`, which the proofs cover
+  cb))`), held in an `F *` object (`F *q = (F *)(b + 8); *q = inc;`;
+  the unheld `*(F *)(b + 8)` is `slice.pun`, as any inline
+  type-changing access). Loads and stores through it alike are ordinary
+  F3a object accesses at `C.Chunk.fnPtr`, which the proofs cover
   (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
   its foreign component).
 * since F3b-i: a function-pointer parameter or result of a function
@@ -1490,11 +1493,18 @@ function pointer type, which F3a refused with its own message
 frontend's output is refused as every conversion between a function
 pointer and `void *` is. `F q = (void *)0;`, `q = 0` and `q == 0` are
 admitted. A known gap: the frontend folds a static initialiser's
-constant condition and keeps only the selected arm, so a refused form
-in the condition, such as a conversion above, reaches no check
-(`static F p = ((void *)f != 0) ? f : 0;` is admitted, its value correct,
-while the same initialiser on an automatic `p` is refused, `slice.conv`;
-#862, the frontend's kim-em/lean-c-frontend#367). Refused for good or until
+constant condition and keeps only the selected arm. The slice walks the
+retained typed initialiser, so a condition it retains is checked: a
+function the condition designates is still used, so `static F p =
+missing ? impl : 0;` with `missing` static and never defined is refused
+(`slice.static`, C17 6.9p3, tests/intake/reject/fnptr-static-cond.c),
+and `static F p = &f ? f : 0;`, which F3a refused (`slice.expr`), is
+admitted since F3b-i admits `&f` (tests/intake/accept/fnptr-addr-cond.c).
+A condition the frontend folds to arithmetic before the slice sees it
+reaches no check: `static F p = ((void *)f != 0) ? f : 0;` is admitted,
+its value correct, while the same initialiser on an automatic `p` is
+refused, `slice.conv` (#862, the frontend's kim-em/lean-c-frontend#367).
+Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
@@ -1514,9 +1524,10 @@ for a weak function's `*f`; it forbids eliminating such a path for the
 invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
 `SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
-external linkage, at the address sites the elaborated unit keeps (a
-static initialiser's condition the frontend folds away is not seen:
-`static F p = &ext ? impl : 0;` is admitted, #862) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
+external linkage, at the address references the unit emits (a static
+initialiser's condition the frontend folds emits none: `static F p =
+ext ? impl : 0;` and `(&ext != 0) ? impl : 0` are admitted under
+`-fPIC`, #862; `&ext ? impl : 0` the slice refuses) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
 shared object, whatever the units' code model). A non-PIE build refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
