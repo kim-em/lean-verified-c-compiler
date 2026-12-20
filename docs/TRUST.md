@@ -2632,6 +2632,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
   to a hidden `s` that no unit defines is admitted by `Linked.WF` and
   has no resolution; the driver's source path refuses such initialisers
+  that the checked unit retains (an unused static object the driver
+  prunes before the slice check, one in a system header, leaves the
+  unit with its initialiser, so no typed-only reference of it remains),
   with two gates, `Driver.BoolInit` and the slice check (an overflow
   predicate in a pointer member, `{ __builtin_add_overflow_p(0, 0, x)
   }`, which keeps `x` only in the typed initialiser, passes

@@ -54,8 +54,9 @@ and for a structure or union a pass over its typed initialiser as the
 frontend expands it, `scalars`, and when some declared aggregate, not a
 compound literal's object, has a typed initialiser other than `.zero`
 (`struct S s = {0};` included) the composite worklist, `nonIntComps`).
-Counted in hash-map operations: each one hashes a whole `SrcPos` or
-identifier, so its cost grows with the length of the position's presumed
+Counted in hash-map operations: each one on a map keyed by a `SrcPos`
+or an identifier hashes the whole key (the `Nat`-keyed maps, of
+brackets and token ownership, hash in constant time), so its cost grows with the length of the position's presumed
 file name (one `#line` name of `F` bytes shared by `t` tokens costs `t *
 F` to index, and a GNU range's `S` copies of a scalar `S * F` to match:
 Codex round 12 on PR #848) and of the identifier. The pragmas
@@ -174,8 +175,9 @@ wholly, designated or positional, C17 6.7.9p17 to p19: a GNU range's
 element with a surviving integer copy gets the integer scan), whose
 member is not known. A compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
-S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one whose static
-object's address the element is, `{ (int *[1]){0} }`, refused too), in
+S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one, whose object
+is static at file scope, its address the element, `{ (int *[1]){0} }`,
+and automatic in a block, refused too), in
 parentheses or not, is
 refused at its own `(`, or at an earlier failing token; one inside a
 larger element expression (`(int *[1]){0}[0]`) is that element's scan's,
@@ -606,7 +608,9 @@ structure TdFrame where
   ends it). Only GNU attributes' parentheses keep it: C23's `[[...]]`
   and an enumeration's fixed underlying type (`enum E : int {`), which
   the pinned frontend parses in its C23 dialects and the driver does
-  not admit, end it, so their lists do not count. -/
+  not admit, end it, so their lists are classified as other brace
+  groups (a `typedef` they are in still sees their keywords: C23's
+  `typedef enum E : int { K = sizeof(_Bool) } T;` marks `T`). -/
   tag : Nat := 0
   /-- This level is a parenthesis or bracket group. -/
   paren : Bool := false
@@ -1110,8 +1114,10 @@ which the frontend makes constants at no source position (`.a = "ab",
 member a constant (`intConst`) or an expression it kept (a pointer
 converted to an integer, `(unsigned long)&x`, stays a `pointerToInt`),
 so the operations that produced a constant are in the source tokens
-only. Its size is that of the expanded typed initialiser (a GNU range
-`[0 ... 999]` gives each element's), not of the source. -/
+only. Its walk is linear in the expanded typed initialiser, not the
+source (a GNU range `[0 ... 999]` gives each element's; `.a[4095] = 1`
+for an `int a[4096]` member visits the whole array), and its result
+holds only the scalars the source wrote (one there). -/
 def scalarsOnto : StaticInit → List Ast.Expr → List Ast.Expr
   | .scalar e, acc => match e with
     | .mk (.intConst _) _ _ loc => if loc.line == 0 then acc else e :: acc
@@ -1147,12 +1153,18 @@ array or scalar member; in parentheses or not, which it unwraps:
 `((struct T){7})`) as the list initialising it, a GNU extension;
 otherwise (another type, a C17 dialect, or after `__extension__`, which
 `elabRaw` peels) it elaborates the literal as an expression, an ISO C17
-compound literal with a static object (6.5.2.5p5), which is constant
-only as an address (6.6p9): by array-to-pointer conversion, `{
-(__extension__ (int *[1]){0}) }` (6.3.2.1p3). Its object's value is not
+compound literal, whose object has static storage at file scope and
+automatic storage in a block (6.5.2.5p5): a file-scope one is constant
+only as an address (6.6p9), by array-to-pointer conversion, `{
+(__extension__ (int *[1]){0}) }` (6.3.2.1p3); its object's value is not
 a constant (`{ (int){7} }` in C17 mode, `init.not-constant`, given
-before this scan runs). This function refuses each literal that
-elaborates
+before this scan runs), nor is a block-scope one in a static object's
+initialiser, but for one later initialisers override wholly, whose
+value is gone before the fold (`static struct { int x; } s = { .x =
+(int){7}, .x = 1 };` in a function, elaborated with no diagnostic and
+with no object of the literal's for the object scan, Codex round 13 on
+PR #848). This lexical check refuses each whole-element literal that
+elaborates, whatever its storage, an overridden one included
 (Codex rounds 7 and 8 on PR #848) (Codex round 3 on PR #848: a pointer first in it hid
 an integer member). The literal must be the whole element, its list's
 `}` its last token: one inside another expression (`(int *[1]){0}[0]`,
@@ -1200,7 +1212,9 @@ def strElem (ts : List Token) : Bool :=
     (ts.drop (ts.length - n)).all (·.kind == .punct .rparen)
 
 /-- The first token of the initialiser of a structure or union object (or
-an array of them) at index `j` of `toks` (its `{`), ending at index `e`,
+an array of them), the tokens `[j, e)` of `toks` (`j` its first token,
+the `{` of a brace-enclosed list, or a non-list initialiser's first,
+such as the outer `(` of `((struct S){7})`; `e` the `;` or `,` after it),
 that fails its check, the earliest in source order of:
 
 * `compKwBad` over all of it (pointer members included);
@@ -1224,9 +1238,10 @@ that fails its check, the earliest in source order of:
   an overridden integer member of such an object goes unscanned
   (docs/C-SEMANTICS.md, c17-156);
 * each element that is a compound literal, GNU (expanded as the list
-  initialising a compatible member) or ISO C17 (a static object whose
-  address the element is, `{ (int *[1]){0} }` for an `int **` member,
-  6.5.2.5p5 and 6.6p9), as the whole element: its `(` (`compLitPos`, Codex rounds
+  initialising a compatible member) or ISO C17 (at file scope a static
+  object whose address the element is, `{ (int *[1]){0} }` for an `int
+  **` member, 6.5.2.5p5 and 6.6p9; in a block an automatic one, as an
+  overridden element), as the whole element, whatever its storage: its `(` (`compLitPos`, Codex rounds
   3 and 9 on PR #848), whatever the member;
 * the expression inside each array designator's brackets (both ends of
   a GNU range), with the integer scan whatever the member's type;
@@ -1288,8 +1303,9 @@ def zeroInit : Option GlobalInit → Bool
   | some i => (i.typed matches .zero)
   | none => true
 
-/-- (The bounds below count hash-map operations; each hashes a whole
-`SrcPos`, presumed file name included: see the module doc.)
+/-- (The bounds below count hash-map operations; each on a `SrcPos`-keyed
+map hashes the whole position, presumed file name included: see the
+module doc.)
 For each object of `p` with static or thread storage duration (C17
 6.2.4p3 and p4) holding integers, or
 structures or unions (`compInitBad`: the fold of a member's initialiser

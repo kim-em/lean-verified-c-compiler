@@ -1985,6 +1985,8 @@ theorem bool_init_comp : True := by
   -- evaluate, with no diagnostic (6.9p3).
   run_tac expectEq (nValue "int n = (int)(void *)(2147483647 + 1);") (some (-2147483648))
   run_tac expectEq (nValue "int n = (int)(unsigned *)(int *)17;") (some 17)
+  run_tac expectEq (nValue "static int missing; int n = _Generic(&missing, int *: 7);") (some 7)
+  run_tac expectEq (nValue "static int missing; int n = 1 || &missing;") (some 1)
   run_tac expectEq (nValue "int x; unsigned long n = (unsigned long)&x;") none
   run_tac expectEq (nPtrToIntRefs "int x; unsigned long n = (unsigned long)&x;") (some ["x"])
   run_tac expectEq (parseError "int x; unsigned long n = (unsigned long)&x;") ""
@@ -2030,6 +2032,11 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2]; struct { int *p; int x; } s[2] = { a, 7, a+1, 0 && &a };") (some [(1, 63)])
   run_tac expectEq (boolInitCols "int a[2]; struct I { int *p; int x; }; struct { struct I in; } s = { .in.p = a, .in.x = 0 && &a };") (some [(1, 95)])
   run_tac expectEq (boolInitCols "struct S { int *p; } s = { .p = (_Bool)0, .p = 0 };") (some [(1, 34)])
+  -- A block-scope ISO compound literal (automatic, C17 6.5.2.5p5) that a
+  -- later designator overrides: elaborated with no diagnostic in strict
+  -- C17, and refused by the whole-element check (Codex round 13 on PR
+  -- #848).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }") (some [(1, 51)])
   -- An element a later positional initialiser overrides (C17 6.7.9p17
   -- to p19: `.a = 1` sets the position, the final `0` overrides `.p`;
   -- Codex round 12 on PR #848), as a designated override is treated.

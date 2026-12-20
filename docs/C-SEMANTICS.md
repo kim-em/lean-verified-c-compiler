@@ -2375,8 +2375,10 @@ every `_Bool` or `typeof` keyword and `_Bool` typedef name in it, the
 operands of `sizeof` included (a spelling check over the whole
 aggregate, `Driver.BoolInit.compInitBad`; an ordinary integer object's
 own scan, not a `_Bool` object's, which admits no `sizeof` at all,
-admits them in a `sizeof` operand: `unsigned long n =
-sizeof((_Bool)1);` passes and `{ sizeof((_Bool)1) }` is refused), and checks each surviving member initialiser of integer
+admits the keywords in a `sizeof` operand: `unsigned long n =
+sizeof((_Bool)1);` passes and `{ sizeof((_Bool)1) }` is refused; a
+`_Bool` typedef name there passes only in a unit without a scope
+hazard, as the strict scan admits no identifier at all), and checks each surviving member initialiser of integer
 type as an integer object's initialiser (milestone 12's RC-1b; not a
 source element no typed scalar survives from, one later initialisers,
 designated or positional, override wholly, in an aggregate holding a non-integer;
