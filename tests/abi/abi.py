@@ -391,7 +391,8 @@ def cmd_varargs(a):
     Calls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13
     and 15). Exit 0 if every check passes; 1 if the
     program ran and reported a mismatch (the caller's status names the
-    failing call n: n (1 to 12, 14, 16 to 21) a wrong value; for a call through a
+    failing call n: n (1 to 12, 14, 16 to 21) a wrong value (for 17 to 21, the
+    fold or a double's recorded bits or count); for a call through a
     shim (1 to 8, 10, 11, 14 and 17 to 21), 100 + n a %al above 8 and 200 + n a
     call that missed its shim or entered another; for calls 17 to 21,
     150 + n a %al below their number of floating arguments; 13 a value the caller
@@ -440,7 +441,9 @@ def cmd_varargs(a):
             got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)",
                    12: "vclob's value", 16: "vmix6's value (six named parameters)",
                    21: "vmixd's value (a named double)"}.get(st, "vmix's value")
-            print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
+            what = ("differs from its fold, or a double it read (by position, or vmixd's named one) has other "
+                    "bits or count" if st >= 17 else "differs from its fold")
+            print(f"FAIL varargs: call {st} of caller.c: {got} {what}")
             return 1
         if isinstance(st, int) and (101 <= st <= 111 and st != 109 or st == 114 or 117 <= st <= 121):
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")

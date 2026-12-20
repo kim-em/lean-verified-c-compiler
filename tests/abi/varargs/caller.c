@@ -120,9 +120,10 @@ static int check(unsigned long got, unsigned long want, unsigned *own, unsigned 
 /* check's, for a call passing sse arguments of class SSE (#868), with
    %al checked before the value: at most 8 (100 + n) and at least sse
    (150 + n; psABI 3.5.7: an upper bound on the vector registers used),
-   since a GCC callee entered with %al zero skips saving the vector
-   registers and so also reads wrong values (one entered with a nonzero
-   count too low saves them all, and only this check sees it). The value
+   since GCC's -O0 callee here, entered with %al zero, skips saving the
+   vector registers, so its va_arg may read stale bytes (which can happen
+   to equal the expected ones); entered with a nonzero count too low it
+   saves the registers its va_arg reads, and only this check sees it. The value
    is the fold and, one by one in order, the ndbl doubles vfold read
    (dbls, their bits). */
 static int check_sse(unsigned long got, unsigned long want, unsigned *own, unsigned *other, unsigned char *seen,

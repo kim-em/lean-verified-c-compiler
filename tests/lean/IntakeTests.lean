@@ -2997,6 +2997,13 @@ theorem variadic_per_class :
     ([], [], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
+-- A trailing `long double` counts as INTEGER (`Slice.sseTy` is `float` and
+-- `double` only): 21 trailing `int`s after the fixed one and a `long double`
+-- make 23, so the count's refusal and the type's both come.
+#guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments of class INTEGER").length > 1))) ==
+      [("slice.call", true), ("slice.type", false)]
+
 /-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
 eight trailing `double`s (22 INTEGER, eight SSE) are accepted; a 23rd
 INTEGER is `slice.call`, and so, apart, is a ninth SSE. -/

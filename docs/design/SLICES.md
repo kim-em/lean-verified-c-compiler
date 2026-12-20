@@ -1361,7 +1361,7 @@ definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
 and two after integer stack arguments), and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments, a callee
 that overwrites them, and `double` trailing arguments read back by
-GCC's `va_arg` with `%al` checked, #868). Missing: calls passing more than 22 INTEGER or
+GCC's `va_arg` with `%al` checked, #868). Outside the compiler slice: calls passing more than 22 INTEGER or
 eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).

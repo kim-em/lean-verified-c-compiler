@@ -1011,9 +1011,10 @@ through a shim (all but the direct calls 9, 12 and 16, of `vmix2`,
 entered its own shim once and the others not at all, exiting for the failing call `n` with `n` for a
 wrong value, `100 + n` for a `%al` above 8, `150 + n` for one below the
 floating count (calls 17 to 21 check `%al` before the value, since a
-GCC callee entered with `%al` zero skips saving the vector registers and
-so also reads wrong values, while one entered with a nonzero count too
-low saves them all, and only the count check sees it) and `200 + n` for a call
+GCC `-O0` callee here, entered with `%al` zero, skips saving the vector
+registers, so its `va_arg` may read stale bytes, which can happen to equal
+the expected ones, while one entered with a nonzero count too low saves
+the registers its `va_arg` reads, and only the count check sees it) and `200 + n` for a call
 that missed its shim or entered another (the three shims' entries are
 counted together) (13 if a value passed to `vclob` changed, 15 if
 `vclob` did not scribble its 48 bytes).
