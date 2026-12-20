@@ -1140,12 +1140,9 @@ names another, and that PR may refine, merge or replace them.
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
   runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
-  the stack's top, below) while it is suspended. (This running range
-  is the D4 draft's machine-side geometry. A C state has no stack
-  pointer, so the source rule that PR C2a shipped, `C.ActiveCall.Holds`,
-  takes a running call's range down to its call in's `lo`, the stack's
-  bottom, and a suspended one's down to the call out's witness, as
-  here; see `C.activeCalls` below.) Space that a completed internal helper used below that
+  the stack's top, below) while it is suspended. (That is the D4
+  draft's machine-side geometry; the shipped source rule, for a C state
+  with no stack pointer, is `C.ActiveCall.Holds`.) Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
@@ -1249,11 +1246,9 @@ names another, and that PR may refine, merge or replace them.
   its witness as a free choice (at a call in the environment's; at a
   call out the source does not know the stack), and the simulation
   fixes it to the machine's, as it fixes other compiler-chosen
-  addresses. The choice is not inert in the source: since PR C2a the
-  ownership checks read it (below), so raising a call in's `top` turns
-  an otherwise admissible call in into the environment's violation when
-  it makes `[lo, top)` meet a live announcement in the memory after the
-  response's operations (`Mem.EnvMeets lo top`, in `EnvViolation`). Two runs with
+  addresses. Since PR C2a the source's ownership checks read it
+  (`C.EnvViolation`, below), so the choice can decide whether a
+  response is the environment's violation. Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. In the
   draft the machine checks frame ranges too, its `alloc` and `Scribble`
@@ -1335,13 +1330,10 @@ names another, and that PR may refine, merge or replace them.
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
   every live announced buffer. An announcement valid when made could
-  otherwise overlap the next callback's frame. The source tests check
-  both sides: a call in whose stack meets a live buffer is refused, and
-  one whose top is moved to the buffer's start enters
-  (`callIn_callable_envWrong`, `C/SemTestsStackOwnCall.lean`), and the
-  freed buffer no longer meets the range (`callIn_dead_ok`,
-  `C/SemTestsStackOwn.lean`). The combined machine-level fixture, a
-  callback followed by reuse of the same addresses, is planned. A live announcement could
+  otherwise overlap the next callback's frame. Source tests cover both
+  sides (`callIn_callable_envWrong`, `callIn_dead_ok`); the combined
+  machine-level fixture, a callback then reuse of the same addresses,
+  is planned. A live announcement could
   also miss the return slot but overlap the frame that the first
   prologue reserves, and the call would then be stuck with no
   stack-exhaustion fault. The caller-side premise therefore excludes
@@ -1408,11 +1400,9 @@ names another, and that PR may refine, merge or replace them.
   code neither overwrites a live announcement nor gets stuck on one
   without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
-  resumed export calls deeper over the same addresses. The source tests
-  compare a return that leaves a buffer live below the witness,
-  `envWrong` (`ret_leak_only_envWrong`), with one whose `.free` ends it,
-  which resumes the caller (`ret_free_step`, `C/SemTestsStackOwn.lean`).
-  A planned machine-level fixture has the host function announce bytes of the export's outgoing stack argument
+  resumed export calls deeper over the same addresses. Source tests
+  cover the return's two sides (`ret_leak_only_envWrong`,
+  `ret_free_step`). A planned machine-level fixture has the host function announce bytes of the export's outgoing stack argument
   (in `[rsp + 8, envBound)` of the pending call out), call back while
   the announcement is live, and then end it before the return, which is
   allowed, or leave it live at the return, which is refused: the case
@@ -1477,22 +1467,20 @@ names another, and that PR may refine, merge or replace them.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
-The GOT and PLT cases below are for default-visibility symbols, whose
-references are preemptible. An ordinary (non-weak) data reference to a
-symbol declared with hidden visibility binds locally and is reached
-directly (`movl h(%rip)`), defined in the unit or not. (An undefined
-weak hidden symbol is still read through the GOT, `h@GOTPCREL`, so that
-its absence can be represented; weak symbols are outside the slice.)
+The GOT and PLT cases below are for default-visibility symbols. An
+ordinary data reference to a hidden symbol is direct (`movl h(%rip)`),
+defined in the unit or not (an undefined weak one still uses the GOT;
+weak symbols are outside the slice).
 
 * A global object of the unit's own is read through the GOT (`movq
   g@GOTPCREL(%rip)`). An executable may hold a copy relocation of it,
   and the copy is then the object.
 * An undefined object is read through the GOT too.
 * A `static` object is reached directly (`lea s(%rip)`).
-* An ordinary call from one of the unit's functions to another of its
-  own global functions goes through the PLT (`call g@PLT`), so it is
-  interposable; a recursive call inside `g` binds locally even so
-  (`call g.localalias`, GCC 11.5 at `-O1 -fPIC`). With
+* An ordinary call of another of the unit's own global functions goes
+  through the PLT (`call g@PLT`), so it is interposable; GCC binds some
+  calls locally itself, such as a recursive one (`call g.localalias`;
+  docs/DRIVER.md, `semanticInterposition`). With
   `-fno-semantic-interposition` it is `call f.localalias` instead, with
   `.set f.localalias,f`: it binds locally, with no linker flag.
 
@@ -1538,11 +1526,9 @@ model as `L.rebase β` (section 5), so a PC-relative address computed
 in the rebased image is the rebased object address. The library's
 transfer is that same theorem (PIC PR 4b), so it keeps this property.
 At the PLT entry the machine emits an address-based `callOut`, and
-`AbiMatch` relates it to the source's `extCall` through `Ctx.addr`,
-the symbol's resolved address in the linked image (`Open.addrNat`):
-for an import the ELF reader gives a PLT symbol (`Elf.File.pltSymbols`)
-that is its PLT entry, and for a foreign function linked into the image
-the function's own address (docs/design/ABI-MATCH.md). This needs no
+`AbiMatch` relates it to the source's `extCall` through `Abi.Ctx.addr`,
+the symbol's resolved address (`Open.addrNat`; for an import with a PLT
+symbol, `Elf.File.pltSymbols`, its PLT entry). This needs no
 PLT-specific exception.
 
 ### Decisions

@@ -468,29 +468,20 @@ them, `sizeof`, integer suffixes).
 3. It checks that `prog.c` is in the first slice (*The slice check*),
    independently of whether the compiler under test compiled it. If the
    check refuses it, the class is `out-of-slice`; if the checker itself
-   fails (a crash or a timeout, say), `slice-check-error`. Either way
-   nothing is linked.
+   fails, `slice-check-error`. Either way nothing is linked.
 4. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
    that mark a broken program (implicit declarations, missing returns,
-   pointer/int conversions). If the reference does not compile, the
-   class is `cut-compile-fail` if the compile of step 2 failed with
-   another status than a refusal's (exit 1), else `invalid`.
-   It links the reference with gcc and `rt.o` (`rt.c` compiled once by
-   gcc, the runtime object of these links and of step 5's) and runs it.
-   A reference that does not link, or whose run times out or dies by a
-   signal, is `invalid`, and one that cannot be started is
-   `launch-fail`, at once: the seed ends there, before step 5, even when
-   step 2 has recorded a failure.
+   pointer/int conversions), links it with `rt.o` (`rt.c` compiled once
+   by gcc) and runs it. A reference with no observation ends the seed
+   (`difftest.classify` gives its classes).
 5. If step 2 compiled, it links the compiler under test's object with
-   gcc and `rt.o` and, if that link succeeds, runs that executable;
-   then, whether or not that link succeeded, unless `--no-deliver` is
-   given, it has the compiler under test deliver the program itself
-   (`CC prog.c rt.o -o prog`, *The compiler under test*) and runs the
-   delivered executable. A failed link or delivery is recorded, and
-   classified at step 9. Each run of steps 4 and 5 has the timeout
-   `--timeout`, 10 s by default (the sanitizer builds' runs of step 8,
-   four times it). A program that cannot be started at all (a launch
-   failure, for instance an executable on a `noexec` file system) is
+   gcc and `rt.o` and runs it, and, unless `--no-deliver` is given, has
+   the compiler under test deliver the program itself (`CC prog.c rt.o
+   -o prog`, *The compiler under test*) and runs that. A failed link or
+   delivery is recorded, and classified at step 9. Runs have the
+   timeout `--timeout`, 10 s by default. A
+   program that cannot be started at all (a launch failure, for
+   instance an executable on a `noexec` file system) is
    `launch-fail`: it is never turned into an exit status and compared.
 6. If an interpreter is given, it gets the interpreter's verdict, and
    validates it (see *Interpreter hook*).
@@ -524,24 +515,17 @@ them, `sizeof`, integer suffixes).
    build is not used. A reference that fails, times out or crashes is
    also `invalid`. An invalid program is a generator bug, and counts as
    a failure.
-9. It classifies. A failure recorded at step 2 or 5 is now
-   `cut-compile-fail`, else `cut-link-fail`, else `cut-deliver-fail`,
-   unless an earlier step has already given the class (step 4's
-   `invalid` or `launch-fail` for the reference, a compiled program's
-   `launch-fail`, an interpreter's `invalid` or `interp-error`, or step
-   8's verdicts on a sanitizer build: `invalid` when it does not build,
-   reports an error or has an observation that is not permitted, and
-   `launch-fail` when it cannot be started). Otherwise, each tested path
-   that ran (the compiled program, and the delivered one unless
-   `--no-deliver`) is first checked for an abnormal run (a timeout or a
-   death by a signal): one on any of them is a `disagree` before their
-   observations are compared (a corpus file has further rules, *Corpora*).
-   Then a compiled or delivered program with an
-   observation that is not permitted is a `disagree`, or an `interp-disagree` if it
-   agrees with the reference and the interpreter's verdict excludes
-   both. A reference outside a conclusive verdict is `interp-disagree`.
-   Otherwise the seed is `interp-inconclusive` if an interpreter was
-   given and its verdict is inconclusive, else `agree`.
+9. It classifies (`difftest.classify` gives the order): a failure
+   recorded at step 2 or 5 is `cut-compile-fail`, `cut-link-fail` or
+   `cut-deliver-fail` unless an earlier step has classified the seed;
+   then a tested program's timeout or death by a signal is a
+   `disagree`; then a compiled or delivered program with an
+   observation that is not permitted is a `disagree`, or an
+   `interp-disagree` if it agrees with the reference and the
+   interpreter's verdict excludes both. A reference outside a
+   conclusive verdict is `interp-disagree`. Otherwise the seed is
+   `interp-inconclusive` (an inconclusive verdict) or `agree`. A corpus
+   file has further rules (*Corpora*).
 
 At the end, `run` prints the counters, writes `summary.json`, and exits 0
 only if there was no failure:

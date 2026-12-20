@@ -768,15 +768,10 @@ dependency file, may already be written); a freestanding one is
 refused before that by the checked-`main` requirement
 (`CLinkCheck.mainProblem`), and under `-shared` each is refused
 (docs/DRIVER.md, *Shared objects*). Both cases are decided after the
-discard classification (`ImageCheck.discardsOf`, `Driver/Main.lean`),
-which refuses a link whose units all appear discarded
-(`ImageCheck.Problem.allDiscarded`, as after `ld -x` strips the local
-symbols of units with internal linkage only) or whose apparent discards
-no unit's local anchor witnesses (`discardUnwitnessed`), rather than
-let it through as one that checks nothing; and before the comparison,
-so an image with no `SHT_SYMTAB` section is refused
-(`Elf.Error.noSymtab`) only when the comparison runs, not in these two
-cases. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+discard classification (`ImageCheck.discardsOf`, whose refusals keep a
+link that seems to have discarded its units from passing as one that
+checks nothing) and before the comparison, whose ELF reader refuses an
+image without `.symtab` (`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its

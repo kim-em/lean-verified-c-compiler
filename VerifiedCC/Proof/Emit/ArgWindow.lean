@@ -175,13 +175,10 @@ theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {F : Nat → Prop
 
 /-- **The argument window is reserved**: at a pending call out of a
 function that may call out, the window `[sp, sp + Open.argWindow)` lies
-in the pending activation's raw reserved bytes (`Mx.stkReserved`, which
-also hold its homes outside the window). With
-`WaitAgree.congr_reserved`, a change of the target's memory there, the
-source's memory fixed, keeps a `WaitAgree` whose reserved bytes are
-`Mx.stkReserved` of these frames; that is not the wait state's `Match`,
-whose mask is `Mx.envReserved` and whose free stack leaves out the
-source's live allocations. -/
+in the pending activation's raw reserved bytes (`Mx.stkReserved`).
+With `WaitAgree.congr_reserved` the target's memory may change there,
+the source's fixed, under a `WaitAgree` masked by `Mx.stkReserved`; the
+wait state's `Match` uses `Mx.envReserved` instead. -/
 theorem stkReserved_window {E : ECtx} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} (hok : FrameOK E c) (hc : callsOut c.fn = true) {x : Nat}
     (h1 : c.sp ≤ x) (h2 : x < c.sp + Open.argWindow) :

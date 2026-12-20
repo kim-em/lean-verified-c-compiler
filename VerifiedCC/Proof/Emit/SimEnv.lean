@@ -15,12 +15,9 @@ import VerifiedCC.Proof.Emit.ArgWindow
   does too (`Mx.EnvResp`), keeping the reserved bytes and agreeing
   elsewhere, or the source's environment breaks its contract
   (`Mx.EnvRespBad`). It needs the bytes the environment may not touch
-  (`Mx.envReserved`, some of the reserved bytes) at or above the guard's
-  low end `guardLo`, below the stack's top, and mapped. `WaitFrames`
-  gives these for every reserved byte, and at or above the wait state's
-  bound `sp` too: `waitFrames`, for a guard below the stack
-  (`guardLo ≤ stackLo`), from `Pend`, whose `Pend.reserved_above` puts
-  them at or above `stackLo`, and `StackMapped`.
+  (`Mx.envReserved`, some of the reserved bytes) located and mapped as
+  `WaitFrames` gives every reserved byte (`waitFrames`, for a guard
+  below the stack, from `Pend.reserved_above` and `StackMapped`).
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
   zero-extend them (`retRegs`). The source's result is the low bits of

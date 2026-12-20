@@ -420,8 +420,7 @@ the target of its simulation).
   growing down from `Image.top`, globals at `FL.symAddr`, each
   activation's frame at the frame base `B` (the spike's `frameBase`)
   with slot `s` at `B - off s`, the rest of the frame reserved, values
-  bit patterns of their type's width (`Sty.width`: an integer's width, 64
-  for a pointer, 32 or 64 for a floating value; `FTemps`), pointer
+  bit patterns of their type's width (`Sty.width`, `FTemps`), pointer
   operations as integer operations, `alloc` and
   `free` without effect on bytes, the environment's accesses checked
   against the reserved regions (the spike's `EnvBadAccess`,
@@ -509,19 +508,12 @@ the target of its simulation).
   flat machine rejects or treats as not writable by the program, and
   which the C semantics allowed since it knows no layout and no stack) is
   closed by the block semantics: such an allocation meets the image's
-  area (`ImageAreaOK`), and, when the response's operations before it
-  can be run (`Mem.EnvBadOps`'s rules for them: a read before it that
-  disagrees with memory, with no operation before that read already
-  bad, makes the response impossible instead), it is a bad operation
-  (`Mem.EnvBadOps.allocBad` over the environment's forbidden area,
-  `C.EnvSpec.area`). The response is then the environment's violation
-  if it also has the shapes its event asks for (`Cfg.EnvViolation`,
-  with `Cfg.RetShape` for a return and `Cfg.CallInShape` for a call in,
-  the counterparts of `C.EnvViolation`'s; a response without them is
-  impossible). That area has a second
-  part, separate from the fixed image area: the stack each call in
-  progress holds after the trace (`C.ActiveCall.Holds`), an allocation
-  meeting which is, on the same conditions, a violation too. Theorem 2
+  area (`ImageAreaOK`), which the environment's forbidden area
+  (`C.EnvSpec.area`) contains, so the operation is bad
+  (`Mem.EnvBadOps.allocBad`); whether the response is then the
+  environment's violation is `Cfg.EnvViolation`'s (the counterpart of
+  `C.EnvViolation`). The forbidden area also has the stack each call in
+  progress holds after the trace (`C.ActiveCall.Holds`). Theorem 2
   takes `E` with `E.imageArea` covering the loaded image's footprint
   (`Open.footprint`), so `ImageAreaOK` is discharged from the link
   layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` from
@@ -652,23 +644,12 @@ the target of its simulation).
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
-  The environment's responses are not the same: `Mx.EnvResp` protects
-  none of the units' memory from allocation (its `EnvOps` has no owned
-  bytes), while `Cfg.EnvResp` refuses an allocation over `Cfg.Owned`
-  (the 16 bytes below the stack, the extents of the units' defined
-  objects and their functions' entry addresses; not the stack, whose
-  free part the environment may announce, `env_alloc_free_stack_ok` in
-  `Bridge/FlatTests.lean`), so an allocation of a mapped byte of a
-  defined object is an `Mx` response and bad flat operations
-  (`Cfg.EnvRespBad`). `Mx`'s listed reads and writes are bound by
-  `Mx.envReserved` (the suspended frames' reserved bytes outside every
-  pending call's argument window), and its allocation rule asks only
-  for mapped bytes outside the empty owned area (`Flat.EnvOps.alloc`). Selection's
-  proof maps each `Mx` response's operations to flat ones that are
-  permitted or bad (`Cfg.EnvResp ∨ Cfg.EnvRespBad`, `resp_widen`,
-  `Proof/Select/Correct.lean`); whether an event carrying them is a
-  violation is `Cfg.EnvWrong`'s, by the event's shape and control-stack
-  premises (a pending external call for a return or an `envStep`).
+  The environment's responses differ: `Mx.EnvResp` protects none of
+  the units' memory from allocation, while `Cfg.EnvResp` refuses an
+  allocation over `Cfg.Owned`. Selection's proof maps each `Mx`
+  response's operations to flat ones that are permitted or bad
+  (`resp_widen`, `Proof/Select/Correct.lean`), and `Cfg.EnvWrong`
+  decides the event's verdict.
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,
@@ -822,10 +803,8 @@ the target of its simulation).
 
 The driver compiles each `.c` input (`frontend → compileUnit`,
 `Driver/Main.lean` and `Driver/CUnit.lean`, with a unit tag from the
-file's resolved path, `CUnit.tagOf`: its stem and a hash of the whole
-path, sanitised, so that `a/io.c` and `b/io.c` get different tags, and a
-numeric suffix where one invocation would repeat a tag,
-`CUnit.uniqueTag`), prints `Obj.asm` with the asm library's
+file's resolved path, `CUnit.tagOf`, so that `a/io.c` and `b/io.c`
+differ, made distinct within one invocation by `CUnit.uniqueTag`), prints `Obj.asm` with the asm library's
 printer (trusted), assembles with `as` and links with the host linker,
 in link order. A unit outside the slice (the intake, or
 `CompileError.rejected`) gets its reasons and exit status 1. Then, on
@@ -910,18 +889,11 @@ is `RefinesBy (abiRel …)`; no-stuck's, for every target behaviour, a
 source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
 stuck; safety's, a source behaviour that the target's matches
 (`SameBy`), or an environment violation (`envBad`) after a matched
-prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since no foreign
-arity enters the boundary relation: the interface (`Open.ifaceOf`) supplies the
-external functions' names and the declared objects' sizes, alignments
-and volatile extents, the ABI relation reads each boundary event's
-argument values at the widths of the C event's values (`Abi.AbiMatch`:
-`ArgsAt`, `ArgsInAt`), and whether a call in reaches an admissible
-entry is the C semantics' (`C.CallInTarget`, `C.EnvViolation`). The
-link model's arity gates remain until ABI-MATCH's PR C3 removes them:
-`Link.link` refuses a foreign function with no arity that wins
-resolution of a name our units mention (`LinkError.noArity`; a name
-only a foreign component mentions is not checked), `Linked.wfErrors` bounds a foreign arity, and
-Theorem 1's `ForeignFor.arity` and `hasArity` mirror them; and `Accepted` is a
+prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since the
+boundary relation reads arguments at the C event's widths
+(`Abi.AbiMatch`), though the link model's arity gates remain until
+ABI-MATCH's PR C3 (`LinkError.noArity`, `Linked.wfErrors`, mirrored by
+`ForeignFor.arity` and `hasArity`); and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
 `TotalIntakeStatement` (`Intake p ∧ Bounds p ∧ Names p`,
 `Main.compile_total`) and `TotalWTStatement` (`WellTyped
@@ -1666,9 +1638,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
     entries' widths against `entriesOf`, `EmitGaps.entry`, were
-    `entry_of_iface`; `EmitGaps` has neither field today, its fields
-    being `extDirect` and `extIndirect`, and a function's placement at
-    its address is `EntryIface.entry`, `findByAddr_entry_of`).
+    `entry_of_iface`; `EmitGaps` has no such field today, and a
+    function's placement is `findByAddr_entry_of`).
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (see
     it; first owed
     upstream, kim-em/lean-verified-asm#14, now proved here against the
@@ -1718,10 +1689,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     tags, says their objects link (`Link.link`) with any foreign
     components fit for them (`ForeignFor`, one field per check of
     `Link.link` on foreign code) at any placement apart from them
-    (`Placed`: one base per section, every two pieces disjoint and in
-    section order, `.text` and `.rodata` before `.data` before `.bss`,
-    `Apart`, and every piece ending at most at `2 ^ 47`, the canonical
-    lower half), and that the link exports exactly the functions the
+    (`Placed`, the placement's layout conditions), and that the link exports exactly the functions the
     units define with external linkage (`definedFuns`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
     `Link.link`'s checks given what our components satisfy (`OursOk`);
     `Main/Links.lean` proves `OursOk` of the compiled objects

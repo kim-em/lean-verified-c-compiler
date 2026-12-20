@@ -215,13 +215,11 @@ STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
   full-page steps; its final partial decrement has no probe at its new
   `%rsp`;
   `dynAllocProg_spec` (`Frame/Dynamic.lean`) proves the probe loop for a
-  reservation that fits its contract: the new `%rsp` lies in
-  `[C - d, C]`, the `Reserve d C` bytes its precondition owns below the
-  old `%rsp` `C` or their exclusive end `C` itself (a zero distance, even
-  with `d = 0`), so it
-  says nothing of a reservation that crosses into a guard, where the
-  final partial step can land without a probe (a size that would wrap
-  takes a `ud2` path the contract excludes rather than proves);
+  reservation that fits its contract (the `Reserve d C` its
+  precondition owns), so it says nothing of a reservation that crosses
+  into a guard, where the final partial step can land without a probe
+  (a size that would wrap takes a `ud2` path the contract excludes
+  rather than proves);
   `Frame.alloca`, `Frame.mark`/`release`;
 - the stack protector building blocks: a canary slot above every slot
   and below the saves, the store from `%fs:0x28`, the check, the
@@ -391,16 +389,10 @@ metadata that assumption does not cover.
     requires the guard unmapped in the *current* state, either as a
     premise on it or by reachability from a loaded state with the
     mapping invariant derived. The landed state-local form
-    (`Main.StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`)
-    takes, for a text section of a compiled object, `Open.CodeAt` (the
-    section's directives at indices `[j, j + length)` of the
-    executable, which ends at most at `2 ^ 47`, and each of its
-    instructions of positive size, fetchable, in our code and, when
-    the control stack's head is a pending call in's frame, not that
-    frame's return address, `Open.InnerRet`), the guard at least
-    `Open.guardMin` wide, and, of the state at one of its
-    instructions, `X64.Canonical`, the guard unmapped in its memory and
-    `stackLo ≤ %rsp ≤ top`; it has no separate `ExeGood` premise.
+    (`Main.StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`,
+    which lists its premises: the section's placement, `Open.CodeAt`,
+    the guard's width and the current state's) has no separate
+    `ExeGood` premise.
     `ExeGood` is a premise of the prologue-fault result `grow_fault`
     (besides `PlacedAt`, `ORunnable` and the memory in the modelled
     shape, `MemShape`, which can hold of the placed fragment while a
@@ -858,27 +850,15 @@ design note before its first PR*.
   `alloca` compiler slice (its allocation sequence), after their C
   semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
-  arithmetic, exact-page boundaries, a request that the source
-  semantics allocates (`Step.vlaAllocV`'s premises, `VlaSizeOk` and a
-  consistent placement, and the `alloca` rule's), whose size bound is
-  the fresh block's (`Block.Fits`: `vlaAlign al +
-  vlaBytes n ≤ addrBound` for a VLA, whose alignment `al` may be
-  stronger than 16, and `allocaAlign + vlaBytes n ≤ addrBound`, that is
-  `16 + vlaBytes n`, for `alloca`; outside it a hand-built request such
-  as `UINT64_MAX`, if its size were rounded up to 16 modulo `2 ^ 64`
-  first, adding 15 and masking, would become a size of 0, a zero
-  distance (when the old `%rsp` already has the block's alignment and
-  the outgoing area `O` is 0; otherwise the distance is the rounding
-  and `O`) that need not fault, while the companion's sequence given it unrounded borrows
-  on `%rsp - size` and takes its `ud2` path, `dynHead`), whose
-  reservation does not fit the machine stack reaching the
-  witnessed guard fault (an obligation of the planned sequence
-  inside the domain too: a request larger than `%rsp` itself, 0x20000
-  bytes at `%rsp = 0x10000` say, has a fitting source block but borrows
-  in the companion's `dynHead` and traps at `ud2` before any probe, a
-  trap and not the guard fault, so S2a's sequence must reach the
-  witnessed guard fault there too, or S2a revises the promised domain
-  and justifies it; its boundary tests include the case), and restoration on the scope exits
+  arithmetic, exact-page boundaries, a request the source semantics
+  allocates (`Step.vlaAllocV` and the `alloca` rule, whose fresh block
+  must fit, `Block.Fits`; a hand-built request such as `UINT64_MAX`
+  does not) whose reservation does not fit the machine stack reaching
+  the witnessed guard fault, including one larger than `%rsp` itself,
+  on which the companion's `dynHead` borrows and traps at `ud2` before
+  any probe: S2a's sequence must reach the guard fault there too, or S2a
+  revises the domain and justifies it, and its boundary tests include
+  the case, and restoration on the scope exits
   it supports, under both lifetime rules: a VLA's storage ends when
   execution leaves its declaration's scope, C17 6.2.4p7, while `alloca`
   storage lives until the function returns, including storage

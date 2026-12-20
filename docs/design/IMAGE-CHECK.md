@@ -495,16 +495,10 @@ That gap affects only the parity exit (#236), not this guarantee.
 checks it with the frontend's `WellTyped` checker first, as the driver
 does after elaboration, and checks the pruned unit again, since
 `compileProgram` alone accepts ASTs that describe no valid C program.
-The replay of a frozen record, the image check's included, makes these
-checks in another order: `Driver.AstRecord.checkParsed` first checks
-the record's stored post-intake unit (`WellTyped` and the intake's
-decision, `Compile.sourceCheck`); then `checkFrozen` checks the
-record's AST and prunes it (`FrozenIntake.pruned`) and compares the
-pruned unit with the stored one. A pruned unit equal to it has passed
-the stored unit's checks; only one that differs is checked itself
-(`FrozenIntake.checkPruned`, for the intake's diagnostic) before the
-mismatch is refused. So when both units are invalid, the stored unit's
-diagnostic is the one reported.
+The replay of a frozen record, the image check's included, makes the
+same checks in another order, the record's stored unit's first
+(`Driver.AstRecord.checkParsed`, then `checkFrozen`), so when both
+units are invalid the stored unit's diagnostic is the one reported.
 
 **Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
 takes the tag, the semantic profile, the code model `cm`, the third

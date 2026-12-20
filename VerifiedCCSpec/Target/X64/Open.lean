@@ -57,30 +57,13 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`). A call in to a target the C semantics may call in
-  to but `Abi.AbiMatch`'s domain does not cover matches
-  `C.Event.callInUncovered` instead, the environment's violation in the
-  cases `C.EnvViolation` gives (`envBad` is its only rule; a bundled read can make such a callee
-  callable, `C.SemTestsCallInVis.uncovered_after_reads`). For a
-  `C.Event.callIn`, the source steps are the `C.Step` rules for the
-  event. It enters its target (`callIn`, `callInVol`), or goes wrong
-  because its parameters cannot be placed (`callInUB`), when its
-  operations are permitted (`C.Mem.EnvOps`) and the rule's other
-  premises hold in the memory after them, so a call whose own read
-  shares its callee can make it a target
-  (`C.SemTestsCallInVis.callIn_after_reads`). It is the environment's
-  violation (`envBad`, `C.EnvViolation`) when its shape holds before its
-  operations and they are themselves a violation (`C.Mem.EnvBadOps`), or
-  when some permitted outcome of them (one way of placing what their
-  reads expose; outcomes can differ in which function an address holds)
-  has the shape after them and fails the contract, target, arguments or
-  stack there. It goes
-  wrong at placement (`envPlaceUB`) under that rule's premises: among
-  them, the contract and the target judged in the memory before the
-  operations (`C.ContractOK`, `C.EnvRespOK`), a read that fails at exposure or closure
-  (`C.Mem.EnvPlaceFail`), and no permitted outcome. With none of these
-  it has no step, as in `C.SemTestsCallInVis.callIn_after_reads_arity`
-  (an argument its callee does not take). A callback from inside an external call (`qsort` calling our
+  `C.CallInShape`). A call in is `C.Event.callIn`, or, at a target
+  `Abi.AbiMatch`'s domain does not cover, `C.Event.callInUncovered`;
+  whether the source enters, goes wrong or calls it the environment's
+  violation is `C.Step`'s (`callIn`, `callInVol`, `callInUB`,
+  `envPlaceUB`, and `envBad` with `C.EnvViolation`), each judging the
+  call in the memory its rule names, so a call's own read can make its
+  callee callable (`C.SemTestsCallInVis.callIn_after_reads`). A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
@@ -165,9 +148,8 @@ loader's record of which objects our units share. The closed steps
 a call out at `exit`'s address returns (`NoReturn`).
 
 The loader assumption (`LinkLoaded`) is the linked program's
-(`Link.LinkLoaded`: it is well formed, `X64.Loaded` of its image, its
-initial data memory, `InitMem`, and its pieces' placement), this file's
-`Boundary`, and the link checks `objsFit`, `declsFit` and `volsFit`.
+(`Link.LinkLoaded`), this file's `Boundary`, and the link checks
+`objsFit`, `declsFit` and `volsFit`.
 -/
 
 namespace VerifiedCC.Target.Open
@@ -181,14 +163,11 @@ open VerifiedCC.C (EnvOp)
 
 /-- The extent of an object with a volatile part (`Iface.vols`): `size n`,
 the `n` bytes its type gives it (`C.objSize`), or `elems k`, for an
-object of no C size (`C.objSize` is `none` and no declaration gives the
-object a size, `volsOf`: for example an array of unknown length that no
-declaration completes), the symbol table's size, which the loader
-assumption asks to be a positive multiple of the recorded `k`
-(`volsFit`, as `C.InitBlock.objEnv` asks of the environment's block).
-Only an array of unknown length whose element has a scalar size
-(`C.scalarSize`) records that size as `k`; every other object of no C
-size records the default `1`, for which the multiple asks nothing. -/
+object of no C size, the symbol table's size, which the loader
+assumption asks to be a positive multiple of `k` (`volsFit`, as
+`C.InitBlock.objEnv` asks of the environment's block). Which objects
+these are, and their `k` (`1` when no element size applies), is
+`volsOf`'s. -/
 inductive VolExtent where
   | size (n : Nat)
   | elems (k : Nat)
@@ -207,34 +186,19 @@ structure Iface where
   /-- The objects our units declare, no unit defines and some unit uses
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
-  `LinkLoaded.declsFit`). An object declared only without a size (every
-  declaration's type has no size in its unit, `C.objSize` is `none`: for
-  example an array of unknown length that no declaration with a size
-  completes, or a structure or union type incomplete in each declaring
-  unit) is not here: of the two lists of object declarations it is in
-  `objAligns` only (a volatile one is also in `vols`, as
-  `VolExtent.elems`), whose extent neither check establishes. -/
+  `LinkLoaded.declsFit`). An object no declaration gives a size
+  (`C.objSize`, in each declaring unit) is not here but in `objAligns`
+  (and, if volatile, `vols`), whose extent neither check establishes. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects whose type has no size in the
-  declaring unit (`C.objSize` with that unit's composites is `none`: for
-  example an array of unknown length, C17 6.7.6.2p4, or a structure or
-  union type incomplete in that unit, C17 6.2.5p22; `objAlignsOf`), by
-  label, with their alignment and their element size. A declaration that
-  its own unit does not use contributes a row too, when some unit uses
-  the symbol: an unused non-defining declaration of `s` of type
-  `struct S`, with `S` incomplete in its unit, beside another unit's use
-  of `s`. The environment's block is aligned to every declaration's
-  alignment (`C.InitBlock.objEnv`), the incomplete ones included
-  (`LinkLoaded.declsFit`), and has a positive size, a multiple of each
-  such declaration's element size when that is a scalar size
-  (`objEnv`, `C.scalarSize`; for any other element, a row of
-  `int rows[][2]`, say, `objEnv` asks no multiple and the row records
-  `k = 1`). `LinkLoaded.volsFit` asks a row's
-  `k` of the symbol's size only for a row whose label `objs` does not
-  list and whose symbol has an address, when it compares that extent
-  with a volatile object of another label at an address (`volsFit`'s
-  `apart`); a row whose label `objs` lists is compared at the size
-  `objs` gives it, and its `k` is not checked. For an object that
+  declaring unit (`objAlignsOf`, which also takes a declaration its own
+  unit does not use), by label, with their alignment and the element
+  size `k` it records. The environment's block is aligned to every
+  declaration's alignment (`C.InitBlock.objEnv`), the incomplete ones
+  included (`LinkLoaded.declsFit`), and `objEnv` constrains its size;
+  `LinkLoaded.volsFit` checks a row's `k` against the symbol's size only
+  where it compares that extent with a volatile object's (`volsFit`).
+  For an object that
   only these declarations declare (none gives it a size, so `objs` does
   not list it), `declsFit` checks only the address's alignment, (d), and
   `objsFit` nothing: its block's size is the environment's choice, not
@@ -249,9 +213,8 @@ structure Iface where
   look at storage duration, and these are objects of static storage
   duration because the slice refuses `_Thread_local`), with their
   extent (`VolExtent`: the size their type gives them,
-  or, for an object of no C size, the symbol table's size, a whole number
-  of the recorded `k`, which is the element's scalar size for an array
-  of unknown length whose element has one and `1` otherwise, `volsFit`). Their bytes are the volatile ranges of the
+  or, for an object of no C size, the symbol table's size, a positive
+  multiple of the recorded `k`, `volsFit`). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
   an input of the steps. -/
   vols : List (Label × VolExtent)
@@ -737,14 +700,10 @@ structure Boundary (I : Image) : Prop where
   frame) cannot step over it (the spike's `hguard`). -/
   guard : I.base.guardLo + guardMin ≤ I.base.stackLo
 
-/-- Every object symbol of the symbol table that has the label of an
-object our units declare and no unit defines (`F.objs`) is at least as
-large as each of its declarations (`objsFit`). The check asks for no
-such symbol: a label with none, or with only a symbol marked as a
-function, passes it; that the label resolves to an address, aligned to
-the declarations' alignment, with the declared extent inside a foreign
-piece that is not `.text`, and has an object symbol, is `declsFit`'s
-(a). The C semantics gives such an object a block
+/-- Every object symbol with the label of an object our units declare
+and no unit defines (`F.objs`) is at least as large as each of its
+declarations (`objsFit`); that such a symbol exists, and where it lies,
+is `declsFit`'s (a). The C semantics gives such an object a block
 of the declared size (`C.InitBlock.objEnv`), whose bytes the environment
 does not change unlisted; a foreign definition smaller than the
 declaration would leave bytes the units may access but the environment
@@ -843,20 +802,17 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
   (ourMentionsOf L).all fun l => (addrNat L l).isSome
 
 /-- **Every volatile object of no C size has the extent of a foreign
-object** (`volsFit`): an object of no C size (`VolExtent.elems k`:
-`C.objSize` is `none` and no declaration gives it a size, for example an
-array of unknown length that no declaration completes; `k` is the
-element's scalar size for such an array whose element has one, and `1`
-otherwise, as `volsOf` records it) takes its extent from the symbol table (`volRangesOf`), and the C semantics gives it a
+object** (`volsFit`): an object of no C size (`VolExtent.elems k`, as
+`volsOf` records it) takes its extent from the symbol table
+(`volRangesOf`), and the C semantics gives it a
 size the environment chooses, positive and a multiple of `k`
 (`C.InitBlock.objEnv`; C17 6.2.6.1p2, 6.2.5p20, 6.7.6.2p1). Rather than
 trust the symbol table, the loader assumption asks of each such object
 `l`, with `n` its symbol's size (`symSize`):
 
-* `0 < k`, `0 < n` and `n % k = 0`: a positive multiple of the
-  recorded `k` (with the fallback `k = 1`, any positive size; a symbol
-  of size zero would give an empty range and leave the object's bytes to
-  untagged accesses);
+* `0 < k`, `0 < n` and `n % k = 0`: a positive multiple of `k` (a
+  symbol of size zero would give an empty range and leave the object's
+  bytes to untagged accesses);
 * its symbol is an object (`SymDef.func = false`);
 * if it has an address `a`, then `[a, a + n)` lies inside one foreign
   piece that is not `.text` (so it is neither our units' storage nor the
@@ -865,19 +821,12 @@ trust the symbol table, the loader assumption asks of each such object
   at its declared size, and of `F.objAligns` that `F.objs` does not list
   (an array of unknown length that no declaration completes, volatile
   or not; Codex's fifth review) at its symbol's size, and of every other
-  such object. Disjointness is asked only of an object of another
-  label that has an address (`addrNat`). Compared with such an object
-  of `F.objAligns` that `F.objs` does not list, the check fails when
-  that object's symbol's size is zero, or not a multiple of the `k` its
-  entry records (the element's scalar size for an array of unknown
-  length whose element has one, `1` otherwise, as `objAlignsOf` records
-  it): the
-  symbol table does not give its extent, which `C.InitBlock.objEnv`
-  makes positive and, for a scalar element, a multiple of its size
-  (Codex's sixth and seventh reviews). Unlike the first item, which every `VolExtent.elems` entry
-  must meet directly, this asks nothing of an object of `F.objAligns`
-  that no volatile object at an address is compared with (a symbol of
-  size zero passes when the interface has no volatile object).
+  such object, where both are placed. Compared with an object of
+  `F.objAligns` that `F.objs` does not list, it also asks that object's
+  symbol's size to be a positive multiple of its row's `k` (`volsFit`'s
+  `apart`): the symbol table does not give its extent otherwise
+  (Codex's sixth and seventh reviews). An object of `F.objAligns` that no placed volatile
+  object is compared with is not checked.
 
 An object of the interface with a C size (`VolExtent.size n`, ours or
 foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
@@ -922,11 +871,8 @@ def volsFit (L : Link.Linked) (F : Iface) : Bool :=
 with interface `F`, of profile `prof` (`Link.Profile`: an executable by
 default, or a shared object): the linked program's (`Link.LinkLoaded`: well formed,
 `X64.Loaded` of its image, its initial data), the boundary's, the fit of
-the foreign objects (`objsFit`), the link checks of `declsFit` (the
-placement of the foreign definitions of the units' sized object
-declarations and of their functions, and, for a declaration with no
-size, only that its address is a multiple of its alignment, with the
-addresses of the labels our pieces mention), and the extents of
+the foreign objects (`objsFit`), the placement checks of `declsFit`,
+and the extents of
 the volatile objects (`volsFit`). -/
 structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState)
     (prof : Link.Profile := .exe) : Prop where
@@ -968,9 +914,8 @@ executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls
 `main` silently (`CStep.boot`), a call no held range records. Then the
 `.text` hull (`Image.codeLo`,
-`codeHi`: from the first linked `.text` piece to the end of the last,
-so every `.text` piece, ours and foreign, whether or not our units call
-its functions, and any gap between them), our
+`codeHi`: the hull of every linked `.text` piece, ours and foreign,
+`Link.Linked.hull`), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
 symbol's address and size: the declared extent of a sized foreign
@@ -1051,19 +996,11 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
 
 /-- The alignments and element sizes (`Iface.objAligns`) of the
 declarations without a size of the environment's objects: of every
-declaration whose type has no size in its own unit (`C.objSize` with
-that unit's composites is `none`: for example an array of unknown
-length, or a structure or union type incomplete in that unit), under
-the filter of `objsOf` (external linkage, no definition, a symbol some
-unit uses; the declaration itself need not be used in its unit). The
-element size is the scalar size of an array's element (`C.scalarSize`),
-and `1` for an element of no scalar size or a type that is no array of
-unknown length. An unused `_Alignas(32)` declaration `int a[];` beside a
+declaration whose type has no size in its own unit (`C.objSize`), under
+the filter of `objsOf`, used in its own unit or not. An unused
+`_Alignas(32)` declaration `int a[];` beside a
 used `int a[4];` still asks the environment's `a` to be 32-aligned
-(`C.InitBlock.objEnv`), and an unused non-defining declaration of `s`
-of type `struct S`, with `S` incomplete in its unit, contributes a row
-when another unit uses `s`, whether or not some unit's declaration gives
-`s` a size (then `objsOf` lists it too). -/
+(`C.InitBlock.objEnv`). -/
 def objAlignsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&

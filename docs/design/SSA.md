@@ -1673,12 +1673,11 @@ node and then on every type it records (`table_complete`, and
 
 ### 6.3 Tiling, termination and composition
 
-The tiler is maximal munch over each expression tree: at each node
-other than a temporary (a leaf, which always takes its baseline rule,
-`Select.pick`) it collects, in list order, the optional rules whose pattern matches and
-whose side condition holds, takes the one with the largest pattern (the
-first of the largest, in list order), tiles the holes'
-subexpressions recursively, and with no such rule uses the baseline rule.
+The tiler is maximal munch over each expression tree (`Select.pick`,
+`Select.munch`): at each node other than a temporary it takes the
+largest matching optional rule, else the baseline rule, and tiles the
+holes' subexpressions recursively; a temporary always takes its
+baseline rule.
 
 * **Termination**: holes bind strict subterms (the matcher returns them
   with `sizeOf` proofs), so tiling is well-founded on the expression's
@@ -1731,12 +1730,9 @@ from 0, so machine SSA (the last bullet above) was not established. The
 settled details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
-  `opt`; at each node other than a temporary it collects those that
-  match and accept, in list order (`Select.candidates`), and takes the
-  one with the largest
-  pattern, the first of the largest on a tie (`Select.munch`, folding
-  `Select.larger`), and with none `baselineFor` of the node's
-  signature; it is well-founded on the expression's size
+  `opt`, takes the largest that matches and accepts at each node other
+  than a temporary (`Select.munch`), and with none `baselineFor` of
+  the node's signature; it is well-founded on the expression's size
   (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).

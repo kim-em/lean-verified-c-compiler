@@ -234,19 +234,13 @@ symbol's label is erased when its definition is preempted, `erase`, and
 the name would then resolve to the winner's address; Codex's first
 review). Any other label of the link is distinct
 (`LinkError.duplicateLabel`). The other entries are dropped. No step
-reads the table (`Linked.vols`): since abi-match PR C2c the open
-semantics has no volatile-access gate, and the volatile accesses at the
-target are related to the source's `C.Event.vol` events by
-`Abi.AccsMatch`, so a dropped entry changes no step
-(docs/TARGET-SEMANTICS.md, *The table*). There an access left unmatched
-to a volatile event may be skipped if it touches none of the static
-volatile ranges (`Open.volRangesOf`), and ends the block with
-`forbidden` if it touches one; an access matched to a volatile event
-may lie inside them (`AbiTests.evMatch_rmw`) or outside them (an
-automatic volatile object's, `AbiTests.evMatch_vol_read_outside`).
-`AccsMatch` has no case for a volatile atomic exchange's one
-`C.Event.volRMW`, so no machine event matches it; the intake refuses
-every atomic operation (`slice.atomic`). -/
+reads the table (`Linked.vols`): since abi-match PR C2c the target's
+accesses are related to the source's volatile events by `Abi.AccsMatch`
+alone, whose static volatile ranges (`Open.volRangesOf`) decide only
+what an unmatched access does, so a dropped entry changes no step
+(docs/TARGET-SEMANTICS.md, *The table*). `AccsMatch` has no case for
+`C.Event.volRMW`; the intake refuses every atomic operation
+(`slice.atomic`). -/
 def ownVols (c : Component) : List (Label × VolAcc) :=
   c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 

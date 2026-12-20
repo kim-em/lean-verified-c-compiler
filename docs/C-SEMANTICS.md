@@ -2417,23 +2417,12 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
-collects the candidate pairs of those (`Driver.CLinkCheck.candidate`,
-following member types by `memberPairs`) and decides their
-compatibility soundly, though possibly incompletely (a greedy
-correspondence of union members can miss one the model admits,
-*Type compatibility*). The relation it decides (`Linked.CompatTy`,
-`C.CompMatch`) compares by tag and kind,
-and, where both are complete, member by member, by names, offsets,
-bit-field layouts and types compatible by the model's rules
-(`C.memberMatch`, `qtCompatIn`, with their restrictions, such as two
-complete enumerated types having the same compatible integer type,
-*Type compatibility*), and with the same size
-and alignment. That is C17 6.2.7p1 with this
-model's layout requirement added (`struct S { char tag; char data[]; }`
-and the same with `char data[1]` are compatible in C17, of sizes 1 and 2,
-and not compatible here) and the members' alignment specifiers left out, which
-`memberMatch` ignores (*Type compatibility*); so the comparison is not
-what the restriction keeps out. The
+decides `Linked.CompatTy` on those (`Driver.CLinkCheck.candidate`,
+`memberPairs`), soundly though possibly incompletely, and that relation
+(`C.CompMatch`, `C.memberMatch`) is C17 6.2.7p1 with this model's
+layout requirement added and member alignment specifiers left out
+(*Type compatibility*), so the comparison is not what the restriction
+keeps out. The
 reasons differ by type. An enumerated value is carried through its
 compatible integer type, but no rule loads through a non-bit-field
 lvalue of enumerated type (a character lvalue can read its
@@ -9322,16 +9311,12 @@ erased.
 review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
-block for: the startup memory of the main statements (`Main.ImageStart`)
-has only the static objects' blocks, one per symbol of the source link
-model (`C.Linked.syms`, functions included; not the ELF symbol table,
-whose foreign objects can have extents in `Open.objRanges` and no
-block), then one per string literal of the units (`C.Linked.strs`;
-`Linked.statics`; `Main.ImageMem` puts `m.next` at their number). A
-startup memory with `C.InitMem` alone may also hold blocks of the
-environment's own storage (`EnvStatic`), shared and exposed, one of
-which a return of `&x` could rebuild with no announcement; `ImageMem`
-leaves them out. The private static is, in the case this
+block for: the startup memory of the main statements has only the
+static objects' blocks (`Main.ImageMem`, `C.Linked.statics`: the source
+link model's symbols, not the ELF symbol table's, and the string
+literals), not the blocks of the environment's own storage that
+`C.InitMem` alone allows (`EnvStatic`), one of which a return of `&x`
+could rebuild with no announcement. The private static is, in the case this
 paragraph describes, no symbol of the link model, so it contributes no
 extent to `objRanges` under its own name. That does not put it outside
 the footprint (between two `.text` pieces it lies in the `.text` hull,
@@ -9374,24 +9359,12 @@ behaviour of the units, so the safe-program corollary can apply.
 `Target/ForeignStaticTests.lean`: `announce_source`, `announce_step`,
 `unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
 `announce_target`. Under `Contract.any` (or any contract allowing the
-return without the announcement), when the response takes
-`Step.extRet` (not when it breaches a stack announcement, `RetBreach`,
-which is `envBad`, or is impossible, *The environment*), the returned
-address is rebuilt from the candidate blocks live and exposed in the
-memory after its operations (`C.OfAbi.ptr`, `Mem.IntToPtr`). With none, as in `unannounced_no_provenance`, whose
-memory has no block, the pointer has empty provenance and an access
-through it (the load of `*p`, not `&*p`) is undefined in the model, although `x` is live and the
-pointer valid in C (6.2.4p2, 6.5.3.2p4): a restriction of the guarantee
-(restriction 8 (d)), not undefined behaviour of the program. The
-guarantee ends at the first use the model's pointer cannot support,
-such as that access, not at the return: in `int *p = get(); tick(); return *p;` the call of `tick`
-and its events come first, and a caller that discards `get()`'s result
-need never leave the guarantee. An exposed
-neighbour that ends at the address gives it one-past provenance, which
-supports no access, or, with an exposed object that begins there, an
-ambiguity; one that begins there or contains it (an announced `s`
-whose member `&s.x` is returned, `Mem.IntToPtr.one` at that offset)
-can be dereferenced where the access fits it (restriction 8 (d)). What
+return without the announcement), a return that takes `Step.extRet`
+gives a pointer rebuilt from the blocks exposed after its operations
+(`C.OfAbi.ptr`, `Mem.IntToPtr`), not `x`'s. With no candidate
+(`unannounced_no_provenance`), an access through it is undefined in the
+model although valid in C (6.2.4p2, 6.5.3.2p4): restriction 8 (d) ends
+the guarantee at that access, not at the return. What
 an announcement cannot describe is restriction 8.
 
 **The checking functions** (`__memcpy_chk` and the others) have the
@@ -9922,20 +9895,11 @@ template rather than through an operand. Two cases:
   the environment's contract violation, which no contract can permit.
   A block that only produces its address (`leaq s(%rip), %0` with an
   `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
-  nothing, but, if `s` is still unexposed when the output is decoded,
-  the address it gives back does not get `s`'s provenance in the
-  semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
-  which finds only exposed objects (an earlier conversion of `&s` to an
-  integer through `Mem.PtrToInt`, `(uintptr_t)&s`, C17 6.3.2.3p6,
-  exposes `s` in the model's provenance rules, where a conversion to
-  `_Bool`, `Conv.toBool`, which only tests the pointer, does not; the output is then rebuilt to `s` where `s` is the
-  only candidate, and where an exposed object ends at `s`, to an
-  ambiguity, `.amb`, which a use that needs a block can resolve to one of
-  the two, while `p + 0` keeps it, `Mem.PtrAdd.ambZero`, and `if (p)`
-  tests it without choosing, `Mem.ptrTruth`), so `p` does not designate
-  `s` (it is decoded from the other exposed candidates, if any,
-  restriction 8 (d)), and a load or store through it to reach `s` is
-  undefined in the semantics (`&*p` accesses nothing), although it is `s` in
+  nothing, but `OfAbi` decodes a pointer output through `Mem.IntToPtr`,
+  which considers only exposed blocks: unless an earlier `Mem.PtrToInt`
+  exposed `s` (`(uintptr_t)&s`, C17 6.3.2.3p6), `p` is decoded from the
+  other exposed candidates, not as `s`, and a load or store through it
+  to reach `s` is undefined in the semantics, although it is `s` in
   the compiled program. Such a program is not covered past that use
   (restriction 15).
 
@@ -10316,22 +10280,13 @@ extern struct s g;` included (6.7.2.3p8), as long as it is compatible
 with the others and its alignment divides the definition's (C17
 6.7.5p8 also asks that `_Alignas` specifiers be equivalent, which
 neither this nor the driver's link check sees: the elaborated units
-record, for each declaration, the strongest alignment its `_Alignas`
-specifiers give and the strongest its `aligned` attributes give
-(`DeclLoc.alignas`, `DeclLoc.gnuAligned`: `_Alignas(4) _Alignas(8)`
-records 8, `_Alignas(0)` alone none), but both compare only the
-effective alignment;
+record each declaration's explicit alignments (`DeclLoc.alignas`,
+`DeclLoc.gnuAligned`), but both compare only the effective alignment;
 docs/TRUST.md, issue #91); the units
 were elaborated for the
-same target; an old-style definition (a K&R one, `knr = true`, or
-`int f() { ... }` when no declaration of it in its unit has a
-prototype, which the frontend gives no prototype and `knr = false`;
-when its unit also declares `int f(void);`, before or after the
-definition, the frontend keeps the composite type, prototyped, as the
-function's, C17 6.2.7p3 and p4 for a declaration after a visible one,
-merging the unit's declarations into one entry also when the definition
-comes first, so `int f() { ... }` is then no old-style
-definition here, while a K&R one stays one) agrees with
+same target; an old-style definition (a K&R one, or `int f() { ...
+}` whose unit has no prototyped declaration of it, before or after it:
+`Linked.WF.knrProto`, C17 6.2.7p3, p4) agrees with
 every declaration of it that has a prototype: no ellipsis, as many
 parameters, each compatible with the promoted type of the definition's
 parameter (6.7.6.3p15, 6.2.7p2; `Linked.WF.knrProto`,
@@ -10419,17 +10374,11 @@ are compatible, `compat_packed_layout`); a structure's members correspond in ord
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's recorded alignment (`Member.align`) is not compared
-(`compat_member_align`). Nor are a member's alignment specifiers,
-which the frontend keeps apart from it (`Member.alignas`,
-`Member.gnuAligned`: `_Alignas(4) int x` and `int x` both have
-`align` 4, and only the first has `alignas`): `memberMatch` ignores
-them, where C17 6.2.7p1 asks a member declared with an alignment
-specifier to correspond to one declared with an equivalent one. The
-driver's source path refuses them on
-members, scanning the retained syntax tree after elaboration and the
-intake's decision, in system headers too, but for GCC's exact
-definition of `max_align_t`, whose members' `aligned` attributes it
-admits (`Driver.alignedMemberAt`, *Structures and unions*). `Member.align`
+(`compat_member_align`). Nor are a member's alignment specifiers
+(`Member.alignas`, `Member.gnuAligned`), which `memberMatch` ignores
+where C17 6.2.7p1 asks for equivalent ones; the driver's source path
+refuses them on members but for GCC's `max_align_t`
+(`Driver.alignedMemberAt`, *Structures and unions*). `Member.align`
 always holds the effective alignment the target layout gives, and in the
 units of the source path, the scan's `max_align_t` apart, no member has
 a written specifier (a frozen AST's can hold a
@@ -11766,14 +11715,9 @@ definition, and every symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
 that a definition refers to, but a lone `visibility` of `default` or
 `hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).
-An `aligned` attribute is no symbol attribute. On an object it is
-recorded in the object's alignment, which the layout checks judge
-(`Slice.checkAlign`; for a structure or union, or an array of them,
-also `Slice.checkCompObj`, against its layout's alignment); on a
-function it is a requested code alignment (`FunctionDecl.align`), which
-`Slice.checkFunction` refuses on a definition (`slice.align`) and
-admits on a declaration only (C17 6.7.5p2 forbids `_Alignas` on a
-function). It does not
+An `aligned` attribute is no symbol attribute: the alignment checks
+judge it (`Slice.checkAlign`, `Slice.checkCompObj`, and for a
+function's code alignment `Slice.checkFunction`). It does not
 look at the attributes of other declarations. Those that are inert in
 the link (`Linked.inertObj`, `Linked.inertFun`: no typed initialiser
 refers to them and their symbol is no symbol of the link) have no
@@ -12246,13 +12190,10 @@ numbers here are C17's (unchanged from C11).
   strings the `argv` pointers point to, each string's block is revealed
   at its address on the stack, and the block of `argv` at `%rsp + 8`,
   its `8 (argc + 1)` bytes those pointers and the null pointer. The
-  target's boot (`Open.CStep.boot`) is a silent step through a call in
-  (`Step.callIn`) at the address of the label `main` with no listed
-  environment operations; it leaves the argument registers unconstrained
-  and checks no C signature; that `main` returns `int` and takes no
-  parameters is the
-  freestanding driver's check (`mainProblem`) and a premise of the proposed
-  whole-program corollary, not of the target semantics.
+  target's boot (`Open.CStep.boot`) enters the label `main` by a silent
+  call in and checks no C signature: `int main(void)` is the
+  freestanding driver's check (`mainProblem`) and a premise of the
+  proposed whole-program corollary, not of the target semantics.
 
 ## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
 
@@ -12453,16 +12394,9 @@ undefined). Model choices are marked *(choice)*.
   the function (with external linkage) so (`Linked.NoreturnFn`, 6.2.2p2:
   the same function; `noreturn_cross_unit`), and also when the
   environment defines the function: a return from it that its contract
-  allows, whose operations apply (`Mem.EnvOps`), whose result is a value
-  of the return type (`OfAbiRet`) and that breaches no stack
-  announcement (`RetBreach`) is undefined after its event
-  (`Step.extRetNoreturnUB`, `noreturn_ext_ret_ub`). One that breaches
-  one (`RetBreach`), after operations that apply and with a result of
-  the right shape (`RetShape`), is the environment's fault (`envBad`);
-  which of the other bad returns
-  are faults, impossible, or undefined by a placement failure
-  (`Step.envPlaceUB`), is `EnvViolation`'s and that rule's to say; a
-  result of the wrong shape (`RetShape`) makes the return impossible.
+  allows and that `Step.extRet` would take is undefined after its event
+  (`Step.extRetNoreturnUB`, `noreturn_ext_ret_ub`); which bad returns
+  are the environment's fault or impossible is `EnvViolation`'s to say.
   C11 makes it so for a function declared `_Noreturn` (and C23 for
   one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
   return"), so the semantics treats the three alike *(choice)*. The
@@ -14166,44 +14100,23 @@ that is no remainder node of an elaborated function body
 `ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
 initialiser of an integer object outside an allowlist of tokens
 (`Driver/BoolInit.lean`, PR #53). The elaborated unit has two
-representations of a static initialiser: the flattened data items,
-relocations included (`GlobalInit.flat`), which hold the folded value, and the typed
-initialiser (`GlobalInit.typed`), whose expressions `C.InitExprsOK`
-evaluates, asking that no reachable reduction of them be undefined
-(`StaticExprUB`, `RedWrong`), not that they reduce to a value. A conversion of a pointer to `_Bool` that is the whole
-initialiser of a `_Bool` scalar (an object, or a `_Bool` member or
-element of an aggregate) stays in the typed part (since
-kim-em/lean-c-frontend#68), with its pointer operand's pointer
-additions, pointer conversions, decays and `&` (`foldPtrConds`), but
-for the erasures below: `int
-a[2]; _Bool f = a + 100;` has the flattened byte 1 and the typed
-`(_Bool)(a + 100)`, whose 6.5.6p8 violation `InitExprsOK` sees, and so
-does `struct S { _Bool b; }; struct S s = { a + 100 };`. That needs a block for `a`: the symbols a
-unit declares and uses are those its function bodies and its
-initialisers' flattened addresses name (`C.usedSyms`), not its typed
-initialisers, so for `extern int a[2]; _Bool f = a + 100;`, with `a`
-defined only by foreign code and named by nothing else, `a` has no
-block, the typed expression stops at `a` (`Red.globalVar` resolves no
-block) before the addition, and `InitExprsOK` holds (TODO: the typed
-initialisers' references among the used symbols). The typed part
-likewise keeps a pointer-width conversion of an address constant to an
-integer at the top of a scalar (`(unsigned long)((a + 100) - 100)`
-keeps its additions). What the frontend erases, in both
-representations and without checking its pointer arithmetic (6.5.6p8)
-or its index's overflow, is every evaluated operand it reduces to a
-number: an operand of `StaticInit.evalArith` (a conversion to `_Bool`
-below the top included), and, in a kept pointer operand, an index, a
-constant integer converted to a pointer, or a conditional's condition (the
-selected arm kept, alone or, where its type differs from the
-conditional's, in a conditional with a constant condition and a null
-other arm), while an integer converted to a
-pointer that computes an address is rebuilt as the pointer of that
-address from its witness (`foldPtrConds`, `addrSum`: `(int *)((unsigned
-long)a + ((a + 100) - (a + 100)))` becomes `a`, both additions lost). So `int x =
+representations of a static initialiser, the flattened data items
+(`GlobalInit.flat`) and the typed initialiser (`GlobalInit.typed`), in
+which `C.InitExprsOK` looks for reachable undefined behaviour. The
+frontend keeps some pointer arithmetic in the typed part (since
+kim-em/lean-c-frontend#68: a top-level conversion of a pointer to
+`_Bool`, or a pointer-width one to an integer, with its operand as
+`foldPtrConds` leaves it) and reduces the rest of what it evaluates to
+values, unchecked (6.5.6p8), in both (`StaticInit.evalArith`,
+`foldPtrConds`, `addrSum`). So `int a[2]; _Bool f = a + 100;` keeps
+`(_Bool)(a + 100)`, whose violation `InitExprsOK` sees, while `int x =
 (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
-(_Bool)(a + 100) ? a + 1 : a;` would hide undefined behaviour; an
-operand that is not evaluated has none to hide (C17 6.5.13p4,
-6.5.14p4, 6.5.15p4) (the elaborated
+(_Bool)(a + 100) ? a + 1 : a;` would hide it. A kept operand is
+checked only where its symbols have blocks: `C.usedSyms` counts the
+flattened addresses, not the typed initialisers, so with `extern int
+a[2];` defined only by foreign code and named nowhere else the typed
+expression stops at `a` (`Red.globalVar`) and `InitExprsOK` holds
+(TODO: count the typed initialisers' references) (the elaborated
 program has the folded value, not the 6.5.6p8 violation). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
@@ -14276,14 +14189,8 @@ and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
 of every evaluated conversion of a pointer to `_Bool` that its folding
-erases (by the rule above, in any static initialiser), as it does for
-the top-level conversion of a `_Bool` scalar and for a top-level
-pointer-width conversion of a pointer to an integer, then a repin, with tests of an evaluated
-logical operand, `1 && (_Bool)(a + 100)`, a short-circuited one, `0 &&
-(_Bool)(a + 100)`, and a pointer conditional's condition, `(_Bool)(a +
-100) ? a + 1 : a`; the token check can then be narrowed only for what the typed
-part keeps and `InitExprsOK` reaches, which also needs the symbols the
-kept operands name to have blocks, above); a GNU `case`
+erases (above), then a repin; the token check can then be narrowed only
+for what the typed part keeps and `InitExprsOK` reaches, above); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`

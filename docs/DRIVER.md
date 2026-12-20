@@ -2421,9 +2421,8 @@ compiler detection, and each is tested:
   lean-cc's compared with gcc's rule for each unit alone, with gcc's own
   last-unit file as a control where gcc's link succeeds, and the outputs'
   kinds compared where a dependency path names an object) in the same
-  directory: both must succeed or both fail (`same_as_gcc` compares the
-  exit statuses as zero or nonzero only, so gcc's 1 and lean-cc's 2
-  agree), and standard output and every file left behind must be
+  directory: both must succeed or both fail (`same_as_gcc` in
+  `tests/driver/flags.sh` compares only zero against nonzero), and standard output and every file left behind must be
   identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
@@ -2461,10 +2460,8 @@ compiler detection, and each is tested:
   fail as an expected rejection: the check that decided the failure
   (Autoconf's last check before its error in `config.log`, CMake's
   "simple test program" output, Meson's sanity check) must show the
-  slice's refusal of the tool's own test program (lean-cc's `outside the
-  slice` diagnostic for a `.c` file, with an identifier of the current
-  `[slice.…]` format and none with an old numbered prefix such as
-  `[slice2.…]`: `check` in `tests/driver/probes.sh`). Where a tool runs
+  slice's refusal of the tool's own test program (`check` in
+  `tests/driver/probes.sh` gives the diagnostic it looks for). Where a tool runs
   `--version`, its log must contain lean-cc's version banner. The probe
   projects fail when their feature checks fail (the header check,
   `check_c_source_compiles`, `has_argument`), and each is first configured

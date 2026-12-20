@@ -622,13 +622,11 @@ through `StackInstrAt` exactly when the operation is a `StackOp` and
 every explicit memory operand addresses its stack slot (`leave`, whose
 memory accesses `Operation.memOperands` does not list, never is); `movs` and `stos`, which access memory away
 from their operands, never are this way. This characterises
-`StackInstrAt` only, not every stack access: a fault of the implicit
-stack access qualifies on its own (`ImplicitStackFault`, in
-`StackFaultAt`), whatever the explicit operands, so the return-address
-push of `call [rax]` and the push of `push qword [rbx]` are stack
-accesses although neither operation is a `StackOp` (its explicit operand
-fails `OnStack` by its base register, whatever address it computes, even
-when that register equals `rsp`), while their explicit operand's load is not. -/
+`StackInstrAt` only: a fault of the implicit stack access qualifies on
+its own (`ImplicitStackFault`, in `StackFaultAt`), so the pushes of
+`call [rax]` and `push qword [rbx]` are stack accesses although neither
+operation is a `StackOp` (its explicit operand fails `OnStack` by its
+base register), while their explicit operand's load is not. -/
 def StackOp {w : Width} (op : Operation w) : Prop :=
   match Operation.memOperands op with
   | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a

@@ -103,12 +103,10 @@ its own argument through the environment's steps and entry operations
 outcomes of `ContractOK` and `Inv` are those over the area after the
 trace (`E.area log`, as the `callIn` steps take them); `SymAddr`'s and
 `CallAdmits`'s are those over the image's area (`E.imageArea`), which
-include them. A permitted outcome can still make the call in the
-environment's violation through its layout witness: if a live
-announcement meets `[lo, top)` after the operations (`Mem.EnvMeets`),
-no `callIn` rule applies, and a response of the callee's shapes
-(`CallInShape`) is `envBad` (`EnvViolation`), which `CallInTotal`
-excuses. It quantifies over every
+include them. A permitted outcome whose layout witness a live
+announcement meets after the operations (`Mem.EnvMeets`) takes no
+`callIn` rule and can only be the environment's violation
+(`EnvViolation`), which `CallInTotal` excuses. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
 from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
@@ -470,10 +468,9 @@ the contract does not permit can only be the environment's violation
 (`Step.envBad`, to `envWrong`, which `CallInTotal` excuses): the
 `callIn` rules check `ContractOK` on the outcome they take. So the
 guarantee is about the executions through the permitted outcomes, and
-holds as soon as one exists. A permitted outcome after which a live
-announcement meets the witness's `[lo, top)` (`Mem.EnvMeets`) is
-excused the same way: no `callIn` rule takes it, and it is `envBad`
-for a response of the callee's shapes. `Inv` and `CallAdmits` remain obligations
+holds as soon as one exists. A permitted outcome whose layout witness
+a live announcement then meets (`Mem.EnvMeets`) is excused the same
+way. `Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return

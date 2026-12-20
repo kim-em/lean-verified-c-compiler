@@ -3477,13 +3477,10 @@ function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
 type with its compatible integer type too, 6.7.2.2p4), so the comparison
-is not what this keeps out. The reasons differ by type. An enumerated
-type's values are carried through its compatible integer type, but the
-semantics has no load of an enumerated member object (`memberOk`). Complex
-values have semantic rules (`Complex.lean`) and atomic objects have atomic
-operations (`Atomic.lean`), but the compiler's slice admits neither type
-(`CType.unmodelled`): their compiler support is pending. `memberOk` keeps
-these members out of the entries held by value but not of those reached
+is not what this keeps out: the semantics has no load of an enumerated
+member object, and the slice admits no complex or atomic type until the
+compiler supports them (`CType.unmodelled`). `memberOk` keeps these
+members out of the entries held by value but not of those reached
 through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then

@@ -5,15 +5,10 @@
 harnesses could pass without testing anything. Run by quick.sh; prints
 one PASS/FAIL line per test (or a SKIP line for a test the host cannot
 run: no compiler with -ftrivial-auto-var-init, no sanitizer build) and
-exits non-zero if any fails. Two checks the host cannot run print PASS
-instead, with "(skipped: ...)" in the line: the declarations-only
-object check without a built lean-cc, and the French-diagnostics
-control when gcc gives no French diagnostics. And without a compiler
-with -ftrivial-auto-var-init, the init guard's run-to-run variation
-test prints SKIP, and its later test (a delivered program that
-crashes) prints no line at all. Some aggregate checks include subcases
-only where the host has the tool (clang's live diagnostics, under
-shutil.which("clang")), and print their usual PASS line without them.
+exits non-zero if any fails. A host-dependent test the host cannot run
+may instead print PASS with "(skipped: ...)", or, under `if guard`,
+nothing; an aggregate check drops its host-dependent subcases (clang's)
+and still prints PASS.
 
 Usage: python3 -I harness_test.py
 """

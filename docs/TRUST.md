@@ -1750,18 +1750,11 @@ assumes of the other code in the process:
   the link placed, so a section `--gc-sections` discarded is not one.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
-  milestone 4: every volatile object of no C size has an object symbol
-  whose size is a positive multiple of the recorded `k`, the scalar
-  size of an array's element, or 1 for an element of no scalar size or
-  an object that is no array (`Open.VolExtent.elems`,
-  `Open.volsOf`, `Open.objAlignsOf`), and at an address lies inside
-  one foreign non-`.text` piece; and the extent `[a, a + n)` of every
-  volatile object at an address lies wholly before or after
-  (`a + n ≤ a'` or `a' + n' ≤ a`) that of each other label at an
-  address in three lists: `Open.Iface.objs`, the entries of `vols` of
-  no C size, and the entries of `objAligns` whose labels `objs` does
-  not list, the last also with a symbol size that is a positive
-  multiple of each `k` their rows record (`Open.volsFit`); it
+  milestone 4, `Open.volsFit`: the symbol table must give each
+  volatile object of no C size an extent, sized as the recorded `k` of
+  `Open.VolExtent.elems` asks and, at an address, in one foreign data
+  piece, and each volatile object's extent must keep apart from the
+  other declared objects' extents that `volsFit` lists; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -2028,10 +2021,9 @@ assumes of the other code in the process:
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): since PR C2c every
   instruction of ours that makes data accesses is one machine event
   listing them, from the accesses Kraken's step asks for
-  (`Target.OutA`, `Open.memLabel`): the label of `Open.Step.exec`, and
-  of the rules that end in a fault or an unmodelled instruction
-  (`Open.Step.guard`, `trap`, `hwFault`, `unimpl`), which carry the
-  accesses granted before it. The trusted matcher `AccsMatch`
+  (`Target.OutA`, `Open.memLabel`, the label of every `Open.Step` rule
+  that fetches one of our instructions, one that ends in a fault
+  included). The trusted matcher `AccsMatch`
   (*Volatile accesses* above, under the ABI matching) decides which of
   them are the source's volatile events. A volatile event matches an
   access of its kind, address and bytes (`AccsMatch.vol`), with no test

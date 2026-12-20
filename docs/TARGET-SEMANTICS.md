@@ -418,13 +418,11 @@ Steps:
   when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
   the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
   moves the address (`rcx = 64` accesses `rsp`). At a narrower address
-  size the rule is the same equality of final addresses, the word
-  offset being added modulo `2^aw.bits` before the zero extension
-  (`StackAddr`, `opAddrOff`: a word offset of `2^32` bytes, from
-  `bt qword [esp - 8], rcx` with `rcx = 2^35`, vanishes there, and an
-  index can cancel a word offset); for `bt dword [esp - 8], ecx` it
-  comes to two conditions: it is a stack access exactly when the 64-bit
-  baseline `rsp - 8` lies below `2^32` and `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
+  size the same equality of final addresses decides
+  (`X64.StackAddr`, the offset added at the address size by
+  `X64.opAddrOff`): `bt dword [esp - 8], ecx` is a stack access exactly
+  when the 64-bit baseline `rsp - 8` lies below `2^32` and
+  `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
   witnesses it (an instruction's implicit stack access is classified on
@@ -445,11 +443,8 @@ Steps:
   bit index access their operand displaced by the word offset. `lea` and
   `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` and it has no segment
-  override (`OnStack`; any index and displacement, and `StackAddr` then
-  checks the address; any segment override excludes the explicit
-  operand, whatever the segment's base: `gs:[rsp]` is not on the stack
-  even with a zero `gs` base, when it accesses the bytes `[rsp]` does);
-  or the fault is that of the instruction's
+  override, whatever the segment's base (`X64.OnStack`; any index and
+  displacement, and `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -1397,33 +1392,20 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 ## Volatile accesses (milestone 4; decision 50, `Target/X64/Open.lean`, `Event.lean`, `Abi.lean`)
 
-A volatile event of the C semantics has one of two forms:
-`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
-or `C.Event.volRMW addr old new`, the one event of a step of
-`C.AtomicVolStep.exchange`, whose premises give the node (an
-`.atomicExchange` without `buffer`), its access and its values
-(docs/C-SEMANTICS.md, *Atomics*). Which node, if any, an exchange
-builtin becomes (that one, a buffer form, which has no rule, or a
-`libatomic` call) is the frontend's lowering (its `Elab/Body.lean`).
-Which accesses make events is the
-profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
-(N1570's p7)):
-the initialisation of a volatile structure or union object, for one,
-is no event when the object is static (its bytes are in the startup
-memory, `C.InitMem`, before the trace starts). For an automatic one,
-an initialiser list zeroes it with no event (`Step.initAgg`); a single
-expression for the whole object (`volatile struct S dst = src;`,
-`C.wholeInit`, C17 6.7.9p13) does not zero it (`Step.initS`), and its
-store has no rule
-(`Step.initAggV` asks for no volatile part); and a scalar member's store
-is an event only when the member's own type is volatile
-(`Step.initVol`: the enclosing object's qualifier is not inherited,
-`subobject`); a structure or union member's store there has no rule
-(`Step.initStore`, `volAbove`). *Matching* below has no case for
-`volRMW`, so no machine event matches it; the intake refuses every
-atomic operation (`slice.atomic` on the AST, and on the source path
-the driver's frontend profile, `profile.atomics`, before the slice
-check; tests/intake/reject/atomic-buffer.c). An ordinary and a volatile access
+A volatile event of the C semantics is `C.Event.vol write addr v`
+(docs/C-SEMANTICS.md, *Volatile accesses*) or `C.Event.volRMW addr old
+new`, the one event of a volatile atomic exchange
+(`C.AtomicVolStep.exchange`; docs/C-SEMANTICS.md, *Atomics*). Which
+accesses make events is the profile's (docs/PROFILE.md, *Volatile*,
+C17 5.1.2.3p6 and 6.7.3p8 (N1570's p7)): the initialisation of an
+automatic volatile structure or union object, for one, makes an event
+only for a store to a scalar subobject whose own type is volatile
+(`C.Step.initVol`; the other initialisation rules are `C.Step.initS`,
+`initAgg`, `initStore` and `initAggV`), and a static object's bytes are
+in the startup memory (`C.InitMem`), before the trace starts.
+*Matching* below has no case for `volRMW`, so no machine event matches
+it; the intake refuses every atomic operation (`slice.atomic`, and on
+the source path the driver's `profile.atomics` first). An ordinary and a volatile access
 can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target
 does not try: every data access of ours is in a machine event (*Labels*
 above), and the trusted relation decides which accesses are the source's
@@ -1670,25 +1652,20 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares and uses (a use is a reference `C.usedSyms` finds: in the
-  body of one of a unit's function definitions, or as an address in the
-  flattened initialiser of one of its object definitions, so `&x` in
-  `extern int x; _Bool b = &x;`, which only the typed initialiser keeps,
-  its flattened form being the byte 1, is none; docs/C-SEMANTICS.md,
-  *Linkage attributes and inline definitions*; a global only declared
-  counts as undeclared) is in
+  declares and uses (a use as `C.usedSyms` defines it, from function
+  bodies and flattened initialisers, so a reference only a typed
+  initialiser keeps is none; a global only declared counts as
+  undeclared) is in
   the footprint where the linked model keeps
   its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
   symbol of modelled size 0, a writable assembly `count` with no
-  `.size`, say, reserves no byte). When a foreign function returns its
-  address, a response announcing a span that meets that extent can be
-  a target step (`Open.Ops.alloc` has no footprint check); in the
-  source, under the statements' premise that `E.imageArea` covers the
-  footprint, the allocation is a bad operation
-  (`C.Mem.EnvBadOps.allocBad`) when the operations before it are
-  permitted, and the return is then a violation (`C.EnvViolation`, which
-  also asks the return's shape, `RetShape`), so the guarantee ends at
-  that return (`Open.footprint`); outside the
+  `.size`, say, reserves no byte). A foreign function returning its
+  address may announce a span meeting that extent on the target
+  (`Open.Ops.alloc` has no footprint check); in the source, with
+  `E.imageArea` covering the footprint (`Open.footprint`), such an
+  announcement is a bad operation (`C.Mem.EnvBadOps.allocBad`) and the
+  response is classified by `C.EnvViolation`, so the guarantee need not
+  reach past it; outside the
   image area, an announcement is still subject to the allocation's
   other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
   8 (d)).

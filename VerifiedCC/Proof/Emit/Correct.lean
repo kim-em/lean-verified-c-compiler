@@ -53,24 +53,20 @@ This file reduces it to per-step obligations, and proves the reduction.
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
-  the source's live allocations of the environment a sublist of the
-  target's (the source forgets a stack buffer, `heapDrop`, that the
-  target keeps) and none in the stack the running chain holds
-  (`HeapOK`), and memory equal outside the bytes a program access may
-  not touch (`MemAgree` at `Mx.accReserved`: the reserved bytes but for
-  those of a pending call's argument window that a live allocation of
-  the environment covers; the environment's private bytes included). Waiting states match with
-  the pending calls (`Pend`), the source's live allocations a sublist of
-  the target's, the bound `sp` at `Open.bound`, and memory
+  the source's live allocations of the environment as `HeapOK` relates
+  them to the target's (the source forgets stack buffers, `heapDrop`),
+  and memory equal outside the bytes a program access may not touch
+  (`MemAgree` at `Mx.accReserved`; the environment's private bytes
+  included). Waiting states match with the pending calls (`Pend`), the
+  source's live allocations a sublist of the target's, the bound `sp` at
+  `Open.bound`, and memory
   equal outside the bytes the environment may not touch
   (`Mx.envReserved`) but for the source's share of the stack (`ECtx.O`:
   the free stack below `sp` and the pending calls' argument windows,
   outside the source's live allocations), where only the mapping agrees
-  (`WaitAgree`). A source fault matches a
-  target fault, or a running target at the entry of a function whose
-  frame does not fit, whose probes are to fault (`PFault`); halts match
-  themselves, and a target trap the source's `.trapped`; a source that
-  has gone wrong (`.wrong`, or the environment's violation, `.envWrong`)
+  (`WaitAgree`). Faults, halts and traps match as `Match` gives them (a
+  running target about to fault in its prologue, `PFault`, matches a
+  source fault); a source that has gone wrong (`.wrong`, `.envWrong`)
   matches anything.
 * **The obligations** (`EmitSim`): one field per kind of source state
   (an instruction other than a call, a direct call, an indirect call,

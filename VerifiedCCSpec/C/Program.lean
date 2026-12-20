@@ -110,14 +110,10 @@ intake (`VerifiedCCSpec/Frontend/Slice.lean`, *Programs*: a declaration is
 checked only when the unit refers to it, so an unused declaration of `double
 unused` from a header is ignored): only the symbols a unit defines, and those
 its definitions refer to, are symbols of the linked program (`unitSyms`), and
-only they have symbol blocks at startup (`Linked.syms`; the other startup
-blocks are the units' string literals', `InitMem.strs`, and the
-environment's own, `InitMem.envStatic`). Declarations still count where the
-semantics asks about every declaration of a symbol (`Linked.funDecls`): an
-unused `_Noreturn` declaration in another unit makes a return from a function
-a unit defines undefined (`Linked.NoreturnFn`, `Step.retNoreturnUB`), and,
-for a function the environment defines, a return that `extRet` would take
-(`Step.extRetNoreturnUB`). -/
+only they get symbol blocks at startup (`Linked.syms`; the other startup
+blocks are `InitMem`'s). Declarations still count where the semantics asks
+about every declaration of a symbol (`Linked.funDecls`), as
+`Linked.NoreturnFn` does. -/
 
 mutual
 /-- The global symbols an expression refers to (`var (.global s _)`,
@@ -466,13 +462,10 @@ structure Linked.WF (L : Linked) : Prop where
   parameter (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not
   any call is made through the prototype. An old-style definition is a
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
-  which the frontend gives no prototype and `knr = false` when no
-  declaration of it in its unit has one: it has no parameters, so `int
-  f(int);` does not agree with it. When its unit also declares `int
-  f(void);`, before or after the definition, the frontend merges the
-  declarations into the composite type, which is prototyped (C17
-  6.2.7p3), and keeps it as the function's type, so it is no old-style
-  definition here. A restriction: no
+  whose type, the composite of its unit's declarations (C17 6.2.7p3, so
+  `int f(void);` before or after it gives a prototype), has no prototype,
+  with `knr = false`: it has no parameters, so `int f(int);` does not
+  agree with it. A restriction: no
   parameter of such a definition has a recorded incoming type that is
   atomic and that the promotions could change (`promoChanges`: of an
   integer type of rank below `int`, `float` or an enumerated type),
@@ -673,10 +666,8 @@ the units names (the private static object of a foreign component, say),
 reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
 owns, born at time 0, of positive size (C17 6.2.6.1p2: an object is one
-or more bytes), holding bytes it chose (`InitMem.envBytes`, `EnvBytes`:
-integers, or the eight fragments, in order, of a whole relocated pointer to
-an external symbol or a block of the environment's, this one included),
-and with no volatile bytes:
+or more bytes), holding bytes it chose (`EnvBytes`, through
+`InitMem.envBytes`), and with no volatile bytes:
 the semantics records an object's volatile bytes only from a type of a
 linked symbol, and this block has none. So one the foreign code defines
 `volatile`, or one a unit only declares (a declaration of `volatile int v`

@@ -52,13 +52,12 @@ labelled statements are their `Lc` labels, `0`, ..., `n - 1`
 target.
 
 An `exit` with fewer enclosing constructs than it names becomes
-`ret none`. The output is well formed for a well-formed input
-(`Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)`, whose premise the
-pipeline checks after lowering, `checkLowered`), not for every input:
-`Lc.Ok` rules out such an `exit` and a `goto` to a label the body does
-not have (`Stmt.gotosOk`), whose jump would go to a block that does not
-exist or to one the linearisation generates (the body `.goto 0 []`
-alone jumps to its own entry block, label `0`).
+`ret none`. The output is well formed (`Cfg.Ok`) for every input that
+is `Lc.Ok` (`Linearise.ok`, whose premise the pipeline checks after
+lowering, `checkLowered`): the function is total, but a function `Lc.Ok`
+refuses can give ill-formed output: a function whose entire body is
+`.goto 1 []` has only its entry block, `0`, and its jump's edge is to a
+block that does not exist.
 
 Owner: lane B.
 -/
