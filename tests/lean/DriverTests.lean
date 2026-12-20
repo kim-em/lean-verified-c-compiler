@@ -1494,6 +1494,12 @@ def gfPre1 : String :=
   "void g(void) __attribute__((aligned(32)));\nvoid h(void) __attribute__((aligned));\n" ++
   "void k(void) __attribute__((aligned(1)));\nvoid f(void);\ntypedef void F(void);"
 
+/-- File-scope typedefs whose member, tag and parameter names are
+objects too. -/
+def gfPreNames : String :=
+  "\ntypedef struct { long value; } Value;\nlong value;\ntypedef int (*Reader)(int fd);\nlong fd;" ++
+  "\ntypedef struct tg Tg;\nlong tg;"
+
 def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *fn(long *);"
 
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
@@ -1519,14 +1525,19 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__ * __extension__ (void (*)(void)) &g",
     "({ typedef void (*K)(void); __alignof__ * (K) g; })",
     "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
-    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })"]
+    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })",
+    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))", "__alignof__(*((char *)g - (char *)g + &g))"]
     (some "alignof-function")) true
+  -- Names of a file-scope typedef declaration other than its declarator
+  -- (a member, a tag, a prototype's parameter) are no typedef names.
+  run_tac expectEq (gnuFoldAll (gfPre1 ++ gfPreNames) ["__alignof__((fd) + g)",
+    "__alignof__((value) + g)"] none) true
   -- A file-scope typedef name that a local object hides elsewhere.
   run_tac expectEq (gnuFoldAll (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }")
     ["__alignof__ * (void (*)(void)) (K) g"] (some "alignof-function")) true
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
     "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
-    "__alignof__(*((char *)0, g))", "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
+    "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
     "__alignof__(0, g)", "__alignof__(g + 0)", "__alignof__(g())", "__alignof__(({ g; }))",
     "__alignof__(f)", "__alignof__(*f)", "__alignof__(*&f)", "__alignof__(k)",
     "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
@@ -1567,6 +1578,8 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))",
     "__alignof__(*((p) + (l = 0)))", "__alignof__(*(p + sizeof(int) + (l = 0)))",
     "__alignof__(*(p + (int){0} + (l = 0)))", "__alignof__(*(fn(p) + (l = 0)))"] none) true
+  run_tac expectEq (gnuFoldAll (gfPre2 ++ gfPreNames) ["__alignof__(*(p + (fd) + (l = 0)))",
+    "__alignof__(*(p + (value) + (l = 0)))", "__alignof__(*(p + (tg) + (l = 0)))"] none) true
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 
@@ -1604,6 +1617,10 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
     "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
     "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))"] none) true
+  -- A last expression statement naming a member, tag or parameter of a
+  -- file-scope typedef declaration is an expression statement.
+  run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
+    "sizeof (({ 1L; tg; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
   trivial
 

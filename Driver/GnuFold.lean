@@ -27,20 +27,22 @@ the frontend fixes its case.
   recognises (`&g`, `g()`, `0, g`, `g + 0`: GCC and the frontend agree on
   the alignment of the value's type) nor an indirection whose pointer
   operand starts with a cast to a pointer to a type spelled with keywords
-  only (`*(char *)g`, `*(long *)&g`, `*((char *)g + 1)`, whose type is
-  not a function type, so neither GCC nor the frontend takes the
-  function's alignment; an integer cast, `*((int)0 + g)`, is no such
-  cast), and `__real__` and `__extension__` (with the cast expression
+  only and names no such function after that cast expression
+  (`*(char *)g`, `*(long *)&g`, `*((char *)g + 1)`, whose type is not a
+  function type, so neither GCC nor the frontend takes the function's
+  alignment; an integer cast, `*((int)0 + g)`, is no such cast, and in
+  `*((char *)g - (char *)g + g)` the pointer is the last `g`), and `__real__` and `__extension__` (with the cast expression
   after it) are looked through. A parenthesis that opens a name some
   `typedef` declaration of the unit declares, where that name may not be
   a type name everywhere (a block-scope typedef name, `(K) g`), is taken
   as a possible cast whose operand is unknown. Refused too, although the
   value is right, because the scan sees neither types nor scopes: an
   indirection of another shape that GCC does not fold to the function
-  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`); a subscript of
+  (`*(0, g)`, `*((char *)0, g)`, `*(F *)g` with `typedef void F(void)`); a subscript of
   such a cast (`((char *)g)[1]`, `0[(char *)g]`); an operand that
-  names the function only in an index (`a[sizeof(&g)]`) or in an
-  unselected generic association; and a name of a block-scope object
+  names the function only in an index (`a[sizeof(&g)]`) or in a
+  generic selection (an unselected association, or a selected rvalue,
+  `_Generic(0, int: &g)`); and a name of a block-scope object
   that hides the function. A function's alignment is that of all its
   declarations (`FunctionDecl.align`), so an `aligned` declaration after
   the `__alignof__`, which GCC does not see there, also counts.
@@ -61,7 +63,9 @@ the frontend fixes its case.
   (`*(char *)(p = 0)`, `*(char *)(p = &y)`: 1 for both), nor an offset
   with a side effect (`*(char *)(p += (i = 0))`: 1 for both), and it
   refuses a nonzero subscript (`((char *)(p = q))[1]`, `1[(char *)(p =
-  q)]`: 1 for both) as it does a zero one; it also refuses an assignment in the left operand of a comma
+  q)]`: 1 for both) as it does a zero one, nor a narrowing cast on the
+  way (`*(char *)(int)(long)(p = q)`: 1 for both), nor the address of
+  an element (`*(char *)&(p = q)[0]`: 8 for both); it also refuses an assignment in the left operand of a comma
   under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
   frontend 8, another wrong value). It pairs the assignment with any
   possible cast before it at a smaller depth (`Scan.maybeCast`: a
@@ -92,14 +96,19 @@ the frontend fixes its case.
   with `typedef int F(void);`; a file-scope typedef name of another type
   that no block redeclares is not one; an identifier anywhere in a
   block's typedef declaration counts as redeclared), and a block item
-  that starts with a typedef name of the unit as both a declaration and
+  that starts with a typedef name of the unit (a file-scope one, or any
+  identifier of a block's typedef declaration) as both a declaration and
   an expression. It refuses some right values: an expression statement
-  of type `void` or of the same size (`({ (char)1; typedef int T; })`),
-  a parenthesised object declarator (`int (x);`), a labelled null
-  statement (taken as a null statement), and a statement expression in
-  an unselected generic association. Outside those operands the
-  frontend refuses such a statement expression used as a value, and its
-  type is not observed otherwise.
+  of type `void`, or under `sizeof` of the same size (`sizeof (({
+  (char)1; typedef int T; }))`; a generic selection on it is wrong), a
+  parenthesised object declarator (`int (x);`), a labelled null
+  statement or a GNU `fallthrough` attribute statement (taken as a null
+  statement), and a statement expression in an unselected generic
+  association. Outside those operands the frontend refuses such a
+  statement expression used as a value, and its type is otherwise
+  observed only by `__builtin_constant_p` of a conditional with it in an
+  arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
+  GCC 1), which the builtin's contract allows (docs/C-SEMANTICS.md).
 
 The scans are linear in the tokens but for the operands of alignof and
 the bodies of statement expressions, each scanned once per enclosing one
@@ -145,8 +154,8 @@ structure Scan where
   types : Std.HashSet String
   /-- The names of the functions declared `aligned` above 1 (`alignedFunctions`). -/
   aligned : Std.HashSet String
-  /-- Every identifier of a `typedef` declaration, and the program's
-  typedef names (`typedefIdents`). -/
+  /-- The program's file-scope typedef names, and every identifier of a
+  block's `typedef` declaration (`typedefIdents`). -/
   tdNames : Std.HashSet String
   /-- The typedef names of `types` whose type is no function type and that
   no `typedef` declaration in a block declares (`objectTypedefs`). -/
@@ -379,6 +388,9 @@ where
     let (a, b) := s.strip a b
     if a < b && s.kind a == .kw .extension then go (a + 1) b
     else s.typeParen a && s.mateOf a < b && s.keywordTypeName (a + 1) (s.mateOf a)
+      -- What follows the cast expression names no aligned function: in
+      -- `(char *)g - (char *)g + g` the pointer operand is the last `g`.
+      && !s.mentionsAligned (s.castExpr a b).1 b
 
 /-- `driver.alignof-function` at the alignof at `i`: the module docstring. -/
 def alignofFunction (s : Scan) (i : Nat) : Bool :=
@@ -708,24 +720,29 @@ def alignedFunctions (p : Ast.Program) : Std.HashSet String := Id.run do
     if f.align.any (· > 1) then s := s.insert f.name
   return s
 
-/-- Every identifier of a `typedef` declaration of `toks` (from the
-keyword to the `;` outside its brackets), and the typedef names of `p`:
-more than the typedef names (member and parameter names too), which only
-makes `Scan.itemKind` take more items as declarations. -/
+/-- The file-scope typedef names of `p` (`p.typedefs`, exact), and every
+identifier of a `typedef` declaration of `toks` inside braces (a block's,
+from the keyword to the `;` outside its brackets): more than the
+block-scope typedef names (member and parameter names too), which only
+makes `Scan.itemKind` take more items as declarations and
+`Scan.maybeCast` more parentheses as casts. -/
 def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
   let mut s : Std.HashSet String := {}
   for (n, _) in p.typedefs do s := s.insert n
+  let mut braces : Nat := 0
   let mut inTd := false
   let mut d : Nat := 0
   for t in toks do
     match t.kind with
-    | .kw .typedef => if !inTd then inTd := true; d := 0
+    | .kw .typedef => if !inTd && braces > 0 then inTd := true; d := 0
     | .ident n => if inTd then s := s.insert n
     | .punct .semi => if inTd && d == 0 then inTd := false
     | k =>
       if inTd then
         if isOpen k then d := d + 1
         else if isClose k then d := d - 1
+      if k == .punct .lbrace then braces := braces + 1
+      else if k == .punct .rbrace then braces := braces - 1
   return s
 
 /-- The typedef names of `types` (`typeNamesOf p`) whose type in `p` is

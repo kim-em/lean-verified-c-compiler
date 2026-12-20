@@ -4242,11 +4242,12 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   ln=$(grep -n '/\* trigger \*/' "$f" | cut -d: -f1)
   case $ln in ''|*[!0-9]*) fail "intake: $n has no single /* trigger */ line"; continue ;; esac
-  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
-  elif [ "$(wc -l < "$out/dr.err")" = 2 ] && sed -n 2p "$out/dr.err" | has -xF "lean-cc: 1 of 1 C inputs rejected" \
+  rc=0; "$cc" -fsyntax-only "$f" 2>"$out/dr.err" || rc=$?
+  if [ "$rc" = 0 ]; then fail "intake: the driver refuses $n (it was accepted)"
+  elif [ "$rc" = 1 ] && [ "$(wc -l < "$out/dr.err")" = 2 ] && sed -n 2p "$out/dr.err" | has -xF "lean-cc: 1 of 1 C inputs rejected" \
        && head -1 "$out/dr.err" | grep -F -- "lean-cc: $f:$ln:" | grep -F -- "[$id]" | has -F -- "outside the verified subset"; then
     pass "intake: the driver refuses $n ($id) at its trigger, line $ln, and nothing else"
-  else fail "intake: the driver refuses $n: expected only [$id] at line $ln, got: $(head -3 "$out/dr.err")"; fi
+  else fail "intake: the driver refuses $n: expected exit 1 and only [$id] at line $ln, got rc=$rc: $(head -3 "$out/dr.err")"; fi
   if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
     pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
   else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
