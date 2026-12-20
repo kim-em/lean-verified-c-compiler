@@ -1551,17 +1551,18 @@ theorem gnu_fold_alignof_assign : True := by
 
 /-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
 block item is a declaration GCC skips (a typedef, a tag declaration, a
-function's, an `extern` one), after an expression statement, in the
+function's, also through a function typedef or `typeof`, an `extern`
+one), after an expression statement, in the
 operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
 expression's type; the pinned frontend: `void`) is refused, past null
 statements, through `__extension__` and nested in another; with the
 declaration first, with a last declaration of an object (which GCC does
 not skip: `void` for both), after a statement other than an expression
 statement, or with no expression statement, it is not. Each value was
-compared with GCC 11's. `({ (void)1; typedef int T; })` is right (both
-`void`) but refused. -/
+compared with GCC 11's. `({ (void)1; typedef int T; })` and `({ 1L; int
+(x); })` are right (both `void`) but refused. -/
 theorem gnu_fold_stmt_expr_decl : True := by
-  run_tac expectEq (gnuFoldAll "typedef long L;" ["sizeof (({ 1L; typedef int T; }))",
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; typedef int T; }))",
     "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
     "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; typedef int U; }))",
     "__alignof__(({ 1L; typedef int T; }))", "_Generic(({ 1L; typedef int T; }), long: 1, default: 2)",
@@ -1571,14 +1572,17 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; __extension__ typedef int T; }))", "sizeof (({ ({ 1L; typedef int T; }); }))",
     "sizeof (({ 1L; int (g)(void); }))", "sizeof (({ 1L; int g(void) __asm__(\"gg\"); }))",
     "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
-    "sizeof (({ (void)1; typedef int T; }))"] (some "stmt-expr-decl")) true
-  run_tac expectEq (gnuFoldAll "typedef long L;" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
+    "sizeof (({ (void)1; typedef int T; }))", "sizeof (({ 1L; F g; }))", "sizeof (({ 1L; F g, h; }))",
+    "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
+    "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))"] (some "stmt-expr-decl")) true
+  run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
     "sizeof (({ 1L; int a[2]; }))", "sizeof (({ 1L; typedef int T; int y; }))",
     "sizeof (({ 1L; int y; typedef int T; }))", "sizeof (({ 1L; L x; }))", "sizeof (({ 1L; L *x; }))",
     "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
-    "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))"] none) true
+    "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
+    "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
   trivial
 

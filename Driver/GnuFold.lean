@@ -62,8 +62,11 @@ the frontend fixes its case.
   with no declarator and one that declares only functions; one with an
   object declarator (`int x;`, `static int z;`) ends the search, and GCC's
   value is `void` too. The scan takes a declarator as an object's only
-  when its name is followed by `[`, `=`, `,`, `;`, `:`, an attribute or an
-  assembler name, and a block item that starts with a typedef name of the
+  when its name is followed by `[` or `=`, or by `,`, `;`, `:`, an
+  attribute or an assembler name with a `*` before it or a type not named
+  by a typedef name or a `typeof` (which may be a function type: `F g;`
+  with `typedef int F(void);`; a file-scope typedef name of another type
+  that no block redeclares is not one), and a block item that starts with a typedef name of the
   unit as both a declaration and an expression. Outside those operands the
   frontend refuses such a statement expression used as a value, and its
   type is not observed otherwise.
@@ -113,6 +116,9 @@ structure Scan where
   /-- Every identifier of a `typedef` declaration, and the program's
   typedef names (`typedefIdents`). -/
   tdNames : Std.HashSet String
+  /-- The typedef names of `types` whose type is no function type and that
+  no `typedef` declaration in a block declares (`objectTypedefs`). -/
+  objTypes : Std.HashSet String := {}
 
 namespace Scan
 
@@ -423,8 +429,10 @@ def declKw : Keyword → Bool
 /-- The declaration `[a, e)` (to its `;`) may create no object, so GCC
 skips it as a statement expression's last item: it has `typedef` or
 `extern` outside brackets, or no declarator, or no declarator that is
-surely an object's (a name followed by `[`, `=`, `,`, `;`, `:`, an
-attribute or an assembler name). -/
+surely an object's: a name followed by `[` or `=`, or by `,`, `;`, `:`,
+an attribute or an assembler name after a `*` or with a type not named by
+a typedef name or a `typeof` (`F g;` declares a function for `typedef int
+F(void);`), but for one of `objTypes`. -/
 def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
   -- `typedef` or `extern` outside brackets.
   let mut q := a
@@ -435,6 +443,9 @@ def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
   -- The specifiers.
   let mut j := a
   let mut hasType := false
+  -- The type is a typedef name's or a `typeof`'s, which may be a function
+  -- type (`typedef int F(void);` then `F g;` declares a function).
+  let mut named := false
   let mut go := true
   while go && j < e do
     match s.kind j with
@@ -449,6 +460,7 @@ def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
       if k == .attribute || k == .alignas || k == .typeof || k == .typeofStd || k == .typeofUnqual
           || k == .atomic then
         if k != .attribute && k != .alignas then hasType := true
+        if k == .typeof || k == .typeofStd || k == .typeofUnqual then named := true
         j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
       else if declKw k || k == .extension then
         if !(k == .const || k == .volatile || k == .restrict || k == .static || k == .auto
@@ -457,7 +469,9 @@ def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
         j := j + 1
       else go := false
     | .ident n =>
-      if !hasType && s.tdNames.contains n then hasType := true; j := j + 1 else go := false
+      if !hasType && s.tdNames.contains n then
+        hasType := true; named := named || !s.objTypes.contains n; j := j + 1
+      else go := false
     | .punct .lbracket =>
       if s.kind (j + 1) == .punct .lbracket then j := s.mateOf j + 1 else go := false
     | _ => go := false
@@ -470,16 +484,22 @@ def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
     if start then
       -- Past the pointer declarators' `*`, qualifiers and attributes.
       let mut d := j
+      let mut star := false
       let mut more := true
       while more && d < e do
         match s.kind d with
-        | .punct .star | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => d := d + 1
+        | .punct .star => star := true; d := d + 1
+        | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => d := d + 1
         | .kw .attribute => d := if s.kind (d + 1) == .punct .lparen then s.mateOf (d + 1) + 1 else d + 1
         | _ => more := false
       if let .ident _ := s.kind d then
         match s.kind (d + 1) with
-        | .punct .lbracket | .punct .assign | .punct .comma | .punct .semi | .punct .colon
-        | .kw .attribute | .kw .asm => return false
+        -- An array or an initialiser: an object, whatever the type.
+        | .punct .lbracket | .punct .assign => return false
+        -- Otherwise an object's only if the type is no function type: a
+        -- pointer, or a type not named by a typedef name or `typeof`.
+        | .punct .comma | .punct .semi | .punct .colon | .kw .attribute | .kw .asm =>
+          if star || !named then return false
         | _ => pure ()
       start := false
     if k == .punct .comma then start := true
@@ -634,6 +654,31 @@ def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String :=
         else if isClose k then d := d - 1
   return s
 
+/-- The typedef names of `types` (`typeNamesOf p`) whose type in `p` is
+no function type, less every name a `typedef` declaration inside braces
+of `toks` declares (whose type may differ). -/
+def objectTypedefs (toks : Array Token) (p : Ast.Program) (types : Std.HashSet String) :
+    Std.HashSet String := Id.run do
+  let mut block : Std.HashSet String := {}
+  let mut braces : Nat := 0
+  let mut inTd := false
+  let mut d : Nat := 0
+  for t in toks do
+    match t.kind with
+    | .kw .typedef => if !inTd then inTd := true; d := 0
+    | .ident n => if inTd && braces > 0 then block := block.insert n
+    | .punct .semi => if inTd && d == 0 then inTd := false
+    | k =>
+      if inTd then
+        if isOpen k then d := d + 1
+        else if isClose k then d := d - 1
+      if k == .punct .lbrace then braces := braces + 1
+      else if k == .punct .rbrace then braces := braces - 1
+  let mut s : Std.HashSet String := {}
+  for (n, q) in p.typedefs do
+    if types.contains n && !block.contains n && !q.ty.isFunction then s := s.insert n
+  return s
+
 /-- The refusals of this module, by code. -/
 inductive Defect where
   | alignofFunction | alignofAssign | stmtExprDecl
@@ -641,8 +686,9 @@ inductive Defect where
 
 /-- The scan of the tokens `toks` of a unit elaborated as `p`. -/
 def scanOf (toks : Array Token) (p : Ast.Program) : Scan :=
-  { toks, mate := matesOf toks, types := typeNamesOf p, aligned := alignedFunctions p,
-    tdNames := typedefIdents toks p }
+  let types := typeNamesOf p
+  { toks, mate := matesOf toks, types, aligned := alignedFunctions p,
+    tdNames := typedefIdents toks p, objTypes := objectTypedefs toks p types }
 
 /-- The first refused shape of the tokens of the preprocessed `text` of
 `file` (as the frontend lexes it, with the pragmas the parser lifts out
