@@ -1609,10 +1609,11 @@ assumes of the other code in the process:
   gives every call out the same window; a function of ours that may
   call out keeps its outgoing argument area there and nothing else,
   docs/design/ABI-MATCH.md §4), and
-  bytes private to it (`Private`: outside the code, the guard, the stack,
-  our units' pieces, the extent of every object symbol our units declare,
+  bytes private to it (`Private`: below `2 ^ 47`, outside the code, the
+  guard, the stack, our units' pieces, the extent of every object symbol
+  our units declare, define nowhere and use in some unit, `C.usedSyms`,
   and its live allocations); it may map and unmap private bytes. A
-  foreign object no unit declares under any of its names (a GCC unit's
+  foreign object no unit declares and uses under any of its names (a GCC unit's
   own `count`, which its `next()` increments) has private bytes where
   they satisfy `Private` (outside the `.text` hull and the other
   ranges above, and no live allocation of the environment covers
@@ -1688,7 +1689,9 @@ assumes of the other code in the process:
   the form is a premise of the proposed whole-program corollary, not of
   boot; the closed C semantics boots that form and `int
   main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
-  System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
+  System V entry stack, is not modelled yet). The no-argument form is
+  an assumption of the driver's freestanding startup and of the
+  proposed corollary only, not of either closed semantics: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
   are about the open semantics, which start with the environment in
   control and neither require nor make a call of `main`, so they
@@ -1747,13 +1750,11 @@ assumes of the other code in the process:
   the link placed, so a section `--gc-sections` discarded is not one.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
-  milestone 4: every volatile object of no C size has an object symbol
-  whose size is a positive whole number of elements, and at an address
-  lies inside one foreign non-`.text` piece, disjoint from the other
-  declared objects, those of no size included; a volatile object with a
-  C size is disjoint from those of no size; a declaration of no size
-  whose symbol's size is zero or not a whole number of its elements
-  fails it beside any volatile object; it
+  milestone 4, `Open.volsFit`: the symbol table must give each
+  volatile object of no C size an extent, sized as the recorded `k` of
+  `Open.VolExtent.elems` asks and, at an address, in one foreign data
+  piece, and each volatile object's extent must keep apart from the
+  other declared objects' extents that `volsFit` lists; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -1785,7 +1786,8 @@ assumes of the other code in the process:
   failure to establish an object's extent from the symbol table, not
   evidence of undefined C: the loader rejects such an image, which is
   sound but incomplete (Codex's sixth review of PR #142). The
-  linked-image check establishes both for C units (`lean-cc --check-image
+  linked-image check establishes `objsFit` and `declsFit` (not
+  `volsFit`) for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to
   `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review;
@@ -1836,9 +1838,17 @@ assumes of the other code in the process:
   a read of a byte copied from it that still holds a fragment of it. A foreign object that the linked units declare and one of
   them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
   `C.InitBlock.objEnv`, under the conditions given there), so it is
-  among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  among the candidates for an address inside or one past that modelled
+  block: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
   declared and used in our units, gives `*p` the current value of
-  `a[1]` where the load of `p` still reads the startup address.
+  `a[1]` where the load of `p` still reads the startup address. The
+  block's size is the one the declarations give: with only
+  `extern int a[];` in the units `objEnv` asks only a positive multiple
+  of `sizeof(int)`, the sizes available being left to the startup
+  memory and placement (`Main.ImageMem` under the main statements), so for a
+  foreign `int a[4]` it may be one `int`,
+  and then the address that `p = a + 2` holds at startup lies beyond
+  that block's one-past bound (C17 6.5.6p8).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1960,29 +1970,6 @@ assumes of the other code in the process:
   model reads no shared library's headers (`libc.so.6`'s own RELRO is
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
-- **The environment announces no qualified object** (#645 PR C2; ruling
-  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
-  range belongs to an object or subobject whose effective type (C17
-  6.5p6) is `const`- or `volatile`-qualified (C17 6.7.3). For example,
-  a caller's `volatile int x` on the stack, passed to an export as
-  `(int *)&x`, is not announced.
-  This is a premise on the concrete environment, not a source-level
-  `envBad` case: `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
-  makes the same writable, unqualified block for `int x`, `const int x`
-  and `volatile int x` at the same address, so no event tells them
-  apart, and an access that C17 6.7.3p7 leaves undefined (a store with
-  the `const` cast away, or a read of `x` above through a non-volatile
-  lvalue) would pass unseen. Carrying the qualifiers in the
-  announcement is the later alternative (docs/design/CODE-MODELS.md,
-  section 10, which records this ruling as superseding the `envBad`
-  reading of #645's Q2 for qualifiers). How it was checked of a
-  concrete environment: the gcc host of the stack-buffer run fixtures
-  (#645 PR D, #806; tests/run.sh, the shared-objects block,
-  `stkhost.c`) was checked by reading its source: every host buffer it
-  would announce is a subrange of an automatic, unqualified `int` array
-  (its `hb` buffers and its `main`'s), and it passes scalars too, which
-  are no announcement. Passing the address of a qualified object the
-  units already share, with no announcement of it, is not affected.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's
@@ -2013,7 +2000,10 @@ assumes of the other code in the process:
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): since PR C2c every
   instruction of ours that makes data accesses is one machine event
   listing them, from the accesses Kraken's step asks for
-  (`Target.OutA`, `Open.memLabel`), and the trusted matcher `AccsMatch`
+  (`Target.OutA`, `Open.memLabel`, the label of every `Open.Step` rule
+  that fetches one of our instructions, one that ends in a fault
+  included: it lists the step's granted accesses, and an empty list
+  gives a silent step). The trusted matcher `AccsMatch`
   (*Volatile accesses* above, under the ABI matching) decides which of
   them are the source's volatile events. A volatile event matches an
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
@@ -3423,8 +3413,10 @@ recorded here.
     mapping and the access its use needs (read for the slots, tables
     and tags, execute for the PLT entries and that code) through its
     last use; those ranges join what `Open.Private` and
-    `Open.Scribble` preserve, and are reserved against announcements
-    (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
+    `Open.Scribble` preserve, and the environment announces none of
+    them, a premise of its own (the allocation guards are
+    `C.Mem.EnvOps.alloc` over `C.EnvSpec.area` and `Open.Ops.alloc`;
+    the reservation is not one of them); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
     run;
   - the import destinations: each modelled import's slot resolves to
@@ -3625,7 +3617,8 @@ the executable-segment rule.
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
 its inputs (a frozen unit's replayed from its AST record,
-`-fvcc-frozen-record=`, and the link refused without it): freestanding (`-nostdlib`) or with the host C library, a PIE
+`-fvcc-frozen-record=`, and a checked final link refused when a
+frozen note the image carries has no matching record): freestanding (`-nostdlib`) or with the host C library, a PIE
 or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
 every `-shared` link, which is refused instead of linked unchecked
 (docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
@@ -3707,9 +3700,10 @@ procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
 `ld` links, is refused. `C.Linked.WF` compares structures member by
-member but cannot see a member's alignment specifier, which C17 6.2.7p1
-also compares and the frontend drops (it keeps the effective
-alignment): the driver refuses such specifiers, and `aligned`
+member but not by a member's alignment specifier, which C17 6.2.7p1
+also compares: the frontend records it (`Member.alignas`, apart from
+the effective `Member.align`), but `C.memberMatch` reads neither. The
+driver refuses such specifiers, and `aligned`
 attributes, on members before elaboration (`Driver.alignedMemberAt`, a
 scan of the printed syntax tree in `Driver/Frontend.lean`, trusted), in
 system headers too, but for GCC's `max_align_t` exactly as printed
@@ -3722,8 +3716,11 @@ types (with each other and with their compatible integer types,
 6.7.2.2p4), and atomic and complex types, as C17 6.2.7p1 does, short of
 the restriction that two complete enumerated types of different units
 also share their compatible integer type (docs/C-SEMANTICS.md,
-*Type compatibility*, third departure), but the
-semantics has no values of them, so, as a restriction of the slice, the gate refuses any
+*Type compatibility*, third departure), and the semantics has
+accesses of complex and atomic scalar types (`C.chunkOf`) and ABI values
+of complete enumerated types (`C.ToAbi.enum`), so neither the comparison
+nor those values is what this keeps out: as a restriction of the slice,
+which admits no members of these types, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
@@ -3783,7 +3780,15 @@ archive of them, assembly made by `lean-cc -S`) and linked in a later
 invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
-with the check's flags), recompiles each recorded unit from its source,
+with the check's flags), recompiles each recorded unit from its source
+(after the link, once for each distinct record the output carries
+that the invocation did not compile, `CheckImage.recordCounts`; a
+frozen unit's is replayed from its AST record instead,
+`-fvcc-frozen-record=`: once the output carries a frozen note, every
+record given so is replayed, and a failing one refuses the link, and a
+checked final link is refused unless each frozen note the output
+carries has an AST record whose replay gives that note; docs/DRIVER.md,
+*Frozen units*),
 and checks the image against those of them the link kept (a unit a
 `--gc-sections` link discarded whole is listed and not compared; *Units
 the link discarded* in docs/DRIVER.md). The records are never trusted

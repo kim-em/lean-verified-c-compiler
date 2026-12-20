@@ -37,10 +37,35 @@ B - size              the stack pointer during the body
 ```
 
 The bytes of the frame that are not slots (the return address, spill
-slots, saved registers, outgoing arguments in later slices) are the
-back end's own: the flat semantics treats them as reserved, so neither
-the units nor the environment may access them (the spike's
-`StackReserved`).
+slots, saved registers, the outgoing argument area) are the back end's
+own: the flat semantics treats them as reserved, so neither the units
+nor the environment may access them (`Cfg.FAct.reserved`,
+`Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
+except in a pending call's argument window, which `Cfg.envReserved`
+opens to the environment and `Cfg.accReserved` to program accesses of
+the environment's buffers announced there.
+The outgoing argument area differs from the other reserved homes on
+the target. It
+is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
+gives to a function that may call out or makes a direct call of more
+than six arguments (`Backend.X64.callsOut`), and it holds only the stack
+arguments of the call being made (a call's INTEGER arguments past the
+sixth, of a call of the units' own functions too). While a call out is
+pending the target lets the environment change, unlisted, the call's
+argument window above its return slot (`Target.Open.argWindow`, up to
+`Target.Open.envBound`), which is that area, outside the live recorded
+allocations (`Target.Open.FreeStack`; the target may record one there,
+and then, for an executable, the matching source announcement is the
+environment's violation under the statements' premise that
+`E.imageArea` covers `Open.footprint`, the whole stack included,
+`C.Mem.EnvBadOps.allocBad`; the stack term of a shared object's
+footprint keeps only the 16 bytes below the stack), so the compiled code keeps
+nothing there across a call out; `FrameLayout.WF.out` keeps the window
+free of slots for a function that may call out (`Cfg.Func.callsOut`),
+and the emission proof relates the target's permitted changes there,
+beyond the free stack below `sp`, to the source's share of the stack,
+the windows included (`Proof.Emit.envMirror_windows`,
+`Mx.EnvStack.windows`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/

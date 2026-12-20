@@ -1475,7 +1475,11 @@ theorem bool_init_typeof : True := by
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;
 another integer object's no `_Bool` and only the identifiers RC-1
-admits (`bool_init_idents`) outside `sizeof` (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
+admits (`bool_init_idents`) outside the operands of `sizeof` and
+alignment queries that the scan skips (`BoolInit.intInitBadBy`, which
+skips conservatively), and none in a unit with a scope hazard
+(`BoolInit.scopeHazard`), skipped operands included (PR #53, reviews 1
+and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
@@ -1915,8 +1919,10 @@ theorem linker_queries : True := by
 /-! Codex round 3 on PR #51: an alignment specifier or `aligned`
 attribute on a member of a structure or union is refused before
 elaboration (`Driver.alignedMemberAt`), as C17 6.2.7p1 compares member
-alignment specifiers across units and the frontend keeps only the
-effective alignment. Elsewhere (an object's) it is not, nor is GCC's
+alignment specifiers across units, and of a member's alignments the
+intake reads only the effective one (`Member.align`) and the link check
+none (the frontend also records the requests, `Member.alignas` and
+`Member.gnuAligned`). Elsewhere (an object's) it is not, nor is GCC's
 `max_align_t` in a system header; a member named `aligned` is not. -/
 
 /-- The positions (lines) `alignedMemberAt` reports in `src`, of the
@@ -3981,10 +3987,11 @@ def timingOutcomes : IO Bool := do
   let ref ← IO.mkRef ({} : Timing)
   recordOutcomes ref "f.c" false a
   recordOutcomes ref "g.c" true b
-  -- A third, like the first in source, tag and origin, with a pass of its
-  -- name: only the ordinal tells their `fold` rows apart.
   -- A compilation with no rows between: its ordinal is still taken.
   recordOutcomes ref "f.c" false b0
+  -- A fourth (ordinal 3), like the first in source, tag and origin, with a
+  -- pass of its name: of the two `fold` rows' identifying fields, only
+  -- the ordinal differs (their counts differ too).
   recordOutcomes ref "f.c" false a'
   let d ← scratchDir "outcomes"
   try
