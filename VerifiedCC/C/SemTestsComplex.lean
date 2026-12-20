@@ -2646,7 +2646,7 @@ theorem cplx_va_ret_parsed (E : EnvSpec) (log : List Event) (k : Cont) (c : Expr
     .retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
 
 /-- **A complex variadic argument is outside the domain, not undefined**
-(`VaCallOut`, so `Step.callUB` does not apply; `callUB_notVa`):
+(`VaCallOut`, so `Step.callUB` does not apply; `vaCallOut_no_ub`):
 `f(1, z)` would enter `f` (which may well not read it) but for the
 complex value, which has no layout (`vaClass`), as for the `long double`
 of `call_va_long_double_out`. -/

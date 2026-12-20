@@ -1952,8 +1952,9 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
     rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl, rfl, by decide⟩
 
-/-- **`Step.callUB` makes a call undefined only when it is not outside the
-domain** (`VaCallOut`, as `FltCallOut`). -/
+/-- **`Step.callUB` can make a call undefined when it is not outside the
+domain** (`VaCallOut`, as `FltCallOut`). The converse, that a call outside
+it is not made undefined, is `vaCallOut_no_ub`. -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
@@ -1979,6 +1980,98 @@ theorem call_va_long_double_out :
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
+
+/-- **No undefined behaviour at a variadic call outside the domain**
+(the negative of `callUB_notVa`): an expression whose redexes are all
+calls outside the domain (`VaCallOut`), with no other undefined
+behaviour in it, no call of `__builtin_alloca`, no statement expression
+and no node on structure values, has no step to `.wrong`; it is stuck.
+Not as an operand of an `asm` block. As `fltCallOut_no_ub`
+(SemTestsFloat) for `FltCallOut`; `call_va_long_double_no_ub` is an
+instance. -/
+theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
+    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
+    (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
+    (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
+    (hout : ∀ fn args fty gen ty kids r' e', Plug e (.op (.call fn args fty gen) ty kids) r' e' →
+      VaCallOut L a.unit m args fty kids)
+    (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
+      ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm)
+    (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
+    (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
+    ¬ Step L E log (.expr e c k a stk m) none .wrong := by
+  intro h
+  generalize hs : State.expr e c k a stk m = s at h
+  generalize hw : State.wrong = w at h
+  cases h with
+  | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
+  | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
+  | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
+  | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
+  | callUB hp _ hnv _ => cases hs; exact hnv (hout _ _ _ _ _ _ _ _ hp)
+  | callPreUB hp hk _ hn hb _ hkd =>
+    cases hs
+    obtain ⟨_, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
+    rw [hk] at hk'; cases hk'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hkd] at hkd'; cases hkd'
+  | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
+  | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
+  | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
+  | call _ hcs => subst hw; cases hcs
+  | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
+  | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
+  | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
+
+/-- The redexes of a node whose operands are all values: the node or
+one of them. -/
+theorem plug_vals {n ty kids r r' e'} (hk : ∀ k ∈ kids, ∃ v fp, k = .val v fp) (h : Plug (.op n ty kids) r r' e') :
+    r = .op n ty kids ∨ ∃ v fp, r = .val v fp := by
+  cases h with
+  | here => exact .inl rfl
+  | kid hi hp =>
+    obtain ⟨v, fp, rfl⟩ := hk _ (List.mem_of_getElem? hi)
+    cases hp; exact .inr ⟨_, _, rfl⟩
+
+/-- **`f(1, 2.0L)` has no step to `.wrong`** (`vaCallOut_no_ub` on
+`call_va_long_double_out`): the call is outside the domain, so
+`Step.callUB` does not make it undefined. -/
+theorem call_va_long_double_no_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    ¬ Step LV E log (.expr (.op (callF (.mk (.intConst 0) ldblTy .rvalue default)) intTy
+        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []]) .discard k actNo stk mF)
+      none .wrong := by
+  have hk : ∀ k ∈ [RExpr.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []],
+      ∃ v fp, k = .val v fp := by simp
+  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  · intro r r' e' hp
+    rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
+    · refine ⟨fun h => h.2, fun h => ?_, fun h => h⟩
+      cases h <;> first | (simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, callF]; done) | (rename_i hb _ _; cases hb)
+    · refine ⟨fun h => h, fun h => ?_, fun h => h⟩
+      cases h <;> first | (simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed]; done) | (rename_i hb _ _; cases hb)
+  · intro n ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    rintro ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩
+    have : ki.touched = [] := by
+      rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> rfl
+    rw [this] at hx; cases hx
+  · intro n ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    exact id
+  · intro fn args fty gen ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+    exact call_va_long_double_out
+  · intro args nm fe ty kids r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+  · intro xs body v ty cat loc r' e' hp
+    rcases plug_vals hk hp with h | ⟨_, _, h⟩ <;> cases h
+  · intro r r' e' hp
+    rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
+    · exact ⟨fun h => h.2, fun h => by cases h⟩
+    · exact ⟨id, fun h => by cases h⟩
 
 theorem noConflict_nil4 : NoConflict [[], [], [], []] := by
   rintro i j f g - hf - ⟨x, hx, -⟩

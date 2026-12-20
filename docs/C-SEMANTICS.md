@@ -6421,7 +6421,7 @@ and `vaCopy`, `va_arg(ap, T)` to the node `vaArg ap` of type `T`; `ap`
 decayed to a pointer to the structure (`SemTestsVarargsFrontend.frontend_va_nodes`).
 Their operands are evaluated as a call's (`builtinKids`, `kidsOf`).
 
-**Two views of the arguments.** The semantics keeps the abstract model
+**Two views of the arguments.** *(Sketch; the docstring/definition is normative.)* The semantics keeps the abstract model
 apart from its representation:
 
 * the abstract model is the list of the call's variadic arguments, each
@@ -6471,7 +6471,7 @@ apart from its representation:
   of a register holding an `int`, the upper 8 bytes of a vector register
   holding a `double`) are not written and stay indeterminate (§3.2.3).
 
-**The target.** The representation is System V's, so the macros' rules
+**The target.** *(Sketch; the docstring/definition is normative.)* The representation is System V's, so the macros' rules
 (`Red.vaStart` ... `Red.vaArgSseOvf`, each with the premise) and `CallStep.internalVa` apply only
 on a target whose `va_list` is the psABI's (`Target.vaList =
 .sysvX86_64`: `x86_64_linux` and `x86_64_linux_ldbl64`). On one whose
@@ -6510,7 +6510,7 @@ inside a live shared object, and `SharedView.vaLive`, from `Mem.vaLive`,
 for a `va_list` whose 24 bytes lie inside one; *The shared view*, and
 see *Refused or limited*.)
 
-**Entry** (`CallStep.internalVa`). A call to a variadic definition of
+**Entry** (`CallStep.internalVa`). *(Sketch; the docstring/definition is normative.)* A call to a variadic definition of
 the units is as `internal` (`CallStep.internal` and `internalVol` ask a
 non-variadic one, `call_va_frame`): the call's function type must be
 compatible with the definition's, and a type that differs in being
@@ -6529,7 +6529,7 @@ have a placement (restriction, as for the parameters). The activation
 records `R`, `O` and the initial offsets (`Act.va`); every other
 activation has none.
 
-**The macros.**
+**The macros.** *(Sketch; each rule's docstring and definition are normative.)*
 
 * `va_start(ap, parmN)` (7.16.1.4; `Red.vaStart`) writes the
   structure as the psABI's prologue does (`vaListBytes`): the initial
