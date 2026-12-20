@@ -664,6 +664,22 @@ theorem link_common_vol_alone :
     Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[]]) = true := by
   decide +kernel
 
+/-- `struct S { volatile int v; }` (entry 0) and `struct H { _Atomic(struct
+S) a; }` (entry 1). -/
+def atomicComps : Array Composite :=
+  #[{ tag := some "S", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] },
+    { tag := some "H", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := .mk (.atomic (.composite 0) 4 4) {} none, offset := 0, align := 4 }] }]
+
+-- A common `struct H c` in two units: the walk (`volPartB`) does not look
+-- into the atomic member, whose volatile member `C.VolPart` does not see
+-- either, so the refusal is the atomic member's (`enumOK`), not #979's.
+#guard (((Driver.CLinkCheck.problem
+    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2

@@ -725,12 +725,12 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
-/-- The composite at the end of an array chain of `t`, atomic or not
-(not through a pointer). -/
+/-- The composite at the end of an array chain of `t` (not through a
+pointer, and not an atomic one, whose members `C.VolPart` and
+`volRanges` do not look at). -/
 def volHeldComp : QualType → Option Nat
   | .mk (.array e _) _ _ => volHeldComp e
   | .mk (.composite c) _ _ => some c
-  | .mk (.atomic (.composite c) _ _) _ _ => some c
   | _ => none
 
 /-- The composites still to look at (`todo`) have a member with a
