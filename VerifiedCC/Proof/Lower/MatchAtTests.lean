@@ -115,7 +115,7 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
   have : sigOf? Target.x86_64_linux dblFn.type true = some { params := [], ret := some (.flt .f64) } := by decide
   have hsig := (func_inv h).2.1
   rw [this] at hsig
-  exact hr.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
+  exact hr.1.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
 
 /-! ### A floating initialiser -/
 

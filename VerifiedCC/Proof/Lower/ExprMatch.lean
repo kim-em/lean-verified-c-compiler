@@ -169,7 +169,7 @@ theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X
       obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
-  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl) hk) rfl
+  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl).1 (retR_start hA hX hinv hl).2 hk) rfl
   | init hb _ ht hal hl ho his hk hsl =>
     exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
   | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl
