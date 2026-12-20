@@ -9,7 +9,7 @@
    pinned profile's byte copy, docs/PROFILE.md; C17 6.2.6.1p4 lets the
    bytes be read so), a negative zero and a quiet NaN of a nondefault
    payload included (a float array's elements are compared through these
-   views alone, as no expression reaches one); the scalar members compare
+   views); the scalar members compare
    equal to the values stored, and the NaN unequal to itself (original
    work, Apache-2.0). */
 int putchar(int c);
