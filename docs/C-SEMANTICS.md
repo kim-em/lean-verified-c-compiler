@@ -12867,11 +12867,20 @@ justified*):
    (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
    writable in the source, where C17 forbids the program to modify it.
    The same holds of a host object defined `const` in writable storage
-   (a caller's automatic `const int a[4]`, passed as `(int *)a`): its
+   that the allocation's guards let the environment announce (once
+   #645's PR C2b takes the stack out of the library footprint, a
+   caller's automatic `const int a[4] = {1, 2, 3, 4}`, passed as
+   `(int *)a` and announced with `EnvOp.write`s of its bytes): its
    announced block is writable, so a store through the pointer, which
-   6.7.3p6 makes undefined, is defined here, and a
-   read is defined, as in C17. A host object defined `volatile` gets
-   no volatile bytes (`c17-60`, *Volatile accesses*); (b) foreign data inside the
+   6.7.3p6 makes undefined, is defined here, and a read of the written
+   bytes is defined, as in C17. A block an announcement creates has no
+   volatile bytes, also when it stands for a host object defined
+   `volatile` (`c17-60`, *Volatile accesses*); a foreign object a unit
+   declares and uses by name keeps its declaration's volatile bytes
+   (`InitBlock.objEnv`). The image's read-only data is refused by
+   `Open.Ops.alloc`; other read-only mappings (a foreign `PROT_READ`
+   page) are outside the guarantee by docs/TRUST.md's premise that
+   announcements are of storage the process can write; (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in

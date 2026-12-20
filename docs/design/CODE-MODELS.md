@@ -1151,14 +1151,17 @@ names another, and that PR may refine, merge or replace them.
   may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block with no volatile bytes, also when
   the announced storage is a host object defined `const` or `volatile`
-  (a caller's `volatile int x` passed as `(int *)&x`, say). The source
+  (a caller's initialised `volatile int x = 1` passed as `(int *)&x`,
+  its bytes written by the announcement, say). The source
   is then more defined than C17 6.7.3p7 makes it: a store with the
   `const` cast away, or a read of `x` through a non-volatile lvalue, is
   defined (docs/C-SEMANTICS.md, row c17-60 and restriction 8 (a)). That
-  is sound: the compiled code makes the same plain accesses, read-only
-  storage cannot be announced (`Open.Ops.alloc`), and changes outside
-  the modelled steps are outside the guarantee (docs/TRUST.md,
-  *Volatile objects*). The R3 premise #645's PR C2a added for this
+  is sound: the compiled code makes the same plain accesses; the
+  image's read-only data cannot be announced (`Open.Ops.alloc`), and
+  other read-only storage is outside the guarantee by the premise that
+  announcements are of storage the process can write (docs/TRUST.md);
+  and changes outside the modelled steps are outside it too
+  (docs/TRUST.md, *Volatile objects*). The R3 premise #645's PR C2a added for this
   case was removed (ledger 173 B), as no proof or soundness argument
   used it. (#645's Q2 made a breach of a caller-side premise the
   environment's violation, `envBad`. An allocation over a held range,
