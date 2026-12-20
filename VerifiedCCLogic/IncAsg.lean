@@ -532,4 +532,274 @@ theorem IF.exists {k : RExpr} (h : IF L a m S k) :
 
 end
 
+/-! ### `O + I` -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
+
+/-- The value of `O`, once evaluated. -/
+theorem IAS.OK.o_done (hS : S.OK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
+    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0)) fp := by
+  obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hS.ptr])
+  rw [hS.ptr] at hq; cases hq; exact ⟨fp, hf, rfl⟩
+
+/-- **The pointer addition is inert** in a memory `M` that has `O`'s
+block as `m` has it, when `I`'s operand, once a value, is `I`'s value. -/
+theorem IAS.OK.inert_ptrAdd (hS : S.OK L a m) {M : Mem} (hsh : shapeOf M S.bo = shapeOf m S.bo) {kO kI : RExpr}
+    (hO : PE ⟨L, a⟩ m S.O kO) (htO : TAvoid S.bx kO)
+    (hI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp) :
+    Inert L a M (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) := by
+  have hex : ∀ M₁, CellsEq M₁ M → (∀ k ∈ [kO, kI], k.done.isSome) →
+      ∃ r' m', Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M₁ r' m' := by
+    intro M₁ hce hd
+    obtain ⟨f₁, hf₁, rfl⟩ := hS.o_done hO (hd kO (by simp))
+    obtain ⟨f₂, rfl, hf₂⟩ := hI (hd kI (by simp))
+    have hc := not_conflict_avoid hf₁ (fun t ht => htO t (by simpa [RExpr.touched] using ht)) hf₂
+    refine ⟨_, _, .ptrAdd (p' := S.q) (noConflict_pair hc.1 hc.2) ?_⟩
+    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans hsh) hS.add
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ hv; cases hv
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm hs hn => exact hn (hex _ (cellsEq_revealMore hrm) hs.1)
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+      | earlyRead hl => simp [compoundLhs] at hl
+      | earlyVolObj hl => simp [compoundLhs] at hl
+    slice := fun hs => hex _ (cellsEq_refl M) hs.1 }
+
+/-- The memories `O`, `R` and `I`'s value forms are evaluated in: before
+`I`'s store or after it. -/
+def IAS.InM (T : Target) (m M : Mem) (S : IAS) : Prop := M = m ∨ M = S.mS T m
+
+theorem IAS.OK.agOM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) :
+    ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ M m e₀ := by
+  rcases hM with rfl | rfl
+  · exact fun e₀ _ => valsAgree_refl e₀
+  · exact hS.agO
+
+theorem IAS.OK.agRM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) :
+    ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ M m e₀ := by
+  rcases hM with rfl | rfl
+  · exact fun e₀ _ => valsAgree_refl e₀
+  · exact hS.agR
+
+theorem IAS.OK.shape (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) : shapeOf M S.bo = shapeOf m S.bo := by
+  rcases hM with rfl | rfl
+  · rfl
+  · exact shapeOf_of_blocks (storeMem_blocks_ne hS.ne)
+
+theorem PV.not_done_node {k : RExpr} (h : PV L a m S k) (hd : k.done = none) :
+    ∃ kO fp, k = .op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, .val (.int (S.vI L.target)) fp] ∧
+      PE ⟨L, a⟩ m S.O kO ∧ TAvoid S.bx kO ∧ WAt S.bx fp := by
+  cases h with
+  | node hO ht hf => exact ⟨_, _, rfl, hO, ht, hf⟩
+  | val => simp [RExpr.done] at hd
+
+theorem PV.wat {k : RExpr} (h : PV L a m S k) : WAt S.bx k.touched := by
+  cases h with
+  | node hO _ hf => simpa [RExpr.touched, touchedList] using wat_append (wat_reads (bx := S.bx) hO.reads) hf
+  | val hf => simpa [RExpr.touched] using hf
+
+theorem PV.nc {k : RExpr} (h : PV L a m S k) : ¬ ExprConflict k := by
+  cases h with
+  | node hO ht hf =>
+    have hc := hO.not_conflict ht (show WAt S.bx (RExpr.val (.int (S.vI L.target)) _).touched from hf)
+    exact not_exprConflict_two hO.not_exprConflict not_exprConflict_val (not_kidsConflict_pair hc.1 hc.2)
+  | val => exact not_exprConflict_val
+
+theorem PV.not_pend {k : RExpr} (h : PV L a m S k) {st : PendStore} {e : RExpr} : k ≠ .pend st e := by
+  cases h <;> simp
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem PV.inert {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : PV L a m S k)
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | node hO ht hf =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)
+    · exact hO.inert_agree (hS.agOM hM) hp'
+    · obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+
+theorem PV.inertRet {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : PV L a m S k)
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | node hO ht hf =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)
+    · exact hO.inertRet_agree (hS.agOM hM) hp'
+    · obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+
+/-- The pointer addition's step, its operands evaluated: `q`. -/
+theorem IAS.OK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO)
+    {fp : Footprint} (hf : WAt S.bx fp) (hkI : kI = .val (.int (S.vI L.target)) fp) {r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
+    M' = M ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
+  subst hkI
+  obtain ⟨b', off', blk, he, -, -, -, -, -, -, hq⟩ := addPtr_some hS.add
+  cases he
+  cases hred
+  case ptrAdd =>
+    obtain ⟨hq', hf₁⟩ := hO.ptr_inv
+    rw [hS.ptr] at hq'; cases hq'
+    have := ptrAdd_blk_inv (by simpa [Mem.norm] using ‹M.PtrAdd _ _ _›)
+    subst this
+    refine ⟨commitAdd_blk _ _ _ _, _, ?_, wat_append (wat_reads hf₁) hf⟩
+    rw [hq]
+  case pendLift i _ _ _ hk =>
+    match i, hk with
+    | 0, hk => simp at hk; subst hk; exact hO.not_pend.elim
+    | 1, hk => simp at hk
+  all_goals simp_all [storeLhs, compoundLhs, vmStride]
+
+/-- **The steps of `O + I` with `I`'s value known**: the memory is kept. -/
+theorem PV.step {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} {M' : Mem} (h : PV L a m S k)
+    (hp : Plug k r₀ x k') (hred : Red ⟨L, a⟩ r₀ M x M') : M' = M ∧ PV L a m S k' ∧ pW S.O S.lv k' < pW S.O S.lv k := by
+  cases h with
+  | node hO ht hf =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨_, hp', rfl⟩
+    · obtain ⟨rfl, fp', rfl, hf'⟩ := hS.red_ptrAdd hO hf rfl hred
+      exact ⟨rfl, .val hf', by simp [pW]⟩
+    · obtain ⟨rfl, hO', ht', hw⟩ := hO.step_agree (hS.agOM hM) hS.avO ht hp' hred
+      exact ⟨rfl, .node hO' ht' hf, by simp [pW, incW]; omega⟩
+    · obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+
+theorem PV.exists {M : Mem} (hM : S.InM L.target m M) {k : RExpr} (h : PV L a m S k) (hd : k.done = none) :
+    ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  obtain ⟨kO, fp, rfl, hO, ht, hf⟩ := h.not_done_node hd
+  have hO' := hO.agree (hS.agOM hM)
+  cases hdO : kO.done with
+  | none =>
+    obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hO' hdO
+    exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, he₀.not_builtin⟩
+  | some _ =>
+    obtain ⟨r', M', hred⟩ := (hS.inert_ptrAdd (hS.shape hM) hO ht (fun _ => ⟨_, rfl, hf⟩)).slice
+      ⟨by intro k hk; simp at hk; rcases hk with rfl | rfl; · rw [hdO]; rfl
+          · rfl, by simp [NodeInSlice]⟩
+    exact ⟨_, _, _, _, .here, hred, rfl⟩
+
+/-! #### `O + I` -/
+
+omit hS in
+theorem PF.inM {k : RExpr} {M : Mem} (h : PF L a m S k M) : S.InM L.target m M := by
+  cases h
+  · exact .inl rfl
+  · exact .inl rfl
+  · exact .inr rfl
+  · exact .inl rfl
+
+omit hS in
+theorem PF.wat {k : RExpr} {M : Mem} (h : PF L a m S k M) : WAt S.bx k.touched := by
+  cases h with
+  | src => exact wat_nil
+  | node hO _ hI => simpa [RExpr.touched, touchedList] using wat_append (wat_reads (bx := S.bx) hO.reads) hI.wat
+  | vd hv => exact hv.wat
+  | vp hv => simpa [RExpr.touched] using hv.wat
+
+omit hS in
+theorem PF.nc {k : RExpr} {M : Mem} (h : PF L a m S k M) : ¬ ExprConflict k := by
+  cases h with
+  | src => exact not_exprConflict_src
+  | node hO ht hI =>
+    have hc := hO.not_conflict ht hI.wat
+    exact not_exprConflict_two hO.not_exprConflict hI.nc (not_kidsConflict_pair hc.1 hc.2)
+  | vd hv => exact hv.nc
+  | vp hv => exact not_exprConflict_pend' hv.nc
+
+theorem PF.inert {k r₀ x k' : RExpr} {M : Mem} (h : PF L a m S k M) (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hO ht hI =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact hS.inert_ptrAdd rfl hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hO; exact he₀.inert
+    · exact hI.inert hS hp'
+  | vd hv => exact hv.inert hS (.inr rfl) hp
+  | vp hv =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' => exact hv.inert hS (.inl rfl) hp'
+
+theorem PF.inertRet {k r₀ x k' : RExpr} {M : Mem} (h : PF L a m S k M) (hp : PlugRet k r₀ x k') :
+    Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hO ht hI =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact hS.inert_ptrAdd rfl hO ht (fun hd => by rw [hI.not_done] at hd; cases hd)
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hO; exact he₀.inert
+    · exact hI.inertRet hS hp'
+  | vd hv => exact hv.inertRet hS (.inr rfl) hp
+  | vp hv =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' => exact hv.inertRet hS (.inl rfl) hp'
+
+/-- **The steps of `O + I`.** -/
+theorem PF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : PF L a m S k M) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ M x M') : PF L a m S k' M' ∧ pW S.O S.lv k' < pW S.O S.lv k := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨.node (.src (good_of_ptrVal hS.ptr)) TAvoid.src .src, by simp [pW, W, incW] <;> omega⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kO kI hO ht hI =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kO', hp', rfl⟩ | ⟨kI', hp', rfl⟩
+    · cases hred
+      case pendLift i _ _ _ hk =>
+        match i, hk with
+        | 0, hk => simp at hk; subst hk; exact hO.not_pend.elim
+        | 1, hk =>
+          simp at hk; subst hk
+          obtain ⟨rfl, fp, rfl, hf⟩ := hI.not_pendLift rfl
+          exact ⟨by simpa using PF.vp (.node hO ht hf), by simp [pW, incW]⟩
+      all_goals first
+        | (simp_all [storeLhs, compoundLhs, vmStride]; done)
+        | (cases hI; done)
+        | skip
+    · obtain ⟨rfl, hO', ht', hw⟩ := hO.step_agree (fun e₀ _ => valsAgree_refl e₀) hS.avO ht hp' hred
+      exact ⟨.node hO' ht' hI, by simp [pW]; omega⟩
+    · rcases hI.step hS hp' hred with ⟨rfl, hI', hw⟩ | ⟨fp, rfl, hf, rfl⟩
+      · exact ⟨.node hO ht hI', by simp [pW]; omega⟩
+      · refine ⟨.vd (.node hO ht hf), ?_⟩
+        cases hI <;> simp [pW, incW]
+  | vd hv =>
+    obtain ⟨rfl, hv', hw⟩ := hv.step hS (.inr rfl) hp hred
+    exact ⟨.vd hv', hw⟩
+  | vp hv =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hS.inc.red_pend hred
+      exact ⟨.vd hv, by simp [pW]⟩
+    | pend hp' =>
+      obtain ⟨rfl, hv', hw⟩ := hv.step hS (.inl rfl) hp' hred
+      exact ⟨.vp hv', by simp [pW]; omega⟩
+
+end
+
 end VerifiedCC.Logic
