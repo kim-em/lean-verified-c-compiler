@@ -31,8 +31,12 @@ names the executable), so that it is the
 pinned frontend's (the clean checkout of the revision the lakefile
 requires and lake-manifest.json locks, in .lake/packages, with no
 package override). With --check, the committed module
-is left as it is (the check builds the tool and elaborates in a scratch
-directory), and the result is one line:
+is left as it is, and the result is one line. The check first validates
+the module's header and the recorded inputs against the checkout, the
+toolchain and the frontend checkout, then the machine headers; only when
+they all match does it build the tool and elaborate (in a scratch
+directory). So a SKIP, or a FAIL before that point, means nothing was
+built or elaborated:
   FAIL if the committed module's opening is not the one the generator
        renders for the inputs and headers it names (each input line once;
        the count of system headers, then exactly that many lines, naming

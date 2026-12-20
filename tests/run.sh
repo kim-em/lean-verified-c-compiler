@@ -3904,7 +3904,8 @@ fixture_built=
 for t in flags tooltables probes ast-record frozen-ast image-ast; do
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
     # Not a default target (lakefile.toml): built here once, for these tests
-    # (scripts/intake-lean-h.py, in the intake area, builds it too).
+    # (scripts/intake-lean-h.py, in the intake area, builds it too when the
+    # host's headers match its fixture's).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
@@ -5403,15 +5404,16 @@ done
 # The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
 # issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
 # scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
-# it builds). SKIP (printed with its reason) on a host whose Lean
+# it builds only when the host's headers match the module's; it checks the
+# recorded inputs first). SKIP (printed with its reason) on a host whose Lean
 # toolchain's headers or system headers are not those the module lists; a
 # changed source, manifest or pin, or another Lean release selected,
 # fails on every host. Its output is exactly one result
 # line, consistent with its status.
 python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
 mapfile -t ilh < "$out/intake-lean-h.log"
-if [ "${#ilh[@]}" -ne 1 ]; then
-  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one: $(tail -3 "$out/intake-lean-h.log")"
+if [ "${#ilh[@]}" -ne 1 ] || [ "$(cat "$out/intake-lean-h.log"; printf x)" != "${ilh[0]}"$'\n'x ]; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
 else
   case "$r:${ilh[0]}" in
     "0:PASS intake-lean-h: "?*) pass "intake: ${ilh[0]#PASS }" ;;
