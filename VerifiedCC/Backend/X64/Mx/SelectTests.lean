@@ -460,7 +460,7 @@ def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 
 /-- The options of a unit compiled at `lvl` (`Opts.optLevel`). -/
 def optsAt (lvl : Compile.OptLevel) : Compile.Opts :=
-  { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
+  { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
 
 /-- The code the pipeline's selection (`selectFor`) gives at `-O1`. -/
 def optCode : List Mx.Instr := (selectFor (optsAt .O1) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)

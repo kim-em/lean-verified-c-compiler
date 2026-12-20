@@ -240,7 +240,8 @@ structure Func where
   /-- The presumed source positions of the blocks' code, by label
   (`IR/Pos.lean`): one per instruction of a body, and the terminator's.
   No semantics reads it; emission's line rows do (D1b2,
-  `Backend/X64/Lines.lean`), when the unit asks for them (`Unit.lines`). -/
+  `Backend/X64/Lines.lean`), when the unit is compiled with them
+  (`Compile.Opts.debugLines`). -/
   pos : PosTable := []
   /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
   rows before the first positioned code, the prologue). No semantics
@@ -273,12 +274,6 @@ structure Unit where
   (`Emit.undefVis`; one whose every use was discarded stays default).
   Nothing else reads it. -/
   visAttrs : List (String × Bool) := []
-  /-- Whether emission writes line rows (`.loc` items) and their file
-  table from the functions' positions (`Backend/X64/Lines.lean`, D1b2).
-  No semantics reads it, and the object model passes over the rows
-  (`itemsModel`). Nothing in `lean-cc` sets it yet (`-g` in the driver is D1b3's);
-  the test tool `vcc-line-rows` (tests/lean/LineRows.lean) does. -/
-  lines : Bool := false
   deriving Repr
 
 /-! ### Well-formedness

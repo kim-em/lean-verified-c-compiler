@@ -11,8 +11,8 @@ import Std.Data.HashSet
 # Line rows: `.loc` items and the file table
 
 Milestone 11, D1b2 (docs/design/HARDENING.md, *D: debug information*).
-Emission (`Backend/X64/Emit.lean`) writes, when a unit asks for line
-rows (`Mx.Unit.lines`), a `.loc file line 0` item before the
+Emission (`Backend/X64/Emit.lean`) writes, when a unit is compiled with
+line rows (`Compile.Opts.debugLines`, at a debug level above 0), a `.loc file line 0` item before the
 instructions of each function's code from a new source line, and the
 file table (`Program.files`) they number into. This file has the parts
 that do not depend on the code: the rows of positions, the insertion of

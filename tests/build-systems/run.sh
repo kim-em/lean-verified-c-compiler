@@ -35,14 +35,14 @@
 #    literals "conftest.out" and "w", fopen's arguments, in the slice
 #    since the string-literal expressions PR; if it fails, the failure is
 #    reported and the rest is checked on a cross build, --build/--host,
-#    which neither compiles nor runs that probe). Meson's setup with its
-#    defaults must succeed, and its build must succeed or fail on exactly
-#    the expected refusals, and Meson's workaround tree is always set up,
-#    built and tested too:
-#      - Meson: its default debug builds pass -g (debug information,
-#        milestone 11), which the verified backend refuses. (Its
-#        b_staticpic -fPIC objects are accepted, milestone 6's PIC compile
-#        side, PIC PR 6a.) Workaround: -Ddebug=false.
+#    which neither compiles nor runs that probe). Meson's setup and build
+#    with its defaults must succeed, with -g in every recorded compile of
+#    its C sources and the debug setting in each object's unit record
+#    (PLAN.md's milestone 14 line-table exit, carried by M11 D1b3a:
+#    docs/design/HARDENING.md, *D: debug information*), and pass
+#    meson test; its -Ddebug=false tree is set up, built and tested too.
+#    (Its b_staticpic -fPIC objects are accepted, milestone 6's PIC
+#    compile side, PIC PR 6a.)
 #    Autoconf 2.69 is skipped: its test program `int main ()` has no
 #    prototype, outside the slice (tests/driver/probes.sh covers it).
 #
@@ -360,8 +360,9 @@ else
         && meson test -C gcc > gcc-test.log 2>&1); then
     pass "meson: the control (gcc) configures, builds and passes meson test"
   else fail "meson: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  # The defaults: -g is refused (b_staticpic's -fPIC is accepted), or
-  # the build works. Judged per invocation (a crash beside the refusals fails).
+  # The defaults: Meson's debug build passes -g, which lean-cc accepts
+  # (D1b3a, the exit criterion), and b_staticpic's -fPIC. Judged per
+  # invocation.
   new_invocations "$d" inv-default-setup
   if (cd "$d" && CC="$lcc" LDFLAGS="$imgld" timeout 1200 meson setup src default > default-setup.log 2>&1); then
     configure_ok "meson: setup with the defaults" "$LEANCC_INVOCATIONS"; inv_dcfg=$LEANCC_INVOCATIONS
@@ -371,14 +372,43 @@ else
     # Provenance in this build too, whatever its outcome (PR 50's third
     # review): all four objects on success.
     objects_by_lean "meson: the default build" "$d/default" $(( brc == 0 ? 4 : 0 )) "$inv_dcfg" "$LEANCC_INVOCATIONS"
-    if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
+    if [ "$brc" -eq 0 ]; then
+      pass "meson: lean-cc builds with Meson's defaults (-g, b_staticpic's -fPIC)"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
+      # Every recorded compile of a C source (-c with a .c operand) has
+      # -g; there are at least four (the four objects); and each object's unit
+      # record names the debug setting (field 12, level 2 at DWARF 5:
+      # g2:5), so the objects were compiled with line rows.
+      if gdbg=$(python3 -I - "$LEANCC_INVOCATIONS" "$d/default" <<'PY'
+import glob, os, sys
+skip = {"-o", "-MF", "-MT", "-MQ", "-include", "-I", "-isystem", "-iquote", "-x", "-Xassembler", "-Xlinker"}
+n = 0
+for a in sorted(glob.glob(os.path.join(sys.argv[1], "inv.*.args"))):
+    rc = open(a[:-len(".args")] + ".rc").read().strip() if os.path.exists(a[:-len(".args")] + ".rc") else ""
+    args = open(a, "rb").read().split(b"\0")
+    if args and args[-1] == b"": args = args[:-1]
+    if rc != "0" or b"-c" not in args: continue
+    srcs = [x for i, x in enumerate(args) if x.endswith(b".c") and not (i > 0 and args[i - 1].decode() in skip)]
+    if not srcs: continue
+    n += 1
+    assert b"-g" in args, (a, args)
+objs = []
+for root, _, fs in os.walk(sys.argv[2]):
+    objs += [os.path.join(root, f) for f in fs if f.endswith(".o")]
+assert len(objs) >= 4 and n >= 4, (n, objs)
+for o in objs:
+    b = open(o, "rb").read()
+    i = b.index(b"vcc-unit-7\0")
+    fs = b[i:].split(b"\0")
+    assert fs[12] == b"g2:5", (o, fs[12])
+print(n)
+PY
+      ); then pass "meson: each of the default build's $gdbg C compiles has -g, and each object's unit record names level 2 at DWARF 5 (g2:5)"
+      else fail "meson: the default build's compiles do not all have -g, or an object's record has no debug setting"; fi
+      if (cd "$d" && timeout 600 meson test -C default > default-test.log 2>&1) && grep -qE "^Ok: +1 *$" "$d/default-test.log" && grep -qE "^Fail: +0 *$" "$d/default-test.log"; then
+        pass "meson: meson test passes on the default (-g) build (1 test)"
+      else fail "meson: meson test on the default build: $(tail -5 "$d/default-test.log" | tr '\n' ' ')"; fi
     else
-      # Every failing invocation must be a refusal of -g (PR 50's second
-      # review), and -fPIC is not refused (PIC PR 6a).
-      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '-g' is not supported: "
-      [ "$CF_REFUSED" = "-g " ] \
-        && pass "meson: with Meson's defaults exactly -g (debug information) is refused; b_staticpic's -fPIC is accepted" \
-        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -g alone"
+      fail "meson: the build with Meson's defaults fails (-g is accepted since D1b3a): $(grep -E 'lean-cc|FAILED' "$d/default-build.log" | head -3 | tr '\n' ' ')"
     fi
   else fail "meson: lean-cc setup with the defaults fails: $(tail -3 "$d/default-setup.log")"; fi
   new_invocations "$d" inv-setup
@@ -408,7 +438,7 @@ else
     w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-6\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-7\x00"):].split(b"\x00")[8].decode())
 PY
 )
     if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi

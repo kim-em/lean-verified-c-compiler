@@ -88,11 +88,14 @@ def codeModelOf (pie pic : Nat) : VerifiedAsm.CodeModel :=
 the code model `cm` (the driver's `codeModelOf` of the compile's
 levels), hidden visibility for the external definitions without a
 `visibility` attribute when `hidden` (`-fvisibility=hidden`,
-`Compile.Opts.hiddenDefault`), and the optimisation level `lvl`
-(`Codegen.optLevel`), or the diagnostic. -/
+`Compile.Opts.hiddenDefault`), the optimisation level `lvl`
+(`Codegen.optLevel`), and with line rows when `lines`
+(`Compile.Opts.debugLines`: the effective debug level is above 0), or
+the diagnostic. -/
 def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p with
+    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
+                              debugLines := lines } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -104,12 +107,14 @@ the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
 theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof cm hidden lvl p =
+    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) :
+    compileProgram path tag prof cm hidden lvl lines p =
       Except.mapError (errorMessage path)
-        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p) := by
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
+                               debugLines := lines } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl,
+                              debugLines := lines } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -119,14 +124,14 @@ object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
 def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof cm hidden lvl p).map fun o => (o, o.asm.print)
+    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof cm hidden lvl lines p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
 theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel) (hidden : Bool)
-    (lvl : OptLevel) (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof cm hidden lvl p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden lvl p) :=
+    (lvl : OptLevel) (lines : Bool) (p : LeanCFrontend.Ast.Program) :
+    emitText path tag prof cm hidden lvl lines p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm hidden lvl lines p) :=
   rfl
 
 /-- **A hidden library or reserved name in a compiled unit** (issue #245,
@@ -217,7 +222,8 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     let tag := uniqueTag used (← canonical path)
     return ((dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (compileProgram path tag o.cProfile
-      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind (checkHiddenLibrary path)).map (p, ·)
+      (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel o.codegen.debugLines p).bind
+        (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -242,7 +248,8 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   | .ok p =>
     let tag := uniqueTag [] (← canonical path)
     return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
-      (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
+      (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel
+        o.codegen.debugLines p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
@@ -300,7 +307,9 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
-         stackClash := o.codegen.stackClashProtection, level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         stackClash := o.codegen.stackClashProtection, level,
+         debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
+         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -423,7 +432,9 @@ replay re-checks the dynamic-allocation gate (`dynAllocGate`). -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],
-     codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash } } : Options).withStd (if r.std.isEmpty then none else some r.std)
+     codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash,
+                  debugLevel := r.debugLevel,
+                  dwarfVersion := if r.debugLevel == 0 then none else some r.dwarfVersion } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -589,7 +600,9 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
       if let .error e := dynAllocGate r.path (replayDriverOptions r).codegen.stackClashProtection p then
         return .error e
       -- The profile of its dialect (as `compileCSrc`), at its level.
-      match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p with
+      -- With line rows at its recorded debug level.
+      match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level
+          (replayDriverOptions r).codegen.debugLines p with
       | .error e => return .error e
       | .ok ob =>
         -- Told of the object inside the replay's scope, so that a failure

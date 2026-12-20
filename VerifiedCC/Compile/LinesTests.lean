@@ -7,7 +7,8 @@ import VerifiedCC.Compile.PosTests
 /-!
 # Tests of the line rows (M11 D1b2, `Backend/X64/Lines.lean`)
 
-The rows emission writes when a unit asks for them (`Mx.Unit.lines`),
+The rows emission writes when a unit is compiled with them
+(`Compile.Opts.debugLines`),
 read off the printed assembly:
 
 * `locate` itself: a row before the first instruction of each run of a
@@ -124,13 +125,13 @@ def coalesced (asm : String) : Bool := Id.run do
   return true
 
 /-- The stages of `compileWith x64` that produce the assembly (not its
-pass report), with the selected unit's rows asked for (`Mx.Unit.lines`). -/
+pass report), with line rows (`Compile.Opts.debugLines`). -/
 def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
   checkLinearised x64 r.1
-  X64.emit o (X64.prepare { X64.selectFor o r.1 with lines := true }) X64.place
+  X64.emit { o with debugLines := true } (X64.prepare (X64.selectFor o r.1)) X64.place
 
 def getObj (what : String) : Except CompileError X64.Obj → IO X64.Obj
   | .ok o => pure o
@@ -238,9 +239,8 @@ def emitChanged (ft : PosTable → PosTable) (fd : Option LinePos → Option Lin
   let p ← get "fixture 3" (parse src1)
   let s ← get "fixture 3" (stages o p)
   let u := { s.prep with
-    lines := true,
     funcs := s.prep.funcs.map fun f => if f.name.name == "f" then { f with pos := ft f.pos, declPos := fd f.declPos } else f }
-  getObj "fixture 3" (X64.emit o u X64.place)
+  getObj "fixture 3" (X64.emit { o with debugLines := true } u X64.place)
 
 def checkFixture3 : IO Unit := do
   -- An entry for no block: the table is not used, the whole function has
@@ -345,8 +345,8 @@ def trF : X64.Mx.Func where
 
 def checkHand : IO Unit := do
   check trF.posAligned "hand-built: the table is the shape of the blocks"
-  let o := optsAt .O0
-  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF], lines := true }
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF] }
   let obj ← getObj "hand-built" (X64.emit o u X64.place)
   let asm := obj.asm.print
   let some fr := (rowsOf asm ["tr"]).lookup "tr" | throw (IO.userError s!"hand-built: no tr:\n{asm}")

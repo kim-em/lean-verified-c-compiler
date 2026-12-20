@@ -438,6 +438,14 @@ def generatedAsmArgs (o : Options) : Except String (Array String) := do
       throw s!"lean-cc: assembler option '{w}' applies only to assembly inputs; the compiler's own output is not assembled with user assembler options (accepted with C input: {", ".intercalate asmOkForGenerated})"
   return o.asmArgs
 
+/-- The assembler option that sets the DWARF version of a C unit's line
+table and compilation unit, at a debug level above 0
+(`Codegen.dwarfVersionOf`): GNU `as` 2.41 writes version 3 without it.
+The rows themselves are in the assembly (`.loc`); `gcc -g` is not
+passed, so `as` writes no line rows for the assembly's own lines. -/
+def debugAsmArgs (c : Codegen) : Array String :=
+  if c.debugLines then #[s!"-Wa,--gdwarf-{c.dwarfVersionOf}"] else #[]
+
 /-- The `-save-temps` option the host gcc gets: the user's effective one,
 as GCC distinguishes them (`-save-temps=cwd` saves in the current
 directory, bare `-save-temps` beside the output). -/
@@ -656,7 +664,8 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   if let some ob := obj then
     let gen ← generatedAsmArgs o
     s := s.push (.host "assemble" "gcc"
-      (#["-c"] ++ toolSelection o ++ gen ++ #["-x", "assembler", asmFile, "-o", ob]))
+      (#["-c"] ++ toolSelection o ++ gen ++ (if i.lang == .c then debugAsmArgs o.codegen else #[]) ++
+        #["-x", "assembler", asmFile, "-o", ob]))
   return s ++ publish
 
 /-- The plan for `-E`, `-M` and `-MM`. -/
@@ -1591,7 +1600,11 @@ frame pointer (frames are addressed from `%rsp`), places every definition
 in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
 under a `visibility("hidden")` attribute or, without a `visibility`
 attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
-contains no debug information and no `.ident`, and gives no library
+contains no `.ident`, and, at a debug level above 0 (`-g`, `-g1`,
+`-g2`, `Codegen.debugLines`), the line rows of its code and their file
+table (`Compile.Opts.debugLines`), assembled under the DWARF version
+`Codegen.dwarfVersionOf` (`debugAsmArgs`), and no other debug
+information (the host `as` adds its own compilation unit), and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note, `UnitRecord.noteAsm`, with its source path, its
 code-model word (`UnitRecord.codeModelWord`: the PIE level, or `pic1` or
@@ -1606,8 +1619,13 @@ every instruction; `Backend/X64/Emit.lean`, *Call frame information*), so
 it honours `-funwind-tables`, `-fasynchronous-unwind-tables` and
 `-fexceptions` (unwinding through its frames), for every function within
 the CFI limits (a function past them gets none). It honours every setting
-except: debug information, the visibilities `protected` and `internal`,
-keeping the frame pointer and `-fno-plt`.
+except: level 3 debug information (`-g3`, `-ggdb3`: macro information),
+at a debug level above 0 a `-g` modifier that turns a feature on
+(`positiveModifiers`: column numbers, views, inline points, recorded
+switches, statement frontiers, strict DWARF, compression) and
+`-fdebug-prefix-map=` (D1b3b), the visibilities `protected` and
+`internal`, keeping the frame pointer and `-fno-plt`. A negative
+modifier is honoured: the output has none of the feature it turns off.
 Two settings are exceptions to "refused unless carried out", accepted
 though nothing is done for them: per-function and per-object sections
 (`-ffunction-sections`, `-fdata-sections`), object-layout requests for
@@ -1619,7 +1637,9 @@ tables are emitted all the same, as unwinders expect of most code. The
 tuning settings (`Codegen.tuning`, `-funroll-loops` say) are recorded
 only: no backend has to act on them (docs/DRIVER.md). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
-  (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
+  (if c.debugLevel ≤ 2 then #[] else #[s!"-g{c.debugLevel}"]) ++
+  (if c.debugLevel == 0 then #[] else
+    positiveModifiers c.debugMods ++ c.prefixMaps.filter (·.startsWith "-fdebug-prefix-map=")) ++
   (match c.visibility with
     | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++

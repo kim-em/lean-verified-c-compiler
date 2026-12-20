@@ -33,7 +33,8 @@ frontend takes, `Driver.frontendOptions`), the code model (the PIE and
 PIC levels), the optimisation level, whether the compile was under
 `-fvisibility=hidden`, whether it was under `-fstack-clash-protection`
 (which the replay re-checks the dynamic-allocation gate under,
-`CUnit.dynAllocGate`), the include-path variables (`CPATH`,
+`CUnit.dynAllocGate`), the debug level and DWARF version (the line
+rows the assembly carries depend on them), the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
@@ -42,7 +43,8 @@ empty when none is given), `w` (or empty without `-w`), the code-model
 word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
 optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
 empty for the default) and the stack-clash setting (`stack-clash` under
-`-fstack-clash-protection`, or empty), then `CPATH` and `C_INCLUDE_PATH`, then the count
+`-fstack-clash-protection`, or empty), the debug setting (`debugWord`:
+`g1:4`, say, or empty at level 0), then `CPATH` and `C_INCLUDE_PATH`, then the count
 of the preprocessor arguments (a decimal) and the arguments, each field
 NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
@@ -69,7 +71,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-6"
+def version : String := "vcc-unit-7"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -113,6 +115,17 @@ structure Record where
   that it re-checks the dynamic-allocation gate (`CUnit.dynAllocGate`)
   from the recorded setting. -/
   stackClash : Bool := false
+  /-- The compile's effective debug level (`Codegen.debugLevel`: 0, 1 or
+  2; level 3 is refused), which the replay compiles at again: above 0
+  the unit's assembly carries line rows (`Compile.Opts.debugLines`), so
+  a unit replayed at another level prints other assembly. -/
+  debugLevel : Nat := 0
+  /-- The DWARF version the unit's object was assembled with
+  (`Codegen.dwarfVersionOf`: `-gdwarf-N`'s, else 5), at a debug level
+  above 0; 0 at level 0. An assembler option, outside the printed
+  assembly: recorded for the read-back of the object's debug sections
+  (D1b3b), and replayed with the level. -/
+  dwarfVersion : Nat := 0
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -151,12 +164,31 @@ def codeModelOfWord : String → Option (Nat × Nat)
 (empty without it), in both formats (`Record.encode`, `FrozenNote.encode`). -/
 def stackClashWord : String := "stack-clash"
 
+/-- The debug field of a descriptor: empty at level 0, else `gL:V` for
+level `L` (1 or 2) and DWARF version `V` (2 to 5). A pair that is not
+one of those (a level above 2, a version outside 2 to 5, or a version
+at level 0) gets a word `debugOfWord` refuses, so that it cannot be read
+back as another. -/
+def debugWord (level version : Nat) : String :=
+  if level == 0 && version == 0 then "" else s!"g{level}:{version}"
+
+/-- The debug level and DWARF version of a descriptor's debug field
+(`debugWord`), or none if it is not one. -/
+def debugOfWord (w : String) : Option (Nat × Nat) :=
+  if w.isEmpty then some (0, 0) else
+    match w.splitOn ":" with
+    | [l, v] =>
+      match (if l.startsWith "g" then (l.drop 1).toString.toNat? else none), v.toNat? with
+      | some l, some v => if (l == 1 || l == 2) && 2 ≤ v && v ≤ 5 && w == debugWord l v then some (l, v) else none
+      | _, _ => none
+    | _ => none
+
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
     codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "",
-    if r.stackClash then stackClashWord else "", r.cpath, r.cIncludePath,
+    if r.stackClash then stackClashWord else "", debugWord r.debugLevel r.dwarfVersion, r.cpath, r.cIncludePath,
     toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
@@ -249,12 +281,13 @@ def decode (s : String) : Except String Record := do
       | .error e => throw e
       | .ok _ => throw frozenRefusal
     if v != version then
-      -- The earlier formats (`vcc-unit-1` to `vcc-unit-5`) are an older
+      -- The earlier formats (`vcc-unit-1` to `vcc-unit-6`; `-7` added the
+      -- debug field) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.
-      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5"].contains v then "an older" else "another"
+      let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: cpath :: cIncludePath :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: dbg :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
@@ -264,6 +297,8 @@ def decode (s : String) : Except String Record := do
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     let some level := optLevelOfName? level
       | throw "a unit record whose optimisation level is not one lean-cc accepts"
+    let some (debugLevel, dwarfVersion) := debugOfWord dbg
+      | throw "a unit record whose debug field is not empty or g1 or g2 with a DWARF version from 2 to 5"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
@@ -272,7 +307,7 @@ def decode (s : String) : Except String Record := do
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
-           stackClash := scp == stackClashWord, cppArgs := args, cpath, cIncludePath }
+           stackClash := scp == stackClashWord, debugLevel, dwarfVersion, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 

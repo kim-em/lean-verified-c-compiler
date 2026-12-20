@@ -750,7 +750,7 @@ metadata that assumption does not cover.
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) in progress; D1b3b (prefix maps, the compilation directory, the read-back) and D1b4 (statement positions) not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b (prefix maps, the compilation directory, the read-back) and D1b4 (statement positions) not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
@@ -1274,9 +1274,9 @@ sketched:
   sequence with no instructions.
   *Status:* implemented (`VerifiedCC/Backend/X64/Lines.lean`, with
   `codePos`, `lineFiles` and `funcLines` in `Backend/X64/Emit.lean`).
-  Emission writes the rows when the `Mx` unit asks for them
-  (`Mx.Unit.lines`), which nothing in `lean-cc` does until D1b3a accepts
-  `-g`, so compile output is unchanged; the test tool `vcc-line-rows`
+  Emission writes the rows when the unit's options ask for them
+  (`Compile.Opts.debugLines`, from D1b3a; D1b2 had a `Mx.Unit.lines`
+  flag, which D1b3a replaced), which `lean-cc` does from D1b3a's `-g`; the test tool `vcc-line-rows`
   (tests/lean/LineRows.lean) asks, for tests/lines/run.sh (the `lines`
   area). A row is written just before an instruction whose position
   differs from the current row, and a function's first instruction
@@ -1365,7 +1365,7 @@ sketched:
   (GCC's macro information, not emitted). The switch is `Compile.Opts.debugLines` (no default, so every entry
   point sets it: the compile, both replays, the frozen units and
   `ImageCert.check`'s reconstruction, the last two `false`), from which
-  the backend sets `Mx.Unit.lines`. The debug settings (the level and the version) are
+  emission reads to write the rows (`Backend.X64.lineTbl`). The debug settings (the level and the version) are
   recorded in the unit record and the AST records, and replay uses them
   (the printed assembly, whose digest the record keeps, has the `.file`
   and `.loc` directives). Tests (D1b3a): `gdb` sets a breakpoint by line and `bt` names file and
@@ -1376,6 +1376,16 @@ sketched:
   `-g0` one, each refused when its record's setting is changed. The
   `gdb` tests skip with a stated reason where `gdb` is absent and fail
   under `CI`; the hosted workflow installs it (it also serves P2b2).
+  *Status:* implemented (`Driver/Flags.lean`, `classifyG`,
+  `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
+  `debugAsmArgs`; the unit record's format `vcc-unit-7` and the AST
+  record's version 5; tests/debug/run.sh, the `debug` area, and the
+  `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
+  emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
+  gone. The `gdb` tests and the Meson exit
+  (tests/build-systems/run.sh) are first exercised by the hosted
+  workflow after the merge (the host they were written on has neither
+  `gdb` nor Meson).
 - **D1b3b. TRUSTED: prefix maps, the compilation directory and the
   debug-section read-back.** Needs D1b3a. Prefix maps have one owner:
   the compiler maps every name it writes and never passes the user's
