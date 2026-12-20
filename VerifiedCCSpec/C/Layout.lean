@@ -287,14 +287,17 @@ inductive DeclTy where
 /-- The size in bytes of an object type, as `layoutSize` gives it, and
 also of an enumerated type, through the enum table `es`: the size of its
 compatible integer type once it is complete (C17 6.7.2.2p4), to any
-depth of arrays. `layoutSize` gives no size for an enumerated type; the
-typed attributes need one. -/
+depth of arrays, and of a complex type, the target's complex layout, as
+`scalarSize` and the frontend's `sizeof` give it (`layoutSize`'s twice the
+real type's size is the padding rules' view). `layoutSize` gives no size
+for an enumerated type; the typed attributes need one. -/
 def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (typedSize T cs es t).map (n * ·)
   | .enum e =>
       match es[e]? with
       | some d => if d.complete then some (T.intLayout d.compatible).size else none
       | none => none
+  | .complex k => some (T.complexLayout k).size
   | t => layoutSize T cs t
 
 /-- The size of the object type `t` in the tables of `O`. -/
