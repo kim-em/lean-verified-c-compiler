@@ -25,38 +25,45 @@ request when this gives 1 for BASE the merge base with main, provided
 it does not skip what the soundness argument below needs.
 
 `plan BASE HEAD MAIN [--merge MERGE]` is about a merge of MAIN into HEAD.
-BASE is the base the pull request's full gate passed on; dH and dM are
-the files each side changed since BASE. It prints one line per step:
+BASE is the base the pull request's full gate passed on, and must be an
+ancestor of both. dH and dM are the files each side changed since BASE.
+The merge is MERGE, which must be a commit whose parents are HEAD and
+MAIN in that order. Without --merge it is git's own merge of the two
+(`git merge-tree --write-tree`), and a merge git cannot make by itself is
+an error. The command prints one line per step:
 
-  full=need|skip (...)    R0: a pin differs from BASE at HEAD, MAIN or
-                          MERGE (lake-manifest.json, lean-toolchain, or
+  full=need|skip (...)    R0: a pin differs from BASE at HEAD, MAIN or the
+                          merge (lake-manifest.json, lean-toolchain, or
                           lakefile.toml's [[require]] entries, compared
-                          parsed; a lakefile.toml that cannot be parsed
-                          counts as changed): the full gate, and every
-                          line below says need.
+                          parsed; a lakefile.toml that cannot be parsed,
+                          and a pin that is a link, count as changed):
+                          the full gate. Every check line then says need,
+                          and areas= names every area.
   build=need|skip (...)   R2: lake build.
   ax=need|skip (...)      R2: scripts/check-axioms.sh.
   deps=need|skip (...)    R3: scripts/statement-deps.sh.
   mct=need|skip (...)     R6: tests/mutation_check_test.py.
   docs=need|skip (...)    R5: scripts/doc_anchors.py.
-  areas=A,B,...|none      R4: the tests/run.sh areas to run
-                          (`tests/run.sh --only A,B,...`).
+  areas=A,B,...|none      R4: the areas of the merge's tests/run.sh to run
+                          (`tests/run.sh --only A,B,...`). An area with no
+                          manifest entry is always named.
 
-Each says need when both dH and dM changed one of its inputs. R1: with
-`--merge MERGE`, which must be a commit whose parents are HEAD and MAIN
-in that order, every path git reports as conflicted when it merges HEAD
-and MAIN itself (`git merge-tree --write-tree`), and every path in which
-MERGE differs from that merge, counts as changed on both sides. Without
---merge, the plan is for the merge git makes by itself. A rename on one
-side carries the other side's edit of the old path to the new one, so
-the new path counts as changed on the other side too. The other content
-checks (audit, spec-imports, the pipefail lint) are not re-run on a merge
-(R6, the design's ruling).
+Each check line says need when both dH and dM changed one of its inputs.
+R1: every path git reports as conflicted when it merges HEAD and MAIN
+itself, and every path in which MERGE differs from that merge, counts as
+changed on both sides; a conflict for which git names no path makes
+every path either side changed count on both. A path in which the merge
+differs from MAIN and that dH lacks (a file git moved into a directory
+HEAD renamed, say) counts as changed on HEAD's side, and the same the
+other way round. The standalone content checks other than these (the
+audit, spec-imports, the pipefail lint, the tracker) are not re-run on a
+merge (R6, the design's ruling); their areas, if any, follow R4.
 
-Why skipping is sound. A check's result is a function of its inputs.
-Suppose dM, with what the merge carries along, changes none of them.
-Then the check's inputs in the merge equal HEAD's, which the gate at
-BASE checked with the same check (its script is among its inputs). If dH
+Why skipping is sound. A check's result is a function of its inputs:
+their contents, modes and paths, under the check's own configuration
+(its script and manifest entry among its inputs). Suppose MAIN's side,
+counted as above, changes none of them. Then the check's inputs in the
+merge equal HEAD's, which the gate at BASE checked. If HEAD's side
 changes none of them, they equal MAIN's, and main is green. So only a
 check whose inputs both sides changed can change its verdict. This holds
 as far as tests/area-inputs.toml over-approximates what each check
@@ -69,27 +76,31 @@ What counts as a changed input of an entry:
     area's block (`if area NAME; then` to `fi # NAME`, or the guarded loop
     `for h in A B; do` / `area "$h" || continue` to `done`), or outside
     every block (the shared setup), which counts for every area. So does
-    a mode change, or a change git shows no lines for;
+    a mode change, a change git shows no lines for, a change counted by
+    R1, and any change when the blocks at either end are not well formed.
+    This rule comes before the globs;
   - otherwise a path that matches `include`, or matches `paths` and no
     `exclude`;
   - for an entry with a closure (`closure`, `closure_lists`,
     `closure_files`, `closure_auto`), a .lean file counts only if its
     module is in the import closure of the roots, or the file matches
     `lean_paths`, or (`closure_auto`) the test scripts name it. The import
-    lines are read at every revision named, joined; an import of another
-    package's module is not followed, and a header this script cannot
-    read makes the closure every module;
+    lines are read at every revision named, joined. An import of another
+    package's module is not followed. A header this script cannot read,
+    or a link where Lake looks for sources, makes the closure every
+    module;
   - with `comment_lean`, a .lean file whose change is only in comments
-    does not count. A deliberately narrow scanner decides that: it drops
-    line comments and block comments (one on a single line becomes a
-    space, one over several lines its line breaks), module docs, and the
-    text of a docstring followed by a declaration keyword (its presence
-    still counts); it keeps string, character and raw-string literals and
-    «names» exactly, and drops trailing blanks and blank lines. A file
-    holding an interpolated string (`!"`), `positions := true` or
-    `doc.verso`, or one the scanner cannot read, counts as changed;
-  - with `symlinks`, also a path that is a symbolic link at a revision,
-    and a path inside the target of a link under docs/ or at the top.
+    does not count. That is decided conservatively: the two versions
+    must be equal once the text of each line comment, and the inside of
+    each ordinary block comment that ends its line, are taken out, with
+    the line breaks kept. So no token changes line or column. Doc
+    comments (`/--`, `/-!`), the comment delimiters, string, character
+    and raw-string literals and «names» all count as code. A file with
+    an interpolated string (`!"`), or one the scan cannot read, counts as
+    changed. This is for checks that only elaborate the Lean: Lean code
+    does not read ordinary comments;
+  - with `symlinks`: when the tree has a symbolic link at any revision,
+    every path (a link can lead anywhere).
 """
 
 import json
@@ -202,21 +213,6 @@ class Repo:
         out = text(git(self.path, "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", a, b).stdout)
         return sorted(f for f in out.split("\0") if f)
 
-    def renames(self, a, b):
-        """(old, new) for each rename or copy git finds between A and B."""
-        out = text(git(self.path, "diff", "-M", "--no-ext-diff", "--name-status", "-z", a, b).stdout).split("\0")
-        res, i = [], 0
-        while i < len(out):
-            st = out[i]
-            if st[:1] in ("R", "C"):
-                res.append((out[i + 1], out[i + 2]))
-                i += 3
-            elif st:
-                i += 2
-            else:
-                i += 1
-        return res
-
 
 # --- The manifest ------------------------------------------------------------
 
@@ -312,7 +308,15 @@ def area_list(s):
     m = re.search(r"^area_list=\(\n(.*?)^\)", s or "", re.M | re.S)
     if not m:
         raise PlanError("tests/run.sh: no area_list")
-    return [mm.group(1) for mm in (re.match(r'\s*"([a-z-]+):', l) for l in m.group(1).splitlines()) if mm]
+    out = []
+    for l in m.group(1).splitlines():
+        if not l.strip() or l.strip().startswith("#"):
+            continue
+        mm = re.fullmatch(r'\s*"([a-z-]+): [^"$`\\]*"\s*', l)
+        if not mm:
+            raise PlanError(f"tests/run.sh: an area_list item this script cannot read: {l.strip()[:60]!r}")
+        out.append(mm.group(1))
+    return out
 
 
 def manifest_errors(man, runsh_text):
@@ -356,9 +360,6 @@ def manifests(repo, revs, override):
 # --- Lean: comments, modules, imports ----------------------------------------
 
 ID_CHAR = re.compile(r"[\w'!?₀-₉ₐ-ₜᵢ-ᵪ]", re.U)
-DECL_AFTER_DOC = re.compile(r"(?:@\[|(?:private|protected|public|noncomputable|partial|unsafe|nonrec|def|theorem|lemma|"
-                            r"abbrev|structure|inductive|class|instance|opaque|axiom|example|mutual|macro|syntax|elab|"
-                            r"macro_rules|elab_rules|declare_syntax_cat|initialize|builtin_initialize)\b)")
 
 
 class ScanError(Exception):
@@ -381,8 +382,8 @@ def block_end(s, i):
     return j
 
 
-def skip_trivia(s, i, docs=False):
-    """The index past whitespace and comments from I (doc comments too if DOCS)."""
+def skip_trivia(s, i):
+    """The index past whitespace and comments (doc comments too) from I."""
     n = len(s)
     while i < n:
         if s[i].isspace():
@@ -390,7 +391,7 @@ def skip_trivia(s, i, docs=False):
         elif s.startswith("--", i):
             j = s.find("\n", i)
             i = n if j < 0 else j
-        elif s.startswith("/-", i) and (docs or not (s.startswith("/--", i) or s.startswith("/-!", i))):
+        elif s.startswith("/-", i):
             i = block_end(s, i)
         else:
             break
@@ -400,45 +401,44 @@ def skip_trivia(s, i, docs=False):
 CHAR_LIT = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 
 
-def strip_lean(s, strict=True):
-    """S without its comments, as (code, literals): the literals are kept
-    apart, exactly, so the normalisation cannot touch them. Raises
-    ScanError where the scanner does not claim to be exact (STRICT: for a
-    comparison of the code; otherwise only to find a command)."""
-    if strict and ("positions := true" in s or "doc.verso" in s):
-        raise ScanError("positions or Verso docstrings matter here")
-    out, lits, i, n = [], [], 0, len(s)
-
-    def lit(t):
-        lits.append(t)
-        out.append(f"\0{len(lits) - 1}\0")
-
+def scan_lean(s, compare=True):
+    """S with comments masked. COMPARE: for comment_only, where only text
+    that cannot move or change a token is masked: the text of a line
+    comment, and the inside of an ordinary block comment that ends its
+    line (its line breaks kept, so no token changes line or column).
+    Doc comments (`/--`, `/-!`) and everything else are kept as they are.
+    Otherwise (to find commands): every comment and literal becomes a
+    space. Raises ScanError where the scan is not exact (an interpolated
+    string, when COMPARE; anything unterminated)."""
+    out, i, n = [], 0, len(s)
     while i < n:
         c = s[i]
         if s.startswith("--", i):
             j = s.find("\n", i)
-            i = n if j < 0 else j
+            j = n if j < 0 else j
+            out.append("--" if compare else " ")
+            i = j
         elif s.startswith("/-", i):
             j = block_end(s, i)
             body = s[i:j]
-            if s.startswith("/--", i):
-                if DECL_AFTER_DOC.match(s, skip_trivia(s, j)):
-                    out.append(" \x01doc\x01 ")  # a declaration's docstring: its presence, not its text
-                else:
-                    lit(body)  # a docstring something may read (#guard_msgs, a field's): code
+            k = s.find("\n", j)
+            rest = s[j:n if k < 0 else k].strip()
+            if not compare:
+                out.append(" " + "\n" * body.count("\n"))
+            elif body.startswith(("/--", "/-!")) or not (rest == "" or rest.startswith("--")):
+                out.append(body)
             else:
-                out.append("\n" * body.count("\n") if "\n" in body else " ")
+                out.append("/-" + "\n" * body.count("\n") + "-/")
             i = j
         elif c == '"' or (c == "r" and re.match(r'r#*"', s[i:i + 256]) and (i == 0 or not ID_CHAR.match(s[i - 1]))):
-            if strict and i > 0 and s[i - 1] == "!":
+            if compare and i > 0 and s[i - 1] == "!":
                 raise ScanError("an interpolated string")
             if c == "r":
                 hashes = re.match(r'r(#*)"', s[i:i + 256]).group(1)
-                end = '"' + hashes
-                j = s.find(end, i + 2 + len(hashes))
+                j = s.find('"' + hashes, i + 2 + len(hashes))
                 if j < 0:
                     raise ScanError("unterminated raw string")
-                j += len(end)
+                j += 1 + len(hashes)
             else:
                 j = i + 1
                 while True:
@@ -451,69 +451,69 @@ def strip_lean(s, strict=True):
                         break
                     else:
                         j += 1
-            lit(s[i:j])
+            out.append(s[i:j] if compare else " " + "\n" * s.count("\n", i, j))
             i = j
-        elif c == "'" and (i == 0 or not ID_CHAR.match(s[i - 1])):
-            m = CHAR_LIT.match(s, i)
-            if m:
-                lit(m.group(0))
-                i = m.end()
-            else:
-                out.append(c)
-                i += 1
+        elif c == "'" and (i == 0 or not ID_CHAR.match(s[i - 1])) and CHAR_LIT.match(s, i):
+            j = CHAR_LIT.match(s, i).end()
+            out.append(s[i:j] if compare else " ")
+            i = j
         elif c == "«":
             j = s.find("»", i)
             if j < 0:
                 raise ScanError("unterminated «name»")
-            lit(s[i:j + 1])
+            out.append(s[i:j + 1] if compare else " " + "\n" * s.count("\n", i, j))
             i = j + 1
         else:
             out.append(c)
             i += 1
-    lines = [l.rstrip() for l in "".join(out).split("\n")]
-    return "\n".join(l for l in lines if l), lits
+    return "".join(out)
 
 
 def comment_only(old, new):
-    """Whether OLD and NEW (one .lean file's texts; None: absent) differ only in comments."""
+    """Whether OLD and NEW (one .lean file's texts; None: absent) differ only in masked comment text."""
     if old is None or new is None or has_bad_utf8(old) or has_bad_utf8(new):
         return False
     try:
-        return strip_lean(old) == strip_lean(new)
+        return scan_lean(old) == scan_lean(new)
     except ScanError:
         return False
 
 
-NAME_PART = r"(?:«[^»]*»|[^\W\d][\w'!?₀-₉ₐ-ₜᵢ-ᵪ]*)"
+NAME_PART = r"(?:«[^»]*»|[^\W\d][^\s.«»()\[\]{},:;\"`@#$%^&*+=<>|\\/~-]*)"
 NAME = re.compile(NAME_PART + r"(?:\." + NAME_PART + r")*", re.U)
 ANY_IMPORT = re.compile(r"^\s*(?:(?:public|meta|private)\s+)*import\b", re.M)
 
 
+def name_parts(name):
+    return ".".join(p[1:-1] if p.startswith("«") and p.endswith("»") else p for p in re.findall(NAME_PART, name))
+
+
 def imports_of(s):
     """The modules S's header imports, or None if the header cannot be
-    read (an `import` command, outside comments and literals, after where
-    the reading stopped)."""
+    read: a name that does not end at a blank or a comment, or an `import`
+    command (outside comments and literals) after where the reading
+    stopped."""
     out, i = [], 0
     try:
         while True:
-            i = skip_trivia(s, i, docs=True)
-            m = re.compile(r"(prelude|module|public|meta|private)\b").match(s, i)
+            i = skip_trivia(s, i)
+            m = re.compile(r"(prelude|module|public|meta|private)(?=\s|/-|--|\Z)").match(s, i)
             if m:
                 i = m.end()
                 continue
-            m = re.compile(r"import\b").match(s, i)
+            m = re.compile(r"import(?=\s|/-|--)").match(s, i)
             if not m:
                 break
-            i = skip_trivia(s, m.end(), docs=True)
-            m = re.compile(r"all\b").match(s, i)
+            i = skip_trivia(s, m.end())
+            m = re.compile(r"all(?=\s|/-|--)").match(s, i)
             if m:
-                i = skip_trivia(s, m.end(), docs=True)
+                i = skip_trivia(s, m.end())
             m = NAME.match(s, i)
-            if not m:
+            if not m or not re.compile(r"\s|/-|--|\Z").match(s, m.end()):
                 return None
-            out.append(".".join(p.strip("«»") for p in re.findall(NAME_PART, m.group(0))))
+            out.append(name_parts(m.group(0)))
             i = m.end()
-        if ANY_IMPORT.search(strip_lean(s[i:], strict=False)[0]):
+        if ANY_IMPORT.search(scan_lean(s[i:], compare=False)):
             return None
     except ScanError:
         return None
@@ -544,13 +544,16 @@ def src_dirs(lf, s):
     """The source directories of the libraries and executables ("" for the root)."""
     dirs = {""}
     if lf is not None:
-        found = [t.get("srcDir", ".") for k in ("lean_lib", "lean_exe") for t in targets_of(lf, k)]
-    else:  # no TOML reader here: every srcDir string the text holds
-        found = [m.group(2) or m.group(3) or "" for m in re.finditer(r"srcDir\s*=\s*(\"([^\"]*)\"|'([^']*)')", s or "")]
+        pkg = lf.get("srcDir", ".")
+        pkg = pkg if isinstance(pkg, str) else "."
+        found = [pkg] + [posixpath.join(pkg, t.get("srcDir", ".") if isinstance(t.get("srcDir", "."), str) else ".")
+                         for k in ("lean_lib", "lean_exe") for t in targets_of(lf, k)]
+    else:  # no TOML reader here: every srcDir string the text holds, alone and after another
+        one = [m.group(2) or m.group(3) or "" for m in re.finditer(r"srcDir\s*=\s*(\"([^\"]*)\"|'([^']*)')", s or "")]
+        found = one + [posixpath.join(a, b) for a in one for b in one]
     for d in found:
-        if isinstance(d, str):
-            d = posixpath.normpath(d).strip("/")
-            dirs.add("" if d == "." else d)
+        d = posixpath.normpath(d).strip("/")
+        dirs.add("" if d == "." else d)
     return sorted(dirs)
 
 
@@ -582,12 +585,17 @@ class Graph:
         self.closures = {}  # Side.closure's, shared by the sides
         self.imports = {}  # blob to imports_of
         self.lake = []
+        self.wide = False  # a link Lean or Lake may follow: every module counts
         for r in revs:
             s = repo.show(r, "lakefile.toml")
             lf = lakefile(s)
             self.lake.append(lf)
             dirs = src_dirs(lf, s)
-            ent = [(p, o) for p, (mode, o) in repo.tree(r).items() if p.endswith(".lean")]
+            tree = repo.tree(r)
+            if any(mode == "120000" and (p.endswith(".lean") or any(d == p or d.startswith(p + "/") for d in dirs))
+                   for p, (mode, o) in tree.items()):
+                self.wide = True
+            ent = [(p, o) for p, (mode, o) in tree.items() if p.endswith(".lean")]
             texts = repo.blobs([o for _, o in ent])
             for (p, o), t in zip(ent, texts):
                 if o not in self.imports:
@@ -605,6 +613,8 @@ class Graph:
         return {f for fs in self.files.values() for f in fs}
 
     def closure(self, roots):
+        if self.wide:
+            return self.everything()
         seen, st = set(), list(roots)
         while st:
             m = st.pop()
@@ -617,33 +627,54 @@ class Graph:
         return {f for m in seen for f in self.files.get(m, ())}
 
 
-LAKE_BUILD = re.compile(r"\blake[ \t]+(?:-\S+[ \t]+)*build(?=[ \t\n;&|)>]|\Z)((?:[ \t]+[^\s;&|)<>]+)*)")
+LAKE_BUILD = re.compile(r"(?<![\w./-])lake\b(?!/)([^\n;&|]{0,80}?)(?<=[\s\"',])build\b(?!/)([^\n;&|<>`\])}=\\]*)")
 EMBEDDED_IMPORT = re.compile(r"^[ \t]*import[ \t]+(" + NAME_PART + r"(?:\." + NAME_PART + r")*)", re.M | re.U)
 MODULE_WORD = re.compile(r"(?<![\w.])[A-Z][\w']*(?:\.[\w']+)+")
 LEAN_PATH = re.compile(r"[\w./-]+\.lean\b")
-# What comes before `lake build` on its line when that is not a build of
-# this package: a comment, a message's text, or the lake area's scratch
-# package (run.sh's lake_run).
-NOT_RUN = re.compile(r"^\s*#|\b(?:echo|printf|fail|pass|skip)\s+[\"']|\blake_run\b|\benv\s+-C\b")
-SCRIPT_FILE = re.compile(r"tests/.*\.(?:sh|py)\Z")
+MESSAGE = re.compile(r"\b(?:echo|printf|fail|pass|skip)\s+([\"'])")
+# The unit tests of the tools (tests/*_test.py, tests/workflow_check.py)
+# are run by the scripts, tracker and workflows areas, which take every
+# Lean file anyway.
+SCRIPT_FILE = re.compile(r"tests/(?!(?:[^/]*_test|workflow_check)\.py\Z).*\.(?:sh|py)\Z")
+
+
+def not_a_build(before):
+    """Whether `lake ... build` after BEFORE (the text before it on its
+    line) is no build of this package: in a shell comment, inside a
+    message's quoted text, or run.sh's lake_run (the lake area's scratch
+    package) in the same command."""
+    if before.lstrip().startswith("#"):
+        return True
+    m = None
+    for m in MESSAGE.finditer(before):
+        pass
+    if m and before.count(m.group(1), m.end()) % 2 == 0:
+        return True  # the message's string is still open
+    return bool(re.search(r"\blake_run\s+(?:\S+\s+)*$", re.split(r";|&&|\|\|", before)[-1]))
 
 
 def auto_roots(repo, graph):
     """For `closure_auto`: (roots, files). The roots are every executable's
-    root, every target or module a `lake build` line of a test script
-    names (every target, for a bare `lake build` or one naming a
-    variable; not one in a comment, in a message, or in the lake area's
-    scratch package), the imports of the .lean files under tests/ and scripts/
-    and of Lean text embedded in a script, and every module a script names;
-    the files are the .lean files a script names by path. A test script
-    is a .sh or .py file under tests/, run.sh included (the end-to-end
-    areas run no script under scripts/ that builds or imports Lean;
-    checked 21 Dec 2026)."""
+    root; the imports of the .lean files under tests/ and scripts/, of the
+    .lean files a test script names by path, and of Lean text embedded in
+    a script; every module a script names; and what each `lake ... build`
+    of a test script builds: a target's roots (every module, for a library
+    with `globs`), a module (`+M` too), every target's roots for a bare
+    one, and every module for an argument it cannot classify (a variable,
+    an unknown word). Not counted: one in a shell comment, in a message's
+    quoted text, or in the lake area's scratch package (lake_run). The
+    files are the .lean files a script names by path. A test script is a
+    .sh or .py file under tests/, run.sh included, but not the tools' unit
+    tests (the end-to-end areas run neither them nor a script under
+    scripts/ that builds or imports Lean; checked 21 Dec 2026)."""
     roots, named = set(), set()
     mods = set(graph.files)
     for r, lf in zip(graph.revs, graph.lake):
         targets = target_roots(lf)
+        globbed = {t.get("name") for t in targets_of(lf, "lean_lib") if "globs" in t}
         every_target = {m for rs in targets.values() for m in rs} if lf is not None else mods
+        if globbed or lf is None:
+            every_target = mods
         for t in targets_of(lf, "lean_exe"):
             roots.update(targets.get(t.get("name"), []))
         if lf is None:
@@ -655,18 +686,29 @@ def auto_roots(repo, graph):
             roots |= mods if imps is None else set(imps)
         scripts = [(p, o) for p, (mode, o) in tree.items() if SCRIPT_FILE.match(p)]
         for t in repo.blobs([o for _, o in scripts]):
+            t = t.replace("\\\n", " ")
             for m in LAKE_BUILD.finditer(t):
-                before = t[t.rfind("\n", 0, m.start()) + 1:m.start()]
-                if NOT_RUN.search(before):
+                if not_a_build(t[t.rfind("\n", 0, m.start()) + 1:m.start()]):
                     continue
-                words = [w.strip("'\"") for w in m.group(1).split() if not w.startswith("-")]
-                if not words or any("$" in w or "`" in w for w in words):
+                words = []
+                for w in re.split(r"[\s\"',\[(]+", re.split(r"\s\d*$", m.group(2).rstrip())[0] if re.search(r"\s\d+$", m.group(2).rstrip()) else m.group(2)):
+                    if w.startswith("#"):
+                        break
+                    if w and not w.startswith("-"):
+                        words.append(w)
+                if not words:
                     roots |= every_target
                 for w in words:
-                    w = w.lstrip("+@/").split(":")[0]
-                    roots.update(targets.get(w, [w]))
-            roots.update(".".join(p.strip("«»") for p in re.findall(NAME_PART, m.group(1)))
-                         for m in EMBEDDED_IMPORT.finditer(t))
+                    w = w.lstrip("+").split(":")[0]
+                    if w in globbed:
+                        roots |= mods
+                    elif w in targets:
+                        roots.update(targets[w])
+                    elif w in mods:
+                        roots.add(w)
+                    else:
+                        roots |= mods  # a variable or a word this scan cannot classify
+            roots.update(name_parts(m.group(1)) for m in EMBEDDED_IMPORT.finditer(t))
             roots.update(w for w in MODULE_WORD.findall(t) if w in mods)
             named.update(LEAN_PATH.findall(t))
     files = set()
@@ -675,16 +717,27 @@ def auto_roots(repo, graph):
         for n in named:
             n = n.lstrip("./")
             files.update(f for f in allf if f == n or f.endswith("/" + n))
+        for r in graph.revs:
+            tree = repo.tree(r)
+            ent = [tree[f][1] for f in files if f in tree]
+            for t in repo.blobs(ent):
+                imps = imports_of(t)
+                roots |= mods if imps is None else set(imps)
     return roots, files
 
 
 # --- run.sh's area blocks ----------------------------------------------------
 
 def runsh_owners(s):
-    """Line number (1-based) to the set of areas whose block holds it (empty: no block)."""
+    """Line number (1-based) to the set of areas whose block holds it
+    (empty: no block), or None if the blocks are not well formed (a block
+    opened inside another, a closing marker naming another area or none
+    open, or one left open at the end)."""
     owner, cur, loop = {}, None, None
     lines = (s or "").split("\n")
     for n, l in enumerate(lines, 1):
+        opens = re.match(r"\s*if area\b", l) or (re.match(r"\s*for h in ([a-z -]+); do$", l)
+                                                and n < len(lines) and re.match(r'\s+area "\$h"', lines[n]))
         if cur is None and loop is None:
             m = re.match(r"if area ([a-z-]+); then$", l)
             if m:
@@ -696,23 +749,30 @@ def runsh_owners(s):
                 loop = set(m.group(1).split())
                 owner[n] = loop
                 continue
+            if opens or re.match(r"fi #", l):
+                return None
+        elif opens or (re.match(r"fi #", l) and l != f"fi # {cur}"):
+            return None
         owner[n] = {cur} if cur else (loop or set())
         if cur and l == f"fi # {cur}":
             cur = None
         if loop and l == "done":
             loop = None
-    return owner
+    return None if cur or loop else owner
 
 
 def runsh_areas(repo, a, b, areas):
     """The areas the change A..B of tests/run.sh touches; every area when
-    it touches a line outside every block, the mode, or no line git shows."""
+    it touches a line outside every block, the mode, or no line git shows,
+    or when the blocks at either end are not well formed."""
     ea, eb = repo.tree(a).get(RUNSH), repo.tree(b).get(RUNSH)
     if ea == eb:
         return set()
     if ea is None or eb is None or ea[0] != eb[0]:
         return set(areas)
     ob, nb = runsh_owners(repo.show(a, RUNSH)), runsh_owners(repo.show(b, RUNSH))
+    if ob is None or nb is None:
+        return set(areas)
     diff = text(git(repo.path, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--text", "-U0", a, b,
                     "--", ":(top,literal)" + RUNSH).stdout)
     hit, hunks = set(), 0
@@ -775,16 +835,11 @@ class Side:
         return True
 
     def symlinked(self, f):
+        """For `symlinks`: every path, if the tree has a symbolic link at any
+        revision (a link can lead anywhere; the repository has none)."""
         if self._links is None:
-            self._links, self._targets = set(), set()
-            for r in self.graph.revs:
-                for p, (mode, o) in self.repo.tree(r).items():
-                    if mode == "120000":
-                        self._links.add(p)
-                        if p.startswith("docs/") or "/" not in p:
-                            tgt = posixpath.normpath(posixpath.join(posixpath.dirname(p), self.repo.blobs([o])[0]))
-                            self._targets.add("" if tgt == "." else tgt)
-        return f in self._links or any(t == "" or f == t or f.startswith(t + "/") for t in self._targets)
+            self._links = any(mode == "120000" for r in self.graph.revs for mode, o in self.repo.tree(r).values())
+        return self._links
 
     def closure(self, e):
         key = json.dumps([e.get(k) for k in CLOSURE_KEYS])
@@ -825,6 +880,8 @@ def pins(repo, base, revs):
     """The pins that differ from BASE at some revision of REVS (R0)."""
     out = set()
     tb = repo.tree(base)
+    for r in [base] + list(revs):
+        out.update(f + " (a link)" for f in PIN_FILES + ("lakefile.toml",) if repo.tree(r).get(f, ("",))[0] == "120000")
     for r in revs:
         t = repo.tree(r)
         out.update(f for f in PIN_FILES if t.get(f) != tb.get(f))
@@ -857,37 +914,51 @@ def cmd_changed(repo, man_path, name, base, head, out=sys.stdout):
     return 0 if hits else 1
 
 
-def merge_resolved(repo, head, main, merge):
-    """The paths R1 counts on both sides: those git's own merge of HEAD and
-    MAIN reports as conflicted, and those in which MERGE differs from it."""
-    parents = text(git(repo.path, "rev-list", "--parents", "-n", "1", merge).stdout).split()[1:]
-    if parents != [head, main]:
-        raise PlanError(f"--merge {merge[:12]} is not a merge of HEAD and MAIN (its parents: "
-                        f"{' '.join(p[:12] for p in parents) or 'none'})")
+def merge_of(repo, head, main, merge):
+    """(E, both): the tree of the merge (MERGE's, or git's own merge of HEAD
+    and MAIN when MERGE is None, which must then be clean), and the paths
+    R1 counts on both sides: those git reports as conflicted (every path
+    either side changed, when git reports a conflict without naming a
+    path), and those in which MERGE differs from git's own merge."""
+    if merge is not None:
+        parents = text(git(repo.path, "rev-list", "--parents", "-n", "1", merge).stdout).split()[1:]
+        if parents != [head, main]:
+            raise PlanError(f"--merge {merge[:12]} is not a merge of HEAD and MAIN (its parents: "
+                            f"{' '.join(p[:12] for p in parents) or 'none'})")
     r = git(repo.path, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", head, main, ok=(0, 1))
     parts = [p for p in text(r.stdout).split("\0") if p]
     if not parts or not re.fullmatch(r"[0-9a-f]{40,64}", parts[0].strip()):
         raise PlanError("git merge-tree gave no tree")
     auto, conflicted = parts[0].strip(), parts[1:]
-    return sorted(set(conflicted) | set(repo.changed(auto, merge)))
+    if merge is None:
+        if r.returncode:
+            raise PlanError("HEAD and MAIN do not merge cleanly: give the resolved merge with --merge")
+        return auto, set()
+    if r.returncode and not conflicted:
+        return merge, None
+    return merge, set(conflicted) | set(repo.changed(auto, merge))
 
 
 def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
     b, h, m = repo.rev(base), repo.rev(head), repo.rev(main)
-    revs = [b, h, m]
-    extra = []
-    if merge is not None:
-        mg = repo.rev(merge)
-        extra = merge_resolved(repo, h, m, mg)
-        revs.append(mg)
+    for tip in (h, m):
+        if git(repo.path, "merge-base", "--is-ancestor", b, tip, ok=(0, 1)).returncode:
+            raise PlanError(f"BASE {b[:12]} is not an ancestor of {tip[:12]}")
+    e, conflicted = merge_of(repo, h, m, None if merge is None else repo.rev(merge))
+    revs = [b, h, m, e]
     mans = manifests(repo, revs, man_path)
-    areas = all_areas(mans)
     g = Graph(repo, revs)
     dh, dm = set(repo.changed(b, h)), set(repo.changed(b, m))
-    to_main = [new for old, new in repo.renames(b, h) if old in dm]  # main's edit of OLD lands in NEW
-    to_head = [new for old, new in repo.renames(b, m) if old in dh]
-    sh = Side(repo, b, h, g, areas, extra + to_head)
-    sm = Side(repo, b, m, g, areas, extra + to_main)
+    # What the merge holds that neither side's own change explains: R1's
+    # paths, on both sides, and on one side a path in which the merge
+    # differs from the other tip that this side did not change (git
+    # relocating a file into a directory the side renamed, say).
+    both = (dh | dm) if conflicted is None else conflicted
+    sh = Side(repo, b, h, g, [], both | (set(repo.changed(m, e)) - dh))
+    sm = Side(repo, b, m, g, [], both | (set(repo.changed(h, e)) - dm))
+    runner = area_list(repo.show(e, RUNSH))
+    known = set(a for man in mans for a in man["area"])
+    sh.areas = sm.areas = list(dict.fromkeys(runner + sorted(known)))
     pin = pins(repo, b, revs[1:])
     full = bool(pin)
     lines = [f"full={'need' if full else 'skip'} ({'pins changed: ' + ', '.join(pin) if full else 'no pin changed'})"]
@@ -901,13 +972,15 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
             lines.append(f"{c}=skip (only {'head' if x else 'main'} changed inputs)")
         else:
             lines.append(f"{c}=skip (no input changed on either side)")
-    need = [a for a in areas if full or (sh.inputs(mans, "area", a) and sm.inputs(mans, "area", a))]
+    unlisted = [a for a in dict.fromkeys(runner) if a not in known]
+    need = [a for a in dict.fromkeys(runner)
+            if full or a in unlisted or (sh.inputs(mans, "area", a) and sm.inputs(mans, "area", a))]
     lines.append(f"areas={','.join(need) if need else 'none'}")
-    if extra:
-        lines.append(f"resolved by hand or conflicted (both sides): {short(extra)}")
-    carried = sorted(set(to_main) | set(to_head))
-    if carried:
-        lines.append(f"carried by a rename (both sides): {short(carried)}")
+    if unlisted:
+        lines.append(f"areas without a manifest entry (run): {short(unlisted)}")
+    made = sorted(both | (set(repo.changed(m, e)) - dh) | (set(repo.changed(h, e)) - dm))
+    if made:
+        lines.append(f"made by the merge (counted on both sides or on the other): {short(made)}")
     print("\n".join(lines), file=out)
     return 0
 
@@ -917,6 +990,14 @@ def short(fs, k=3):
 
 
 # --- Self-test ---------------------------------------------------------------
+
+def raises(f):
+    try:
+        f()
+    except PlanError:
+        return True
+    return False
+
 
 def selftest():
     results, fails = [], []
@@ -957,42 +1038,40 @@ def selftest():
         check(f"{MANIFEST} loads: {e}", False)
 
     co = comment_only
-    check("strip: a changed line comment is comment-only", co("def f := 1 -- a\n", "def f := 1 -- b\n"))
-    check("strip: a removed line comment is comment-only", co("def f := 1 -- a\n", "def f := 1\n"))
-    check("strip: a nested block comment on its own lines is comment-only", co("/- a /- b -/\n c -/\ndef f := 1\n", "def f := 1\n"))
-    check("strip: a module doc is comment-only", co("/-! x -/\ndef f := 1\n", "/-! y\nz -/\ndef f := 1\n"))
-    check("strip: a declaration's docstring text is comment-only", co("/-- x -/\ndef f := 1\n", "/-- y\n z -/\ndef f := 1\n"))
-    check("strip: adding a declaration's docstring is code", not co("def f := 1\n", "/-- y -/\ndef f := 1\n"))
-    check("strip: a docstring #guard_msgs reads is code",
+    check("scan: a line comment's text is comment-only", co("def f := 1 -- a\n", "def f := 1 -- bb\n"))
+    check("scan: removing a line comment is code (its line changes)", not co("def f := 1 -- a\n", "def f := 1\n"))
+    check("scan: the text of a block comment that ends its line is comment-only",
+          co("/- a /- b -/\n c -/\ndef f := 1 /- x -/\n", "/- x\n y -/\ndef f := 1 /- yy -/\n"))
+    check("scan: a block comment gaining a line is code (positions move)", not co("/- a -/\ndef f := 1\n", "/- a\n -/\ndef f := 1\n"))
+    check("scan: an inline block comment before code is code (columns move)",
+          not co("def o := f /- e -/ a\n", "def o := f /- longer -/ a\n"))
+    check("scan: a block comment becoming a module doc is code", not co("/- x -/\nimport A\n", "/-! x -/\nimport A\n"))
+    check("scan: a module doc's text is code", not co("/-! x -/\ndef f := 1\n", "/-! y -/\ndef f := 1\n"))
+    check("scan: a declaration's docstring text is code", not co("/-- a. -/\ndef f := 1\n", "/-- b. -/\ndef f := 1\n"))
+    check("scan: a docstring #guard_msgs reads is code",
           not co('/-- info: 1 -/\n#guard_msgs in #eval 1\n', '/-- info: 2 -/\n#guard_msgs in #eval 1\n'))
-    check("strip: a docstring with comments before #guard_msgs is code",
-          not co('/-- info: 1 -/\n-- c\n/- d -/\n#guard_msgs in #eval 1\n', '/-- info: 2 -/\n-- c\n/- d -/\n#guard_msgs in #eval 1\n'))
-    check("strip: a field's docstring is code", not co("structure S where\n  /-- a -/\n  x : Nat\n", "structure S where\n  /-- b -/\n  x : Nat\n"))
-    check("strip: a changed definition is code", not co("def f := 1\n", "def f := 2\n"))
-    check("strip: removing an inline block comment that separates tokens is code (no fusion)",
-          not co("def o := f/- e -/a\n", "def o := fa\n"))
-    check("strip: an inline block comment's text is comment-only", co("def o := f /- e -/ a\n", "def o := f /- x -/ a\n"))
-    check("strip: an interpolated string is code", not co('def s := s!"{ "v -- a" }"\n', 'def s := s!"{ "v -- b" }"\n'))
-    check("strip: a file with positions := true is code",
-          not co("-- a\n#guard_msgs (positions := true) in\n#check Nat\n", "-- b\n#guard_msgs (positions := true) in\n#check Nat\n"))
-    check("strip: `--` inside a string is not a comment", not co('def s := "a -- b"\n', 'def s := "a -- c"\n'))
-    check("strip: a string's trailing blank is kept", not co('def s := "a \nb"\n', 'def s := "a\nb"\n'))
-    check("strip: a character literal '\"' does not open a string",
+    check("scan: a comment line inserted before a position-sensitive guard is code",
+          not co("#guard_msgs (positions:=true) in\n#check Nat\n", "-- c\n#guard_msgs (positions:=true) in\n#check Nat\n"))
+    check("scan: a changed definition is code", not co("def f := 1\n", "def f := 2\n"))
+    check("scan: removing an inline block comment that separates tokens is code", not co("def o := f/- e -/a\n", "def o := fa\n"))
+    check("scan: an interpolated string is code", not co('def s := s!"{ "v -- a" }"\n', 'def s := s!"{ "v -- b" }"\n'))
+    check("scan: `--` inside a string is not a comment", not co('def s := "a -- b"\n', 'def s := "a -- c"\n'))
+    check("scan: a trailing blank after code is code", not co("def f := 1 \n", "def f := 1\n"))
+    check("scan: a character literal '\"' does not open a string",
           co("def c := '\"' -- x\ndef d := 1\n", "def c := '\"' -- y\ndef d := 1\n"))
-    check("strip: a primed name is not a character literal", not co("def f' := 1\ndef g' := 2\n", "def f' := 1\ndef g' := 3\n"))
-    check("strip: a raw string's `--` is kept", not co('def s := r#"a -- b"#\n', 'def s := r#"a -- c"#\n'))
-    check("strip: a «name» is kept exactly, its trailing blank too", not co("def «a \nb» := 1\n", "def «a\nb» := 1\n"))
-    check("strip: a comment joining two lines is code",
-          not co("theorem t : True := by\n  skip /- c\n -/ trivial\n", "theorem t : True := by\n  skip trivial\n"))
-    check("strip: a token moved by a comment's removal is code", not co("  /- c -/ x\n", "  x\n"))
-    check("strip: an unterminated comment counts as changed", not co("/- x\ndef f := 1\n", "/- y\ndef f := 1\n"))
-    check("strip: an added file counts as changed", not co(None, "def f := 1\n"))
+    check("scan: a primed name is not a character literal", not co("def f' := 1\ndef g' := 2\n", "def f' := 1\ndef g' := 3\n"))
+    check("scan: a raw string's `--` is kept", not co('def s := r#"a -- b"#\n', 'def s := r#"a -- c"#\n'))
+    check("scan: a «name» is kept exactly, its trailing blank too", not co("def «a \nb» := 1\n", "def «a\nb» := 1\n"))
+    check("scan: an unterminated comment counts as changed", not co("/- x\ndef f := 1\n", "/- y\ndef f := 1\n"))
+    check("scan: an added file counts as changed", not co(None, "def f := 1\n"))
     check("imports: the header's imports, not a commented one, not one after the header",
-          imports_of("/-! doc\nimport X -/\nimport A.B\n-- import C\n/- import D -/\nimport E -- c\n"
-                     "public import G\nimport all H\nimport\n  I.J\nimport «K».L\nimport M /- x\ny -/\nimport N\n\ndef f := 1\n")
-          == ["A.B", "E", "G", "H", "I.J", "K.L", "M", "N"])
+          imports_of("/-! doc\nimport X -/\nmodule\nimport A.B\n-- import C\n/- import D -/\nimport E -- c\n"
+                     "public import G\nimport all H\nimport\n  I.J\nimport «K».L\nimport M /- x\ny -/\nimport N\n\ndef f := 1\n"
+                     "/-- a docstring's\nimport Z -/\ndef g := 2\n") == ["A.B", "E", "G", "H", "I.J", "K.L", "M", "N"])
     check("imports: an import after where the header could be read: unknown (everything)",
           imports_of("import A\ndef f := 1\nimport B\n") is None)
+    check("imports: a name is read to its end", imports_of("import Lib.Num℘\n") == ["Lib.Num℘"]
+          and imports_of("import Lib.Num+\n") is None)
     check("glob: **/*.md matches a top-level file and a nested one, not a .mdx",
           all(glob_re("**/*.md").match(x) for x in ("a.md", "d/e/a.md")) and not glob_re("**/*.md").match("a.mdx"))
     check("glob: * stays within a directory, ** spans a newline",
@@ -1001,11 +1080,17 @@ def selftest():
     check("run.sh owners: the guarded loop's lines belong to its areas, the next line to none",
           runsh_owners('for h in difftest abi; do\n  area "$h" || continue\n  x\ndone\ny')
           == {1: {"difftest", "abi"}, 2: {"difftest", "abi"}, 3: {"difftest", "abi"}, 4: {"difftest", "abi"}, 5: set()})
+    check("run.sh owners: a closing marker naming no open block, or a block left open: not well formed",
+          runsh_owners("if area a; then\nx\nfi # end a\nif area b; then\ny\nfi # b\n") is None
+          and runsh_owners("if area a; then\nx\n") is None and runsh_owners("x\nfi # a\n") is None)
+    check("run.sh area_list: an item this script cannot read is an error",
+          raises(lambda: area_list("area_list=(\n  \"a: x\"\n  'b: y'\n)\n")))
 
     scratch = os.path.abspath(tempfile.mkdtemp(prefix="regate-plan-", dir=os.environ.get("TMPDIR") or None))
     saved = dict(GIT_EXTRA)
     try:
-        GIT_EXTRA.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, HOME=scratch, GIT_AUTHOR_NAME="t",
+        GIT_EXTRA.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, HOME=scratch, XDG_CONFIG_HOME=scratch,
+                         GIT_ATTR_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                          GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
         selftest_repo(scratch, check)
     except Exception as e:  # a setup failure is a failed test, never a pass
@@ -1065,13 +1150,21 @@ area_list=(
   "lint: lint"
 )
 shared=1
+:
+:
 if area intake; then
 echo intake 1
+:
+:
+:
 echo intake 2
 fi # intake
 
 if area driver; then
 echo driver 1
+:
+:
+:
 echo driver 2
 fi # driver
 
@@ -1081,7 +1174,8 @@ fi # lint
 '''
 
 PLANT_LAKE = ('name = "p"\n\n[[require]]\nname = "Dep"\nrev = "aaa" # pin\n\n[[lean_exe]]\nname = "drv"\nroot = "Drv.Main"\n\n'
-              '[[lean_lib]]\nname = "Tests"\nsrcDir = "tests/lean"\nroots = ["T1"]\n')
+              '[[lean_lib]]\nname = "Tests"\nsrcDir = "tests/lean"\nroots = ["T1"]\n\n'
+              '[[lean_lib]]\nname = "Alias"\nroots = ["Tool.W"]\n')
 
 
 class Buf:
@@ -1141,21 +1235,22 @@ def selftest_repo(scratch, check):
     base = commit({
         "lakefile.toml": PLANT_LAKE, "lean-toolchain": "v1\n", "lake-manifest.json": "{}\n",
         "thms.txt": "Spec.Stmt Spec.Stmt.s\n",
-        "Spec/Stmt.lean": "import Spec.Def\ndef s := Spec.Def.d\n", "Spec/Def.lean": "def d := 1 -- c\n",
+        "Spec/Stmt.lean": "import Spec.Def\ndef s := Spec.Def.d\n", "Spec/Def.lean": "def d := 1\n\n\n\n-- c\n",
         "Drv/Main.lean": "import Drv.Core\n", "Drv/Core.lean": "def core := 1\n",
-        "Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial\n", "Proof/Q.lean": "def q := 1\n",
-        "Tool/U.lean": "def u := 1\n", "tests/lean/T1.lean": "def t1 := 1\n", "tests/tool.sh": "echo\n",
-        "golden/s.txt": "s\n", "mc.py": "x = 1\n", "README.md": "a\n", "NOTES.md": "n\n", "notes/x.txt": "x\n",
-        "docs/ref.md": ("link", "../notes/x.txt"), "tests/run.sh": PLANT_RUNSH, "draft.txt": "def dr := 1\n"}, "base")
+        "Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial -- x\n", "Proof/Q.lean": "def q := 1\n",
+        "Tool/U.lean": "def u := 1\n", "Tool/W.lean": "def w := 1\n", "Solo.lean": "def solo := 1\n",
+        "tests/lean/T1.lean": "def t1 := 1\n", "tests/tool.sh": "echo\n",
+        "golden/s.txt": "s\n", "mc.py": "x = 1\n", "README.md": "a\n", "NOTES.md": "n1\n\n\n\nn2\n", "notes/x.txt": "x\n",
+        "tests/run.sh": PLANT_RUNSH, "draft.txt": "def dr := 1\n"}, "base")
     repo = Repo(repo_dir)
 
     def branch(name, files, frm=None):
         g("checkout", "-q", "-B", name, frm or base)
         return commit(files, name)
 
-    def plan(h, m, merge=None, manifest=man):
+    def plan(h, m, merge=None, manifest=man, b=None):
         buf = Buf()
-        cmd_plan(repo, manifest, base, h, m, merge=merge, out=buf)
+        cmd_plan(repo, manifest, b or base, h, m, merge=merge, out=buf)
         return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in buf.text.splitlines() if re.match(r"[a-z]+=", l)}
 
     def step(p, k):
@@ -1163,6 +1258,15 @@ def selftest_repo(scratch, check):
 
     def steps(p):
         return tuple(step(p, k) for k in ("full",) + CHECKS) + (p["areas"],)
+
+    def merged(h, m, files):
+        """The merge of M into H, with FILES written over git's result."""
+        g("checkout", "-q", "--detach", h)
+        r = g("merge", "-q", "--no-edit", "--no-ff", "--no-commit", m, ok=(0, 1))
+        write(files)
+        g("add", "-A")
+        g("commit", "-q", "--allow-empty", "-m", "merge")
+        return r.returncode, head()
 
     def cli(*args, repo_arg=True, cwd=None, env=None):
         r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *args] + (["--repo", repo_dir] if repo_arg else []),
@@ -1178,6 +1282,8 @@ def selftest_repo(scratch, check):
     check("changed: an unknown revision: exit 2", cli("changed", "mct", base, "nosuchrev", "--manifest", man)[0] == 2)
     check("changed: a missing manifest file: exit 2",
           cli("changed", "mct", base, h_mc, "--manifest", os.path.join(scratch, "no.toml"))[0] == 2)
+    check("changed: an empty --manifest or --repo: exit 2", cli("changed", "mct", base, h_mc, "--manifest", "")[0] == 2
+          and cli("changed", "mct", base, h_mc, "--manifest", man, "--repo", "", repo_arg=False)[0] == 2)
     for label, body in (("a check that is not a table", b"check = 1\n"), ("a manifest not in UTF-8", b"\xff\xfe\n"),
                         ("a manifest without the docs check", PLANT_MANIFEST.replace('name = "docs"', 'name = "doc"').encode())):
         bad = os.path.join(scratch, "bad.toml")
@@ -1193,46 +1299,63 @@ def selftest_repo(scratch, check):
     check("changed: the manifest read at the revisions", cli("changed", "mct", with_man, wm_mc) == (0, ["mc.py"]))
     wm_bad = branch("wm-bad", {"tests/run.sh": PLANT_RUNSH.replace('  "lint: lint"\n', '  "lint: lint"\n  "new: new"\n')}, with_man)
     check("changed: a manifest missing an area of run.sh at that revision: exit 2", cli("changed", "mct", with_man, wm_bad)[0] == 2)
+    wm_join = branch("wm-join", {MANIFEST: PLANT_MANIFEST.replace('paths = ["**/*.lean", "mc.py"]', 'paths = ["**/*.lean", "mc.py", "x.cfg"]')}, with_man)
+    wm_cfg = branch("wm-cfg", {"x.cfg": "1\n"}, wm_join)
+    check("changed: the manifests at both revisions are joined", cli("changed", "mct", with_man, wm_cfg) == (0, ["x.cfg"])
+          and cli("changed", "mct", wm_cfg, with_man) == (0, ["x.cfg"]))
 
     # comment-only Lean: raw for mct, not for build
-    h_cm = branch("h-cm", {"Spec/Def.lean": "def d := 1 -- other\n"})
-    m_code = branch("m-code", {"Spec/Def.lean": "def d := 2 -- c\n", "Drv/Core.lean": "def core := 2\n"})
-    check("plan: a comment-only Lean change on one side skips build, ax and deps; mct reads raw text",
-          steps(plan(h_cm, m_code)) == ("skip", "skip", "skip", "skip", "need", "skip", wide("none", "driver")))
-    h_code = branch("h-code", {"Spec/Def.lean": "def d := 3 -- c\n"})
+    h_cm = branch("h-cm", {"Spec/Def.lean": "def d := 1\n\n\n\n-- other\n"})
+    m_code = branch("m-code", {"Spec/Def.lean": "def d := 2\n\n\n\n-- c\n", "Drv/Core.lean": "def core := 2\n"})
+    check("plan: a comment-only change and a code change to one file, merged cleanly: build, ax and deps skip",
+          steps(plan(h_cm, m_code))[1:4] == ("skip",) * 3)
+    h_cm2 = branch("h-cm2", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := trivial -- why\n"})
+    check("plan: a comment-only change on one side, code on the other: build, ax and deps skip; mct reads raw text",
+          steps(plan(h_cm2, m_code)) == ("skip", "skip", "skip", "skip", "need", "skip", wide("none", "driver")))
+    h_code = branch("h-code", {"Spec/Stmt.lean": "import Spec.Def\ndef s := Spec.Def.d + 0\n"})
     check("plan: the statements' closure changed on both sides: build, ax, deps, mct, no area",
           steps(plan(h_code, m_code)) == ("skip", "need", "need", "need", "need", "skip", wide("none", "driver")))
-    h_proof = branch("h-proof", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := by trivial\n"})
+    h_proof = branch("h-proof", {"Proof/P.lean": "import Spec.Stmt\ntheorem p : True := by trivial -- x\n"})
     check("plan: a proof outside the statements' closure: build, ax, mct; no deps, no area",
           steps(plan(h_proof, m_code)) == ("skip", "need", "need", "skip", "need", "skip", wide("none", "driver")))
-    h_drv = branch("h-drv", {"Drv/Core.lean": "def core := 3\n"})
+    h_drv = branch("h-drv", {"Drv/Main.lean": "import Drv.Core\ndef m := 1\n"})
     check("plan: both sides change the driver's closure: its areas", plan(h_drv, m_code)["areas"] == "intake,driver")
     h_t = branch("h-t", {"tests/lean/T1.lean": "def t1 := 2\n"})
     check("plan: a lean_paths file counts outside the closure", plan(h_t, m_code)["areas"] == wide("intake", "intake,driver"))
     m_imp = branch("m-imp", {"Drv/Core.lean": "import Proof.Q\ndef core := 1\n"})
     h_q = branch("h-q", {"Proof/Q.lean": "def q := 2\n"})
     check("plan: a module the other side imports into the closure counts", plan(h_q, m_imp)["areas"] == "intake,driver")
-    m_tool = branch("m-tool", {"tests/tool.sh": "lake build Tool.U\n"})
+    # closure_auto, one way in at a time
+    h_w = branch("h-w", {"Tool/W.lean": "def w := 2\n"})
+    m_alias = branch("m-alias", {"tests/tool.sh": "lake build Alias\n"})
+    check("plan: closure_auto follows a `lake build` of a target to its roots (driver); closure does not (intake)",
+          plan(h_w, m_alias)["areas"] == "driver")
+    m_echo = branch("m-echo", {"tests/tool.sh": 'echo "building"; lake -d "$root" build \\\n  Alias\n'})
+    check("plan: closure_auto reads `lake -d DIR build`, a continued line, and a build after a message",
+          plan(h_w, m_echo)["areas"] == "driver")
+    m_py = branch("m-py", {"tests/tool.py": 'subprocess.run(["lake", "build", "Alias"])\n'})
+    check("plan: closure_auto reads a Python argument vector", plan(h_w, m_py)["areas"] == "driver")
+    h_solo = branch("h-solo", {"Solo.lean": "def solo := 2\n"})
+    m_emb = branch("m-emb", {"tests/tool.sh": "cat <<EOF\nimport Solo\nEOF\n"})
+    check("plan: closure_auto follows Lean text embedded in a script", plan(h_solo, m_emb)["areas"] == "driver")
     h_u = branch("h-u", {"Tool/U.lean": "def u := 2\n"})
-    check("plan: closure_auto follows a `lake build` target a test script names (driver); closure does not (intake)",
-          plan(h_u, m_tool)["areas"] == "driver")
-    m_tool2 = branch("m-tool2", {"tests/tool.sh": "cat <<EOF\nimport Proof.Q\nEOF\n# reads Tool/U.lean\n"})
-    h_uq = branch("h-uq", {"Tool/U.lean": "def u := 3\n", "Proof/Q.lean": "def q := 3\n"})
-    p = plan(h_uq, m_tool2)
-    check("plan: closure_auto follows Lean text embedded in a script and a .lean path a script names", p["areas"] == "driver")
+    m_path = branch("m-path", {"tests/tool.sh": "lake env lean --run Tool/U.lean\n"})
+    check("plan: closure_auto counts a .lean file a script names by path", plan(h_u, m_path)["areas"] == "driver")
     m_bare = branch("m-bare", {"tests/tool.sh": 'lake build "$t"\n'})
-    check("plan: closure_auto takes every target for a `lake build` of a variable", plan(h_t, m_bare)["areas"] == "intake,driver")
-    m_msg = branch("m-msg", {"tests/tool.sh": 'echo "run lake build"\nlake_run lake build\n  # lake build\n'})
+    check("plan: closure_auto takes every module for a `lake build` of a variable", plan(h_solo, m_bare)["areas"] == "driver")
+    m_msg = branch("m-msg", {"tests/tool.sh": 'echo "run lake build $x"\nlake_run lake build $y\n  # lake build $z\n'})
     check("plan: closure_auto skips `lake build` in a message, a comment and the lake area's scratch package",
-          plan(h_t, m_msg)["areas"] == wide("intake", "intake,driver"))
+          plan(h_solo, m_msg)["areas"] == wide("none", "driver"))
     # docs, includes, symlinks
-    m_doc = branch("m-doc", {"README.md": "c\n"})
+    m_doc = branch("m-doc", {"CHANGES.md": "c\n"})
     check("plan: documents on both sides: docs only", steps(plan(h_doc, m_doc)) == ("skip",) * 5 + ("need", "none"))
-    h_n = branch("h-n", {"NOTES.md": "h\n"})
-    m_n = branch("m-n", {"NOTES.md": "m\n"})
+    h_n = branch("h-n", {"NOTES.md": "h1\n\n\n\nn2\n"})
+    m_n = branch("m-n", {"NOTES.md": "n1\n\n\n\nm2\n"})
     check("plan: a document an area includes counts for it, despite its exclude", plan(h_n, m_n)["areas"] == "driver")
     h_x = branch("h-x", {"notes/x.txt": "y\n"})
-    check("plan: a change in a docs link's target counts for docs", step(plan(h_x, m_doc), "docs") == "need")
+    m_link = branch("m-link", {"docs/ref.md": ("link", "../notes/x.txt")})
+    check("plan: with a link in the tree, any change counts for docs", step(plan(h_x, m_link), "docs") == "need"
+          and step(plan(h_x, m_doc), "docs") == "skip")
     # pins (R0)
     pin_cases = [("lean-toolchain", {"lean-toolchain": "v2\n"}), ("lake-manifest.json", {"lake-manifest.json": "{ }\n"}),
                  ("a [[require]] rev", {"lakefile.toml": PLANT_LAKE.replace('"aaa" # pin', '"bbb"')}),
@@ -1242,17 +1365,18 @@ def selftest_repo(scratch, check):
     for label, files in pin_cases:
         p = plan(branch("h-pin", files), m_doc)
         check(f"plan: {label} changed on one side: the full gate", steps(p) == ("need",) * 6 + ("intake,driver,lint",))
-    g("checkout", "-q", "--detach", h_doc)
-    r = g("merge", "-q", "--no-edit", "m-doc", ok=(0, 1))
-    write({"README.md": "resolved\n", "lean-toolchain": "v3\n"})
-    g("add", "-A")
-    g("commit", "-q", "-m", "merge")
-    check("plan: a pin changed in the merge's resolution: the full gate", step(plan(h_doc, m_doc, merge=head()), "full") == "need")
+    h_d2 = branch("h-d2", {"README.md": "c\n"})
+    rc, mg = merged(h_doc, h_d2, {"README.md": "resolved\n", "lean-toolchain": "v3\n"})
+    check("plan: a pin changed in the merge's resolution: the full gate", rc != 0 and step(plan(h_doc, h_d2, merge=mg), "full") == "need")
     if have_toml:
         p = plan(branch("h-pc", {"lakefile.toml": PLANT_LAKE.replace(" # pin", " # the pin")}), m_doc)
         check("plan: a comment beside a pin is not a pin change", step(p, "full") == "skip")
         p = plan(branch("h-roots", {"lakefile.toml": PLANT_LAKE.replace('roots = ["T1"]', 'roots = ["T1", "T2"]')}), m_code)
         check("plan: lakefile.toml's roots (not a pin): no full gate, but build", step(p, "full") == "skip" and step(p, "build") == "need")
+        h_lk = branch("h-lk", {"lakefile.toml": PLANT_LAKE.replace('name = "p"\n', 'name = "p"\ndescription = """\nx\n"""\n')})
+        m_lk = branch("m-lk", {"lakefile.toml": PLANT_LAKE + '\n[[lean_lib]]\nname = "More"\n'})
+        check("plan: lakefile.toml changed on both sides, no [[require]] changed in git's merge: no full gate",
+              step(plan(h_lk, m_lk), "full") == "skip")
     # run.sh blocks
     rs = PLANT_RUNSH.split("\n")
 
@@ -1268,7 +1392,13 @@ def selftest_repo(scratch, check):
     check("plan: run.sh's shared setup on one side, a block on the other: that block's area",
           plan(h_ri, m_rs)["areas"] == "intake,lint")
     h_rins = branch("h-rins", {"tests/run.sh": runsh("echo driver 1", "echo driver 1\necho driver 1b")})
-    check("plan: a line inserted inside a block counts for its area only", plan(h_rins, m_ri)["areas"] == "lint")
+    check("plan: a line inserted inside a block counts for its area only", plan(h_rins, m_ri)["areas"] == "lint"
+          and plan(h_rins, m_rd)["areas"] == "driver,lint")
+    h_rdel = branch("h-rdel", {"tests/run.sh": "\n".join(l for l in rs if l != "echo driver 1")})
+    check("plan: a line deleted from a block counts for its area only", plan(h_rdel, m_ri)["areas"] == "lint"
+          and plan(h_rdel, m_rd)["areas"] == "driver,lint")
+    h_rfi = branch("h-rfi", {"tests/run.sh": runsh("fi # intake", "fi # end intake")})
+    check("plan: blocks that are not well formed count for every area", plan(h_rfi, m_rd)["areas"] == "driver,lint")
     branch("h-rx", {})
     os.chmod(os.path.join(repo_dir, "tests/run.sh"), 0o755)
     h_rx = commit({}, "mode")
@@ -1277,24 +1407,27 @@ def selftest_repo(scratch, check):
     with open(m_glob, "w", encoding="utf-8") as f:
         f.write(PLANT_MANIFEST.replace('name = "intake"\npaths = ["**"]', 'name = "intake"\npaths = ["tests/intake/**"]'))
     check("plan: run.sh's block rule holds whatever an area's globs say", plan(h_ri, m_ri, manifest=m_glob)["areas"] == "intake,lint")
-    # R1: a hand resolution and a conflict count on both sides
-    g("checkout", "-q", "--detach", h_doc)
-    r = g("merge", "-q", "--no-edit", "m-doc", ok=(0, 1))
-    write({"README.md": "resolved\n", "mc.py": "x = 9\n"})
-    g("add", "-A")
-    g("commit", "-q", "-m", "merge")
-    p = plan(h_doc, m_doc, merge=head())
-    check("plan: a file edited in the merge (R1) counts on both sides", r.returncode != 0 and step(p, "mct") == "need"
+    m_new = branch("m-new", {"tests/run.sh": runsh('  "lint: lint"', '  "lint: lint"\n  "extra: extra"')})
+    p = plan(h_mc, m_new)
+    check("plan: an area of the merge's run.sh without a manifest entry is run", p["areas"] == "intake,driver,extra")
+    m_gone = branch("m-gone", {"tests/run.sh": runsh('  "lint: lint"', "").replace("if area lint; then\necho lint\nfi # lint\n", "")})
+    check("plan: an area the merge's run.sh no longer has is not named", "lint" not in plan(branch("h-pin", {"lean-toolchain": "v2\n"}), m_gone)["areas"])
+    # R1 and the merge
+    rc, mg = merged(h_doc, h_d2, {"README.md": "resolved\n", "mc.py": "x = 9\n"})
+    p = plan(h_doc, h_d2, merge=mg)
+    check("plan: a file edited in the merge (R1) counts on both sides", rc != 0 and step(p, "mct") == "need"
           and step(p, "docs") == "need" and step(p, "build") == "need")
-    g("checkout", "-q", "--detach", h_mc)
-    g("merge", "-q", "--no-edit", "m-tool")
-    check("plan: a clean merge git made itself adds nothing", plan(h_mc, m_tool, merge=head()) == plan(h_mc, m_tool))
-    try:
-        plan(h_doc, m_doc, merge=h_mc)
-        check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", False)
-    except PlanError:
-        check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", True)
+    h_del = branch("h-del", {"Proof/Q.lean": None})
+    m_qc = branch("m-qc", {"Proof/Q.lean": "def q := 1 -- c\n"})
+    rc, mg = merged(h_del, m_qc, {"Proof/Q.lean": None})
+    p = plan(h_del, m_qc, merge=mg)
+    check("plan: a modify/delete conflict resolved to git's own side counts on both sides", rc != 0 and step(p, "build") == "need")
+    check("plan: no --merge when HEAD and MAIN conflict is an error", raises(lambda: plan(h_del, m_qc)))
+    rc, mg = merged(h_mc, m_alias, {})
+    check("plan: a clean merge git made itself adds nothing", rc == 0 and plan(h_mc, m_alias, merge=mg) == plan(h_mc, m_alias))
+    check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", raises(lambda: plan(h_doc, h_d2, merge=h_mc)))
     check("plan: an empty --merge is an error (exit 2)", cli("plan", base, h_doc, m_doc, "--merge", "", "--manifest", man)[0] == 2)
+    check("plan: a BASE that is not an ancestor of both tips is an error", raises(lambda: plan(base, h_mc, b=h_doc)))
     # a rename carries the other side's edit
     h_ren = branch("h-ren", {"draft.txt": None, "Drv/Trial.lean": "def dr := 1\n", "Drv/Main.lean": "import Drv.Core\nimport Drv.Trial\n"})
     m_dr = branch("m-dr", {"draft.txt": "def dr := 2\n"})
@@ -1319,6 +1452,9 @@ def main(argv):
         if argv[i] in ("--manifest", "--merge", "--repo"):
             if i + 1 >= len(argv) or argv[i] in opts:
                 print(f"regate_plan: {argv[i]} needs one value, once", file=sys.stderr)
+                return 2
+            if argv[i] != "--merge" and not argv[i + 1]:
+                print(f"regate_plan: {argv[i]} is empty", file=sys.stderr)
                 return 2
             opts[argv[i]] = argv[i + 1]
             i += 2

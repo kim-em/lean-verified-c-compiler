@@ -15,8 +15,12 @@
 # the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
 # that scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
 #   name      the check's name, or the area's name in run.sh's area_list
-#             (every area there has exactly one entry here, and no other:
-#             regate_plan.py checks this at each revision);
+#             (at each revision that has this file, every area there has
+#             exactly one entry here and there is no other, and no area is
+#             listed twice: regate_plan.py checks the names it can read and
+#             refuses an item it cannot; a --manifest override is not
+#             checked, and `plan` runs every area of the merge's run.sh
+#             that no entry names);
 #   paths     globs (`**` any number of directories, `*` within one) of the
 #             files that are inputs;
 #   exclude   globs taken out of `paths`;
@@ -29,8 +33,8 @@
 #             files whose lines' first words are more roots (the theorem
 #             lists);
 #   closure_files
-#             globs of Lean files whose imports are more roots, the files
-#             themselves inputs;
+#             globs of Lean files whose imports are more roots; the files
+#             themselves are in the closure (inputs if the globs admit them);
 #   closure_auto
 #             true: the roots are what the test scripts use (regate_plan.py's
 #             docstring lists them: the executables, the `lake build`
@@ -40,15 +44,18 @@
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
 #   comment_lean
-#             true: a change to a .lean file that is only in comments does
-#             not count (for checks that only elaborate the Lean: it is
-#             decided conservatively). Without it every change counts;
+#             true: a change to a .lean file that only changes the text of
+#             line comments, or of ordinary block comments that end their
+#             line, with no line added or removed, does not count (for
+#             checks that only elaborate the Lean; regate_plan.py's
+#             docstring has the exact rule). Without it every change counts;
 #   runsh_whole
 #             true (areas): every change to tests/run.sh counts. Without
 #             it, a change counts only if it touches the area's block or a
-#             line outside every block (the shared setup and helpers);
-#   symlinks  true: a symbolic link, and a file inside the target of a
-#             link under docs/ or at the top, count too.
+#             line outside every block (the shared setup and helpers). This
+#             rule decides for tests/run.sh, whatever the globs say;
+#   symlinks  true: when the tree has a symbolic link at any revision,
+#             every path counts (the repository has none).
 
 # --- The gate's checks -------------------------------------------------------
 
@@ -84,15 +91,16 @@ closure_files = ["scripts/StatementDeps.lean"]
 comment_lean = true
 
 # tests/mutation_check_test.py: it reads every .lean file of the
-# repository as raw text, every mutation's file and named test (after
-# building the test modules, so the build's inputs), the pins, the
-# mutation scripts and docs/design/MUTATIONS.md: everything but the other
+# repository as raw text (golden directory included), every mutation's
+# file and named test (after building the test modules, so the build's
+# inputs), the pins and the mutation scripts: everything but the
 # documents and the golden files. Comments count: the raw scan sees them.
+# docs/design/MUTATIONS.md is a conservative inclusion.
 [[check]]
 name = "mct"
 paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
-include = ["docs/design/MUTATIONS.md"]
+include = ["docs/design/MUTATIONS.md", "**/*.lean"]
 
 # The documents' anchors (scripts/doc_anchors.py): every Markdown file
 # under docs/ and at the top, the existence of every file a link names
@@ -109,7 +117,8 @@ symlinks = true
 # (closure_auto), the Lean files under tests/ and scripts/, and their own
 # scripts and fixtures. They read no Markdown document (checked by reading
 # the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
-# the mutation harness. Every other file stays an input.
+# the mutation harness. Every other non-Lean file stays an input, subject
+# to the run.sh rule; a .lean file counts if it is in the closure.
 
 [[area]]
 name = "fixtures"
@@ -146,13 +155,16 @@ exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "s
 closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
-# The pipefail lint reads every shell script of the repository (and
-# more, so everything but Lean, the documents and the goldens), run.sh
-# whole.
+# The pipefail lint reads every tracked shell script of the repository
+# (and more: everything but the documents and the goldens), run.sh
+# whole. Like every area, it runs after run.sh's preflight check that
+# lean-cc is built, so lean-cc's closure counts too.
 [[area]]
 name = "pipefail"
 paths = ["**"]
-exclude = ["**/*.md", "**/*.lean", "tests/statement-deps/**"]
+exclude = ["**/*.md", "tests/statement-deps/**"]
+include = ["**/*.sh"]
+closure = ["Driver.Main"]
 runsh_whole = true
 
 # The scripts area runs the mutation harness's unit tests (which read
@@ -239,12 +251,14 @@ closure_auto = true
 lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
 
 # tests/workflow_check.py reads .github/workflows (the pinned container
-# blocks of ci.yml and nightly.yml, and more) and run.sh: everything but Lean, the documents and the
-# goldens, run.sh whole.
+# blocks of ci.yml and nightly.yml, and more) and run.sh whole: everything
+# but the documents and the goldens, with lean-cc's closure for the
+# preflight check.
 [[area]]
 name = "workflows"
 paths = ["**"]
-exclude = ["**/*.lean", "**/*.md", "tests/statement-deps/**"]
+exclude = ["**/*.md", "tests/statement-deps/**"]
+closure = ["Driver.Main"]
 runsh_whole = true
 
 [[area]]
