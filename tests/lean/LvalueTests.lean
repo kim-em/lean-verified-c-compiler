@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic
+import TrackerTheorems.Logic.Frame
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic`'s lvalues other than variables (`locVal`,
@@ -286,6 +287,67 @@ theorem rs_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {
 theorem d_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} :
     Exec L3 E log (fun st => ∃ m', ResetOf m 1 12 m' ∧ st = .stmt .null k a3 stk m') (.stmt (.init "d" #[]) k a3 stk m) :=
   exec_initNone_post (lv := lvD) rfl rfl rfl rfl
+
+/-! ### Entering a block with an array local
+
+`void f(void) { unsigned w[8]; int i; }`, as the frontend gives it: `w`
+is an array of 32 bytes, so its block is aligned to 16, not to its
+declared 4 (`localAlign`, System V AMD64 ABI §3.1.2), and `i` a scalar
+of 4 bytes. Both are automatic objects (`LocalObj`), and the block is
+entered from any stack slot (`allocLocals_slots`, placing `w` at the
+slot rounded up to 16) or any sound memory (`allocLocals_memOK`), `w`'s
+block a cell of 32 bytes aligned to 16. -/
+
+def src4 : String := "void f(void) { unsigned w[8]; int i; }"
+
+def bodyOf4 : Option FunctionBody := match parse' "s.c" src4 with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def tW : QualType := .mk (.array tUInt (.fixed 8)) {} none
+def lvW : LocalVar := { name := "w", source := "w", type := tW, align := 4, loc := ps 25 }
+def lvI : LocalVar := { name := "i", source := "i", type := tInt, align := 4, loc := ps 35 }
+def fBody4 : FunctionBody :=
+  { params := #[], locals := #[lvW, lvI], body := .block #["w", "i"] #[.init "w" #[], .init "i" #[]] }
+
+#guard bodyOf4 == some fBody4
+
+def a4 : Act := { unit := 0, fn := default, body := fBody4, locals := fun _ => none, va := none }
+
+/-- `w`'s block is aligned to 16, though its declaration's alignment is 4. -/
+example (cs : Array Composite) : localAlign .x86_64_linux cs lvW = 16 := rfl
+
+theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvW 32 16 :=
+  ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
+
+theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvI 4 4 :=
+  ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
+
+theorem w_locals : ∀ x ∈ ["w", "i"], ∃ lv n al, a4.localVar x = some lv ∧
+    LocalObj L3.target (L3.comps a4.unit) lv n al := by
+  intro x hx
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl
+  · exact ⟨lvW, 32, 16, rfl, lvW_obj _⟩
+  · exact ⟨lvI, 4, 4, rfl, lvI_obj _⟩
+
+/-- **The block entered from a stack slot**: `w` at `m.next`, a cell of
+32 bytes aligned to 16, `i` after it, and a stack slot after both. -/
+example {m : Mem} {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
+    ∃ m', AllocLocals L3 a4 m ["w", "i"] (bindFrom a4 ["w", "i"] m.next) m' [m.next, m.next + 1] ∧
+      CellAt m' m.next 32 16 ∧ CellAt m' (m.next + 1) 4 4 ∧ ∃ pl' X', CallSlot m' pl' X' := by
+  obtain ⟨m', hal, -, hc, pl', X', hs', -⟩ := allocLocals_slots w_locals hs
+  exact ⟨m', hal, by simpa using hc 0 (by decide) rfl (lvW_obj _), hc 1 (by decide) rfl (lvI_obj _), pl', X', hs'⟩
+
+/-- **The block entered from a sound memory**, as `main`'s entry is. -/
+example {m : Mem} (hok : MemOK m) :
+    ∃ m', AllocLocals L3 a4 m ["w", "i"] (bindFrom a4 ["w", "i"] m.next) m' [m.next, m.next + 1] ∧
+      CellAt m' m.next 32 16 ∧ MemOK m' := by
+  obtain ⟨m', hal, -, hc, hok'⟩ := allocLocals_memOK w_locals hok
+  exact ⟨m', hal, by simpa using hc 0 (by decide) rfl (lvW_obj _), hok'⟩
+
+/-- A stack slot at 8 rounds up to 16 for `w`'s block. -/
+example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slotSize 4 = 8 := by decide
 
 /-! ### The side conditions bite
 

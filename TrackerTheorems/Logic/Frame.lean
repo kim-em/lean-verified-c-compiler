@@ -36,7 +36,12 @@ die, then the parameters', and if the body's memory after the entry
 kept the frame's (`Keeps M M₂`), the result keeps the caller's memory
 (`Keeps.frame`, `Keeps.frame_consistent`; a body that compares pointers
 records placement constraints and keeps it only up to them, `KeepsP`, as
-`find`'s does). `IntVar.x86` gives the x86-64 layout of every integer
+`find`'s does). A block may also hold objects of any type and alignment
+(`LocalObj`: an array, `unsigned data[8];`, of 32 bytes aligned to 16,
+`localAlign`): each is placed at the next slot rounded up to its
+alignment (`alignUp`, `CallSlot.allocAligned`), and the block is entered
+from a stack slot (`allocLocals_slots`) or, at `main`'s entry, from a
+sound memory (`allocLocals_memOK`). `IntVar.x86` gives the x86-64 layout of every integer
 kind of `x86Ints` (the integer types other than `_Bool` and the 128-bit
 kinds), `PtrVar.x86` of every pointer to an object type.
 -/
@@ -537,16 +542,64 @@ theorem CallSlot.of_memOK {m : Mem} (hok : MemOK m) : ∃ pl X, CallSlot m pl X 
 section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
+/-- `X` rounded up to a multiple of `al`: the lowest address at or above
+`X` a block aligned to `al` may start at. -/
+def alignUp (X al : Nat) : Nat := (X + al - 1) / al * al
+
+theorem le_alignUp (X : Nat) {al : Nat} (h : 0 < al) : X ≤ alignUp X al := by
+  unfold alignUp
+  have h1 := Nat.div_add_mod (X + al - 1) al
+  have h2 := Nat.mod_lt (X + al - 1) h
+  rw [Nat.mul_comm]
+  omega
+
+theorem alignUp_mod (X al : Nat) : alignUp X al % al = 0 := Nat.mul_mod_left _ _
+
+/-- An address already aligned is its own rounding. -/
+theorem alignUp_of_mod {X al : Nat} (h : 0 < al) (hX : X % al = 0) : alignUp X al = X := by
+  unfold alignUp
+  obtain ⟨k, rfl⟩ := Nat.dvd_of_mod_eq_zero hX
+  rw [show al * k + al - 1 = (al - 1) + k * al by rw [Nat.mul_comm]; omega, Nat.add_mul_div_right _ _ h,
+    Nat.div_eq_of_lt (by omega), Nat.zero_add, Nat.mul_comm]
+
+/-- An address aligned to 8, rounded up to an alignment that divides 8
+or that 8 divides, stays aligned to 8. -/
+theorem alignUp_mod8 {X al : Nat} (h : 0 < al) (hX : X % 8 = 0) (h8 : al ∣ 8 ∨ 8 ∣ al) : alignUp X al % 8 = 0 := by
+  rcases h8 with h8 | h8
+  · rw [alignUp_of_mod h (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero hX)))]; exact hX
+  · exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero (alignUp_mod X al)))
+
+/-- The bytes a block of `n` bytes takes on the stack: `n` rounded up to
+a multiple of 8, so that the next slot is aligned to 8 again. -/
+def slotSize (n : Nat) : Nat := 8 * ((n + 7) / 8)
+
+theorem le_slotSize (n : Nat) : n ≤ slotSize n := by unfold slotSize; omega
+
+/-- **An allocation of any object, placed at `X` rounded up to its
+alignment** (`alignUp`): of `n` bytes aligned to `al`, an alignment that
+divides 8 (a scalar's) or that 8 divides (an array of 16 bytes or more,
+aligned to 16 on x86-64, `localAlign`), its volatile ranges, kind, owner
+and register-likeness any. The next slot is `slotSize n` bytes on. -/
+theorem CallSlot.allocAligned (h : CallSlot m pl X) {n al : Nat} (hal : 0 < al) (h8 : al ∣ 8 ∨ 8 ∣ al)
+    (hfit : al + n ≤ addrBound) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    CallSlot (m.alloc n al vr kd o rl).1 (plAt m pl (alignUp X al)) (alignUp X al + slotSize n) := by
+  have hle := le_alignUp X hal
+  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := al) (k := kd) (vr := vr) (o := o) (rl := rl)
+    h.cons h.fresh h.clocked (below_mono h.below hle) h.consBelow (Nat.le_refl _) (alignUp_mod X al)
+    (Nat.lt_of_lt_of_le h.pos hle) hfit
+  have h8' := alignUp_mod8 hal h.align h8
+  exact ⟨hc, fresh_alloc h.fresh, clocked_alloc h.clocked, below_mono hb (by have := le_slotSize n; omega),
+    (consBelow_alloc h.consBelow).mono (by rw [alloc_next]; bomega), by unfold slotSize; omega,
+    by have := h.pos; omega⟩
+
 /-- An allocation of an integer object of `n` bytes, placed at `X`. -/
 theorem CallSlot.alloc (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n = 0) (o : Owner) (rl : Bool) :
     CallSlot (m.alloc n n [] (.object true) o rl).1 (plAt m pl X) (X + 8) := by
   have hle : n ≤ 8 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h8)
   have hXn : X % n = 0 := Nat.mod_eq_zero_of_dvd
     (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h8) (Nat.dvd_of_mod_eq_zero h.align))
-  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := n) (k := .object true) (vr := []) (o := o) (rl := rl)
-    h.cons h.fresh h.clocked h.below h.consBelow (Nat.le_refl _) hXn h.pos (by unfold addrBound; omega)
-  exact ⟨hc, fresh_alloc h.fresh, clocked_alloc h.clocked, below_mono hb (by omega),
-    (consBelow_alloc h.consBelow).mono (by rw [alloc_next]; bomega), by have := h.align; omega, by omega⟩
+  have := h.allocAligned (n := n) (al := n) hn (.inl (Nat.dvd_of_mod_eq_zero h8)) (by unfold addrBound; omega) [] (.object true) o rl
+  rwa [alignUp_of_mod hn hXn, show slotSize n = 8 by unfold slotSize; omega] at this
 
 theorem CallSlot.setMem (h : CallSlot m pl X) (b : BlockId) (off : Nat) (bs : List AByte) :
     CallSlot (VerifiedCC.Logic.setMem m b off bs) pl X :=
@@ -787,6 +840,127 @@ theorem allocLocals_objs : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
         rwa [alloc_next, show m.next + 1 + i = m.next + (i + 1) by bomega] at this
     · simp only [List.length_cons]; rwa [show X + 8 * (xs.length + 1) = X + 8 + 8 * xs.length by omega]
     · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
+
+/-- **An automatic object of any type** declared `lv`, in a unit whose
+composite table is `cs`: of `n` bytes, its block aligned to `al` (its
+`localAlign`: for an array of at least 16 bytes at least 16, System V
+AMD64 ABI §3.1.2), an alignment that divides 8 or that 8 divides,
+writable, with no volatile bytes, and fitting the address space. A
+scalar object is one (`ObjVar.local`), and so is an array of them:
+`unsigned data[8];` is one of 32 bytes aligned to 16. -/
+structure LocalObj (T : Target) (cs : Array Composite) (lv : LocalVar) (n al : Nat) : Prop where
+  size : objSize T cs lv.type.ty = some n
+  align : localAlign T cs lv = al
+  vol : volRanges T cs n lv.type = []
+  kind : localKind lv.type = .object true
+  pos : 0 < n
+  alPos : 0 < al
+  dvd8 : al ∣ 8 ∨ 8 ∣ al
+  fit : al + n ≤ addrBound
+
+/-- A scalar object is an automatic object, aligned to its size. -/
+theorem ObjVar.local {T : Target} {lv : LocalVar} {n : Nat} (h : ObjVar T lv n) (cs : Array Composite) :
+    LocalObj T cs lv n n where
+  size := h.objSize cs
+  align := h.align_eq cs
+  vol := h.vol cs
+  kind := h.kind
+  pos := h.pos
+  alPos := h.pos
+  dvd8 := .inl (Nat.dvd_of_mod_eq_zero h.dvd)
+  fit := by have := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h.dvd); unfold addrBound; omega
+
+theorem LocalObj.unique {T : Target} {cs : Array Composite} {lv : LocalVar} {n al n' al' : Nat}
+    (h : LocalObj T cs lv n al) (h' : LocalObj T cs lv n' al') : n = n' ∧ al = al' := by
+  have e := h.size.symm.trans h'.size
+  simp only [Option.some.injEq] at e
+  exact ⟨e, h.align.symm.trans h'.align⟩
+
+/-- The allocation `AllocLocals` makes of an automatic object. -/
+theorem LocalObj.alloc_eq {T : Target} {cs : Array Composite} {lv : LocalVar} {n al : Nat}
+    (h : LocalObj T cs lv n al) (m : Mem) (rl : Bool) :
+    m.alloc n (localAlign T cs lv) (volRanges T cs n lv.type) (localKind lv.type) (regLike := rl) =
+      m.alloc n al [] (.object true) .unit rl := by
+  rw [h.align, h.vol, h.kind]
+
+/-- **A block of automatic objects of any types entered, placed on the
+stack**: as `allocLocals_objs`, for objects of any size and alignment
+(`LocalObj`, an array of 16 bytes or more among them), each placed at
+the slot rounded up to its alignment (`CallSlot.allocAligned`); the
+stack slot after them is at or above `X`. -/
+theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : BlockId → Nat} {X : Nat},
+    (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → CallSlot m pl X →
+    ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧
+      Pushed m m' xs.length ∧
+      (∀ i (hi : i < xs.length) {lv : LocalVar} {n al : Nat}, a.localVar xs[i] = some lv →
+        LocalObj L.target (L.comps a.unit) lv n al → CellAt m' (m.next + i) n al) ∧
+      ∃ pl' X', CallSlot m' pl' X' ∧ X ≤ X' ∧ ∀ b, b < m.next → pl' b = pl b
+  | [], a, m, pl, X, _, hs =>
+    ⟨m, .nil, Pushed.refl m, fun i hi => by simp at hi, pl, X, hs, Nat.le_refl _, fun _ _ => rfl⟩
+  | x :: xs, a, m, pl, X, hx, hs => by
+    obtain ⟨lv, n, al, hlv, hi⟩ := hx x (by simp)
+    have hal := hi.alloc_eq m (regLikeIn a.body lv)
+    have hs₁ := hs.allocAligned hi.alPos hi.dvd8 hi.fit [] (.object true) .unit (regLikeIn a.body lv)
+    obtain ⟨m', hal', hp', hc', pl', X', hs', hX', hag'⟩ := allocLocals_slots (xs := xs) (a := a.bind x m.next)
+      (fun y hy => by simpa using hx y (by simp [hy])) hs₁
+    refine ⟨m', ?_, ?_, fun i hi' lv' n' al' hlv' hi'' => ?_, pl', X', hs', ?_, fun b hb => ?_⟩
+    · show AllocLocals L a m (x :: xs) _ m' (m.next :: List.range' (m.next + 1) xs.length)
+      refine AllocLocals.cons hlv hi.size (by rw [hal]; exact ⟨_, hs₁.cons⟩) ?_
+      rw [hal]; exact hal'
+    · have := (Pushed.refl m).alloc n al [] (.object true) .unit (regLikeIn a.body lv)
+      have := this.trans hp'
+      rwa [Nat.zero_add, Nat.add_comm] at this
+    · cases i with
+      | zero =>
+        simp only [List.getElem_cons_zero] at hlv'
+        rw [hlv] at hlv'; cases hlv'
+        obtain ⟨rfl, rfl⟩ := hi''.unique hi
+        obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
+          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos
+        exact ⟨blk, by rw [Nat.add_zero, hp'.old _ (by rw [alloc_next]; bomega), hblk], hok⟩
+      | succ i =>
+        simp only [List.getElem_cons_succ] at hlv'
+        have := hc' i (by simp at hi'; omega) (by simpa using hlv') (by simpa using hi'')
+        rwa [alloc_next, show m.next + 1 + i = m.next + (i + 1) by bomega] at this
+    · have := le_alignUp X hi.alPos; have := le_slotSize n; omega
+    · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
+
+/-- **A block of automatic objects of any types entered, in a sound
+memory**: as `allocLocals_slots`, from a memory with `MemOK` (`main`'s
+entry, which has no stack slot to start from), the memory after the
+allocations sound. -/
+theorem allocLocals_memOK : ∀ {xs : List String} {a : Act} {m : Mem},
+    (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → MemOK m →
+    ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧
+      Pushed m m' xs.length ∧
+      (∀ i (hi : i < xs.length) {lv : LocalVar} {n al : Nat}, a.localVar xs[i] = some lv →
+        LocalObj L.target (L.comps a.unit) lv n al → CellAt m' (m.next + i) n al) ∧ MemOK m'
+  | [], a, m, _, hok => ⟨m, .nil, Pushed.refl m, fun i hi => by simp at hi, hok⟩
+  | x :: xs, a, m, hx, hok => by
+    obtain ⟨lv, n, al, hlv, hi⟩ := hx x (by simp)
+    have hal := hi.alloc_eq m (regLikeIn a.body lv)
+    have hok₁ : MemOK (m.alloc n al [] (.object true) .unit (regLikeIn a.body lv)).1 := hok.alloc hi.alPos hi.fit
+    obtain ⟨m', hal', hp', hc', hok'⟩ := allocLocals_memOK (xs := xs) (a := a.bind x m.next)
+      (fun y hy => by simpa using hx y (by simp [hy])) hok₁
+    refine ⟨m', ?_, ?_, fun i hi' lv' n' al' hlv' hi'' => ?_, hok'⟩
+    · show AllocLocals L a m (x :: xs) _ m' (m.next :: List.range' (m.next + 1) xs.length)
+      refine AllocLocals.cons hlv hi.size (by rw [hal]; exact hok₁.minv.consistent) ?_
+      rw [hal]; exact hal'
+    · have := (Pushed.refl m).alloc n al [] (.object true) .unit (regLikeIn a.body lv)
+      have := this.trans hp'
+      rwa [Nat.zero_add, Nat.add_comm] at this
+    · cases i with
+      | zero =>
+        simp only [List.getElem_cons_zero] at hlv'
+        rw [hlv] at hlv'; cases hlv'
+        obtain ⟨rfl, rfl⟩ := hi''.unique hi
+        obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
+          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos
+        exact ⟨blk, by rw [Nat.add_zero, hp'.old _ (by rw [alloc_next]; bomega), hblk], hok⟩
+      | succ i =>
+        simp only [List.getElem_cons_succ] at hlv'
+        have := hc' i (by simp at hi'; omega) (by simpa using hlv') (by simpa using hi'')
+        rwa [alloc_next, show m.next + 1 + i = m.next + (i + 1) by bomega] at this
 
 /-- **A declaration of an integer local with a pure initialiser**,
 `unsigned r = e;` (`exec_init` for an `IntVar`). -/
