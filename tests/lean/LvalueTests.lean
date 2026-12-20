@@ -229,6 +229,64 @@ theorem k_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} 
     (.done ⟨rfl, ptrCellAt_storePtrMem hs.readAt q⟩)
 end
 
+/-! ### Declarations of local arrays
+
+`void f(void) { struct r rs[2] = {0}; unsigned d[3]; }`, as the frontend
+gives it: `rs`'s steps are a store of `0` into `rs[0].k` and zero steps
+for `rs[0].v` and `rs[1]` (`exec_initZeroAgg`: every byte zero after,
+whichever order the store's value is evaluated in), and `d` has none
+(`exec_initNone`, an array of integers). -/
+
+def src3 : String := "struct r { unsigned k; unsigned v; }; void f(void) { struct r rs[2] = {0}; unsigned d[3]; }"
+
+def bodyOf3 : Option FunctionBody := match parse' "s.c" src3 with
+  | .ok p => (p.functions.toList.find? (·.name == "f")).bind (·.body)
+  | .error _ => none
+
+def tR : QualType := .mk (.composite 1) {} none
+def tRs : QualType := .mk (.array tR (.fixed 2)) {} none
+def tD : QualType := .mk (.array tUInt (.fixed 3)) {} none
+def zeroE : Expr := .mk (.conv .assign (.mk (.intConst 0) tInt .rvalue (ps 72)) false false) tUInt .rvalue (ps 72)
+def rsSteps : Array InitStep :=
+  #[.store #[.element 0, .member 1 0] zeroE, .zero #[.element 0, .member 1 1], .zero #[.element 1]]
+def lvRs : LocalVar := { name := "rs", source := "rs", type := tRs, align := 4, loc := ps 63 }
+def lvD : LocalVar := { name := "d", source := "d", type := tD, align := 4, loc := ps 85 }
+def fBody : FunctionBody :=
+  { params := #[], locals := #[lvRs, lvD], body := .block #["rs", "d"] #[.init "rs" rsSteps, .init "d" #[]] }
+
+#guard bodyOf3 == some fBody
+
+def cR : Composite :=
+  { tag := some "r", isUnion := false,
+    members := #[{ name := some "k", type := tUInt, offset := 0, align := 4 },
+      { name := some "v", type := tUInt, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def P3 : Ast.Program :=
+  { target := "x86_64-linux", composites := #[default, cR], enums := #[], globals := #[], functions := #[],
+    strings := #[] }
+def L3 : Linked := { target := .x86_64_linux, units := [P3], profile := fun _ => Profile.base }
+def a3 : Act := { unit := 0, fn := default, body := fBody, locals := fun x => if x = "rs" then some 0 else
+  if x = "d" then some 1 else none, va := none }
+
+/-- **`struct r rs[2] = {0};`** leaves `rs`'s 16 bytes zero, in a block of
+at least 16 bytes, live, aligned to 4. -/
+theorem rs_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
+    (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 16 ≤ blk.size) :
+    Exec L3 E log (fun st => st = .stmt .null k a3 stk (zeroMem m 0 16)) (.stmt (.init "rs" rsSteps) k a3 stk m) := by
+  have hz : ∀ s ∈ [InitStep.zero #[.element 0, .member 1 1], .zero #[.element 1]], ZeroStepOK L3 a3 tRs 16 s := by
+    intro s hs
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with rfl | rfl
+    · exact ⟨_, 4, tUInt, 4, rfl, rfl, rfl, rfl, by decide, rfl⟩
+    · exact ⟨_, 8, tR, 8, rfl, rfl, rfl, rfl, by decide, rfl⟩
+  exact exec_initZeroAgg (lv := lvRs) (off := 0) (sty := tUInt) (kk := 4) (sg := false) (al := 4) rfl rfl rfl rfl rfl rfl
+    hblk hok.2.1 hsz rfl rfl rfl rfl hok (by decide) rfl hz (.done rfl)
+
+/-- **`unsigned d[3];`**: its 12 bytes stay or become indeterminate. -/
+theorem d_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} :
+    Exec L3 E log (fun st => ∃ m', ResetOf m 1 12 m' ∧ st = .stmt .null k a3 stk m') (.stmt (.init "d" #[]) k a3 stk m) :=
+  exec_initNone_post (lv := lvD) rfl rfl rfl rfl
+
 /-! ### The side conditions bite
 
 `memberPtr` refuses a structure that does not fit the object from the
