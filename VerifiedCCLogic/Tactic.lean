@@ -38,7 +38,14 @@ it does not prove are left as goals, after the main one.
 * A loop with no invariant is run through: its test is split, and the
   second time its test is met on a path, `c_exec` stops there and
   leaves the goal. A branch whose condition is decided the other way
-  (`while (0)`, or the test of an earlier branch again) is closed.
+  (`while (0)`, the test of an earlier branch again, or a value the
+  context gives: `pureVal`, `valOf`, `condVal` or `cvalOf` equations,
+  either way round) is closed.
+* A condition (`condVal`, `exec_whileC_auto` and the like) leaves each
+  branch in a memory observing the test's (`Observed m m'`). Values in
+  `m'` are taken back to `m` (`Observed.condVal_eq` and the like), for
+  the side conditions and for closing decided branches, so a condition
+  tested again is known.
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
@@ -94,12 +101,58 @@ def strLit? (e : Expr) : MetaM (Option String) := do
   | .lit (.strVal s) => return some s
   | _ => return none
 
-/-- Try to discharge a side goal; return it if the discharger fails. -/
+/-- Run a tactic on `g`; true, with the goals it leaves, if it succeeded
+without errors, else the state is restored. -/
+def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId)) := do
+  let saved ← saveState
+  let msgs := (← getThe Core.State).messages
+  let errs₀ := (msgs.toList.filter (·.severity == .error)).length
+  try
+    let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic tac)))
+    let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
+    if errs == errs₀ then return some gs
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    return none
+  catch _ =>
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    return none
+
+/-- The rewrites the context's observations give: for each `Observed m
+m'`, a condition's and a pure expression's value in `m'` are those in
+`m` (`Observed.condVal_eq` and the like), so that what was decided in
+`m` is known in `m'`. -/
+def observedLemmas (g : MVarId) : TacticM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := g.withContext do
+  let mut ls := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    unless (← instantiateMVars d.type).isAppOfArity ``VerifiedCC.Logic.Observed 2 do continue
+    let t ← Term.exprToSyntax (mkFVar d.fvarId)
+    for n in [``VerifiedCC.Logic.Observed.condVal_eq, ``VerifiedCC.Logic.Observed.cvalOf_eq,
+        ``VerifiedCC.Logic.Observed.pureVal_eq, ``VerifiedCC.Logic.Observed.valOf_eq] do
+      ls := ls.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident $t:term))
+  return ls
+
+/-- `g` with its values in observed memories taken back to the memory
+observed (`observedLemmas`), if there are any to take back. -/
+def unobserve (g : MVarId) : TacticM (Option MVarId) := do
+  let obs ← observedLemmas g
+  if obs.isEmpty then return some g
+  match ← tryTac g (← `(tactic| simp only [$obs,*])) with
+  | some [g'] => return some g'
+  | some [] => return none
+  | _ => return some g
+
+/-- Try to discharge a side goal; return it if the discharger fails. The
+discharger sees the goal with its values in observed memories taken back
+(`unobserve`). -/
 def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   if ← g.isAssigned then return []
   let saved ← saveState
   let msgs := (← getThe Core.State).messages
   let ok ← try
+      let some g ← unobserve g | pure true
       let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic cfg.disch)))
       let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
       pure (gs.isEmpty && errs == (msgs.toList.filter (·.severity == .error)).length)
@@ -307,8 +360,11 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | _ => return false
 
 /-- Whether `e` may be a condition `condVal` evaluates: a pointer
-comparison of two operands `ptrVal` may evaluate, `!`, `&&` or `||` of
-conditions, or a pure expression (`pureShape`). -/
+comparison of two operands `ptrVal` may evaluate, `!` of a condition,
+`&&` or `||` whose left operand is a condition, or a pure expression
+(`pureShape`). The right operand of `&&` or `||` is not screened: it
+may be skipped (C17 6.5.13p4, 6.5.14p4), as in `p != q && p++`, and
+whether it is needed is the side condition's (`condVal`). -/
 partial def condShape (e : Expr) : MetaM Bool := do
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
@@ -322,7 +378,7 @@ partial def condShape (e : Expr) : MetaM Bool := do
     return (← ptrShape pureShape (argN nargs 2)) && (← ptrShape pureShape (argN nargs 3))
   | ``LeanCFrontend.Ast.ExprNode.logNot => condShape (argN nargs 0)
   | ``LeanCFrontend.Ast.ExprNode.logAnd | ``LeanCFrontend.Ast.ExprNode.logOr =>
-    return (← condShape (argN nargs 0)) && (← condShape (argN nargs 1))
+    condShape (argN nargs 0)
   | _ => pureShape e
 
 /-- `rule` if the expression `e` may be pure (`pureShape`). -/
@@ -463,24 +519,6 @@ def isBackEdge (g : MVarId) (s : Expr) : MetaM Bool := do
   return (← same rs[0]! st) && (← same rs[1]! k) && (← same rs[2]! (argN sargs 2)) &&
     (← same rs[3]! (argN sargs 3))
 
-/-- Run a tactic on `g`; true, with the goals it leaves, if it succeeded
-without errors, else the state is restored. -/
-def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId)) := do
-  let saved ← saveState
-  let msgs := (← getThe Core.State).messages
-  let errs₀ := (msgs.toList.filter (·.severity == .error)).length
-  try
-    let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic tac)))
-    let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
-    if errs == errs₀ then return some gs
-    saved.restore
-    modifyThe Core.State fun s => { s with messages := msgs }
-    return none
-  catch _ =>
-    saved.restore
-    modifyThe Core.State fun s => { s with messages := msgs }
-    return none
-
 /-- `e` with every subterm of an AST type (`Expr`, `ExprNode`, `QualType`,
 `CType`) unfolded to its constructors, so that `simp` can run `pureVal`
 on it. -/
@@ -502,18 +540,31 @@ the other way. -/
 def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   -- Decided by an earlier branch's hypothesis.
   if let some [] ← tryTac g (← `(tactic| contradiction)) then return true
-  -- Decided by a hypothesis giving a value: `pureVal … = some v` or
-  -- `valOf … = v`.
+  -- Decided by an earlier branch's hypothesis about the memory this one
+  -- observes (`observedLemmas`).
+  let obs ← observedLemmas g
+  let hid₀ := mkIdent (← h.getUserName)
+  unless obs.isEmpty do
+    if let some [] ← tryTac g (← `(tactic| (simp only [$obs,*] at $hid₀:ident; contradiction))) then
+      return true
+  -- Decided by a hypothesis giving a value, either way round:
+  -- `pureVal … = some v`, `valOf … = v`, `condVal … = some v` (with
+  -- `cvalOf … = v`, `cvalOf_eq`) or `cvalOf … = v`.
   let mut eqs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail || d.fvarId == h then continue
     let ty ← instantiateMVars d.type
     if let some (_, l, r) := ty.eq? then
-      let isVal (e : Expr) := e.isAppOf ``VerifiedCC.Logic.pureVal || e.isAppOf ``VerifiedCC.Logic.valOf
-      if isVal l then
-        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax (mkFVar d.fvarId)):term))
-      else if isVal r then
-        eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| ← $(← Term.exprToSyntax (mkFVar d.fvarId)):term))
+      let isVal (e : Expr) := e.isAppOf ``VerifiedCC.Logic.pureVal || e.isAppOf ``VerifiedCC.Logic.valOf ||
+        e.isAppOf ``VerifiedCC.Logic.condVal || e.isAppOf ``VerifiedCC.Logic.cvalOf
+      let isCond (e : Expr) := e.isAppOf ``VerifiedCC.Logic.condVal
+      let some pf ← (if isVal l then pure (some (mkFVar d.fvarId))
+          else if isVal r then some <$> mkEqSymm (mkFVar d.fvarId) else pure none) | continue
+      eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pf):term))
+      if isCond l || isCond r then
+        if let some pc ← try some <$> mkAppM ``VerifiedCC.Logic.cvalOf_eq #[pf] catch _ => pure none then
+          eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pc):term))
+  eqs := eqs ++ obs
   unless eqs.isEmpty do
     let hid0 := mkIdent (← h.getUserName)
     let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>

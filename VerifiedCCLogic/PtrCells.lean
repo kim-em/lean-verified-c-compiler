@@ -24,10 +24,13 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   `n` bytes at offset `off`, read and written at alignment `al`
   (`ReadOK`), whatever they hold; a variable's cell (`CellAt`) is its
   case at offset 0 (`slotAt_of_cellAt`).
+* `ReadAt m b off n al`: as `SlotAt`, the block perhaps read-only
+  (a `const` object).
 * A pointer store into a slot has one outcome, `storePtrMem`
-  (`store_ptrCell`, `store_ptrCell_inv`), as has an initialisation
-  (`initialise_ptrCell`, `initialise_ptrCell_inv`); the slot then reads
-  the pointer (`ptrCellAt_storePtrMem`).
+  (`store_ptrCell`, `store_ptrCell_inv`), as has an initialisation of a
+  readable slot (`initialise_ptrCell`, `initialise_ptrCell_inv`), and of
+  an integer cell (`initialise_cellAt`, `initialise_cellAt_inv`); the
+  slot then reads the pointer (`ptrCellAt_storePtrMem`).
 * A pointer object's read (`ptrCellAt`) has one outcome, its pointer,
   leaving the memory as it is (`load_ptrCellAt`, `load_ptrCellAt_inv`),
   in any memory whose block reads alike (`ptrCellAt_congr`), revealed
@@ -165,6 +168,20 @@ theorem readOK_of_cellOK {blk : Block} {n al : Nat} (h : CellOK blk n al) : Read
   ⟨h.1, h.2.1, by simp [Block.isObject, h.2.2.1], by simpa using h.2.2.2.1, h.2.2.2.2.1, Nat.dvd_zero _,
     h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
 
+/-- **A readable slot**: as `SlotAt`, but the block may be read-only (a
+`const` object, which only its initialisation writes, C17 6.7.3p7 and
+6.7.9p11). Initialisations need no more (`initialise_ptrCell`,
+`initialise_cellAt`). -/
+def ReadAt (m : Mem) (b : BlockId) (off n al : Nat) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al
+
+theorem SlotAt.readAt {m : Mem} {b : BlockId} {off n al : Nat} (h : SlotAt m b off n al) : ReadAt m b off n al :=
+  let ⟨blk, hb, hok, _⟩ := h; ⟨blk, hb, hok⟩
+
+/-- A variable's cell is readable at offset 0. -/
+theorem CellAt.readAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) : ReadAt m b 0 n al :=
+  let ⟨blk, hb, hok⟩ := h; ⟨blk, hb, readOK_of_cellOK hok⟩
+
 /-- A variable's cell is a slot at offset 0. -/
 theorem slotAt_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) : SlotAt m b 0 n al := by
   obtain ⟨blk, hb, hok⟩ := h
@@ -256,21 +273,40 @@ theorem store_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m
     exact ⟨rfl, rfl, by simp [setMem, hb, Mem.commit]⟩
 
 /-- **An initialisation of a pointer object**, as a store. -/
-theorem initialise_ptrCell (h : SlotAt m b off 8 al) (p : Ptr) :
+theorem initialise_ptrCell (h : ReadAt m b off 8 al) (p : Ptr) :
     m.Initialise .ptr al (.blk b off) (.ptr p) b off (storePtrMem m b off p) := by
-  obtain ⟨blk, hb, hok, -⟩ := h
+  obtain ⟨blk, hb, hok⟩ := h
   have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off) (resolve_at hb hok) hb (encode_ptr p)
   simpa [setMem, hb, Mem.commit] using this
 
-theorem initialise_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
+theorem initialise_ptrCell_inv (h : ReadAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
     (hs : m.Initialise .ptr al (.blk b off) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
-  obtain ⟨blk, hb, hok, -⟩ := h
+  obtain ⟨blk, hb, hok⟩ := h
   cases hs with
   | mk hr hb' he =>
     obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
     rw [hb] at hb'; cases hb'
     rw [encode_ptr] at he; cases he
     simp [setMem, hb, Mem.commit]
+
+/-- **An initialisation of an integer cell** of a readable block (a
+`const` object's too), as `initialise_cell` for a writable one. -/
+theorem initialise_cellAt {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int) :
+    m.Initialise (.int n s) al (.blk b 0) (.int v) b 0 (storeMem m b n v) := by
+  obtain ⟨blk, hb, hok⟩ := h
+  have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b 0) (resolve_at hb hok) hb (encode_int n s v)
+  simpa [storeMem, hb, Mem.commit] using this
+
+theorem initialise_cellAt_inv {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) {x : Int} {b' off' : Nat} {m' : Mem}
+    (hs : m.Initialise (.int n s) al (.blk b 0) (.int x) b' off' m') : m' = storeMem m b n x := by
+  obtain ⟨blk, hb, hok⟩ := h
+  cases hs with
+  | mk hr hb' he =>
+    obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
+    rw [hb] at hb'; cases hb'
+    simp [Mem.encode] at he
+    subst he
+    simp [storeMem, hb, Mem.commit]
 
 theorem slotAt_storePtrMem {b' : BlockId} {off' n al' : Nat} {p : Ptr} (h : SlotAt m b' off' n al') :
     SlotAt (storePtrMem m b off p) b' off' n al' := slotAt_setMem h
