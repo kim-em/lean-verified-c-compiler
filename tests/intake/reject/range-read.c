@@ -1,12 +1,12 @@
 /* Outside the first slice (original work, Apache-2.0). A GNU range
-   designator whose value has no side effects gets no __range.N
-   temporary: lean-c-frontend gives each element of the range a store of
-   the value, so i is read once per element. The semantics makes the
-   stores in list order but evaluates the values in any order (C17
-   6.7.9p23), so ++i can come between the two reads, giving {0, 1, 1}
-   and a division by zero; GCC evaluates the value
-   once, so a[0] == a[1] and f returns 1. A replicated value is accepted
-   only when it reads no object.
+   designator whose value reads an object, i. Since lean-c-frontend's
+   decision 56 (lean-c-frontend#318) the frontend holds such a value in
+   a __range.N temporary, which the slice refuses (Slice.checkLocal).
+   Read once per element instead, i could be read once before ++i and
+   once after it (the values are indeterminately sequenced, C17
+   6.7.9p23), giving {0, 1, 1} and a division by zero. GCC 11.5 at -O0
+   -fPIE reads i once for the range value, before ++i, and again for
+   [2] after it (at -O1 and -O2 it folds f to return 1), so f returns 1.
    expect: slice.range */
 int f(void) {
   int i = 0;
