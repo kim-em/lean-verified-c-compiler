@@ -863,6 +863,9 @@ within one compiler invocation or between two, is not detected (the
 digests bound what was on disk at the samples, not what a compiler
 read).
 The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+The plan for theorems about the other compiling programs (libc contracts
+beyond `putchar`, `argv`, several units, library calls and `Exits`) is
+[docs/design/TRACKER-THEOREMS.md](design/TRACKER-THEOREMS.md), a design note not yet implemented.
 
 *What a theorem is about.* Its subject is the unit recorded in the
 program's `Program.lean`, compiled with `-O1` on the host whose headers
