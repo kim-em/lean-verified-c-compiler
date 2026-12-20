@@ -94,6 +94,22 @@ structure FlatLayout where
   /-- The initial stack pointer, one past the highest stack byte
   (`Image.top`). -/
   top : Nat
+  /-- The bytes of the volatile parts of the units' objects of static
+  storage duration, as ranges `[lo, hi)` of flat addresses (volatile part
+  (c), c-1c-ii-b; the target's `Target.Open.volRangesOf`). That they are
+  bytes of static objects (not of functions, say) is the layout
+  producer's to supply: `WF.vols` asks only that each lies in some
+  symbol's extent, so outside the stack. An ordinary
+  access to one of them is undefined in the flat semantics and in `Mx`
+  (`Cfg.ordReserved`, `Mx.ordReserved`), a volatile store's memory
+  source in `Mx` included (`Mx.vexec`); the volatile access itself is
+  not. -/
+  vols : List (Nat × Nat)
+
+/-- The byte at `x` lies in one of the layout's volatile ranges
+(`FlatLayout.vols`). -/
+def FlatLayout.volB (FL : FlatLayout) (x : Nat) : Bool :=
+  FL.vols.any fun r => decide (r.1 ≤ x ∧ x < r.2)
 
 /-! ### Symbols of a list of `Cfg` units -/
 
@@ -175,7 +191,8 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
 * every symbol the units reference has an address; every symbol with an
   address is aligned (objects to their alignment), positive, not
   wrapping, outside the stack and the 16 bytes below it;
-* distinct symbols have disjoint ranges, and one symbol has one size.
+* distinct symbols have disjoint ranges, and one symbol has one size;
+* every volatile byte (`FlatLayout.vols`) lies in a symbol's extent.
 
 The units' own facts that the layout relies on (slots of positive size,
 alignments dividing 16) are stated in `FrameLayout.WF` as conditions the
@@ -197,5 +214,30 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
+  /-- Every volatile byte of the layout lies in the extent of a symbol of
+  the units (so, by `sym`, outside the stack and the 16 bytes below it).
+  This is all it establishes: symbol containment and stack exclusion. A
+  function's symbol has a one-byte extent (`symsOf`), so a layout may
+  mark it and satisfy this field; that the ranges are bytes of static
+  objects is the layout producer's to supply (`FlatLayout.vols`).
+  This does not keep the environment's allocations off volatile bytes:
+  `EnvResp` accepts an allocation over mapped bytes of a symbol; the
+  Bridge excludes them by a separate invariant of the environment
+  (`ImageAreaOK`, maintained as `HeapInv`). -/
+  vols : ∀ x, FL.volB x = true → ∃ s n a, (s, n) ∈ symsOf gs ∧ FL.symAddr s = some a ∧ a ≤ x ∧ x < a + n
+
+/-- No volatile byte of the layout is in the stack or the 16 bytes below it. -/
+theorem FlatLayout.WF.volB_stack {FL : FlatLayout} {gs : List Cfg.Unit} (hwf : FL.WF gs) {x : Nat}
+    (h1 : FL.stackLo - 16 ≤ x) (h2 : x < FL.top) : FL.volB x = false := by
+  cases h : FL.volB x with
+  | false => rfl
+  | true =>
+    obtain ⟨s, n, a, hs, ha, h3, h4⟩ := hwf.vols x h
+    have := (hwf.sym s n a hs ha).2.2
+    omega
+
+/-- A layout with no volatile ranges has no volatile byte. -/
+theorem FlatLayout.volB_nil {FL : FlatLayout} (h : FL.vols = []) (x : Nat) : FL.volB x = false := by
+  simp [FlatLayout.volB, h]
 
 end VerifiedCC.Bridge

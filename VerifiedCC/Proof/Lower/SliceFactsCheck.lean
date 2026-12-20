@@ -127,7 +127,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
     refine ⟨this.1, ?_⟩
     have h2 := this.2
     split at h2
-    · rename_i hc; exact beq_iff_eq.1 hc
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact beq_iff_eq.1 hc.1
     · simp [reject_ne] at h2
   · rw [← Array.foldl_toList] at hls
     exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
@@ -218,7 +218,7 @@ theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} 
     | false =>
       simp only at h2
       split at h2
-      · rename_i hc; exact ⟨beq_iff_eq.1 hc, fun h => by cases h⟩
+      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
       · simp [reject_ne] at h2
     | true =>
       simp only at h2
@@ -227,7 +227,7 @@ theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} 
         simp only [Bool.and_eq_true] at hc
         have hfk : ∀ a b : Option FloatKind, (a == b) = true → a = b := by
           intro a b; rcases a with _ | ⟨_ | _ | _⟩ <;> rcases b with _ | ⟨_ | _ | _⟩ <;> decide
-        exact ⟨beq_iff_eq.1 hc.1, fun _ => hfk _ _ hc.2⟩
+        exact ⟨beq_iff_eq.1 hc.1.1, fun _ => hfk _ _ hc.1.2⟩
       · simp [reject_ne] at h2
 
 /-- The alignment `checkLocal` admits for an object of the slice, at
