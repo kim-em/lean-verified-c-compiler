@@ -7062,11 +7062,23 @@ def pool_map(fn, items, workers):
 _SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
 
 
+SCRATCH_DEFAULT = "/var/tmp"  # on disk; /tmp can be RAM (tmpfs), and a run's copies are large
+
+
+def scratch_root():
+    """Where scratch directories go: tempfile's choice when TMPDIR, TEMP or
+    TMP is set (non-empty), otherwise SCRATCH_DEFAULT if it is a directory
+    (tempfile would fall back to /tmp), else tempfile's choice (None)."""
+    if any(os.environ.get(v) for v in ("TMPDIR", "TEMP", "TMP")):
+        return None
+    return SCRATCH_DEFAULT if os.path.isdir(SCRATCH_DEFAULT) else None
+
+
 def scratch_dir(prefix, keep=False):
-    """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
-    or, if a stop skips that (a signal at the entry to its `finally`), at
-    exit; unless KEEP (`--keep`)."""
-    d = tempfile.mkdtemp(prefix=prefix)
+    """A new scratch directory (tempfile.mkdtemp, under scratch_root),
+    removed by remove_scratch or, if a stop skips that (a signal at the
+    entry to its `finally`), at exit; unless KEEP (`--keep`)."""
+    d = tempfile.mkdtemp(prefix=prefix, dir=scratch_root())
     if not keep:
         _SCRATCH.append(d)
     return d

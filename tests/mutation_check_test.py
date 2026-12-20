@@ -695,6 +695,22 @@ try:
         finally:
             mc.tempfile.mkdtemp = saved_mk
         check("env_report: no scratch directory is an EnvError (r10's P2-7)", ok)
+        saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
+        saved_td = tempfile.tempdir
+        try:
+            unset = mc.scratch_root()
+            d = mc.scratch_dir("vcc-mutation-root-test-")
+            under = os.path.dirname(d) == mc.SCRATCH_DEFAULT
+            mc.remove_scratch(d)
+            os.environ["TMPDIR"] = work
+            saved_td, tempfile.tempdir = tempfile.tempdir, None  # tempfile caches its choice
+            given = mc.scratch_root() is None and os.path.dirname(mc.scratch_dir("vcc-mutation-root-test-")) == work
+        finally:
+            os.environ.pop("TMPDIR", None)
+            os.environ.update(saved_env)
+            tempfile.tempdir = saved_td
+        check("scratch_dir: with TMPDIR, TEMP and TMP unset, scratch goes to /var/tmp, not tempfile's /tmp; "
+              "with TMPDIR set, there", unset == "/var/tmp" and under and given and not os.path.exists(d))
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
                "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
         asked = []
