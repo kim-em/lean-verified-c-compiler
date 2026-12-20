@@ -292,7 +292,8 @@ depth of arrays, and of a complex type, the target's complex layout, as
 real type's size is the padding rules' view), and of an atomic type, the
 frontend's recorded size once its base has a size (an atomic type whose
 base is never completed records size 0 and is incomplete, as its base
-is: C17 6.2.5p27; lean-c-frontend `docs/AST.md`, *Atomic types*).
+is: C17 6.2.5p1, p22, 6.7.2.4; lean-c-frontend `docs/AST.md`, *Atomic
+types*, gives it its base's size once the base is completed).
 `layoutSize` gives no size for an enumerated type; the typed attributes
 need one. -/
 def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
@@ -388,18 +389,22 @@ is:
 * the representation of a union, a bit of it that some member does not
   hold, with the union's inherited qualifiers, so that a bit beyond a
   shorter member keeps a leaf without that member's qualifiers; an
-  unnamed bit-field is no such member (it holds no value, C17
-  6.7.2.1p12), an anonymous structure or union member is;
+  unnamed bit-field is no such member (the model treats its bits as
+  padding, as C17 6.7.2.1p12's footnote describes them), an anonymous
+  structure or union member is;
 * a byte of the block of a type of no bytes (the byte a variable length
   array of no bytes keeps, `vlaBytes`), with the `const` of its
   innermost element type and no other qualifier. A block larger than a
   type of some bytes (a structure with a flexible array member) has no
   such leaf: its bytes past the type's size are the flexible array
   member's elements (`Sub.famElem`), or have no leaf.
-So every bit of the type's own bytes has a leaf (C17 6.2.6.1p4, p6, p7),
-and so does every bit of each whole element of a flexible array member
-past them; the bytes of a block past those (a partial trailing element)
-have none, and the attributes do not hold there (`HasLeaf`). -/
+So every bit of the type's own bytes has a leaf (C17 6.2.6.1p4, p6, p7)
+for a type C17 defines (a structure or union with no named member,
+undefined by 6.7.2.1p8, has bytes with none), and so does every bit of
+each whole element of a flexible array member past them; the bytes of a
+block past those (a partial trailing element) have none, but for the
+reserved byte of a type of no bytes (`Leaf.tail`), and the attributes do
+not hold there (`HasLeaf`). -/
 inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → Nat → QualType → Quals → Prop
   | scalar {p o t q s j k} : Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
       O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → Leaf O n j k p o t q

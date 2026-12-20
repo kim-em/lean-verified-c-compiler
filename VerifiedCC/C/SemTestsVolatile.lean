@@ -1798,6 +1798,34 @@ def actU : Act :=
 
 def XU : Ctx := ⟨LU, actU⟩
 
+/-- The declarations of `bodyU`'s aggregates: `union uv ua[2]`, `struct
+ss ss[2]`, `struct sa sa`, `volatile int va[1]`, `fs` and `uw`. -/
+def uaQT : QualType := .mk (.array uTy (.fixed 2)) {} none
+def ssQT : QualType := .mk (.array (.mk (.composite 4) {} none) (.fixed 2)) {} none
+def saQT : QualType := .mk (.composite 3) {} none
+def vaQT : QualType := .mk (.array vintTy (.fixed 1)) {} none
+def fsQT : QualType := .mk (.composite 5) {} none
+def uwQT : QualType := .mk (.composite 6) {} none
+
+/-- `struct S { int a; volatile int v; }`, `s`'s type in the other unit
+that defines it (its block's declared type, in that unit's table). -/
+def sDefComp : Composite :=
+  { tag := some "S", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "a", type := intTy, offset := 0, align := 4 },
+      { name := some "v", type := vintTy, offset := 4, align := 4 }] }
+def sDefTy : DeclTy :=
+  .declared { target := T, unit := 1, comps := #[sDefComp], enums := #[], type := .mk (.composite 0) {} none }
+
+/-- A block of `size` bytes of declared type `ty`, with the legacy
+volatile bytes `vol` given explicitly: these tests judge an access by
+designation, and fall back to `vol` (`VolTouch`'s `VolHit`) where it
+designates nothing. -/
+def uBT (size : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) : Block := { blk size zeros ty with volatile := vol }
+
+/-- `uBT` for a declaration `t` of `LU`'s unit. -/
+def uB (size : Nat) (t : QualType) (vol : List (Nat × Nat)) : Block := uBT size (LU.declTy 0 t) vol
+
 def varU (x : String) (t : QualType) : Ast.Expr := .mk (.var (.local x)) t .lvalue default
 def mem' (e : Ast.Expr) (c i : Nat) (t : QualType) : Ast.Expr := .mk (.member e c i) t .lvalue default
 
@@ -1847,7 +1875,7 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
 
 /-- **Nor does `n.s.a`** (in a structure in a union, beside the volatile
 `n.s.v`). -/
-theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (blk 16) 0 4 := by
+theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (uB 16 nTy [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -1858,9 +1886,11 @@ theorem nested_member_not_touch : ¬ VolTouch XU (some nsa) (blk 16) 0 4 := by
 or `n.s` whole (an object with a volatile member), each through a type
 without `volatile`. -/
 theorem named_touch :
-    VolTouch XU (some (varU "w" intTy)) (blk 16) 0 4 ∧ VolTouch XU (some (mem' (varU "u" uTy) 0 0 intTy)) (blk 16) 0 4 ∧
-      VolTouch XU (some (mem' ns 1 1 intTy)) (blk 16) 4 4 ∧ VolTouch XU (some (varU "n" nTy)) (blk 16) 0 8 ∧
-      VolTouch XU (some ns) (blk 16) 0 8 :=
+    VolTouch XU (some (varU "w" intTy)) (uB 16 vintTy [(0, 16)]) 0 4 ∧
+      VolTouch XU (some (mem' (varU "u" uTy) 0 0 intTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+      VolTouch XU (some (mem' ns 1 1 intTy)) (uB 16 nTy [(0, 16)]) 4 4 ∧
+      VolTouch XU (some (varU "n" nTy)) (uB 16 nTy [(0, 16)]) 0 8 ∧
+      VolTouch XU (some ns) (uB 16 nTy [(0, 16)]) 0 8 :=
   ⟨.inl rfl, .inl rfl, .inl rfl, .inr (by decide), .inr (by decide)⟩
 
 /-- **`(&u)->i` is `u.i`** (C17 6.5.2.3p4): `*&u` designates `u`. -/
@@ -1868,7 +1898,7 @@ def arrowUi : Ast.Expr :=
   mem' (.mk (.deref (.mk (.addrOf (varU "u" uTy)) (.mk (.pointer uTy) {} none) .rvalue default) false) uTy .lvalue default)
     0 1 intTy
 
-theorem arrow_member_not_touch : ¬ VolTouch XU (some arrowUi) (blk 16) 0 4 := by
+theorem arrow_member_not_touch : ¬ VolTouch XU (some arrowUi) (uB 16 uTy [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -1888,27 +1918,27 @@ def uaElem : Ast.Expr :=
       (.mk (.pointer uTy) {} none) .rvalue default) idxV 4 false) (.mk (.pointer uTy) {} none) .rvalue default) true)
     uTy .lvalue default
 
-theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (blk 16) 0 4 := by
+theorem subscript_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
-theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (blk 16) 0 4 := .inl rfl
+theorem subscript_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := .inl rfl
 
 /-- **`ua[1].i` is element 1's `i`**: an access at byte 4, in `ua[1]`,
 through `ua[k].i` touches nothing, through `ua[k].v` it does; an access
 at byte 8, past `ua`'s two elements, is judged by the bytes. -/
-theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (blk 16) 4 4 := by
+theorem subscript_later_member_not_touch : ¬ VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
-theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (blk 16) 4 4 := .inl rfl
+theorem subscript_later_vol_member_touch : VolTouch XU (some (mem' uaElem 0 0 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := .inl rfl
 
 theorem subscript_past_array_bytes :
-    VolTouch XU (some (mem' uaElem 0 1 intTy)) { blk 12 with volatile := [(8, 12)] } 8 4 :=
+    VolTouch XU (some (mem' uaElem 0 1 intTy)) (uB 12 uaQT [(8, 12)]) 8 4 :=
   show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
 
 /-- **`(*ua).i` and `ua->i` are `ua[0].i`** (C17 6.3.2.1p3): `*` of the
@@ -1917,7 +1947,7 @@ def uaDeref : Ast.Expr :=
   .mk (.deref (.mk (.conv .arrayDecay (varU "ua" (.mk (.array uTy (.fixed 2)) {} none)) false false)
     (.mk (.pointer uTy) {} none) .rvalue default) false) uTy .lvalue default
 
-theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (blk 16) 0 4 := by
+theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -1927,7 +1957,7 @@ theorem deref_array_member_not_touch : ¬ VolTouch XU (some (mem' uaDeref 0 1 in
 bytes**: `(*ua).i` is `ua[0].i`, bytes 0 to 4; an access at byte 4 is
 outside them, so it is decided by `Block.volatile`. -/
 theorem deref_array_past_first_bytes :
-    VolTouch XU (some (mem' uaDeref 0 1 intTy)) { blk 8 with volatile := [(4, 8)] } 4 4 :=
+    VolTouch XU (some (mem' uaDeref 0 1 intTy)) (uB 8 uaQT [(4, 8)]) 4 4 :=
   show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
 
 /-- **`(&u)[0].i` is `(&u)->i`** (C17 6.5.2.1p2, 6.5.6p7): `u` as an
@@ -1938,22 +1968,22 @@ def addrSub (e : Ast.Expr) (k : Ast.Expr) : Ast.Expr :=
     (.mk (.pointer uTy) {} none) .rvalue default) true) uTy .lvalue default
 
 theorem addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (blk 16) 0 4 := by
+    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 0)) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
 theorem addr_subscript_var_not_touch :
-    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) idxV) 0 1 intTy)) (blk 16) 0 4 := by
+    ¬ VolTouch XU (some (mem' (addrSub (varU "u" uTy) idxV) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
 theorem addr_subscript_past_bytes :
-    VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 1)) 0 1 intTy)) { blk 8 with volatile := [(0, 4), (4, 8)] } 4 4 :=
-  show VolHit _ _ _ from ⟨by decide, (4, 8), by simp, by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' (addrSub (varU "u" uTy) (idxC 1)) 0 1 intTy)) (uB 8 uTy [(0, 4), (4, 8)]) 4 4 :=
+  show VolHit _ _ _ from ⟨by decide, (4, 8), by simp [uB, uBT], by decide, by decide, by decide⟩
 
 /-- **Nested subscripts**: for `struct ss { union uv a[1]; int pad; }
 ss[2]`, `ss[1].a[0].i` (constant indices) and `ss[k].a[0].i` touch
@@ -1970,29 +2000,29 @@ def ssA (i j : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem nested_subscript_const_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA (idxC 1) (idxC 0)) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
 theorem nested_subscript_inner_const_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV (idxC 0)) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV (idxC 0)) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
   · exact absurd h (by decide)
 
 theorem nested_subscript_bytes :
-    VolTouch XU (some (mem' (ssA idxV idxV) 0 1 intTy)) { blk 16 with volatile := [(0, 4), (8, 12)] } 8 4 :=
-  show VolHit _ _ _ from ⟨by decide, (8, 12), by simp, by decide, by decide, by decide⟩
+    VolTouch XU (some (mem' (ssA idxV idxV) 0 1 intTy)) (uB 16 ssQT [(0, 4), (8, 12)]) 8 4 :=
+  show VolHit _ _ _ from ⟨by decide, (8, 12), by simp [uB, uBT], by decide, by decide, by decide⟩
 
 /-- **`ss[k].a[1 - 1].i` is `ss[k].a[0].i`**: `1 - 1` is an integer
 constant expression (C17 6.6p6), the frontend's subtraction node. -/
 def oneMinusOne : Ast.Expr := .mk (.arith .sub (.signed 32) (idxC 1) (idxC 1) false) intTy .rvalue default
 
 theorem nested_subscript_const_expr_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneMinusOne) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -2003,7 +2033,7 @@ is `0`. -/
 def oneHalf : Ast.Expr := .mk (.arith .div (.signed 32) (idxC 1) (idxC 2) false) intTy .rvalue default
 
 theorem nested_subscript_const_div_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneHalf) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -2019,7 +2049,7 @@ def uWrap : Ast.Expr :=
     (.mk (.intConst 1) uintTy .rvalue default) false) uintTy .rvalue default
 
 theorem nested_subscript_const_wrap_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV uWrap) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -2065,7 +2095,7 @@ theorem constVal_logic :
 /-- **`ss[k].a[1 == 0].i` is `ss[k].a[0].i`**: `1 == 0` is an integer
 constant expression of value 0. -/
 theorem nested_subscript_const_cmp_not_touch :
-    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (blk 16) 8 4 := by
+    ¬ VolTouch XU (some (mem' (ssA idxV oneEqZero) 0 1 intTy)) (uB 16 ssQT [(0, 16)]) 8 4 := by
   intro h
   rcases h with h | h
   · cases h
@@ -2080,10 +2110,10 @@ def uaAt (k : Ast.Expr) : Ast.Expr :=
     uTy .lvalue default
 
 theorem elem_addr_subscript_not_touch :
-    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (blk 16) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (blk 16) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (blk 16) 4 4 ∧
-      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (blk 16) 4 4 := by
+    ¬ VolTouch XU (some (mem' (uaAt (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
+      ¬ VolTouch XU (some (mem' (addrSub (addrSub (uaAt (idxC 0)) (idxC 0)) (idxC 1)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 ∧
+      ¬ VolTouch XU (some (mem' (addrSub (uaAt (idxC 1)) (idxC 0)) 0 1 intTy)) (uB 16 uaQT [(0, 16)]) 4 4 := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
@@ -2096,8 +2126,8 @@ def addrArg (e : Ast.Expr) : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf e) ptrTy .rvalue default) false false) ptrTy .rvalue default
 
 theorem memcpy_member_designation :
-    ¬ VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 1 intTy))).bind addrObj) (blk 4) 0 4 ∧
-      VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 0 vintTy))).bind addrObj) (blk 4) 0 4 := by
+    ¬ VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 1 intTy))).bind addrObj) (uB 4 uTy [(0, 4)]) 0 4 ∧
+      VolTouch XU ((some (addrArg (mem' (varU "u" uTy) 0 0 vintTy))).bind addrObj) (uB 4 uTy [(0, 4)]) 0 4 := by
   refine ⟨fun h => ?_, .inl rfl⟩
   rcases h with h | h
   · cases h
@@ -2149,8 +2179,8 @@ def saA : Ast.Expr :=
     intTy .lvalue default
 
 theorem subscript_out_of_array_touch :
-    VolTouch XU (some saA) { blk 8 with volatile := [(4, 8)] } 4 4 ∧
-      ¬ VolTouch XU (some saA) { blk 8 with volatile := [(4, 8)] } 0 4 := by
+    VolTouch XU (some saA) (uB 8 saQT [(4, 8)]) 4 4 ∧
+      ¬ VolTouch XU (some saA) (uB 8 saQT [(4, 8)]) 0 4 := by
   refine ⟨show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩, fun h => ?_⟩
   rcases h with h | h
   · cases h
@@ -2161,8 +2191,8 @@ theorem subscript_out_of_array_touch :
 def varG (x : String) (t : QualType) : Ast.Expr := .mk (.var (.global x)) t .lvalue default
 
 theorem global_member_designation :
-    ¬ VolTouch XU (some (mem' (varG "g" uTy) 0 1 intTy)) (blk 16) 0 4 ∧
-      VolTouch XU (some (mem' (varG "g" uTy) 0 0 intTy)) (blk 16) 0 4 := by
+    ¬ VolTouch XU (some (mem' (varG "g" uTy) 0 1 intTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+      VolTouch XU (some (mem' (varG "g" uTy) 0 0 intTy)) (uB 16 uTy [(0, 16)]) 0 4 := by
   refine ⟨fun h => ?_, .inl rfl⟩
   rcases h with h | h
   · cases h
@@ -2174,8 +2204,8 @@ defines `s` with a volatile member, so its block's mask has the member's
 bytes, here 4 to 8), a copy of `s`'s first 8 bytes from `&s` touches
 them (`hasLayout`); one of the first 4 does not. -/
 theorem memcpy_incomplete_global :
-    VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) { blk 8 with volatile := [(4, 8)] } 0 8 ∧
-      ¬ VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) { blk 8 with volatile := [(4, 8)] } 0 4 := by
+    VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy [(4, 8)]) 0 8 ∧
+      ¬ VolTouch XU ((some (addrArg (varG "s" sIncTy))).bind addrObj) (uBT 8 sDefTy [(4, 8)]) 0 4 := by
   refine ⟨show VolHit _ _ _ from ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩, fun h => ?_⟩
   exact absurd (show VolHit _ _ _ from h) (by decide)
 
@@ -2198,10 +2228,10 @@ def viaUnion : Ast.Expr :=
     uPtrTy .rvalue default) true false) ptrTy .rvalue default
 
 theorem identity_cast_designation :
-    ¬ VolTouch XU (some (castStar .cast ui ptrTy ptrTy)) (blk 16) 0 4 ∧
-      ¬ VolTouch XU (some (castStar .pointerToPointer ui ptrTy cptrIntTy)) (blk 16) 0 4 ∧
-      VolTouch XU (some (castStar .pointerToPointer (mem' (varU "u" uTy) 0 0 vintTy) vptrIntTy ptrTy)) (blk 16) 0 4 ∧
-      VolTouch XU (some (.mk (.deref viaUnion true) intTy .lvalue default)) (blk 16) 0 4 := by
+    ¬ VolTouch XU (some (castStar .cast ui ptrTy ptrTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+      ¬ VolTouch XU (some (castStar .pointerToPointer ui ptrTy cptrIntTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+      VolTouch XU (some (castStar .pointerToPointer (mem' (varU "u" uTy) 0 0 vintTy) vptrIntTy ptrTy)) (uB 16 uTy [(0, 16)]) 0 4 ∧
+      VolTouch XU (some (.mk (.deref viaUnion true) intTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 4 := by
   refine ⟨fun h => ?_, fun h => ?_, .inl rfl, show VolHit _ _ _ from by decide⟩ <;>
   · rcases h with h | h
     · cases h
@@ -2228,11 +2258,11 @@ def ucTripUi : Ast.Expr :=
     ucPtrTy .rvalue default
 
 theorem char_and_void_trip_designation :
-    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (blk 16) 0 1 ∧
-      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (blk 16) 0 4 ∧
+    ¬ VolTouch XU (some (.mk (.deref ucOfUi true) ucharTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 1 ∧
+      ¬ VolTouch XU (some (.mk (.deref tripUi true) intTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 4 ∧
       ¬ VolTouch XU (some (.mk (.deref (.mk (.ptrAdd ucOfUi (idxC 1) 1 false) ucPtrTy .rvalue default) true) ucharTy
-        .lvalue default)) (blk 16) 1 1 ∧
-      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (blk 16) 0 1 ∧
+        .lvalue default)) (uB 16 uTy [(0, 16)]) 1 1 ∧
+      ¬ VolTouch XU (some (.mk (.deref ucTripUi true) ucharTy .lvalue default)) (uB 16 uTy [(0, 16)]) 0 1 ∧
       addrObj ucOfUi = some ui ∧ addrObj tripUi = some ui ∧ addrObj ucTripUi = some ui := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl, rfl⟩ <;>
   · rcases h with h | h
@@ -2554,8 +2584,8 @@ theorem envOps_alloc_not_volatile {A : Nat → Prop} {m m' : Mem} {a n : Nat} (h
 `__builtin_memcpy(d, &sa, 4)` for `struct sa { int a[1]; volatile int v; }
 sa` copies `sa.a` only, so it touches nothing; one of 8 bytes does. -/
 theorem memcpy_named_partial :
-    ¬ VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (blk 16) 0 4 ∧
-      VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (blk 16) 0 8 := by
+    ¬ VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT [(0, 16)]) 0 4 ∧
+      VolTouch XU ((some (addrArg (varU "sa" (.mk (.composite 3) {} none)))).bind addrObj) (uB 16 saQT [(0, 16)]) 0 8 := by
   refine ⟨fun h => ?_, .inr (by decide)⟩
   rcases h with h | h
   · cases h
@@ -2566,7 +2596,7 @@ touches it, though it holds no whole element. -/
 def decayArg (e : Ast.Expr) : Ast.Expr := .mk (.conv .arrayDecay e false false) ptrTy .rvalue default
 
 theorem memcpy_named_one_byte :
-    VolTouch XU ((some (decayArg (varU "va" (.mk (.array vintTy (.fixed 1)) {} none)))).bind addrObj) (blk 16) 0 1 :=
+    VolTouch XU ((some (decayArg (varU "va" (.mk (.array vintTy (.fixed 1)) {} none)))).bind addrObj) (uB 16 vaQT [(0, 16)]) 0 1 :=
   .inr (by decide)
 
 /-- **No designation through an integer**: `(void *)(unsigned long)&u.i`
@@ -2587,7 +2617,7 @@ def ovfU (res : Ast.Expr) : RExpr :=
 
 theorem ovf_member_designation :
     (accessed (ovfU (addrArg ui))) = some (.blk 0 0, intTy, some ui) ∧
-      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (blk 16) 0 4 := ⟨rfl, .inl rfl⟩
+      VolTouch XU (some (mem' (varU "u" uTy) 0 0 vintTy)) (uB 16 uTy [(0, 16)]) 0 4 := ⟨rfl, .inl rfl⟩
 
 theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     ∃ m₁, Mem.RevealMore m m₁ ∧ ¬ ∃ r' m', Red XU (ovfU (addrArg ui)) m₁ r' m' := by
@@ -2615,7 +2645,7 @@ def fsA : Ast.Expr :=
   mem' (varU "fs" (.mk (.composite 5) {} none)) 5 2
     (.mk (.array (.mk (.enum 0) { volatile := true } none) .incomplete) {} none)
 
-theorem memcpy_named_flex_enum : VolTouch XU ((some (decayArg fsA)).bind addrObj) (blk 16) 12 1 :=
+theorem memcpy_named_flex_enum : VolTouch XU ((some (decayArg fsA)).bind addrObj) (uB 16 fsQT [(0, 16)]) 12 1 :=
   .inr (by decide)
 
 /-- **A copy from `&uw.a[0]` of `uw.a`'s bytes is a copy of `uw.a`**
@@ -2628,8 +2658,8 @@ def uwA0 : Ast.Expr :=
     ptrTy .rvalue default) true) intTy .lvalue default
 
 theorem memcpy_first_element_array :
-    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (blk 16) 0 8 ∧
-      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (blk 16) 0 8 := by
+    ¬ VolTouch XU ((some (decayArg uwA)).bind addrObj) (uB 16 uwQT [(0, 16)]) 0 8 ∧
+      ¬ VolTouch XU ((some (addrArg uwA0)).bind addrObj) (uB 16 uwQT [(0, 16)]) 0 8 := by
   refine ⟨fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
@@ -2649,7 +2679,7 @@ def starP : Ast.Expr :=
 
 theorem memcpy_nested_element_array :
     addrObj uwAA0 = some uwA ∧ addrObj (.mk (.addrOf starP) ptrTy .rvalue default) = some starP ∧
-      ¬ VolTouch XU (addrObj uwAA0) (blk 16) 0 8 := by
+      ¬ VolTouch XU (addrObj uwAA0) (uB 16 uwQT [(0, 16)]) 0 8 := by
   refine ⟨rfl, rfl, fun h => ?_⟩
   rcases h with h | h
   · cases h
@@ -2661,7 +2691,7 @@ def uwPlus0 : Ast.Expr :=
   .mk (.ptrAdd (.mk (.conv .arrayDecay uwA false false) ptrTy .rvalue default) (idxC 0) 4 false) ptrTy .rvalue default
 
 theorem memcpy_ptr_add_array :
-    addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (blk 16) 0 8 := by
+    addrObj uwPlus0 = some uwA ∧ ¬ VolTouch XU (addrObj uwPlus0) (uB 16 uwQT [(0, 16)]) 0 8 := by
   refine ⟨rfl, fun h => ?_⟩
   rcases h with h | h
   · cases h

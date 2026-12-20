@@ -36,8 +36,9 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
   it), `args_argc_range` (`argc` beyond `INT_MAX`), `nul_arg_not_initial`
   and `huge_arg_not_initial` (no initial state has arguments that are not
   strings or do not fit in the address space), `args2_mem` (the objects of
-  `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
-  exposed and at their addresses: `Mem.allocArg`);
+  `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the first string and the array are the
+  environment's, shared, exposed and at their addresses: `Mem.allocArg`), `args_untyped` (with no declared type
+  and no effective-type tags);
 * `CStep.bootParamsUB`: `params_unfit_ub`;
 * `mFill` (see its blocks), beside which
   `SemTestsDeep.params_place_beyond` places a four-byte block (issue
@@ -568,10 +569,28 @@ theorem huge_arg_not_initial (L : Linked) (m : Mem) (s : List (BitVec 8)) (hs : 
 
 /-- The strings and the array are the environment's storage, shared with
 it, exposed, at the addresses it chose, and writable objects
-(`Mem.allocArg`). -/
-theorem argStrs_shared : ∃ blk, mA.blocks 1 = some blk ∧ blk.owner = .env ∧ blk.shared = true ∧
-    blk.exposed = true ∧ blk.addr = some 0x2000 ∧ blk.kind = .object true ∧ blk.alive = true ∧ blk.died = none :=
-  ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+(`Mem.allocArg`): the first string (block 1, at 0x2000) and `argv`
+(block 3, at 0x4000). -/
+theorem argStrs_shared :
+    (∃ blk, mA.blocks 1 = some blk ∧ blk.owner = .env ∧ blk.shared = true ∧
+      blk.exposed = true ∧ blk.addr = some 0x2000 ∧ blk.kind = .object true ∧ blk.alive = true ∧ blk.died = none) ∧
+    ∃ blk, mA.blocks 3 = some blk ∧ blk.owner = .env ∧ blk.shared = true ∧
+      blk.exposed = true ∧ blk.addr = some 0x4000 ∧ blk.kind = .object true ∧ blk.alive = true ∧ blk.died = none :=
+  ⟨⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+/-- **The arguments' storage has no declared type and no effective-type
+tags**, in any memory `ArgsMem` gives for `"a", "xy"`: the first
+string's block (block 1) and the `argv` block are `.untyped`, with every
+tag empty (`Mem.allocArg`, a model choice: C17 5.1.2.2.1p2, 6.5p6). -/
+theorem args_untyped {m' : Mem} {b : BlockId} (h : ArgsMem m₀ args2 m' b) :
+    (m'.blocks b).map Block.ty = some .untyped ∧ (∀ i, (m'.blocks b).map (·.eff i) = some none) ∧
+      (m'.blocks 1).map Block.ty = some .untyped ∧ ∀ i, (m'.blocks 1).map (·.eff i) = some none := by
+  rcases h with ⟨hs, -, -⟩
+  simp only [args2] at hs
+  rcases hs with _ | ⟨hs⟩
+  rcases hs with _ | ⟨hs⟩
+  rcases hs with _ | _
+  simp [Mem.allocArg, Mem.update, m₀]
 
 /-! ### Refused forms of `main` -/
 

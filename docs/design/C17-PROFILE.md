@@ -269,9 +269,10 @@ twice the real type's size is the padding rules' view; the two agree on
 x86-64 but not on every `Target`), so that every size `objSize` gives,
 `typedSize` gives too. An atomic type has its recorded size only once
 its base has a size: an atomic type whose base is never completed
-records size 0 (lean-c-frontend `docs/AST.md`) and is incomplete, as
-its base is (6.2.5p27), so it is no complete declaration for an
-environment object. `Subobject.lean` keeps its computable `subobject` and
+records size 0 (lean-c-frontend `docs/AST.md`, *Atomic types*, which
+also gives it its base's size once the base is completed) and is
+incomplete, as its base is (6.2.5p1, p22; 6.7.2.4), so it is no
+complete declaration for an environment object. `Subobject.lean` keeps its computable `subobject` and
 `bfSubobject` for the initialisation steps; an untrusted lemma ties them
 to the relation `Sub` below (`sub_of_subobject_root`,
 `sub_of_bfSubobject_root`, `VerifiedCC/Proof/CStep/Sub.lean`): the
@@ -379,12 +380,18 @@ One relation describes where the subobjects of an object of type `O.type`
 and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
 of a qualified structure or union has the qualified type; 6.7.3p9:
 qualifying an array type qualifies its elements), and `Leaf` gives
-the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
+the leaves: the scalar subobjects of `Sub` and the named bit-fields of
+its structure and union subobjects (`Leaf.bitField`; a bit-field is no
+`Sub` subobject, its containing aggregate is), plus explicit
 representation witnesses for padding and for the bits of a union that a
 shorter alternative leaves uncovered, so every bit of the type's own
 bytes, and of each whole flexible array element past them, has at least
-one leaf (6.2.6.1p4, p6, p7; the bytes past both the type's own and the last whole element have none) and no universal qualifier check
-holds vacuously inside the object:
+one leaf (6.2.6.1p4, p6, p7; the bytes past both the type's own and the
+last whole element have none, except the reserved byte of a type of no
+bytes, `Leaf.tail`) and no universal qualifier check holds vacuously
+inside the object. The domain is the types C17 defines: a structure or
+union with no named member (GNU's `union { unsigned :31; }`, undefined
+by 6.7.2.1p8) has bytes with no leaf.
 
 ```lean
 /-- `Sub O n path o t q`: the object of type `O.type` and size `n` has,
@@ -442,7 +449,10 @@ type has a size it is `[o, o + size)` from the `Sub` witness's offset
 `objSize` does not size, 6.7.2.1p18) it runs from `o` to the end of the
 containing allocation, `n`, rounded down to whole elements, as `famElem`
 admits them (for one deeper in a union, to the end of its structure,
-`famElemIn`). That extent is the object's storage; the bound of pointer
+`famElemIn`). The rounding assumes a positive element size: GNU's
+`struct { int n; int a[][0]; }` (a zero-size element, which 6.7.6.2p1
+excludes) has an element at every index, all of no bytes, so they give
+no leaf and the extent is empty. That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
 
 `famElem` admits the elements that fit in the block, and for an
@@ -461,8 +471,11 @@ representation leaf for a bit past an alternative would otherwise
 compete with the elements' qualifiers at every depth of unions; such a
 union is written through as through its other members. An unnamed
 bit-field is no alternative of a union for its representation leaves:
-it holds no value (6.7.2.1p12), so `union { const unsigned c; unsigned
-:0; }` is `const` at every bit of `c`. The leaf of a
+the model treats its bits as padding, as 6.7.2.1p12's footnote
+describes it, and 6.7.9p9 leaves unnamed members out of
+initialisation, so `union { const unsigned c; unsigned :0; }` is
+`const` at every bit of `c` (memory locations treat it separately,
+3.14). The leaf of a
 byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
 the reserved byte of section 4.5's zero-size VLA. So every bit of the
 type's own bytes has a leaf, and so does every bit of each whole
@@ -721,7 +734,7 @@ other than the one last stored) waits for a further rule (section 8):
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type (6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, as today |
 | `__func__` | `const char[N]` (6.4.2.2p1) | `object true`, read-only through `ConstAt`; never `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
-| compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one read-only by `ConstAt`) |
+| compound literal at block scope (`AllocLocals`, the frontend's synthetic local; `Red.litStart*` evaluates it) | its type | `object true` (a `const` one read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend) | its type | `mergeable` if its type is `const` or an array of `const` elements (6.5.2.5p7), once the frontend marks such objects and strings PR-A has introduced `mergeable`; else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |

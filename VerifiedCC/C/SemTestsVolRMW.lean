@@ -981,7 +981,8 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
 
 /-! ### `c += 200` on `volatile unsigned char c` holding 100
 
-The byte at offset 4 (address 20) holds 100: `c += 200` computes 300 in
+The byte at offset 4 (address 20, member `c` of `ucAt 4`) holds 100:
+`c += 200` computes 300 in
 `int` and stores it converted back to `unsigned char`, 44 (C11
 6.3.1.3p2); the events are 8-bit, the value is 44. -/
 
@@ -994,19 +995,32 @@ def cadd : RExpr := .op caddN ucharTy [.loc (.blk 0 4) [], .val (.int 200) []]
 
 def hundred : Nat → AByte := fun i => if i = 4 then .int 100 else .int 0
 
-theorem resolveC : (mem 8 hundred).Resolve (.blk 0 4) 1 1 0 4 :=
+/-- The block's declaration: an eight-byte structure whose member `c`, a
+`volatile unsigned char`, is at offset `o` (address `16 + o`), the
+other bytes `unsigned char` arrays before and after it. -/
+def ucAtComp (o : Nat) : Composite :=
+  let pre : Member := { name := some "pre", type := .mk (.array ucharTy (.fixed o)) {} none, offset := 0, align := 1 }
+  let c : Member := { name := some "c", type := vucharTy, offset := o, align := 1 }
+  let post : Member :=
+    { name := some "post", type := .mk (.array ucharTy (.fixed (7 - o))) {} none, offset := o + 1, align := 1 }
+  { tag := none, isUnion := false, size := 8, align := 1, complete := true, hasFlexibleArray := false, packed := false,
+    members := if o = 0 then #[c, post] else #[pre, c, post] }
+def ucAt (o : Nat) : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[ucAtComp o], enums := #[], type := .mk (.composite 0) {} none }
+
+theorem resolveC : (mem 8 hundred (ucAt 4)).Resolve (.blk 0 4) 1 1 0 4 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
 
-theorem decode100 : Mem.Decode ((mem 8 hundred).commit (.blk 0 4) true) (.int 1 false)
-    (Mem.getBytes (blk 8 hundred) 4 1) (mem 8 hundred) (.int 100) := by
-  rw [show Mem.getBytes (blk 8 hundred) 4 1 = ([100] : List (BitVec 8)).map .int from rfl]
+theorem decode100 : Mem.Decode ((mem 8 hundred (ucAt 4)).commit (.blk 0 4) true) (.int 1 false)
+    (Mem.getBytes (blk 8 hundred (ucAt 4)) 4 1) (mem 8 hundred (ucAt 4)) (.int 100) := by
+  rw [show Mem.getBytes (blk 8 hundred (ucAt 4)) 4 1 = ([100] : List (BitVec 8)).map .int from rfl]
   exact .int (exposeInts _ [100]) rfl
 
 /-- **The events have the object's width, and the write the converted
 value:** an 8-bit read of 100, an 8-bit write of 44; the value is 44,
 and the byte holds 44. -/
 theorem vol_uchar_add_events :
-    ∃ m', VolRMW T P cadd (mem 8 hundred) [.vol false 20 (.mk 8 100), .vol true 20 (.mk 8 44)]
+    ∃ m', VolRMW T P cadd (mem 8 hundred (ucAt 4)) [.vol false 20 (.mk 8 100), .vol true 20 (.mk 8 44)]
         (.val (.int 44) [⟨false, 0, 4, 1, false, false, false, .plain⟩, ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 44] := by
   refine ⟨_, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
@@ -1138,7 +1152,7 @@ through `RevealPick.pick`), with no write. -/
 def vsc8 : DeclTy := SemTests.fixTy (SemTests.fxArr vscharTy 8)
 
 /-- `mem 8 undefs ty` once byte 0 is picked as `x`. -/
-def upick (x : BitVec 8) (ty : DeclTy := vBytes 8) : Mem := (mem 8 undefs ty).update 0 (Mem.setBytes (blk 8 undefs ty) 0 [.int x])
+def upick (x : BitVec 8) (ty : DeclTy := ucAt 0) : Mem := (mem 8 undefs ty).update 0 (Mem.setBytes (blk 8 undefs ty) 0 [.int x])
 
 theorem upick_resolve {ty : DeclTy} (x : BitVec 8) : (upick x ty).Resolve (.blk 0 0) 1 1 0 0 :=
   .blk (blk := Mem.setBytes (blk 8 undefs ty) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
@@ -1192,8 +1206,8 @@ theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 
 /-! ### Defined read-modify-writes of a never-written volatile character
 
-`volatile unsigned char c` (block 0 of `mem 8 undefs`, at 16), never
-written and not `register`-like (its address is taken, as a volatile
+`volatile unsigned char c` (member `c` of block 0 of `mem 8 undefs (ucAt 0)`,
+at 16), never written and not `register`-like (its address is taken, as a volatile
 object's is for its events). The read picks (`Mem.LoadV`, C1), so
 `c += 1` and `c++` take their steps from the picked byte. -/
 
@@ -1218,7 +1232,7 @@ the sum** (`VolRMW.compound`, whose read is `Mem.LoadV`): with 255
 picked, `255 + 1` is 256 in `int`, converted back to `unsigned char` as
 0 (C17 6.3.1.3p2, 6.5.16.2p3); the events are the read of 255 and the
 write of 0, and `c`'s byte is 0 after it. -/
-theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs)
+theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs (ucAt 0))
     [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 0) fp) m' ∧
     (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (base := 16) (x := .int 255) (a := 255)
@@ -1226,7 +1240,7 @@ theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs)
     (m₄ := upick 255) (m₅ := upick 255)
     rfl rfl (compoundNC_of (noConflict_nil_right _)) (undefs_pick false 255) (upick_reveal 255) (.int rfl)
     ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
     (noClash_nil _) (.int rfl), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -1240,14 +1254,14 @@ its successor** (`VolRMW.incDec`, whose read is `Mem.LoadV`): with 255
 picked, the events are the read of 255 and the write of 0, the
 expression's value is 255 (postfix, C17 6.5.2.4p2), and `c`'s byte is 0
 after it (6.3.1.3p2). -/
-theorem uinc_pick_steps : ∃ fp m', VolRMW T P uinc (mem 8 undefs)
+theorem uinc_pick_steps : ∃ fp m', VolRMW T P uinc (mem 8 undefs (ucAt 0))
     [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 255) fp) m' ∧
     (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
   refine ⟨_, _, .incDec (pre := false) (inc := true) (kl := .uchar) (kc := .int) (c := .int 1 false) (al := 1)
     (b := 0) (off := 0) (base := 16) (s := true) (w := 32) (x := 255) (r := 256)
-    (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255) (m₄ := upick 255 |>.update 0 (Mem.setBytes (Mem.setBytes (blk 8 undefs) 0 [.int 255]) 0 [.int 0]))
+    (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255) (m₄ := upick 255 |>.update 0 (Mem.setBytes (Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) 0 [.int 0]))
     rfl rfl rfl rfl rfl (undefs_pick false 255) (upick_reveal 255) (.int rfl) (by decide)
-    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs (ucAt 0)) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
     (noClash_nil _) (.int rfl), ?_⟩
   simp [Mem.update, Mem.setBytes, upick, mem, blk]
 
@@ -1261,10 +1275,10 @@ def udiv : RExpr := .op udivN ucharQT [.loc (.blk 0 0) [], .val (.int 0) []]
 `Step.volRMWUB` gives before `wrong` (`VolRMWReadEvs`) are that read's,
 never the empty prefix (C17 6.5.5p5; *Volatile read-modify-write*). -/
 theorem udiv_read_event (x : BitVec 8) :
-    VolRMWRead T udiv (mem 8 undefs) (.vol false 16 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x])))) :=
+    VolRMWRead T udiv (mem 8 undefs (ucAt 0)) (.vol false 16 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x])))) :=
   .mk (b := 0) (off := 0) (m₁ := upick x) (base := 16) rfl rfl (undefs_pick false x) (upick_reveal x) (.int rfl)
 
-theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs) [] := by
+theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs (ucAt 0)) [] := by
   rintro (⟨_, _, h⟩ | ⟨hn, -⟩)
   · cases h
   · exact hn ⟨_, .mk (b := 0) (off := 0) (m₁ := upick 0) (base := 16) rfl rfl (undefs_pick false 0) (upick_reveal 0)

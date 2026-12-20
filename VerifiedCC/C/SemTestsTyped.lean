@@ -237,6 +237,76 @@ theorem sub_f_a1 : Sub OF 12 [.member 2 1, .element 1] 8 intTy {} :=
     (Sub.member (O := OF) (n := 12) (p := []) (o := 0) (c := 2) (qc := {}) (w := none) (q := {}) (d := fComp)
       (i := 1) (mb := fA) Sub.self rfl rfl rfl) (by decide +kernel) (by decide) (by decide)
 
+/-- **... and not when only its first byte fits**: in a 10-byte `struct
+F`, `f.a[0]` (bytes 4 to 7) is a subobject, `f.a[1]` (bytes 8 to 11)
+is not, and bytes 8 and 9, a partial element, have no leaf. -/
+theorem f10_fam_bound :
+    Sub OF 10 [.member 2 1, .element 0] 4 intTy {} ∧ (∀ o t q, ¬ Sub OF 10 [.member 2 1, .element 1] o t q) ∧
+      ∀ k, ¬ HasLeaf OF 10 8 k ∧ ¬ HasLeaf OF 10 9 k := by
+  have hfa : Sub OF 10 [.member 2 1] 4 fA.type {} :=
+    Sub.member (O := OF) (n := 10) (p := []) (o := 0) (c := 2) (qc := {}) (w := none) (q := {}) (d := fComp)
+      (i := 1) (mb := fA) Sub.self rfl rfl rfl
+  have hsz : OF.size intTy.ty = some 4 := by decide +kernel
+  -- Every subobject of the 10-byte `struct F`: itself, `n`, `a` and `a[0]`.
+  have hsub : ∀ {p o t q}, Sub OF 10 p o t q →
+      (p = [] ∧ o = 0 ∧ t = OF.type) ∨ (p = [.member 2 0] ∧ o = 0 ∧ t = intTy) ∨
+        (p = [.member 2 1] ∧ o = 4 ∧ t = fA.type) ∨ (p = [.member 2 1, .element 0] ∧ o = 4 ∧ t = intTy) := by
+    intro p o t q h
+    induction h with
+    | self => exact .inl ⟨rfl, rfl, rfl⟩
+    | @member p o c qc w q d i mb _ hd hm hb ih =>
+      rcases ih with ⟨rfl, rfl, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩
+      · cases ht
+        simp only [OF, obj, cs] at hd
+        cases hd
+        rcases i with _ | _ | i <;> simp [fComp] at hm <;> subst hm
+        · exact .inr (.inl ⟨rfl, rfl, rfl⟩)
+        · exact .inr (.inr (.inl ⟨rfl, rfl, rfl⟩))
+      all_goals cases ht
+    | elem _ _ _ ih =>
+      rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ <;> cases ht
+    | @famElem p o e qa w q i sz _ hs hfit _ ih =>
+      rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨rfl, rfl, ht⟩ | ⟨-, -, ht⟩
+      all_goals try cases ht
+      rw [hsz] at hs; cases hs
+      obtain rfl : i = 0 := by omega
+      exact .inr (.inr (.inr ⟨rfl, rfl, rfl⟩))
+    | @famElemIn p o e qa w q i sz p' c j o' qc w' q' d _ hd _ _ hs _ hfit ihp ih =>
+      rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, rfl, ht⟩ | ⟨-, -, ht⟩
+      all_goals try cases ht
+      rcases ihp with ⟨-, rfl, ht'⟩ | ⟨-, -, ht'⟩ | ⟨-, -, ht'⟩ | ⟨-, -, ht'⟩
+      all_goals try cases ht'
+      simp only [OF, obj, cs] at hd; cases hd
+      rw [hsz] at hs; cases hs
+      simp [fComp] at hfit
+      omega
+  refine ⟨Sub.famElem (O := OF) (n := 10) (p := [.member 2 1]) (o := 4) (e := intTy) (qa := {}) (w := none)
+      (q := {}) (i := 0) (sz := 4) hfa hsz (by decide) (by decide), fun o t q h => ?_, fun k => ?_⟩
+  · rcases hsub h with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> simp at h
+  · have hno : ∀ j, 8 ≤ j → ¬ HasLeaf OF 10 j k := by
+      rintro j hj ⟨p, o, t, q, hl⟩
+      cases hl with
+      | scalar hs hc ha hst hoj hjs =>
+        rcases hsub hs with ⟨-, rfl, rfl⟩ | ⟨-, rfl, rfl⟩ | ⟨-, rfl, rfl⟩ | ⟨-, rfl, rfl⟩
+        · exact hc 2 rfl
+        · rw [hsz] at hst; cases hst; omega
+        · exact ha _ _ rfl
+        · rw [hsz] at hst; cases hst; omega
+      | @bitField p o c qc w q d i mb bf j k hs hd hm hb =>
+        rcases hsub hs with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ <;> try cases ht
+        simp only [OF, obj, cs] at hd; cases hd
+        rcases i with _ | _ | i <;> simp [fComp] at hm <;> subst hm <;> simp [fN, fA] at hb
+      | pad hs hd _ hoj hjs =>
+        rcases hsub hs with ⟨-, rfl, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ <;> try cases ht
+        simp only [OF, obj, cs] at hd; cases hd
+        simp [fComp] at hjs; omega
+      | unionRepr hs hd hu =>
+        rcases hsub hs with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ <;> try cases ht
+        simp only [OF, obj, cs] at hd; cases hd
+        simp [fComp] at hu
+      | tail h0 => exact absurd h0 (by decide +kernel)
+    exact ⟨hno 8 (by decide), hno 9 (by decide)⟩
+
 /-- A `double _Complex` has the target's complex size, 16 bytes, so
 `cd[1]` is at offset 16. On x86-64 `layoutSize`'s twice the real type's
 size is also 16; what `typedSize`'s complex arm decides for every target
@@ -524,18 +594,18 @@ volatile, and those bytes are atomic, while byte 4, past the type, has
 no leaf, so none of them holds there, though every leaf of the type
 would give each (`HasLeaf`). -/
 theorem no_leaf_no_attr :
-    (ConstAt OCVA 8 0 0 ∧ VolatileAt OCVA 8 0 0 ∧ AtomicAt OCVA 8 0) ∧
+    (∀ j k, j < 4 → k < 8 → ConstAt OCVA 8 j k ∧ VolatileAt OCVA 8 j k ∧ AtomicAt OCVA 8 j) ∧
       ¬ HasLeaf OCVA 8 4 0 ∧ ¬ ConstAt OCVA 8 4 0 ∧ ¬ VolatileAt OCVA 8 4 0 ∧ ¬ AtomicAt OCVA 8 4 := by
   have hc : ∀ c, OCVA.type.ty ≠ .composite c := by intro c h; cases h
   have ha : ∀ e l, OCVA.type.ty ≠ .array e l := by intro e l h; cases h
   have hs : OCVA.size OCVA.type.ty = some 4 := by decide +kernel
   have hq : ∀ {j k p o t q}, Leaf OCVA 8 j k p o t q → t = OCVA.type ∧ q = OCVA.type.quals ∧ j < 4 :=
     fun h => leaf_scalar_pos hc ha hs (by decide) h
-  have hl0 : HasLeaf OCVA 8 0 0 := leaf_self hc ha hs (by decide) (by decide)
   have hno : ∀ k, ¬ HasLeaf OCVA 8 4 k := fun k ⟨_, _, _, _, h⟩ => absurd (hq h).2.2 (by decide)
-  refine ⟨⟨⟨hl0, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩, ⟨hl0, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩,
-    ⟨⟨0, hl0⟩, fun _ _ _ _ _ h => by rw [(hq h).1]; exact ⟨_, _, _, rfl⟩⟩⟩, hno 0, fun h => hno 0 h.1,
-    fun h => hno 0 h.1, fun ⟨⟨k, h⟩, _⟩ => hno k h⟩
+  refine ⟨fun j k hj hk => ?_, hno 0, fun h => hno 0 h.1, fun h => hno 0 h.1, fun ⟨⟨k, h⟩, _⟩ => hno k h⟩
+  have hl : HasLeaf OCVA 8 j k := leaf_self hc ha hs hj hk
+  exact ⟨⟨hl, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩, ⟨hl, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩,
+    ⟨⟨k, hl⟩, fun _ _ _ _ _ h => by rw [(hq h).1]; exact ⟨_, _, _, rfl⟩⟩⟩
 
 /-! ### Block-level attributes -/
 
