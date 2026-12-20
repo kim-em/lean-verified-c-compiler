@@ -5078,9 +5078,10 @@ integers.
   is in the slice: it can reach no declaration again. A `goto` whose label
   is at or before it is also refused if a block around both has an
   object with no `init` statement among its items (`Slice.declNames`),
-  whose declaration's place is not known. Only a backward `goto`
-  reaches a declaration again while its block stays live: a `switch` and
-  a loop enter their blocks anew. The slice also refuses
+  such as a compound literal's. A backward `goto` is the only edge that
+  crosses back over a declaration while its declaring block stays live
+  (a later forward jump may then reach it): a `switch` and a loop body
+  are entered anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
   (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a

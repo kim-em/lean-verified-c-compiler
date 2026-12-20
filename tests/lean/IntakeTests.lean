@@ -1244,13 +1244,15 @@ theorem goto_accepted :
 again is accepted: its label is past the declaration (COM_Parse's
 `skipwhite` in Quake, C17 6.8p3), or the jump leaves the declaration's
 block (a new instance next time, 6.2.4p6), also back into the same
-block from a nested one. -/
+block from a nested one; a labelled declaration counts as one
+(`declNames`, `uninitNames`). -/
 theorem goto_back_past_decl_accepted :
     (idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .goto "L"]])),
       idsOf (check (inBody #[.block #["x"] #[declX, .label "L" (.ite i0 (.goto "L") .null)]])),
       idsOf (check (inBody #[.block #[] #[.label "L" .null, .block #["x"] #[declX, .goto "L"]]])),
-      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .block #[] #[.goto "L"]]]))) =
-      ([], [], [], []) := by
+      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .block #[] #[.goto "L"]]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "M" declX, .label "L" .null, .goto "L"]]))) =
+      ([], [], [], [], []) := by
   decide +kernel
 
 /-- A jump back to before a declaration without an initialiser, in its
@@ -1269,7 +1271,8 @@ theorem goto_back_to_decl_rejected :
   decide +kernel
 
 /-- As `goto_back_to_decl_rejected`, with the `goto` in an `if` arm or a
-loop body, and across a labelled declaration. -/
+loop body, and across a labelled declaration; refused by source order
+even where the `goto` is never executed (`i0`). -/
 theorem goto_back_to_decl_nested_rejected :
     (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .ite i0 (.goto "L") .null]])),
       idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .label "M" declX, .goto "L"]])),
