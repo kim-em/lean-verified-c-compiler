@@ -57,13 +57,14 @@ sentences are the inventory, as far as the decision-72 audit has tagged
 it (later finds are added in batches: docs/design/C17-PROFILE.md, *Open
 for the inventory*).
 
-**Anchors.** A tagged entry carries an HTML anchor, `<a id="c17-N"></a>`,
-which the summary tables and other entries link to (`(#c17-N)`). Each
-number names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
+**Anchors.** A tagged entry carries an HTML anchor, `<a id="c17-N"></a>`
+or, for new ones, the scoped `c17-<PR>-<k>` below, which the summary
+tables and other entries link to (`(#c17-N)`). Each
+anchor names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
 `scripts` area), which scans the Markdown files under `docs/` and at
 the top of the repository (a link's destination may be elsewhere in
 the tree), fails when an `id` appears twice in a document or an
-untitled inline Markdown link to `#c17-N` (in the same file or a
+untitled inline Markdown link to `#c17-N` or `#c17-<PR>-<k>` (in the same file or a
 Markdown file of the tree, a bare destination or one in angle
 brackets, possibly wrapped across lines, and also in an example in a
 code span) names no anchor; a link with a title or a query, a

@@ -15,8 +15,8 @@ requests could take the same next free number in parallel (issue #721:
 both forms are checked. For every Markdown file under
 DIR/docs and at the top of DIR (DIR defaults to .), this reports:
 1. an `id="..."` value that appears more than once in the file;
-2. a link `(#c17-N)` or `(#c17-N-K)`, or `(FILE.md#c17-N)` (or
-   `#c17-N-K`) to another Markdown file of
+2. a link `(#c17-N)` or `(#c17-N-K)`, or `(FILE.md#c17-N)` or
+   `(FILE.md#c17-N-K)` to another Markdown file of
    the tree (relative to the linking file, or to DIR when it starts with
    `/`), whose target file has no such anchor (or does not exist). A
    link with a URL scheme (`https://...`) or to a file that is not
@@ -345,6 +345,8 @@ def selftest_cases(repo, tmp):
         ("a dangling scoped angle-bracket link fails",
          tree("scangle", scoped, "[a](<../C-SEMANTICS.md#c17-992-3>)\n"), 1, 'docs/C-SEMANTICS.md has no anchor id="c17-992-3"'),
         ("a scoped link wrapped across lines is checked", tree("scwrap", scoped + "[w](\n#c17-991-9)\n"), 1, ':4: link to #c17-991-9'),
+        ("a multi-digit entry number is read whole",
+         tree("scmulti", good + '<a id="c17-1001-10"></a>t\n[m](#c17-1001-11)\n'), 1, 'no anchor id="c17-1001-11"'),
         ("a duplicated scoped anchor fails", tree("scdup", scoped + '<a id="c17-991-1"></a>w\n'), 1, 'id="c17-991-1" appears 2 times'),
     ]
     # A copy of the real documents (docs/, the top-level Markdown files,
