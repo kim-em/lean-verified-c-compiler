@@ -1577,7 +1577,9 @@ def nValue (src : String) : Option Int :=
 
 /-- The scalar leaves of the typed initialiser of the global `name` of
 `src`, in order: `some v` for an integer constant `v`, `none` for any
-other scalar (zero-initialised subobjects and strings are left out). -/
+other scalar. `.zero` and `.string` nodes are left out, but scalar
+leaves the frontend synthesises are not: a string partly overridden
+(`.a = "ab", .a[2] = 'x'`) becomes scalars, `97, 98, 120`. -/
 partial def typedLeaves (src name : String) : Option (List (Option Int)) :=
   let rec go : LeanCFrontend.Ast.StaticInit → List (Option Int)
     | .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _) => [some v]
@@ -2104,10 +2106,10 @@ theorem bool_init_comp : True := by
   -- searched for a `=` (an assignment to the literal's member is no
   -- declarator's); an empty one passes; a nested typedef has its own
   -- names and its keywords count for what encloses it, either order;
-  -- the pinned frontend's `offsetof` boundaries (c17-156: it folds, in a
-  -- skipped `sizeof` operand, a terminal one-past subscript, a one-past
-  -- one followed by another subscript or a member, one past that, and a
-  -- negative one with a nonnegative total offset).
+  -- `offsetof` boundaries in a skipped `sizeof` operand: a terminal
+  -- one-past subscript passes, a negative one is the frontend's refusal
+  -- (and since lean-c-frontend#341 so are the other out-of-bounds ones,
+  -- below).
   run_tac expectEq (boolInitCols "int g; struct S { int x; };\nstruct { int *p; } s = { 0 ? (struct S){ .x=1 }.x = 7, &g : &g };") (some [(2, 30)])
   run_tac expectEq (boolInitCols "int g; struct { int *p; } s = { 0 ? (int){1}=7, &g : &g };") (some [(1, 37)])
   run_tac expectEq (boolInitCols "struct S { int x; }; struct { struct S *p; } s = { &(struct S){} };") (some [])
@@ -2190,6 +2192,15 @@ theorem bool_init_comp : True := by
   -- first arm, reported as `const.overflow` since the pin of #887.
   run_tac expectEq (nValue "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") (some 1)
   run_tac expectEq (frontendDiags "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") ["const.overflow"]
+  -- An overflow the fold does not report: the null pointer constant's
+  -- operand is dropped, so `(int)(void *)((2147483647 + 1) ? 0 : 0)` in
+  -- a member folds to 0 with no diagnostic, and BoolInit refuses it (at
+  -- the abstract declarator's `)`); its reported companion is refused as
+  -- `driver.overflow` first (tests/run.sh's `ri-agg-ovf`; Codex round 17
+  -- on PR #848).
+  run_tac expectEq (typedLeaves "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };" "s") (some [some 0])
+  run_tac expectEq (frontendDiags "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") []
+  run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(void *)((2147483647 + 1) ? 0 : 0) };") (some [(1, 37)])
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
@@ -2215,6 +2226,7 @@ theorem bool_init_comp : True := by
   -- only and scans the list, refusing the defined program (Codex round
   -- 16 on PR #848).
   run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 0)] = 1 }) }; return s.n; }") (some [])
+  run_tac expectEq (frontendErrors { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 2)] = 1 }) }; return s.n; }") ["init.designator"]
   run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a;\nint f(void) {\n  static struct { int n; } s = { sizeof (int[2]){ [_Generic(&a, int *: 0)] = 1 } };\n  return s.n;\n}") (some [(3, 62)])
   run_tac expectEq (boolInitCols "int call(_Bool); int obj; struct { int n; } s = { sizeof call(&obj) };") (some [])
   run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])
@@ -2251,7 +2263,14 @@ theorem bool_init_comp : True := by
   -- allowlist (it decays and converts, C17 6.3.2.1p3, 6.3.1.2p1), not
   -- skipped as a character array's code units (Codex round 16 on PR #848).
   run_tac expectEq (boolInitCols "struct { _Bool b; } s = { \"x\" };") (some [(1, 27)])
-  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above).
+  -- A `_Bool` member's scalar braces are kept for its allowlist (one
+  -- outer pair, as `_Bool b = {{1}};` is refused at its second `{`,
+  -- C17 6.7.9p11; Codex round 17 on PR #848): `scalarBraces`.
+  run_tac expectEq (boolInitCols "_Bool b = {{1}};") (some [(1, 12)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {1} };") (some [])
+  run_tac expectEq (boolInitCols "struct { int n; _Bool b; } s = { 1, {1} };") (some [])
+  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[1]) };") (some [(1, 89)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])

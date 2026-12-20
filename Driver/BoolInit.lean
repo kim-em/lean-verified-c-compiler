@@ -190,8 +190,9 @@ larger element expression (`(int *[1]){0}[0]`) is that element's scan's,
 and the static object the frontend makes of a literal, when its type
 holds integers or structures or unions (`&(struct S){1}`'s; not an
 array of pointers, `(int *[1]){0}`), is refused by the object scan at
-its `(` (issue #903), but for an empty one (`(struct S){}`, GNU),
-zero-initialised. These positions are `driver.bool-init`'s, when that
+its `(` (issue #903), but for one the frontend zero-initialises (its
+typed initialiser `.zero`: `zeroInit`), such as an empty one
+(`(struct S){}`, GNU) or, in GNU mode, `(int){{}}`. These positions are `driver.bool-init`'s, when that
 check runs (an earlier one, `driver.folded-rem`, can refuse first). The `_Bool` typedef check is one of spellings:
 an identifier spelled as a name of `typedefScan`'s `bool`, whatever it
 denotes there (a member designator `.B`, a tag), as block-scope typedef
@@ -641,8 +642,9 @@ structure TdFrame where
   first), so the declaration's `,` or `;` comes before any that matters. -/
   stmt : Bool := true
   /-- When this group closes, `any` reports to the enclosing level's
-  `pre`: a parenthesis or bracket group, any brace group inside one (a
-  statement expression, a compound literal's list) or opened at a level
+  `pre`: a parenthesis or bracket group, a brace group opened directly
+  in one (a statement expression, a compound literal's list; not a
+  compound statement inside a statement expression, below) or opened at a level
   that does not hold statements (inside a tag's list, `enum E { K =
   sizeof (int){(_Bool)0} }`, or a group under one of these), and a tag's list (`enum E { K = sizeof(_Bool) }
   typedef T;`); not a function body or compound statement, whose
@@ -1199,8 +1201,9 @@ a `sizeof` operand) is left to the element's scan (Codex round 4), but
 a literal the frontend makes a static object of (`&(struct S){1}`) is
 refused by that object's own scan at its `(` when the object's type,
 through arrays, is the frontend's `.int` or a structure or union (an
-enumerated one's is the slice's), but an empty one, zero-initialised
-(issue #903). -/
+enumerated one's is the slice's), but one whose typed initialiser is
+`.zero` (`zeroInit`: an empty one, `(struct S){}`, or GNU `(int){{}}`;
+issue #903). -/
 def compLitPos (ts : List Token) : Option SrcPos :=
   let a := ts.toArray
   let m := bracketMatch a
@@ -1238,6 +1241,24 @@ def strElem (ts : List Token) : Bool :=
   ts.length > 2 * n && !body.isEmpty && body.all (·.kind matches .str _) &&
     (ts.drop (ts.length - n)).all (·.kind == .punct .rparen)
 
+/-- The number of brace pairs, from `k` on, that enclose exactly the
+element `[a, b)` of `toks` and nothing else (a `{` at `a - 1 - m` and a
+`}` at `b + m`), inside the aggregate's own outer brace at `j` (which is
+not counted): the braces a `_Bool` member's scan keeps, so that its
+allowlist sees the scalar's braces (`{ {{1}} }` as `_Bool b = {{1}};`,
+C17 6.7.9p11; Codex round 17 on PR #848). Lexical: in a nested
+aggregate (`{ { {1} } }` for a member of a member) the inner
+aggregate's braces count too, refusing more. At most one step per
+counted pair. -/
+def scalarBraces (toks : Array Token) (j a b : Nat) (k : Nat := 0) : Nat :=
+  if h : k < a then
+    if j < a - 1 - k && (toks[a - 1 - k]?.map (·.kind)) == some (.punct .lbrace)
+        && (toks[b + k]?.map (·.kind)) == some (.punct .rbrace) then
+      scalarBraces toks j a b (k + 1)
+    else k
+  else k
+termination_by a - k
+
 /-- The first token of the initialiser of a structure or union object (or
 an array of them), the tokens `[j, e)` of `toks` (`j` its first token,
 the `{` of a brace-enclosed list, or a non-list initialiser's first,
@@ -1247,7 +1268,9 @@ that fails its check, the earliest in source order of:
 * `compKwBad` over all of it (pointer members included);
 * for each element of the list (`leafRanges`), the integer object's
   scan (`intInitBad`, with `c`, strict in a unit with a scope hazard,
-  `scopeHazard`; `boolInitBad` for a `_Bool` member) unless the scalar
+  `scopeHazard`; `boolInitBad` for a `_Bool` member, over the element
+  with the brace pairs `scalarBraces` finds round it, so that its
+  allowlist's one outer pair applies to them) unless the scalar
   the typed initialiser `si` places in it (`scalars`, by the position
   the frontend gives it, `idx`) is not of an integer type: a pointer
   member is not scanned, as a pointer object's initialiser is not
@@ -1321,7 +1344,10 @@ def compInitBad (bt : Std.HashSet String) (c : IntNames)
       let ts := (toks.extract a b).toList
       if d then intInitBad c ts else
       let own : Option SrcPos := match ty[a]? with
-        | some q => if !isInt q then none else if qHasBool q then boolInitBad ts else intInitBad c ts
+        | some q => if !isInt q then none else if qHasBool q then
+            let k := scalarBraces toks j a b
+            boolInitBad (toks.extract (a - k) (b + k)).toList
+          else intInitBad c ts
         | none => if ni || strElem ts then none else intInitBad c ts
       earliest (compLitPos ts) own
     earliest (earliest kw elems) lost
@@ -1393,8 +1419,9 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         -- A string literal's object holds its characters.
         if (toks[i]?.map (·.kind matches .str _)) == some true then none else
         -- A compound literal's object (at its `(`, where a declared
-        -- object's name is an identifier): refused at its `(` unless it is
-        -- zero-initialised (`(struct S){}`, GNU), not searched for a
+        -- object's name is an identifier): refused at its `(` unless its
+        -- typed initialiser is `.zero` (`(struct S){}`, or GNU
+        -- `(int){{}}`), not searched for a
         -- declarator's `=`, which would find an unrelated assignment
         -- (`(struct S){ .x=1 }.x = 7`, Codex round 6 on PR #848; issue
         -- #903 for its scan).
