@@ -682,7 +682,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (.store w x o :: is) term stk m) := by
   rcases exec_store_cases E.P E.FL (Mx.accReserved E.FL a stk) a m w x o with hw | ⟨ρ, m', hex⟩
-  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hw) (Star.refl _), Or.inl trivial⟩
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (by rw [hP.ord]; exact hw)) (Star.refl _), Or.inl trivial⟩
   obtain ⟨v, p, hrd, hp, hst, rfl⟩ := exec_store_ok hex
   obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hst
   rw [bytesOf_length] at hRro hmap
@@ -734,7 +734,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     (Q := fun e => RegsKeep s.data e scratchRegs ∧ e.df = s.data.df ∧
       e.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes ((v.truncate (kw w).bits).toInt))
     (instr_store hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW fun e h1 h2 h3 => ⟨h1, h2, h3⟩)
-    fun e ⟨hke, hdfe, hme⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec hex) (Star.refl _),
+    fun e ⟨hke, hdfe, hme⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [hP.ord]; exact hex)) (Star.refl _),
       (store_inv hP hN hhp hdf hmem hbody (fun i hi => (hRro i hi).1) hend hke hdfe hme).2.toMatch hhp hb hdrop hterm⟩
 
 /-! ## Every instruction other than a call, at a body position -/
@@ -775,7 +775,7 @@ theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 with
   | wrong =>
-    exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_straight_wrong hi hr)) (Star.refl _),
+    exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (by rw [hP.ord]; exact exec_straight_wrong hi hr)) (Star.refl _),
       Or.inl trivial⟩
   | stuck => exact absurd hr (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
@@ -815,13 +815,13 @@ theorem valBytes_low (w : Bits) (v : BitVec 64) : Abi.valBytes (.mk w.n (Mx.low 
     show 8 * w.bytes = 8 * i + 8 * (w.bytes - i) by omega, Nat.pow_add, Nat.mod_mul_right_div_self,
     Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega))]
 
-theorem vexec_vstore_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
+theorem vexec_vstore_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R Ro : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
     {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {ev : C.Event} {ρ : Mx.Regs} {m' : Mx.FMem}
-    (h : Mx.vexec P FL R a m (.vstore w x o) = .ok (ev, ρ, m')) :
-    ∃ v p, Mx.readOp FL R a m w o = .ok v ∧ Mx.addrOf FL a x = some p ∧
+    (h : Mx.vexec P FL R Ro a m (.vstore w x o) = .ok (ev, ρ, m')) :
+    ∃ v p, Mx.readOp FL Ro a m w o = .ok v ∧ Mx.addrOf FL a x = some p ∧
       Mx.storeBytes R (fun x => !Mx.writable P FL a.heap x) m p (Mx.bytesOf w v) = .ok m' ∧ ρ = a.regs ∧
       ev = .vol true p (.mk w.n (Mx.low w v)) := by
-  cases hv : Mx.readOp FL R a m w o with
+  cases hv : Mx.readOp FL Ro a m w o with
   | wrong => simp [Mx.vexec, hv, bind] at h
   | stuck => simp [Mx.vexec, hv, bind] at h
   | ok v =>
@@ -835,11 +835,11 @@ theorem vexec_vstore_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat →
       | wrong => simp [Mx.vexec, hv, hp, hs, bind, Mx.Res.ofOption] at h
       | stuck => simp [Mx.vexec, hv, hp, hs, bind, Mx.Res.ofOption] at h
 
-theorem vexec_vstore_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
+theorem vexec_vstore_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
     (w : Bits) (x : Mx.Addr) (o : Mx.Opnd) :
-    Mx.vexec P FL R a m (.vstore w x o) = .wrong ∨
-      ∃ ev ρ m', Mx.vexec P FL R a m (.vstore w x o) = .ok (ev, ρ, m') := by
-  cases hv : Mx.readOp FL R a m w o with
+    Mx.vexec P FL R Ro a m (.vstore w x o) = .wrong ∨
+      ∃ ev ρ m', Mx.vexec P FL R Ro a m (.vstore w x o) = .ok (ev, ρ, m') := by
+  cases hv : Mx.readOp FL Ro a m w o with
   | wrong => left; simp [Mx.vexec, hv, bind]
   | stuck => exact absurd hv (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
@@ -884,10 +884,11 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .vstore w x o :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (.vstore w x o :: is) term stk m) := by
-  rcases vexec_vstore_cases E.P E.FL (Mx.accReserved E.FL a stk) a m w x o with
+  rcases vexec_vstore_cases E.P E.FL (Mx.accReserved E.FL a stk) (Mx.ordReserved E.FL a stk) a m w x o with
     hw | ⟨ev, ρ, m', hex⟩
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.volWrong hw) (Star.refl _), Or.inl trivial⟩
   obtain ⟨v, p, hrd, hp, hst, rfl, rfl⟩ := vexec_vstore_ok hex
+  rw [hP.ord] at hrd
   obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hst
   rw [bytesOf_length] at hRro hmap
   have hok := hbody.2.2.2.frameOK
@@ -994,7 +995,7 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
       rw [valBytes_low]
       show (List.range w.bytes).mapM _ = _
       exact mapM_range_of _ _ (bytesOf_length w v) fun i hi => by
-        rw [hbyte, if_pos ⟨by omega, by omega⟩, show p + i - p = i by omega]
+        rw [hbyte, ite_eq_left ⟨by omega, by omega⟩, show p + i - p = i by omega]
     · have ht' : t' = ⟨t'.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
         cases t'; simp only at ht'pc ⊢; rw [ht'pc, hnext]
       rw [ht']
@@ -1002,9 +1003,9 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
 
 /-! ## Volatile loads -/
 
-theorem vexec_vload_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
+theorem vexec_vload_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R Ro : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
     {w : Bits} {d : Mx.VReg} {x : Mx.Addr} {ev : C.Event} {ρ : Mx.Regs} {m' : Mx.FMem}
-    (h : Mx.vexec P FL R a m (.vload w d x) = .ok (ev, ρ, m')) :
+    (h : Mx.vexec P FL R Ro a m (.vload w d x) = .ok (ev, ρ, m')) :
     ∃ p bs, Mx.addrOf FL a x = some p ∧ Mx.loadBytes R m p w.bytes = .ok bs ∧
       ρ = a.regs.setW w d (Mx.low w (Mx.ofBytes bs)) ∧ m' = m ∧
       ev = .vol false p (.mk w.n (Mx.low w (Mx.ofBytes bs))) := by
@@ -1018,10 +1019,10 @@ theorem vexec_vload_ok {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → 
     | wrong => simp [Mx.vexec, hp, hl, bind, Mx.Res.ofOption] at h
     | stuck => simp [Mx.vexec, hp, hl, bind, Mx.Res.ofOption] at h
 
-theorem vexec_vload_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
+theorem vexec_vload_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
     (w : Bits) (d : Mx.VReg) (x : Mx.Addr) :
-    Mx.vexec P FL R a m (.vload w d x) = .wrong ∨
-      ∃ ev ρ m', Mx.vexec P FL R a m (.vload w d x) = .ok (ev, ρ, m') := by
+    Mx.vexec P FL R Ro a m (.vload w d x) = .wrong ∨
+      ∃ ev ρ m', Mx.vexec P FL R Ro a m (.vload w d x) = .ok (ev, ρ, m') := by
   cases hp : Mx.addrOf FL a x with
   | none => left; simp [Mx.vexec, hp, bind, Mx.Res.ofOption]
   | some p =>
@@ -1052,7 +1053,7 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .vload w d x :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
     SimAt E (.run s ctl h) (.run a (.vload w d x :: is) term stk m) := by
-  rcases vexec_vload_cases E.P E.FL (Mx.accReserved E.FL a stk) a m w d x with
+  rcases vexec_vload_cases E.P E.FL (Mx.accReserved E.FL a stk) (Mx.ordReserved E.FL a stk) a m w d x with
     hw | ⟨ev, ρ, m', hex⟩
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.volWrong hw) (Star.refl _), Or.inl trivial⟩
   obtain ⟨p, bs, hp, hl, rfl, rfl, rfl⟩ := vexec_vload_ok hex

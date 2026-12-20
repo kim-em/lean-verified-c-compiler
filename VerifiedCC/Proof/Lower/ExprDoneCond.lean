@@ -123,7 +123,7 @@ theorem done_cond (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X 
     (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
-  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hs hinv
+  have hinv' : InvAt fl ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hS.novol hs hinv
   refine stepOut_preD hs ?_
   cases hc with
   | @int _ w s ev =>
