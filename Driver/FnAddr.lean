@@ -64,9 +64,11 @@ PIC; non-PIE under `-fno-pie`). The replay of a recorded unit
 (`CUnit.compileRecorded`, `AstRecord.checkSource`) does not: it
 recompiles a record an earlier compile, which applied it, made.
 
-The scan reads the elaborated unit, so an address the frontend folds
-away (a static initialiser's constant condition, `static F p = &ext ?
-impl : 0;`) is not seen: #862. It reads every global name the unit's function bodies refer to
+The scan reads the elaborated unit, and so covers the address
+references the unit emits: a static initialiser's constant condition the
+frontend folds emits none (`static F p = ext ? impl : 0;` and `(&ext !=
+0) ? impl : 0` are admitted, their output naming no `ext`: #862; the
+slice refuses `&ext ? impl : 0`, `slice.expr`). It reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of
 its object definitions' flattened initialisers. A body's reference is
 reported at its own position; an initialiser's address item, which the

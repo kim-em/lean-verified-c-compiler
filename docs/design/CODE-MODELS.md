@@ -1673,7 +1673,11 @@ PLT-specific exception.
   designator to a pointer (C17 6.3.2.1p4: an initialiser `= f`, an
   assignment `g = f`; `return f;` from a function returning a function
   pointer, and explicit `&f`, the slice refuses until F3b), but not a
-  direct call `f()`. Tests cover the initialiser, in a body and in static
+  direct call `f()`. The refusal reads the address references the unit
+  emits: a static initialiser's condition the frontend folds emits none
+  (`static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0` are
+  admitted under `-fPIC`, and their output names no `ext`, #862).
+  Tests cover the initialiser, in a body and in static
   data, separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends

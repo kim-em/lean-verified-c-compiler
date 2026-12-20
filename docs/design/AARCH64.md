@@ -773,7 +773,7 @@ gets it wrong, not because the plan prescribes an answer.
     fn-ptr F3a (x86-64), but an imported function's
     address is refused under each code model in a checked build (by the
     driver, or in a PIE
-    by the link) until #859 (CODE-MODELS §2, §10), so
+    by the link or the image check, CODE-MODELS §2) until #859 (CODE-MODELS §2, §10), so
     in S4 this is a hand-assembled object or a link-model fixture. The
     C17 6.5.9p6 equality test runs through the compiler once the AArch64
     back end and that address are both in;

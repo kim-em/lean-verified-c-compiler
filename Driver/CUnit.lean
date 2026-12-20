@@ -663,10 +663,10 @@ the prototyped declarations of external functions no unit defines, each
 in a unit that refers to the function (`ImageCheck.protosOf`), each with its prototype's contract
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
-class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
-floating signatures until PR S2b2 (#692), so for the units the driver
-compiles today every contract derived here is INTEGER-only (an AST given
-directly may give others). The contracts stay after PR C3, which
+class; of a variadic one, its fixed parameters' (those the prototype specifies)). The floats
+slice admits `float` and `double` parameters and results, so a contract
+derived here may have SSE-class parameters and an SSE-class result
+(a declared `double ext(double);`). The contracts stay after PR C3, which
 removes the link model's arity gates (`LinkError.arity`, `noArity`) but
 not the prototype comparison that reads them (`ImageCheck.arityProblems`)
 or the contract rule. -/

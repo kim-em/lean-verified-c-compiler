@@ -416,7 +416,9 @@ alone = true
 # fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
 # F3b"): function-pointer parameters and results, variadic arguments
 # holding one, conversions between function pointers, '(void *)0'
-# against one,
+# against one given as 'pointerToPointer' (historical: since #887's pin
+# the frontend converts it by 'nullToPointer', admitted, and only another
+# frontend's output still meets this message),
 # '&f', and structures or unions whose only reason is a member holding
 # one (Slice.compFnPtrHeld).
 [[rule]]

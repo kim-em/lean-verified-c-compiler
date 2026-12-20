@@ -211,7 +211,7 @@ for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
 initialiser), function pointers as parameters, results or members
-(the refusal is of `.member` expressions, aggregate assignments and definitions of such aggregates; a member reached through an object pointer, by a first-member cast, C17 6.7.2.1p15, or at its byte offset, is loaded and stored as an F3a object since fn-ptr F3a)
+(the refusal is of such aggregates' definitions, used declarations such as `extern struct S s;`, every member selection, `p->tag` too, aggregate assignments and pointer arithmetic; a member reached through an object pointer held in an `F *` object, from a first-member cast, C17 6.7.2.1p15, or its byte offset, `F *q = (F *)(b + 8); *q = inc;`, is loaded and stored as an F3a object since fn-ptr F3a, while the unheld `*(F *)(b + 8)` is `slice.pun`)
 and conversions between distinct function pointer types (fn-ptr F3b's; an identity cast, `(F)f`, is #808's), a pointer-to-integer conversion
 retained in a static initializer (the other conversions between object
 pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
@@ -10834,7 +10834,10 @@ of a function with external linkage (`F p = f;`, the decayed designator,
 `= f`, an assignment and a static initialiser naming `f`). The explicit
 address `&f` (6.5.3.2p3) and `return f;` from a function returning a
 function pointer are F3b forms, which the slice refuses whatever the code
-model (`slice.expr`, `slice.type`) before the driver's scan.
+model (`slice.expr`, `slice.type`) before the driver's scan. The scan
+covers the address references the unit emits; a static initialiser's
+condition the frontend folds emits none (`static F p = ext ? impl : 0;`,
+admitted under `-fPIC` with no reference to `ext`, #862).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 

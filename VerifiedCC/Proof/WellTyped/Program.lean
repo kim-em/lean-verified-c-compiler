@@ -94,7 +94,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
       rw [if_pos (by simp [hdecl, hm])] at this
       exact this
-    · unfold defsOf at hd
+    · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
       rw [← Array.foldl_toList] at hgs

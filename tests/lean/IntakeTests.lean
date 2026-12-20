@@ -3157,8 +3157,9 @@ theorem fnptr_slice_types :
 /-- Every pointer conversion from or to a function pointer is refused
 (`ptrToPtrConv`): between two function types, fn-ptr F3b's to lift; and
 with `void *` either way, which F3b keeps refused (no C17 conversion of
-a non-null value, 6.3.2.3p1, p4, p8; J.5.7's extension), but for the null pointer constant
-`(void *)0`, whose frontend conversion F3b's fix admits. -/
+a non-null value, 6.3.2.3p1, p4, p8; J.5.7's extension). The null
+pointer constant `(void *)0` does not meet it: since #887's pin the
+frontend converts it by `nullToPointer`, which the slice admits. -/
 theorem fnptr_conv_refused :
     ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
       ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧

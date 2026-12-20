@@ -212,7 +212,9 @@ C source, one trusts:
   conventions (the open semantics' assumptions).
 
 **Future work, not trusted yet because not done yet.** Inline assembly
-and the slices after the first are not accepted, so they have no contracts yet; the data flow of
+(`asm` statements, `slice.asm`) and the C the cumulative intake does not
+yet admit (docs/design/SLICES.md) are not accepted, so they have no
+contracts yet; the data flow of
 the driver's IO and the native edges (#110) are trusted rather than
 checked.
 

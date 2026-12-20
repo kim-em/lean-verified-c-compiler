@@ -19054,7 +19054,7 @@ MUTATIONS += [
     dict(id="c1-slice-abi-unchecked",
          what="Slice.checkAt: definitions are not checked against DefCovered",
          file=SLICE,
-         hunks=[("acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++", "acc ++ checkFunction f floats else acc) ok ++")],
+         hunks=[("acc ++ checkFunction f floats ++ checkCovered p f else acc) ok\n", "acc ++ checkFunction f floats else acc) ok\n")],
          test=(INTAKE_TESTS, "valist_param_check")),
     # Codex's first review of PR #284: only a call in's arguments may be
     # unread; the uncovered call in's and the return's other arms.

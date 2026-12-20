@@ -294,9 +294,11 @@ compiles; no internal error occurs across the test suite.
 
 **Refused: the address of a function with external linkage in a PIC
 compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/design/CODE-MODELS.md §10; it scans the address sites the
-elaborated unit keeps, so an address in a static initialiser's condition
-the frontend folds away is not seen, #862). Under `-fpic` or `-fPIC` (and so in a
+docs/design/CODE-MODELS.md §10; it scans the address references the
+unit emits, and a static initialiser's condition that the frontend folds
+emits none: `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
+are admitted, with no reference to `ext` in the output, #862; `&ext ?
+impl : 0` the slice refuses, `slice.expr`). Under `-fpic` or `-fPIC` (and so in a
 `-shared` link of C sources), a unit that forms the address of a
 function with external linkage, defined in it or only declared, is
 refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
