@@ -1496,11 +1496,13 @@ assumes of the other code in the process:
   the result's size and alignment none of whose bytes is volatile
   (`Mem.Resolve`; the callee's stores are no volatile accesses, so the
   caller of `vdst = f()` with a volatile `vdst` must pass a temporary
-  and copy it): one it announced (`EnvOp.alloc`), one of its own static
-  objects present at startup (`InitMem`; not on the loaded image's
-  executions, whose startup memory has no block of the environment's
-  own static storage, `Correctness`, so there a private static buffer
-  of the host's must be announced), or one of the units' it can reach.
+  and copy it): one it announced (`EnvOp.alloc`), outside what the
+  executable's footprint reserves (`Open.footprint`); a block present at
+  startup (`InitMem`): on the loaded image's executions (`Correctness`,
+  whose startup memory has no block of the environment's own static
+  storage) only a foreign object a unit declares (`InitBlock.objEnv`),
+  in the standalone semantics also an extra block of the environment's
+  static storage (`EnvStatic`); or one of the units' it can reach.
   The semantics checks the volatility only where it records it, the
   units' declarations' ranges (`VolHit` of `Block.volatile` over the
   object's bytes; a volatile sibling elsewhere in the block does not
@@ -1521,7 +1523,8 @@ assumes of the other code in the process:
   activation waited for a call out, or it was an alias of memory the
   environment also gave the units, which they freed (`Step.retOutMemGone`,
   `.envWrong`; the space is the caller's, for the result alone). A
-  definition that returns no value checks nothing at its return, stores
+  definition that returns no value skips the check of the object at its
+  return (its sharing closure and snapshot still apply), stores
   nothing and gives the environment any INTEGER bits, not necessarily
   the address (`Step.retOutMemMissing`; an allowance of the model, since
   C17 6.9.1p12 lets the caller not use the result). The premise also has what the semantics

@@ -6213,14 +6213,15 @@ a size), which no table `compOk` admits can tell apart.
 
 ## Quake Q5 PR C1a-i: a structure result returned in memory
 
-A definition whose result is a complete structure of more than 16 bytes,
-on x86-64, returns it through an object of the environment's
+A covered definition (`DefCovered`: its parameters scalars of the
+slice) whose result is a complete structure of more than 16 bytes, on
+x86-64, returns it through an object of the environment's
 (`C.retInMem`, psABI §3.2.3): a call in reads the object's address
 first (`InArgs.mem`, `inShapes`), the activation keeps it
 (`Act.resDest`), and a return with a value stores it there
 (`Step.retOutMem`; one that reached `}` stores nothing,
-`Step.retOutMemMissing`); `Step.retOut` and its fallbacks need no result
-object, and one gone by a return with a value is the environment's
+`Step.retOutMemMissing`); `Step.retOut` and its fallbacks require
+`resDest = none`, and one gone by a return with a value is the environment's
 violation (`Step.retOutMemGone`). For a call in whose operations fail
 at placement (`Step.envPlaceUB`), `EnvRespOK` skips only the lookup of
 the result object (`InArgsDecode`; its operations may be what announce

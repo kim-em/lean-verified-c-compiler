@@ -748,11 +748,13 @@ volatile accesses are its own; a volatile sibling elsewhere in the
 block does not matter; the semantics sees only the ranges it records,
 the units' declarations', not those of an object the environment
 announces or keeps, whose volatility stays the environment's
-obligation): an object the environment announced (`EnvOp.alloc`), one
-of its own present at startup (`InitMem`, but not on the loaded image's
-executions, `Correctness`'s startup memory, which has no block of the
-environment's own static storage), or one of the units' it can reach;
-the parameters' arguments follow. A call in whose first argument is no such address has no
+obligation): an object the environment announced (`EnvOp.alloc`,
+outside what the executable's footprint reserves, `Open.footprint`), a
+block present at startup (`InitMem`: on the loaded image's executions,
+`Correctness`'s startup memory, only a foreign object a unit declares,
+`InitBlock.objEnv`; in the standalone semantics also a block of the
+environment's own static storage, `EnvStatic`), or one of the units'
+objects it can reach; the parameters' arguments follow. A call in whose first argument is no such address has no
 `InArgs`: when its arguments have the right shapes (`CallInShape`;
 otherwise it is impossible) and its operations take place, the
 environment's violation (`EnvViolation`, as for an argument that is no
@@ -1327,8 +1329,8 @@ of the type is a violation: a `_Bool` of 2, or an argument the
 environment did not pass (`AbiVal.unread`, which `OfAbi` reads as no
 value), and, for a definition whose result is returned in memory
 (`retInMem`), a first argument that is no address of a live writable
-object of the result's size and alignment (no `InArgs`; psABI §3.2.3,
-docs/TRUST.md). A response whose
+object of the result's size and alignment none of whose recorded bytes
+is volatile (no `InArgs`, `InArgs.mem`; psABI §3.2.3, docs/TRUST.md). A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
@@ -2288,7 +2290,8 @@ inductive Step : State → Option Event → State → Prop
   docs/TRUST.md), so the execution is the environment's violation, as
   a bad address at the call in is (`InArgs`, `EnvViolation`). This is
   for a return with a value: a definition that returns no value stores
-  none and checks nothing (`retOutMemMissing`). -/
+  none and skips the check of the result object (`retOutMemMissing`;
+  its sharing closure still applies, `retOutMemMissingShareUB`). -/
   | retOutMemGone {v k a stk m p n al} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v ≠ .void →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
