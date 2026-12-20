@@ -158,11 +158,11 @@ come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀)
-    (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
+    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hm
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
-    (IR.NoVolMem.of_blocks (m := { m₀ with constraints := [] }) rfl (novol_init_of hl hwf hm.1 hinc))
+    (IR.NoVolMem.of_blocks (m := { m₀ with constraints := [] }) rfl (novol_init_of hl hwf hm.1 fun _ hP =>
+      SliceCheck.check_incompleteAt (VolFree.inSlice_of_lowers hl (List.mem_iff_getElem?.1 hP).choose_spec)))
 
 end VerifiedCC.Proof.Lower

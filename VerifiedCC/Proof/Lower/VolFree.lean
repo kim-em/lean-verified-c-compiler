@@ -492,7 +492,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (checkComps p (fun s => (defsOf fl p).refs.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.2
+  exact h.1.1.2
 
 /-- `WellTyped.global_checked` at the flag `fl`: an object the unit
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
