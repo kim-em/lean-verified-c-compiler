@@ -54,8 +54,10 @@ open VerifiedCC.IR VerifiedCC.Backend
 
 /-! ### The pipeline, stage by stage -/
 
-/-- The stages' functions of a unit: the lowered, linearised, SSA, after
-the middle-end passes at `o`, selected and prepared ones. -/
+/-- The stages' functions of a unit: the lowered, linearised (and
+pruned, `Cfg.prune`), SSA, after the middle-end passes at `o` (and the
+second prune), selected and prepared ones, as `compileWithPasses` has
+them. -/
 structure Stages where
   lc : Lc.Unit
   lin : Cfg.Unit
@@ -72,11 +74,12 @@ def stages (o : Opts) (p : LeanCFrontend.Ast.Program) : Except String Stages :=
   match lower p with
   | .error e => .error s!"not lowered: {reprStr e}"
   | .ok lc =>
-    let lin := linearise lc
+    let lin := IR.Cfg.prune (linearise lc)
     let s := ssa lin
     let r := Opt.run o s
-    let m := X64.selectFor o r.1
-    .ok { lc, lin, ssa := s, opt := r.1, counts := r.2, sel := m,
+    let g := IR.Cfg.prune r.1
+    let m := X64.selectFor o g
+    .ok { lc, lin, ssa := s, opt := g, counts := r.2, sel := m,
           ra := { m with funcs := m.funcs.map X64.Regalloc.func }, prep := X64.prepare m }
 
 def parse (src : String) : Except String LeanCFrontend.Ast.Program :=

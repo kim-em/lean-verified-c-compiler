@@ -24,10 +24,17 @@ LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ 
 **The prunes** (milestone 9, docs/design/VLA.md section 4.3,
 `Cfg.prune`): after linearisation and after the middle end's passes, the
 blocks of each dynamic function that no path from its entry reaches are
-removed, so that the checks after the middle end decide `Cfg.DynOk` of
-a well-formed (`Cfg.Ok`) unit: the checker decides it for a function
-whose blocks are all reachable (`DynOk.check_iff`), and rejects a
-dynamic function with an unreached block. A unit with no dynamic function is
+removed, so that the dynamic slots' check after the middle end
+(`DynOk.checkUnit`, the last of `checkLinearised`'s three) sees a unit on
+which it decides `Cfg.DynOk`: `DynOk.checkUnit` decides it of a
+well-formed (`Cfg.Ok`) unit whose dynamic functions have all their
+blocks reachable (`DynOk.checkUnit_iff`), and rejects a dynamic function
+with an unreached block. `checkLinearised` as a whole is not that
+decision (its earlier checks, `B.ready` and `progExtra`, can fail on a
+`Cfg.DynOk` unit, x86-64's `ready` on any dynamic one), and it expects
+its caller to have pruned: on an unpruned dynamic unit it can report the
+discipline's error of a unit that satisfies `Cfg.DynOk`
+(`DynOkTests.unreached_dynOk`). A unit with no dynamic function is
 returned unchanged (`Proof.Prune.prune_static`), so today's outputs
 are: the lowering's units are static (milestone 9's interim), and so are
 the outputs of the schedule's passes (`Proof/Prune/Pipeline.lean`; a
@@ -135,7 +142,9 @@ def progExtra (g : IR.Cfg.Unit) : Bool :=
     fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
 /-- The checks after the middle end for back end `B` (see the module
-documentation): `B.ready`, `progExtra`, and `Cfg.DynOk`. -/
+documentation): `B.ready`, `progExtra`, and `DynOk.checkUnit`. The
+caller prunes first (`Cfg.prune`), so that the last decides `Cfg.DynOk`
+of a well-formed unit (`Proof.Prune.checkUnit_prune_iff`). -/
 def checkLinearised (B : Backend) (g : IR.Cfg.Unit) : Except CompileError Unit :=
   if B.ready g then
     if progExtra g then

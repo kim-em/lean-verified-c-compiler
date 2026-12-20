@@ -15,8 +15,11 @@ after a `return` keeps the code after it (C17 6.8.1p4: a label does not
 change the flow; 6.8.6.4p2: the `return` has already left), and it can
 drop a declaration's straight-line allocation while keeping such a block
 (`int f(int n) { return 0; int a[n]; dead: a[0] = 7; return a[0]; }`).
-`Cfg.DynOk` itself constrains only the reachable blocks, but its checker
-decides it only for a dynamic function whose blocks are all reachable
+`Cfg.DynOk` applies its stack rules (`DynOkWith`) to the reachable blocks
+only, and its site count (`OneSite`) to every block, so removing an
+unreachable block can change it (a second `dynAlloc s` there breaks the
+count). Its checker decides it only for a dynamic function whose blocks
+are all reachable
 (the premise `AllReach` of `DynOk.check_iff`), and rejects one with an
 unreached block (`DynOk.check_unreached`). So the pipeline first prunes
 those blocks (`Cfg.prune`), after linearisation and again after the

@@ -930,8 +930,11 @@ by `Linearise.go` before any prune, as in static code today, and keeps
 today's outcome (a checked link can report `foreignMissing`; the
 existing limitation, recorded on #781, is not changed here; tested as
 such). The prune records each (symbol, kind)
-pair that only removed blocks referenced in the unit's import
-witnesses, which the middle end's `imports` rule counts and emission
+pair that only removed blocks referenced, that no kept block of the unit
+references, and whose symbol the unit does not define (a removed call to
+a function or an object definition of the same unit records nothing:
+the link resolves it within the unit, with no PLT entry to keep), in
+the unit's import witnesses, which the middle end's `imports` rule counts and emission
 emits as a local stub with a reference of that kind, unreachable along
 compiled control flow (an environment call-in at its address is a
 contract violation at the source, `.envWrong`, as no callable function
@@ -970,11 +973,15 @@ every identifier of a `free` is in `slots` or `dyns`; a `Term.ret`'s
 checks that no `scope` does, `Cfg` having no `scope`). `Cfg.Ok` is a premise of `DynOk`'s decision theorem (with `dyns
 = []`, `dynAlloc unknown; ret []` passes the conditions below and is
 rejected by `Cfg.Ok`), and the tests check declaration failures
-(`dynAlloc unknown`, `free [unknown]`) at the `Cfg.Ok` boundary. For a function with a dynamic form, `Cfg.DynOk f` asks,
-of the pruned function, every block of which is reachable:
+(`dynAlloc unknown`, `free [unknown]`) at the `Cfg.Ok` boundary. For a function with a dynamic form, `Cfg.DynOk f` asks
+the following; the site count is over every block of the function,
+reachable or not, and the stack rules (a stack per point, uses while
+live, `alloca` alone) are over its reachable blocks only, so removing
+an unreachable block can change the verdict (a second `dynAlloc s`
+there breaks the count):
 
 * **one site:** each slot of `dyns` has exactly one `dynAlloc` in the
-  function;
+  function, counted over all its blocks;
 * **a stack per point:** there is a map from each reachable block to a
   list of dynamic slots, its *dynamic stack* at entry, with the entry
   block's `[]`, such that along the block's instructions
@@ -1004,8 +1011,8 @@ block's stack when first reached and compares it at every other edge
 into the block (joins and back edges), with the site and use checks
 over all blocks (all reachable after pruning). Since the entry's stack
 is `[]` and each reachable edge determines its target's stack, it
-decides the predicate: PR 1 proves both directions for a function that is the output of `Cfg.prune` (all blocks reachable), under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`); on an unpruned dynamic function, a direct caller gets a rejection whenever some block is unreached
-(so its equivalence with `Cfg.DynOk` is stated on pruned inputs only; outside them a rejection enforces the checker's domain, pruned inputs, and does not mean that `Cfg.DynOk` fails: the unpruned `alloca` function below satisfies `Cfg.DynOk` and is rejected; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
+decides the predicate: PR 1 proves both directions under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`) for a function all of whose blocks are reachable when it has a dynamic form (`AllReach`, whenever `hasDyn` holds; a static function is decided by the fast path whatever its blocks), whether or not it came from `Cfg.prune`: the prune is one way to establish that premise (`pruneFunc_allReach`), and a hand-built all-reachable function, such as one block `ret []` with an unused `DynDecl`, is decided directly (rejected, for the missing site, where the prune would drop the declaration and accept). On a dynamic function outside that premise, a direct caller gets a rejection whenever some block is unreached
+(so the equivalence with `Cfg.DynOk` is stated on that domain only; outside it a rejection enforces the checker's domain and does not mean that `Cfg.DynOk` fails: the unpruned `alloca` function below satisfies `Cfg.DynOk` and is rejected; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
 dead label above. It is run by `Compile.checkLinearised` (after SSA
 construction too, which keeps it). That check runs after the middle
 end, so a CFG-changing pass (a future branch-folding pass, once one is

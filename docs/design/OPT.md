@@ -69,12 +69,15 @@ PR named in section 8. Lean names are provisional until that PR.
 ```
  Lc.Unit
    │  linearise, then ssa                         (milestone 7: Compile.middle)
+   │  (Cfg.prune between them, milestone 9: identity on static units)
    ▼
  Cfg.Unit, block memory (SSA construction's output; section 2.3)
    │  ── Cfg passes (section 2), by level ──       new: Compile/Opt/*.lean, Proof/Opt/*
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
-   │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
+   │  Cfg.prune                                     milestone 9, after the last pass
+   │  checkLinearised (B.ready, i.e. ShapeExtra,    after the second prune
+   │    then progExtra, then DynOk.checkUnit)
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
@@ -1007,8 +1010,10 @@ reachability audit checks that compiler code is reached only through it
 or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
-the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
+the selected options: lowering, `checkLowered`, linearisation, the
+prune after it (`prune:linearised`), SSA construction, each middle-end
+pass, the prune after the passes (`prune:middle`), `checkLinearised`,
+selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).

@@ -924,9 +924,11 @@ Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
 from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
-`Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
-`progExtra`), internal errors that correctness assumes and totality owes
-(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
+`Compile.checkLinearised`, after milestone 9's second prune,
+`Cfg.prune`: the back end's `ready`, for x86-64 lane D's `ShapeExtra`,
+then the bridge's `progExtra`, then the dynamic slots' discipline,
+`DynOk.checkUnit`), internal errors that correctness assumes and totality owes
+(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9a). The
 whole-program corollary is not stated yet: see *Open points*.
 
 In `VerifiedCCSpec/Correctness.lean` (lane G), stated over the trusted definitions

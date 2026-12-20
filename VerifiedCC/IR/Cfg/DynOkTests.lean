@@ -209,6 +209,53 @@ theorem unreached_dynOk : DynOk unreached := by
     · cases hb; rfl
     · cases hb
 
+-- The two rules' scopes. The stack rules are over the reachable blocks
+-- only: an unreachable block `alloca; free [1]` (which no stack makes
+-- well formed: `alloca` needs the empty stack, then `free [1]` finds it
+-- empty) leaves `Cfg.DynOk` true (`deadStack_dynOk`). The site count is
+-- over every block: an unreachable second `dynAlloc 1` breaks it, and
+-- the prune, which removes it, makes the function accepted.
+def deadStack : Func :=
+  fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], ret⟩), (1, ⟨[], [.alloca ⟨7⟩ n8, .free [1]], ret⟩)]
+
+theorem deadStack_entry {ls : List Label} {l : Label} (h : Path deadStack deadStack.entry ls l) : l = 0 := by
+  induction h with
+  | refl => rfl
+  | step _ hs ih =>
+    subst ih
+    obtain ⟨b, hb, e, he, -⟩ := hs
+    simp only [Func.block, deadStack, fn, List.lookup] at hb
+    cases hb
+    simp [Term.edges, ret] at he
+
+theorem deadStack_dynOk : DynOk deadStack := by
+  refine .inr ⟨?_, fun _ => [], rfl, ?_⟩
+  · intro s hs
+    simp only [deadStack, fn, Func.dynIds, List.map, List.mem_singleton] at hs
+    subst hs
+    rfl
+  · rintro l b hb ⟨ls, hp⟩
+    obtain rfl := deadStack_entry hp
+    simp [Func.block, deadStack, fn] at hb
+    subst hb
+    rfl
+
+#guard checkFunc deadStack && !DynOk.check deadStack && accepts (pruneFunc deadStack)
+#guard [[], [1]].all fun S => !DynOk.blockOk deadStack.isDynSlot deadStack.name (fun _ => S) S
+  ⟨[], [.alloca ⟨7⟩ n8, .free [1]], ret⟩
+
+def deadSecondSite : Func :=
+  fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
+
+theorem deadSecondSite_not : ¬ DynOk deadSecondSite := by
+  rintro (h | ⟨h, -⟩)
+  · cases h
+  · have := h 1 (by simp [deadSecondSite, fn, Func.dynIds])
+    cases this
+
+#guard checkFunc deadSecondSite && !DynOk.oneSiteB deadSecondSite && !DynOk.check deadSecondSite
+#guard DynOk.oneSiteB (pruneFunc deadSecondSite) && accepts (pruneFunc deadSecondSite)
+
 -- A declaration is kept when a kept `free [s]` names it although its only
 -- site was pruned, so the checker rejects the missing site.
 def deadSite : Func := fn [1] [(0, ⟨[], [.free [1]], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
@@ -301,6 +348,12 @@ def callsDead (kept : Bool) : Func :=
 #guard (prune (unitOf [fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [callSide, callSide], ret⟩)]])).imports ==
   [(side, .call)]
 
+-- A removed call and a removed address of one symbol, each twice: two
+-- pairs, each recorded once (the kind is part of the key).
+#guard (prune (unitOf [fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩),
+    (1, ⟨[], [callSide, .op (.ptrToInt (tsz 3) (.sym side)), callSide, .op (.ptrToInt (tsz 3) (.sym side))], ret⟩)]])).imports ==
+  [(side, .call), (side, .addr)]
+
 -- Address witnesses: the symbol's address taken only in a removed block.
 def addrOf (g : SymRef) : Inst := .op (.ptrToInt (tsz 3) (.sym g))
 def addrDead (g : SymRef) : Func := fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [addrOf g], ret⟩)]
@@ -330,6 +383,15 @@ def throughMiddle : Cfg.Unit := (Opt.runPasses Opt.schedule (ssa (prune (unitOf 
 #guard throughMiddle.imports == [(side, .call)] &&
   VerifiedCC.Proof.Opt.foreignCallB throughMiddle side && (Opt.planOf throughMiddle).all (·.sym != side) &&
   !throughMiddle.funcs.any (·.blocks.any (·.2.body.any fun | .op (.call ..) => true | _ => false))
+-- A function whose only dynamic form and only call are in a removed
+-- block: the first prune makes it static and records the call; SSA, the
+-- schedule and the second prune (now the static path) keep the witness.
+def deadDyn : Func := fn [] [(0, ⟨[], [], ret⟩), (1, ⟨[], [.alloca ⟨7⟩ n8, callSide], ret⟩)]
+def deadDynOut : Cfg.Unit := prune (Opt.runPasses Opt.schedule (ssa (prune (unitOf [deadDyn])))).1
+
+#guard (prune (unitOf [deadDyn])).imports == [(side, .call)] &&
+  (prune (unitOf [deadDyn])).funcs.all (fun f => !f.hasDyn && f.blocks.length == 1)
+#guard deadDynOut.imports == [(side, .call)] && deadDynOut.funcs.all (fun f => !f.hasDyn && f.blocks.length == 1)
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []

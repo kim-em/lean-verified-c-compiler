@@ -156,7 +156,9 @@ still makes the call, so only the prune after the middle end lets
 is given (`inspect`), and whose premise accepts only the pruned shape
 (one function `f` of one block, the new entry, with the call's import
 witness), shows that `Backend.ready`, `Cfg.DynOk` and selection all see
-the pruned unit. -/
+the pruned unit. A controlled pass that leaves a reachable non-LIFO
+`free` (`badFrees`) makes `compileWithPasses` fail with `Cfg.DynOk`'s
+error, under a back end whose premise accepts every unit. -/
 
 /-- x86-64's back end with a premise that accepts every unit. -/
 def acceptAll : Backend.Backend := { Backend.x64 with ready := fun _ => true }
@@ -253,5 +255,24 @@ def hideCheck : Bool :=
       | .ok (g : Cfg.Unit) => prunedShape g && IR.Cfg.DynOk.checkUnit g
 
 #guard hideCheck
+
+/-- A pass that replaces each function's blocks by one reachable entry
+block freeing its dynamic slots out of order (`dynAlloc 1; dynAlloc 2;
+free [1]; ret`): no prune removes it, and `progExtra` holds of it. -/
+def badFrees : Opt.Pass where
+  name := "badFrees"
+  prep g := { unit := g }
+  run _ f :=
+    let ds : List DynDecl := [{ id := 1 }, { id := 2 }]
+    let b : Cfg.Block := ⟨[], [.dynAlloc 1 (.const 8), .dynAlloc 2 (.const 8), .free [1]], .ret none []⟩
+    let f' : Cfg.Func := { f with dyns := ds, blocks := [(f.entry, b)] }
+    if h : f.dyns.length = 2 then .noChange else .changed f' (fun e => h (by rw [← e]; rfl))
+  needsSsa := false
+  levels := [.O1]
+
+-- `compileWithPasses` rejects its output with `Cfg.DynOk`'s error, through
+-- a back end whose premise accepts every unit.
+#guard dynOkError (compileWithPasses [badFrees] acceptAll hideOpts
+  (match Lc.LowerTests.parse hideSrc with | .ok p => p | .error _ => default))
 
 end VerifiedCC.Compile.PipelineTests

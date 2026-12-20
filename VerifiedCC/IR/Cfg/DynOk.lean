@@ -12,10 +12,13 @@ import VerifiedCC.Compile.Opt.Slots
 Milestone 9, docs/design/VLA.md section 4.3. `Cfg.DynOk f` holds of
 every function with no dynamic form (no `DynDecl`, `dynAlloc` or
 `Inst.alloca`: `Func.hasDyn`), by definition. For a function with one, it
-asks the following of its reachable blocks; it does not ask that every
-block be reachable (an unreachable block is unconstrained), which is the
-checker's premise instead (`AllReach` in `check_iff`), established by
-`Cfg.prune` (`Compile/Prune.lean`):
+asks the following. The site count (`OneSite`) is over every block of
+the function, reachable or not, so a second `dynAlloc s` in an
+unreachable block breaks it; the stack rules (`DynOkWith`: the stacks,
+uses while live, `alloca` alone) are over the reachable blocks only. It
+does not ask that every block be reachable, which is the checker's
+premise instead (`AllReach` in `check_iff`), established by `Cfg.prune`
+(`Compile/Prune.lean`):
 
 * **one site** (`OneSite`): each slot of `dyns` has exactly one
   `dynAlloc` in the function;
@@ -110,7 +113,8 @@ def Func.isDynSlot (f : Func) (s : SlotId) : Bool := f.dynIds.contains s
 /-- The dynamic slots the `dynAlloc`s of `f` allocate, one per site. -/
 def Func.dynSites (f : Func) : List SlotId := f.blocks.flatMap fun lb => lb.2.body.flatMap Inst.dynSlots
 
-/-- **One site**: each dynamic slot has exactly one `dynAlloc`. -/
+/-- **One site**: each dynamic slot has exactly one `dynAlloc`, counted
+over every block of the function, reachable or not (`Func.dynSites`). -/
 def OneSite (f : Func) : Prop := ∀ s ∈ f.dynIds, f.dynSites.count s = 1
 
 namespace DynOk
