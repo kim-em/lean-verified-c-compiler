@@ -228,6 +228,8 @@ def instrSyms : Mx.Instr → List SymRef
   | .lea _ a => addrSyms a
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => opndSyms b
   | .call f _ _ => [f]
+  | .vload _ _ a => addrSyms a
+  | .vstore _ a src => addrSyms a ++ opndSyms src
   | _ => []
 
 def termSyms : Mx.Term → List SymRef

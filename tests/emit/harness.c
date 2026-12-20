@@ -8,6 +8,7 @@
 int add3(int, int, int);
 int sumto(int);
 long ops(long, long);
+long volx(volatile unsigned char *);
 extern const void *table[3];
 extern char zeros[64];
 static int nchk = 0;
@@ -25,5 +26,13 @@ int main(void) {
   /* table[0] is the address of the unit's counter (7): a relocated object
      address, in the non-PIE link and in the PIE. */
   printf("%d\n", *(const int *)table[0]);
+  /* Volatile accesses: buf[2..3] = 0x8403 loaded (zero-extended), its
+     low byte stored at buf[0], then the eight bytes loaded, plus vcount
+     (0x89ABCDEF, zero-extended), plus 0x8403 (all 16 bits of the first
+     load); and buf[4..5] = 05 06 copied to buf[5..6], so buf[4..7] =
+     05 05 06 08 (buf[7] untouched). */
+  unsigned char buf[8] = {1, 2, 3, 0x84, 5, 6, 7, 8};
+  unsigned long vx = (unsigned long)volx(buf);
+  printf("%lx %d %d %d %d %d\n", vx, buf[0], buf[4], buf[5], buf[6], buf[7]);
   return 0;
 }
