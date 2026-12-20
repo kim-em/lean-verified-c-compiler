@@ -12880,8 +12880,9 @@ justified*):
    ordinary access and sequencing rules still apply. A block an announcement creates has no
    volatile bytes, also when it stands for a host object defined
    `volatile` (`c17-60`, *Volatile accesses*); a foreign object a unit
-   declares and uses by name keeps its declaration's volatile bytes
-   (`InitBlock.objEnv`). An announcement of the image's read-only data
+   declares keeps its declaration's volatile bytes where its symbol has
+   a startup block (`Linked.syms`, `InitBlock.objEnv`; a mention only
+   in `sizeof v` gives none). An announcement of the image's read-only data
    is refused by `Open.Ops.alloc`; one of other read-only mappings (a
    foreign `PROT_READ` page) is outside the guarantee by docs/TRUST.md's
    premise that announcements are of storage the process can write (a

@@ -1169,20 +1169,17 @@ names another, and that PR may refine, merge or replace them.
   process can write (docs/TRUST.md); changes outside the modelled
   steps are outside it too (docs/TRUST.md, *Volatile objects*). The R3
   premise #645's PR C2a added for this case was removed (ledger
-  173 B), as no proof or soundness argument used it. (#645's Q2 made a
-  breach of the caller-side stack-ownership premises the environment's
-  violation, `envBad`, for a response of an admissible shape
-  (`RetShape`, or `CallInShape` in the memory before the operations):
-  an allocation over a held range, after a prefix of permitted
-  operations, is a bad operation (`EnvBadOps.allocBad`), and the two
-  stack-ownership breaches below need the whole operation list to have
-  an outcome; each is then `envBad`. The writability premise is not
-  one of them: that a page is physically read-only gives an
-  announcement over it no `envBad` step of its own, while the ordinary
-  shape, allocation and response checks still apply, so an
-  admissible-shaped announcement over a read-only page that
-  `E.imageArea` reserves, after permitted operations, is still
-  `allocBad`.)
+  173 B), as no proof or soundness argument used it. (#645's Q2 made
+  breaches of the caller-side stack-ownership premises the
+  environment's violation, `envBad`: an allocation over a held range is
+  a bad operation (`EnvBadOps.allocBad`), and the two stack-ownership
+  breaches are below. Which events reach `envBad` on account of them,
+  and with which shape checked in which memory, is `C.EnvViolation`'s
+  and the step rules' case analysis, not restated here. The
+  writability premise is not among these breaches: that a page is
+  physically read-only gives an announcement over it no `envBad` step
+  of its own, while the ordinary checks still apply, `allocBad` over
+  `E.imageArea` among them.)
   A read-only announcement, so that a unit can dereference read-only
   foreign storage that needs an announcement to get a block, is
   restriction 8 (a)'s TODO (#926). Once announced,
