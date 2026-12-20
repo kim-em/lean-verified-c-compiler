@@ -270,9 +270,14 @@ area and the stack the calls in progress hold): see the constructors.
 The block `EnvOps.alloc` creates has no volatile ranges, because the
 event carries no type and the constructor supplies none. The block may
 stand for allocated storage or for a declared object of the host's (an
-`int` array, say); that no announced object is a `const` or `volatile`
-one is the R3 premise on the concrete environment (docs/TRUST.md, *The
-environment announces no qualified object*). -/
+`int` array, say), `const` or `volatile` ones included. The block is
+writable and has no volatile bytes either way, so for a `const` or
+`volatile` object the source is more defined than C17 6.7.3p7: the
+original qualifiers alone make no otherwise permitted access
+undefined, such as a store through a non-`const` lvalue to the `const`
+object or an access through a non-volatile lvalue to the `volatile`
+one; the ordinary access and sequencing rules still apply
+(docs/C-SEMANTICS.md, row c17-60, and restriction 8 (a)). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
