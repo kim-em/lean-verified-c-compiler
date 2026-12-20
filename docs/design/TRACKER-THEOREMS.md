@@ -221,7 +221,8 @@ contract of the function called, at that call.
   operation, or none at end of file, section 4.6), and no row lists `getchar` with `fputs`, so
   `WorldFits` refuses that combination. The top-level caller admits no
   write to `stdout`: `Libc.hostedTopS fm so`, over `hostedTopAt fm`, for
-  `.main`, and `hostedTopArgv`'s
+  `.main` (with section 3.5's no-allocation restriction too when the
+  world exposes, as fizzbuzz's does), and `hostedTopArgv`'s
   operations (section 6) with the same restriction for `.argv`. A
   `.call` world with `fputs` is refused by `WorldFits`; no row needs one.
 
@@ -532,7 +533,13 @@ fact. Two repairs are implementable:
   - **a stricter hosted caller for rows that expose.** `hostedTopAt` and
     `hostedTopS` admit read-free entry allocations, which could take the
     last interval; a `.main` world with an exposure gets a TRUSTED
-    caller variant in `Libc.lean` that admits none, while an `.argv`
+    caller variant in `Libc.lean` that admits none. The two
+    restrictions compose: a world with `fputs` that exposes (fizzbuzz,
+    whose `fputs(words[1], stdout)` can expose a string literal of the
+    internal-linkage `words` table) gets the variant with `hostedTopS`'s
+    `stdout` restriction as well, and its fixtures are an entry
+    allocation away from `stdout` and an entry that only writes `stdout`
+    (both refused), and an empty entry (accepted). An `.argv`
     caller keeps its argument allocations, which must leave the
     reservation, and every other `.main` world (fib's, hanoi's, rgb's)
     keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
@@ -721,6 +728,9 @@ PR rewrites it to generate independent negative rows:
   the right width and no value of the type (a `_Bool` argument of 2,
   `OfAbi.bool`);
 - a math theorem that is not used;
+- today's `otherstmt` case, which reverses both `statements` and
+  `proofs` so each proof keeps its statement's type and only the check
+  that the C template comes first catches it, kept beside `swapped`;
 - the C and machine proof names rotated within a row (as today's fixture
   does), which only the theorem-proofs.py verdict catches. Swapping names
   between fib's and hanoi's rows would leave the TOML unchanged, since
@@ -746,8 +756,9 @@ check. The requirements:
    compilation produced the measured object** (requirement 2; the
    timed attempts' own ASTs are not compared). One elaboration
    yields both the AST document and the list of files its preprocessing
-   read. The AST record names only the system files a unit's tokens come
-   from, so a quoted header of macros only would leave no trace; the
+   read. The AST record names only the presumed names of the system
+   files a unit's tokens come from (a `#line` can change them, C17
+   6.10.4p4), not a physical dependency list, so a quoted header of macros only would leave no trace; the
    read list comes from the frontend's own reads (`Intake.reads`), not
    a host `gcc -MD`, which predefines other macros and reads other
    headers. That is a driver prerequisite: today the driver refuses an
@@ -988,9 +999,14 @@ The rules every contract follows:
 8. **A pending call makes progress.** Every `envStep` a contract admits
    has at least one `.output` operation, and after it the call's outputs
    so far are a prefix of the text the call writes (the rendering,
-   section 4.3). So a wrong byte is a breach at the step that writes it,
-   even if the call never returns, and a call has finitely many
-   `envStep`s: no contract admits an infinite sequence of them
+   section 4.3). So the contract refuses a response at the step that
+   writes a wrong byte, even if the call never returns; whether that
+   response is a breach or has no source step is rule 1's verdict
+   (`[.output 1 'x']` alone is a breach, while `[.output 1 'x', .read a
+   66]` with `a` holding 65 has no source step, since neither
+   `EnvOps` nor `EnvBadOps` covers the disagreeing read), and the
+   fixtures pair the two. A call has finitely many
+   `envStep`s, since no contract admits an infinite sequence of them
    (`Beh.react` inside a library call). Only the stdio contracts admit
    `envStep`s at all.
 
@@ -1047,7 +1063,8 @@ Nobody writes `stdout`, and that is enforced:
 - the environment's side is checked. The world's top-level caller is
   `Libc.hostedTopS fm so`, which is `hostedTopAt fm` with no `EnvOp.write` to
   `[so, so + 8)` in its operations (and so is the `argv` caller's, section
-  6). Its tests include an entry at another exported function of
+  6); fizzbuzz exposes, so its caller also admits no entry allocation
+  (section 3.5). Its tests include an entry at another exported function of
   `main`'s shape, refused with `fputs` installed as without. No stdio contract admits a write there, and `memcpy` and `memset`
   refuse a destination range that meets it (section 4.8). So no
   installed contract can write `stdout`;
@@ -1566,8 +1583,10 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   call's `envStep`s after its `extCall`. The tests include `printf`
   writing `h` in one `envStep` and then idling.
 - No behaviour is an infinite sequence of `envStep`s inside a call
-  (`Beh.react`): rule 8 of section 4.1 bounds them. So `Says` needs no
-  `.react` case.
+  (`Beh.react`): rule 8 of section 4.1 bounds them. Nor is there an
+  infinite sequence of calls that each return: each row's `Reach`
+  derivation proves the program terminates. So `Says` needs no `.react`
+  case.
 - A `putchar` success writes its argument, so fib's, hanoi's and rgb's
   `Outcome` implies the new `Says`. Their facts are reproved through a new
   `says_of_outcome`, reusing their internal derivations and `putchar`
@@ -1965,8 +1984,9 @@ the bridge, part of the alternative's cost (Q5).
   `next` grows; its global parts (positive-size exposed blocks below)
   are preserved separately, a fresh `.alloc` keeping them because
   `EnvOps.alloc` refuses size 0;
-- every recorded placement constraint mentions only allocated blocks
-  (`ConsBelow m m.next`, as `Logic/Stack.lean` has it). An arbitrary
+- every recorded placement constraint mentions only block numbers below
+  `m.next` (`ConsBelow m m.next`, as `Logic/Stack.lean` has it; the
+  blocks need not exist, only the numeric bound matters). An arbitrary
   `MInv` memory may constrain a future block number, say the body's
   first local, to base 0; the entry would succeed and `AllocLocals` then
   fail, `Step.blockUB` reaching `.wrong` inside the invocation. The
@@ -2581,7 +2601,8 @@ below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
   refuses a read-free entry allocation that `hostedTopAt` accepts). The
   same PR first makes `envOf` select it for `.main` worlds with an
   exposure, so it carries the world-level verdicts: fib's world accepts
-  that allocation, and times' and arena's refuse it (arena's world
+  that allocation, and times', arena's and fizzbuzz's refuse it, with
+  fizzbuzz's composed fixtures of section 3.5 (arena's world
   record is like fib's, section 3.1, so the pair shows selection is by
   exposure, not by `printf` in `W.libc`);
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
