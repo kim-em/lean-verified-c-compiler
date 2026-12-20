@@ -31,6 +31,15 @@ open VerifiedCC.C.Mem
 /-- A link of no units, for the declared type of `stack`'s objects. -/
 def LDeep : Linked := { target := .x86_64_linux, profile := fun _ => Profile.base, units := [] }
 
+/-- The declared types of the hand-built objects below, chosen to fit
+their sizes and contents: `char`, `char[n]`, `void *`, `long` and
+`long double`. -/
+def dChar : LeanCFrontend.Ast.QualType := .mk (.int .char) {} none
+def dBytes (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array dChar (.fixed n)) {} none
+def dPtr : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk .void {} none)) {} none
+def dLong : LeanCFrontend.Ast.QualType := .mk (.int .long) {} none
+def dLdbl : LeanCFrontend.Ast.QualType := .mk (.float .longDouble) {} none
+
 /-- `n` four-byte objects, aligned to 4, as the `int x;` of `n` frames of
 a recursion, each of declared type `int`. -/
 def stack : Nat → Mem
@@ -140,12 +149,12 @@ theorem ptrToInt_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {
 /-- A revealed block filling `[1, 2 ^ 47)`. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    exposed := true, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 1)) }
 
 /-- A live one-byte object, not revealed. -/
 def oneBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
 
 def mFullR : Mem :=
   { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some oneBlk else none, next := 2, clock := 1, retMasks := [],
@@ -286,13 +295,13 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
 /-- A revealed block filling `[1, 2 ^ 47 - 8)`, shared. -/
 def bigSh : Block :=
   { size := Mem.addrBound - 9, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 9)) }
 
 /-- A shared eight-byte object at `2 ^ 47 - 8` holding a pointer to block
 2, stored whole. -/
 def ptrSh : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 2 0) i, alive := true, addr := some (Mem.addrBound - 8),
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
 
 /-- `bigSh`, `ptrSh`, and the one-byte object `ptrSh` points to (block 2),
 not revealed and not shared. -/
@@ -641,19 +650,19 @@ Fixture `mRc` (see its blocks). -/
 
 def rcL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
 
 def rcH : Block :=
   { size := Mem.addrBound - 16, align := 1, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0,
-    alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 16)) }
 
 def rcX : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dPtr }
 
 def rcY : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
 
 def mRc : Mem :=
   { blocks := fun b => if b = 0 then some rcL else if b = 1 then some rcH else if b = 2 then some rcX
@@ -951,7 +960,7 @@ theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) 
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 dChar }
 
 def mInt : Mem :=
   { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -977,23 +986,23 @@ Fixture `mCh` (see its blocks). -/
 
 def chL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 7) }
 
 def chH : Block :=
   { size := Mem.addrBound - 24, align := 1, contents := fun _ => .undef, alive := true, addr := some 24,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes (Mem.addrBound - 24)) }
 
 def chX : Block :=
   { size := 8, align := 1, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 (dBytes 8) }
 
 def chY : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLong }
 
 def chZ : Block :=
   { size := 16, align := 16, contents := fun _ => .undef, alive := false, addr := none, exposed := false,
-    born := 0, died := some 1, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := some 1, volatile := [], kind := .object true, owner := .unit, ty := LDeep.declTy 0 dLdbl }
 
 def mCh : Mem :=
   { blocks := fun b => if b = 0 then some chL else if b = 1 then some chH else if b = 2 then some chX
