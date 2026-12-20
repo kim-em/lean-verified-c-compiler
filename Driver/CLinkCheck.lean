@@ -754,8 +754,9 @@ def volMembersB (cs : Array Composite) : Nat → List Nat → Std.HashSet Nat �
 
 /-- An object of type `t`, with the table `cs`, has a volatile part at
 any depth (`C.VolPart`), or the walk ran out of fuel: decided at the
-cost of the members of the composites it holds (none for a type that
-holds no composite), with no volatile ranges computed. The fuel covers
+cost of the array layers of the types it inspects and the members of
+the composites it holds, with no volatile ranges computed (the
+object's element count does not drive it). The fuel covers
 every entry of the table once. -/
 def volPartB (cs : Array Composite) (t : QualType) : Bool :=
   hasVolatile t ||
@@ -780,6 +781,13 @@ def commonsBaseB (L : Linked) (s : Sym) : Bool :=
     match cs with
     | [] => true
     | (d0, _) :: rest => rest.all fun (d, _) => decide (d.2.align = d0.2.align)
+
+/-- Two common definitions of `s` have different known sizes (for the
+diagnostic: `sameSize`, in `symOKPre`, refuses them first). -/
+def commonSizesDifferB (L : Linked) (s : Sym) : Bool :=
+  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u d.2.type.ty) with
+  | [] => false
+  | n :: rest => rest.any (· != n)
 
 /-- Some common definition of `s` has a volatile part (`volPartB`). -/
 def commonsVolB (L : Linked) (s : Sym) : Bool :=
@@ -1278,6 +1286,8 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       -- `symOKPre`) beside another definition: name the status.
       else if (commonDecls L s).any (fun (d, _) => decide (d.2.status ≠ .tentative)) then
         s!"a common entry of '{s.name}' is not a tentative definition (C17 6.9.2p2; C.Linked.WF.commons)"
+      else if commonSizesDifferB L s then
+        s!"the common definitions of '{s.name}' differ in size (C.Linked.WF.sameSize, C.Linked.WF.commons)"
       -- Different common alignments fail `alignDef` (in `symOKPre`) when
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then

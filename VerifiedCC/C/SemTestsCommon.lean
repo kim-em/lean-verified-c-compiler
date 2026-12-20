@@ -233,7 +233,7 @@ theorem common_drops_weak :
         (fun d => (d.1, d.2.status, d.2.init.isNone)) = [(0, .declaration, true), (1, .tentative, true)] := by
   exact ⟨by decide, rfl, rfl⟩
 
-/-- `int c = 7;` whose `weak` is another name's (`extern int wc
+/-- `int c = 7;` whose `weak` is another name's (`EXT int wc
 __asm__("c") __attribute__((weak));` with a reference the frontend counts
 and GCC drops, `if (0) return wc;`): its own attributes are not weak
 (`ownAttrs`). -/
@@ -323,9 +323,9 @@ theorem common_ld_name_refused :
     (by simp [unitOf]) (by decide)
   exact absurd this (by decide)
 
-/-- **Refused**: a common symbol that is also weak (as the frontend's
-elaboration can merge an alternate name's `weak` onto it; GNU as refuses
-`.comm c` with `.weak c`), by `ResolveOK.commonWeak`. -/
+/-- **Refused**: a common symbol that is also weak (an AST only the
+frontend's unchecked paths give; GNU as refuses `.comm c` with
+`.weak c`), by `ResolveOK.commonWeak`. -/
 theorem common_weak_refused :
     ¬ ∃ ch, (LOf [unitOf #[{ gc with attrs := { weak := true } }] #[]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩

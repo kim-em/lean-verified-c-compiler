@@ -628,7 +628,7 @@ and `wc` weak in `sharedGlobals` (where GCC, inlining `read_c` into
 look at `sharedGlobals` (`common_weak_shared_refused`). -/
 theorem frontend_common_weak_shared : True := by
   run_tac do
-    let a ← parseOk ("int c __attribute__((common));\nextern int wc __asm__(\"c\") __attribute__((weak));\n" ++
+    let a ← parseOk ("int c __attribute__((common));\n" ++ kE ++ " int wc __asm__(\"c\") __attribute__((weak));\n" ++
       "inline int read_c(void) { return wc; }\nint use(void) { return read_c(); }")
     check "c common and strong" ((glob? a "c").any fun g => g.common && !g.attrs.weak)
     check "wc weak in sharedGlobals" (a.sharedGlobals.toList.any fun g => g.symbol == "c" && g.attrs.weak)
@@ -641,7 +641,7 @@ drops the reference and emits `c` strong; with a common `c` in another
 unit, `ResolveOK.commonWeak` refuses the link (`common_weak_merged_refused`). -/
 theorem frontend_common_merged_weak : True := by
   run_tac do
-    let b ← parseOk ("int c = 7;\nextern int wc __asm__(\"c\") __attribute__((weak));\n" ++
+    let b ← parseOk ("int c = 7;\n" ++ kE ++ " int wc __asm__(\"c\") __attribute__((weak));\n" ++
       "int read_c(void) {\n  if (0) return wc;\n  return c;\n}")
     check "c weak by merge, not its own" ((glob? b "c").any fun g =>
       g.attrs.weak && g.status != .declaration && !(g.ownAttrs.getD g.attrs).weak)

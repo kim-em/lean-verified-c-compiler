@@ -106,16 +106,21 @@ symbol resolution sees it:
 
 * `undefined s`: no component the link selects defines `s`. Only a weak
   reference may stay undefined; it is then null.
-* `overrides s`: the definition the link selects for `s` is a foreign
-  one, or, for a common symbol `s` of the units, the storage the link
-  selects for it is foreign or merged with foreign storage, whatever the
-  foreign definition's binding and the relocations that reach it.
-  Resolution counts a unit's common definition as strong (`defsExt`; a
-  classification of this model, not GNU ld's precedence), so
-  `ResolveOK.envStrong` refuses the latter. Which components GNU ld
-  selects, and when their definition or storage prevails over the
-  units': docs/C-SEMANTICS.md, *The link environment* (a sketch of GNU
-  ld 2.41's behaviour; this definition is normative).
+* `overrides s`: an object file of the environment linked into the
+  executable has a strong definition of `s` (whether or not the units
+  have one: with a strong one of theirs the link does not succeed), or a
+  common one where the units have only weak definitions of `s`, which
+  then prevails over them; or, for a common symbol `s` of the units, the
+  storage the link gives it is foreign or merged with foreign storage,
+  or its contents are a foreign definition's (a copy relocation),
+  whatever the foreign definition's binding and the relocations that
+  reach it. A shared library's definition overrides only in the last
+  case. Resolution counts a unit's common definition as strong
+  (`defsExt`; a classification of this model, not GNU ld's precedence),
+  so `ResolveOK.envStrong` refuses every case where the units have a
+  strong or common definition of `s`. How foreign storage reaches a
+  common symbol: docs/C-SEMANTICS.md, *The link environment* (a sketch;
+  this definition is normative).
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
 
@@ -1235,12 +1240,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No common symbol is weak (a conservative refusal of the merged
   AST: where GCC emits both `.comm c` and `.weak c`, GNU as refuses the
   pair, though GCC may omit `.weak c` when the weak name's reference is
-  dead). The frontend's typed check refuses such an entry, but its
-  elaboration can merge an alternate name's
-  `weak` onto the common entry (`int c __attribute__((common));`, a
-  declaration of `wc` with `__asm__("c")` and the `weak` attribute, and
-  `int f(void) { return wc; }`, whose reference makes the merge), and resolution would
-  then erase the attribute and keep the common. Nor has a common symbol
+  dead). The frontend's checks refuse such an entry
+  (`unsupported.common-symbol`, its typed check), so it arises only on
+  its unchecked paths (an AST decoded without the check, or returned with
+  errors), and resolution would then erase the attribute and keep the
+  common. Nor has a common symbol
   a weak alternate name in its unit (`sharedGlobals`, whether or not a
   reference merges it: an inline definition's copy may make the
   reference, as with `inline int r(void) { return wc; }` called from

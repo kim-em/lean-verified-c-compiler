@@ -33,7 +33,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
   funcsOf_mem_left funcsOf_mem_right cfg_symOfRef_refOf mem_objDecls objDecls_inv mem_funDecls funDecls_inv
-  funDefs_inv objDefs_mem objDefs_of kept_of_def eq_of_nodup_map typed_nodup)
+  funDefs_inv objDefs_mem kept_of_def eq_of_nodup_map typed_nodup)
 
 /-! ### The C side -/
 

@@ -10742,13 +10742,16 @@ GCC's default `-fno-common` rejects two ordinary ones. GCC still makes
 an external tentative definition with the `common` attribute common
 under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
 lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
-`section` attribute, for instance) and it has no placement attribute the
-frontend discards (`noinit` and `retain`, with which GCC emits an
-ordinary definition where it honours them, though not where it ignores
-them with a warning, such as `noinit` on a `const` object; `persistent`,
-which GCC ignores here, applying it only to initialised objects; the
-driver refuses all three on its source path: *Refusals kept for
-agreement with GCC*), and GNU ld then lets an ordinary
+`section` attribute, for instance), as long as no attribute the frontend
+discards or does not see changes GCC's choice. *Sketch; the driver's
+rules are normative:* the placement attributes `noinit`, `retain` and
+`persistent`, and the symbol attributes written after a pointer
+declarator's `*` (`common`, `nocommon`, `section`, `weak` and others,
+`Driver.PlacementAttr.pointerAttrs`), with which GCC and the frontend
+may disagree on whether the object is common; the driver
+refuses them on its source path (*Refusals kept for agreement with
+GCC*), and a client of the source semantics alone must exclude them
+itself. GNU ld then lets an ordinary
 definition of another unit prevail over it; the model refuses that pair
 (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
@@ -11011,24 +11014,11 @@ with the units' external symbols, as far as resolution sees it.
   environment does not both define a symbol and leave it undefined
   (`ResolveOK.env`).
 
-  *Sketch of GNU ld 2.41's behaviour, observed; the `LinkEnv` docstring
-  is normative.* A strong undefined reference selects an archive member
-  that defines the symbol, and a weak reference alone selects none. A
-  common symbol `s` also selects a member with a strong regular
-  definition of `s` in an archive scanned after it, whose storage then
-  serves the common. It does not select a member with only a weak or a
-  common definition, and an earlier archive is not scanned again.
-  Storage for a common symbol of the units comes from the environment
-  when a foreign common of the same name merges with it (it may be
-  larger or more aligned), or when a foreign object's strong regular
-  definition supplies it (a weak one does not). It also comes from the
-  environment when GNU ld selects a shared library's default-visible
-  definition over it: observed for a strong one, and for a weak one in
-  some input orders with `--as-needed`. The executable's references then
-  bind to the library's object by any relocation (`R_X86_64_COPY`,
-  `R_X86_64_GLOB_DAT`, or `R_X86_64_64` for a static pointer initialiser
-  in a PIE). A hidden or protected common keeps the executable's
-  storage.
+  *Sketch, not exhaustive; the `LinkEnv` docstring is normative.*
+  Foreign storage can reach a common symbol of the units through a
+  foreign common symbol of the name, through a foreign object's
+  definition of the name, or through a shared library's definition of
+  the name.
 
 `LinkEnv` is a fact about the foreign components, as the contracts
 (`EnvSpec`) are. A symbol that is neither undefined nor overriding, and
@@ -11954,7 +11944,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
-| a common symbol that is weak (after the frontend merges another C name's attributes onto it), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
+| a common symbol that is weak (an AST only the frontend's unchecked paths give), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |

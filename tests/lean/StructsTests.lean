@@ -710,6 +710,23 @@ def atomicComps : Array Composite :=
       C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false, status := .definition }] #[]])).getD "").splitOn
     "not a tentative definition").length == 2
 
+/-- `struct S { char tag; char tail[]; }` (size 1) or with `tail[1]`
+(size 2): compatible (C17 6.2.7p1, 6.7.6.2p6) but of different sizes. -/
+def tailComp (flex : Bool) : Composite :=
+  { tag := some "S", isUnion := false, size := if flex then 1 else 2, align := 1, complete := true,
+    hasFlexibleArray := flex, packed := false,
+    members := #[{ name := some "tag", type := .mk (.int .char) {} none, offset := 0, align := 1 },
+      { name := some "tail", type := .mk (.array (.mk (.int .char) {} none) (if flex then .incomplete else .fixed 1)) {} none,
+        offset := 1, align := 1 }] }
+
+-- Common definitions of different sizes are reported as such (`sameSize`
+-- refuses them before the commons check).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp true] },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp false] }])).getD "").splitOn "differ in size").length == 2
+
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2

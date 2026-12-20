@@ -29,7 +29,7 @@ variable {prof : VerifiedCC.Target.Link.Profile}
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles)
 open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf_mem_left cfg_symOfRef_refOf
-  mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_mem objDefs_of kept_of_def)
+  mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_mem kept_of_def)
 
 section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {os : List Opts}

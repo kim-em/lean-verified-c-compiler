@@ -830,7 +830,7 @@ theorem startMemPiece_of
 /-! ### The alignments and the mapping, from the link -/
 
 open Proof.Lower (lower_ok srcL)
-open Proof.Iface (lower_get_left mem_of_global global_ok cfg_symOfRef_refOf objDecls_inv objDefs_mem objDefs_of kept_of_def)
+open Proof.Iface (lower_get_left mem_of_global global_ok cfg_symOfRef_refOf objDecls_inv objDefs_mem kept_of_def)
 
 /-- An object no unit defines is of external linkage (`Linked.WF.localDef`). -/
 theorem env_external {S : Linked} (hwf : S.WF) {s : Sym} (hs : s ∈ S.syms) (hdefs : S.objDefs s = [])
