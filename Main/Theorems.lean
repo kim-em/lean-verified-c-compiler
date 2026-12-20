@@ -29,7 +29,7 @@ section 2.4).
 
 This file, as every file of the composition and the header files it
 reads (docs/design/OPT.md, section 2.1, lists them; not
-`Proof/Opt/Pass.lean`, whose `schedule_correct` reads the schedule's
+`Proof/Opt/Schedule.lean`, whose `schedule_correct` reads the schedule's
 passes by design), makes the schedule irreducible,
 so no proof here closes a goal by unfolding it implicitly. (An explicit
 `unfold` still would; none of these proofs has one. Totality's files,

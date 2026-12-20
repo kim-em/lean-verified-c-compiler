@@ -981,8 +981,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     -- (`FnAddr.linkNoPieRefusal`); in a shared object, their addresses of
     -- any function with external linkage (`FnAddr.sharedRefusal`), as a
     -- PIC compile refuses them. Of one snapshot of the image, which the
-    -- check and the disassembler then read too.
-    if !loaderOnly then
+    -- check and the disassembler then read too; only when a C unit takes
+    -- such an address (`FnAddr.firstExternalAddr`), as either refusal
+    -- needs, so that other checks disassemble the file itself, needing
+    -- no scratch directory (fn-ptr F3a's ninth review).
+    if !loaderOnly && srcs.toList.any (fun s => (FnAddr.firstExternalAddr s.1).isSome) then
       let b ← match imageBytes with
         | some b => pure b
         | none => IO.FS.readBinFile path

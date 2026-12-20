@@ -8448,11 +8448,15 @@ there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
 (`env_alloc_over_unit_bad`); see also `EnvBadOps.allocBad` (issue #309).
 Neither is an allocation that meets the
-image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
+environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
+area and the stack the calls in progress hold, `activeCalls`: the
+image's part in `env_alloc_area_violation`, the held stack's in
+`SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
-and those of the environment they declare), fixed at link time and given
-with the environment's contracts. The main theorems assume an
+and those of the environment they declare), fixed for the whole
+execution at the chosen load addresses and stack bounds, and given with
+the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
@@ -8473,7 +8477,9 @@ there. The area makes both a violation, whether or not the block is
 revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
 and restricts nothing else: an allocation outside it is as before
 (`env_alloc_outside_area_ok`), the units' blocks are placed as before,
-and `EnvSpec.any` sets nothing aside. Choosing the area is not
+and `EnvSpec.any` sets no image addresses aside (its `imageArea` is
+empty; `EnvSpec.area log` still holds the stack the calls in progress
+hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the
@@ -10051,8 +10057,9 @@ which the driver sets from the flags and the edition from `-std=`
 (docs/DRIVER.md, *The profile*, *Dialect*).
 The options also carry the unit's optimisation level (`Opts.optLevel`,
 an `OptLevel`, from `-O0` … `-Og`), which can change the code the
-compiler emits (a unit whose selection no optional rule matches emits
-the same code at every level) but not the source semantics (the C
+compiler emits (through the middle end's passes, `Opt.run`, and the
+optional selection rules, `Rules.opt`, both off at `-O0`;
+docs/design/OPT.md) but not the source semantics (the C
 semantics `Main.srcOf` gives the unit is the same at every level; the
 emitted instructions are what differ): the theorems hold at every level, and for
 a link of units compiled at different levels, each unit's source semantics
@@ -12601,14 +12608,16 @@ justified*):
    where they arrive as integers or rebuilt from integer bytes; a pointer
    that keeps empty or object provenance at a function's address, as a
    whole copy of a `void *` does, does not, and a call through it goes
-   `wrong` (c17-157). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b also a parameter or an external call's result) to a function the units neither refer to nor were given is admitted, and a call through it has no `CallStep`, so it goes `wrong` (`Step.callUB`). So is a pointer to a function the units do refer to whose address is not its block's: a PIE unit calling a library's `inc` directly has `inc`'s block at its PLT stub, and `inc`'s address from the library (a result, `get_inc()(x)`, an argument of the unit's callback, or shared storage) is the body address, where no function block is (`SemTestsFnPtr.no_block_addr`); its fix is the GOT model's resolution of an import's addresses to its block ([#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859)). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a common extension (J.5.7; GCC's, and POSIX's for `void *`), not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension. <a id="c17-161"></a>*Less defined than C17 (6.5.9p6), an outcome C17 excludes: not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the environment can hand the units two different representations of one function, and an `==` of the two then gives 0 where C17 requires 1. A non-PIE GCC executable's canonical PLT address of a shared library's `inc` and the address `dlsym` returns for the same `inc` are an example (fn-ptr F3a's eighth review; measured, GCC 11.5, glibc 2.34, GNU ld 2.41: the same comparison compiled by GCC also gives 0). The units form neither address, so the driver's PIC and non-PIE refusals (`Driver.FnAddr`) do not see them. The model decodes each to its own address, the PLT entry's having no function block, and `Mem.PtrEq` compares the two numbers, as the compiled code does. This is a property of the environment's representations, not of a lowering: the theorems hold, and C17's function identity is lost before the units read either value. Keeping it out would mean refusing every comparison of a function pointer the units did not form. The fix is the GOT model and its canonical-address identity (CODE-MODELS.md §2 and §10, D1; [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859)).
+   `wrong` (c17-157). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b also a parameter or an external call's result) to a function the units neither refer to nor were given is admitted, and a call through it has no `CallStep`, so it goes `wrong` (`Step.callUB`). So is a pointer to a function the units do refer to whose address is not its block's: a PIE unit calling a library's `inc` directly has `inc`'s block at its PLT stub, and `inc`'s address from the library (a result, `get_inc()(x)`, an argument of the unit's callback, or shared storage) is the body address, where no function block is (`SemTestsFnPtr.no_block_addr`); its fix is the GOT model's resolution of an import's addresses to its block ([#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859)). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a common extension (J.5.7; GCC's, and POSIX's for `void *`), not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension. <a id="c17-161"></a>*Less defined than C17 (6.5.9p6), an outcome C17 excludes: not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the environment can hand the units two different representations of one function, and an `==` of the two then gives 0 where C17 requires 1. A non-PIE GCC executable's canonical PLT address of a shared library's `inc` and the address `dlsym` returns for the same `inc` are an example (fn-ptr F3a's eighth review; measured, GCC 11.5, glibc 2.34, GNU ld 2.41: the same comparison compiled by GCC also gives 0). The units form neither address, so the driver's PIC and non-PIE refusals (`Driver.FnAddr`) do not see them. The model decodes each to its own address, the PLT entry's having no function block, and `Mem.PtrEq` compares the two numbers, as the compiled code does. This is a property of the environment's representations, not of a lowering: the theorems hold, and C17's function identity is lost before the units read either value. Keeping it out would mean refusing every comparison whose result can depend on which representation the environment gave, which the intake cannot tell from the others short of refusing every comparison of two function pointers the units did not both form (one with the null pointer cannot: both representations compare unequal to it, 6.3.2.3p3). The fix is the GOT model and its canonical-address identity (CODE-MODELS.md §2 and §10, D1; [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859)).
 5. (Lifted: a call to a variadic definition of the units passes its
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
-   the image's area is a contract violation, and the bridge
-   (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
-   stack, so a foreign function's automatic object that it shares with
+   the environment's area (the image's, and since #645's PR C2a the
+   stack the calls in progress hold) is a contract violation, and the bridge
+   (`Bridge.Correct`, `ImageAreaOK`) asks the image's fixed area,
+   `E.imageArea`, to cover the whole stack (the trace's held ranges do
+   not count toward it), so a foreign function's automatic object that it shares with
    the units (passing its address to a callback) ends the guarantee at
    that allocation, although System V lets the environment use the
    stack below the stack pointer. TODO: an area that follows the stack
@@ -13907,8 +13916,10 @@ profile refusal):
   when they are different representations of one function. An example
   is a non-PIE executable's canonical PLT address of a library's `inc`
   and `dlsym`'s address of the same `inc`. GCC-compiled code gives 0
-  too. Keeping it out means refusing every comparison of a function
-  pointer the units did not form. The fix is the GOT model's
+  too. Keeping it out means refusing, conservatively, every comparison
+  of two function pointers the units did not both form (a comparison
+  with the null pointer is unaffected: both representations compare
+  unequal to it). The fix is the GOT model's
   canonical-address identity (CODE-MODELS.md §10, D1).
 * *A function pointer rebuilt from a partly overwritten representation*
   ([c17-152](#c17-152),

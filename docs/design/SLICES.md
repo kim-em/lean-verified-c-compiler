@@ -1393,7 +1393,9 @@ for a weak function's `*f`; it forbids eliminating such a path for the
 invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
 `SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
-external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
+external linkage, at the address sites the elaborated unit keeps (a
+static initialiser's condition the frontend folds away is not seen:
+`static F p = &ext ? impl : 0;` is admitted, #862) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
 shared object, whatever the units' code model). A non-PIE build refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
@@ -1402,8 +1404,8 @@ address of a function with external linkage the unit only declares,
 whether or not another unit defines it (`FnAddr.noPieRefusal`). A
 dynamically linked non-PIE executable's check (the delivery link's and
 `--check-image`'s) refuses, in its kept C units, the address of a
-function no unit of the link defines with external linkage
-(`FnAddr.linkNoPieRefusal`), which catches `-fPIE` units linked
+function no kept lean-cc unit of the link defines with external linkage
+(`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
 `-no-pie`.
 
 `Typed`'s `isPtr` and `qIsPtr` are object pointers only; `isFnPtrE` and
