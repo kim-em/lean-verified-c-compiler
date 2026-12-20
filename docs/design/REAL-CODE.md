@@ -693,7 +693,7 @@ misconfigured or stops:
 | `AC_PROG_CC`'s C99 test (Autoconf 2.71) | `int dynamic_array[ni.number];`, a variable length array, unconditionally | vla (milestone 9) | the compiler is reported as not C99; Expat's `configure` then stops ("Expat requires a C99 compiler"), and others carry on |
 | `AC_C_CONST` | an uninitialised automatic structure | aggregates (PR A, #718) | `const` is defined away, and configure carries on |
 | `AC_CHECK_FUNCS` (Autoconf 2.71) | `char f ();` called as `f ()` | functions (unprototyped declarations) | every function is reported missing, and configure carries on |
-| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) | `configure` stops: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it |
+| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) | `configure` stops: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it. Since F3a the slice admits it; a PIE compile (the default) accepts it, while `-fPIC` and `-fno-pie` compiles of a declared-only function still refuse it (`driver.fn-addr-pic`, `driver.fn-addr-nopie`: the driver's address scan is conservative, though no address is emitted) |
 
 Expat's row was checked on the current main's `lean-cc`: its configure
 is Autoconf 2.71's, and the first refusal in the decisive check, the

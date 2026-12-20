@@ -317,7 +317,8 @@ FN_ADDR_PIC_AFTER = (
     "calls are not affected, nor is a static function's address; to compile it, give the function "
     "internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile "
     "as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared "
-    "library's function's address needs the GOT, which lean-cc does not emit yet (#859)")
+    "library's function's address needs the GOT (and an address word in our data naming one, a loader "
+    "write the model does not check yet), which lean-cc does not emit yet (#859)")
 FN_ADDR_NOPIE_MID = (
     "', a function with external linkage this unit only declares, taken in a non-PIE compile "
     "(-fno-pie, or the host compiler's default where that is not PIE), is ")

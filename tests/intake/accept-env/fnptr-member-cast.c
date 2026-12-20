@@ -20,3 +20,5 @@ struct T *get_t(void) { return &t_obj; }
 int set_s(void) { return s_obj.cb != 0; }
 int set_t(void) { return t_obj.cb != 0; }
 long tag_t(void) { return t_obj.tag; }
+/* A call through the union's member, as stored by the unit. */
+int call_u(int x) { return u_obj.cb(x); }

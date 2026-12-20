@@ -129,8 +129,12 @@ take such addresses, and four cases arise:
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
 * a unit that takes the address of a shared library's function in a
-  function body (`int (*p)(int) = putchar;`) is refused at link time by
-  `ld`, under `-pie`, with the error above, which the driver passes on as
+  function body (`int (*p)(int) = putchar;`), so that the output carries a
+  PC-relative relocation against it, is refused at link time by `ld`,
+  under `-pie`, with the error above (a discarded `(void)putchar;`
+  emits none, so `ld` accepts it; the image check refuses it unless the
+  unit also calls `putchar`, `Open.declsFit`, as for any used declaration
+  the image does not define), which the driver passes on as
   the link's failure: the compile cannot tell a shared library's
   function from one another unit of the executable defines;
 * a non-PIE build is refused by the driver (`Driver.FnAddr`,
@@ -1686,9 +1690,12 @@ PLT-specific exception.
   `= f`) and explicit `&f`, where `&` suppresses that conversion and
   forms the pointer itself (6.5.3.2p3; the slice admits it since fn-ptr
   F3b-i, and the PIC driver refuses it in the same way for a function of
-  external linkage), but not a direct call `f()`. The refusal reads the
-  address references the unit emits: a static initialiser's condition
-  the frontend folds emits none (`static F p = ext ? impl : 0;` and
+  external linkage), but not a direct call `f()`. The refusal is a
+  conservative scan of the elaborated bodies and the flattened static
+  initialisers, not of the output: it refuses `(void)ext;`, whose address
+  lowering drops (Autoconf's undeclared-builtins probe,
+  docs/design/REAL-CODE.md), and does not see a static initialiser's
+  condition the frontend folds (`static F p = ext ? impl : 0;` and
   `(&ext != 0) ? impl : 0` are admitted under `-fPIC`, and their output
   names no `ext`, #862). Tests cover each implicit form separately from
   an allowed direct call. The address of a `static`

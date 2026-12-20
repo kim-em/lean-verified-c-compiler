@@ -71,10 +71,12 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
   non-variadic, with integer, pointer and function-pointer signatures, as
   parameters, results and members since fn-ptr F3b-i (a member reached
-  through an object pointer held in an `F *` object, from a first-member
-  cast, C17 6.7.2.1p15, or a byte offset, `F *q = (F *)(b + 8); *q =
-  inc;`, is an F3a object load or store; unheld, `*(F *)(b + 8)`, it is
-  `slice.pun`), not with a pointer
+  through an object pointer is an F3a object load or store: by a
+  first-member conversion, C17 6.7.2.1p15 (p16 for a union), held in an
+  `F *` or applied inline to a pointer read from an object or returned
+  by a call (`(*(F *)s)(41)`, `goodPun`), or by a byte offset held in an
+  `F *` (`F *q = (F *)(b + 8); *q = inc;`; inline, `*(F *)(b + 8)` is
+  `slice.pun`)), not with a pointer
   to a structure or union, F3b-ii's), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
@@ -4414,6 +4416,11 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
   | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  -- The decay of a dereferenced function pointer (`(*p)(0)`, `*p != 0`)
+  -- designates a function, no object (C17 6.5.3.2p4, 6.3.2.1p4): only
+  -- the pointer operand's own accesses count (fn-ptr F3a's eighteenth
+  -- review).
+  | .conv .functionDecay (.mk (.deref e _) _ _ _) _ _, _ => Expr.facts cs addr track e
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false

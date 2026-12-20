@@ -1412,9 +1412,12 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   (*p)(41)`, for `struct S { F cb; }` or a union holding an `F`), or a
   character pointer to it advanced by the member's offset and converted
   (6.3.2.3p7, 7.19p3: `(F *)((unsigned char *)s + offsetof(struct S,
-  cb))`), held in an `F *` object (`F *q = (F *)(b + 8); *q = inc;`;
-  the unheld `*(F *)(b + 8)` is `slice.pun`, as any inline
-  type-changing access). Loads and stores through it alike are ordinary
+  cb))`). The first-member conversion may be applied inline to a
+  pointer read from an object or returned by a call (`(*(F *)s)(41)`,
+  `(*(F *)get_s())(41)`: `Slice.goodPun`); the offset form is held in an
+  `F *` object first (`F *q = (F *)(b + 8); *q = inc;`), since an
+  inline conversion of an arithmetic result (`*(F *)(b + 8)`) is
+  `slice.pun`, as any such type-changing access. Loads and stores through it alike are ordinary
   F3a object accesses at `C.Chunk.fnPtr`, which the proofs cover
   (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
   its foreign component).
@@ -1505,9 +1508,11 @@ constant condition and keeps only the selected arm. The slice walks the
 retained typed initialiser, so a condition it retains is checked: a
 function the condition designates is still used, so `static F p =
 missing ? impl : 0;` with `missing` static and never defined is refused
-(`slice.static`, C17 6.9p3, tests/intake/reject/fnptr-static-cond.c),
-and `static F p = &f ? f : 0;`, which F3a refused (`slice.expr`), is
-admitted since F3b-i admits `&f` (tests/intake/accept/fnptr-addr-cond.c).
+(`slice.static`, C17 6.9p3, tests/intake/reject/fnptr-static-cond.c;
+behind an arithmetic condition, `(missing != 0) ? impl : 0`, which the
+frontend folds first, it is not, the same gap), and `static F p = &f ?
+f : 0;`, which F3a refused (`slice.expr`), is admitted since F3b-i admits
+`&f` (tests/intake/accept/fnptr-addr-cond.c).
 A condition the frontend folds to arithmetic before the slice sees it
 reaches no check: `static F p = ((void *)f != 0) ? f : 0;` is admitted,
 its value correct, while the same initialiser on an automatic `p` is
@@ -1545,10 +1550,12 @@ for a weak function's `*f`; it forbids eliminating such a path for the
 invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
 `SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
-external linkage, at the address references the unit emits (a static
-initialiser's condition the frontend folds emits none: `static F p =
-ext ? impl : 0;` and `(&ext != 0) ? impl : 0` are admitted under
-`-fPIC`, #862; `&ext ? impl : 0` the slice refuses) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
+external linkage, by a conservative scan of the elaborated bodies and
+the flattened static initialisers (it refuses `(void)ext;`, whose
+address lowering drops, and does not see a static initialiser's
+condition the frontend folds: `static F p = ext ? impl : 0;` and `(&ext
+!= 0) ? impl : 0` are admitted under `-fPIC`, #862; `&ext ? impl : 0` the
+slice refuses) (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10; and, in `--check-image` of a
 shared object, whatever the units' code model). A non-PIE build refuses
 a declared function's address (`[driver.fn-addr-nopie]`, CODE-MODELS.md
