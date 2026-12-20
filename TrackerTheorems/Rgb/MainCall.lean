@@ -34,8 +34,8 @@ live (`BlendBlock`). -/
 theorem blendCallee {L : Linked} {u bb N : Nat} (hL : Link L u bb N) (E : EnvSpec) (log : List Event) {a : Act}
     (ha : a.unit = u) {r1 g1 b1 r2 g2 b2 alpha : Nat} (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32)
     {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = List.replicate 7 (.int .uint)) :
-    CalleeSpec L E log a (BlendBlock u bb) bb es blendFty (bArgs r1 g1 b1 r2 g2 b2 alpha)
-      (blend r1 g1 b1 r2 g2 b2 alpha) where
+    CalleeSpec L E log a (BlendBlock u bb) bb es blendFty ((bArgs r1 g1 b1 r2 g2 b2 alpha).map .int)
+      (.int (blend r1 g1 b1 r2 g2 b2 alpha)) where
   internal hok hI hb := BlendBlock.internal hL hI hb
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
@@ -69,15 +69,15 @@ abbrev prReady (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : A
   ready1 (.global "print_rgb" none) t lv pT lf e prFty false tVoid bp x fpa
 
 theorem prArgs_fit (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) :
-    IntArgs L.target prBody.params.toList [(x : Int)] := by
+    ArgsFit L.target prBody.params.toList [.int (x : Int)] := by
   rw [prBody_params]
-  exact .cons (prParam_int hT) (fits_unsigned hx) .nil
+  exact .int (prParam_int hT) (fits_unsigned hx) .nil
 
 theorem bindParams_pr (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u prDecl prBody) m prBody.params.toList [Val.int (x : Int)] (prAct u m.next)
       (prEntry m x) (List.range' m.next 1) := by
-  have := bindParams_ints (prArgs_fit hT hx) (a := Act.start u prDecl prBody) hs
+  have := bindParams_args (prArgs_fit hT hx) (a := Act.start u prDecl prBody) hs
   rwa [prBody_names] at this
 
 theorem pr_callsInternal (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh m) {y : Int} :
@@ -122,7 +122,7 @@ theorem pr_callStep_inv (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh m
   rw [hb₀] at hb'; cases hb'
   rw [hk₀] at hkd; cases hkd
   rw [hL.defn] at hdef; cases hdef
-  have := bindParams_ints_inv (prArgs_fit hL.target hx) hbind
+  have := bindParams_args_inv (prArgs_fit hL.target hx) hbind
   rw [prBody_names] at this
   obtain ⟨rfl, rfl, rfl⟩ := this
   rfl
