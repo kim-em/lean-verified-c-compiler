@@ -1116,8 +1116,8 @@ a call or a volatile load's access (`ContAt`), simulates: the code there
 (the prologue, the result's store) runs to the body position. -/
 def EntryCont (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    k ≤ b.body.length → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
     SimAtI E (.run s ctl h) (.run a code term stk m)
 
@@ -1129,8 +1129,8 @@ theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim
 obligations' body-position cases together. -/
 def BodySim (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → code = b.body.drop k → term = b.term →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    k ≤ b.body.length → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a code term stk m)
 
 /-- **`EntryCont` from the body positions' simulation**: the prologue
@@ -1142,11 +1142,10 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   by_cases hsb : SilentBad E.src (.run a code term stk m)
   · exact .inl hsb
   refine .inr ?_
-  have hRa : ∀ x, (a.reserved x || Mx.stkReserved stk x) = false → a.reserved x = false := by
-    intro x hx; simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+  have hRa : ∀ x, Mx.accReserved E.FL a stk x = false → a.reserved x = false := fun x hx => hhp.res_false hx
   have hsh : MemShape E.I s.data.dmem := hi.1
   have key : ∀ t, (BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
-      MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) t.data.dmem m) →
+      MemAgree E h (Mx.accReserved E.FL a stk) t.data.dmem m) →
       OInv E.I (.run t ctl h) → EvI E.EM E.tgt E.src (Match E) (.run a code term stk m) (.run t ctl h) := by
     rintro t ⟨hbody, htdf, htMA⟩ hti
     rcases hB t ctl h a code term stk m l b k hb hcode hterm hk hhp (htdf.trans hdf) htMA hti hbody with h' | h'

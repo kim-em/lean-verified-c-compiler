@@ -145,8 +145,8 @@ theorem retVal_agree {f : Func} {v : Option (Bits × VReg)} {l : IR.Label} {b : 
     have := hpos.tuses hr r (by simp [Mx.Term.uses])
     simp [this]
 
-theorem plus_one {s s1 : State} {l : Option C.Event} (h : Step P FL (.below FL) s l s1) : Plus (Mx.lts P FL (.below FL)) s l.toList s1 := by
-  simpa using Plus.step (L := Mx.lts P FL (.below FL)) h (Star.refl s1)
+theorem plus_one {s s1 : State} {l : Option C.Event} (h : Step P FL (.windows FL) s l s1) : Plus (Mx.lts P FL (.windows FL)) s l.toList s1 := by
+  simpa using Plus.step (L := Mx.lts P FL (.windows FL)) h (Star.refl s1)
 
 /-! ### Instructions -/
 
@@ -159,14 +159,14 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     {stk' stk : List Frame} {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok)
     (hrg : Agree a.fn a'.regs a.regs) (hpos : Pos a.fn (i :: r) term l b) (hstk : StkRel stk' stk)
     {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (i :: (dropSelf r ++ tailF a.fn term)) (dT a.fn l term) stk' m) lb t1) :
-    ∃ n s1, Step P FL (.below FL) (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
+    (ht : Step (P.map Destruct.unit) FL (.windows FL) (.run a' (i :: (dropSelf r ++ tailF a.fn term)) (dT a.fn l term) stk' m) lb t1) :
+    ∃ n s1, Step P FL (.windows FL) (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
   | @exec _ _ _ _ _ _ ρ' m' h =>
-    rw [exec_unit, hs.reserved, stkReserved_rel hstk] at h
-    have hrel := exec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+    rw [exec_unit, accReserved_rel hs hstk] at h
+    have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : exec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+    cases hsrc : exec P FL (accReserved FL a stk) a m i with
     | ok p =>
       rcases p with ⟨ρ, m''⟩
       rw [hsrc] at hrel
@@ -175,18 +175,18 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | execWrong h =>
-    rw [exec_unit, hs.reserved, stkReserved_rel hstk] at h
-    have hrel := exec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+    rw [exec_unit, accReserved_rel hs hstk] at h
+    have hrel := exec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : exec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+    cases hsrc : exec P FL (accReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @vol _ _ _ _ _ _ ev ρ' m' h =>
-    rw [vexec_unit, hs.reserved, stkReserved_rel hstk] at h
-    have hrel := vexec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
     | ok p =>
       rcases p with ⟨ev', ρ, m''⟩
       rw [hsrc] at hrel
@@ -195,10 +195,10 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | volWrong h =>
-    rw [vexec_unit, hs.reserved, stkReserved_rel hstk] at h
-    have hrel := vexec_agree P FL (R := fun x => a.reserved x || stkReserved stk x) hs m (hpos.uses hrg)
+    rw [vexec_unit, accReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
-    cases hsrc : vexec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
@@ -226,10 +226,11 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
     rw [habi] at h3
     exact ⟨_, _, Step.callBad hfd h3, .wrong⟩
-  | @callExt _ f args ret _ _ _ _ _ h0 h1 =>
+  | @callExt _ f args ret _ _ _ _ h0 h1 =>
     rw [call_args hpos hrg]
     rw [hs.unit, findDirect_unit, Option.map_eq_none_iff] at h1
-    refine ⟨0, _, Step.callExt h0 h1, ?_⟩
+    refine ⟨0, .wait (.pending a ret r term :: stk) m a.sp a.heap, ?_, ?_⟩
+    · rw [hs.sp]; exact Step.callExt h0 h1
     rw [hs.sp, hs.heap]
     exact .wait (.cons (.pending (susp_call hs hfn hok hrg hpos ret)) hstk)
   | @callIndInt _ g args ret _ _ _ _ sym u fn' fr b' ρ' h0 h1 h2 h3 h4 h5 h6 =>
@@ -256,12 +257,13 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
     rw [habi] at h3
     exact ⟨_, _, Step.callIndBad h0 hfd h3, .wrong⟩
-  | @callIndExt _ g args ret _ _ _ _ sym _ h0 h1 h2 h3 =>
+  | @callIndExt _ g args ret _ _ _ _ sym h0 h1 h2 h3 =>
     rw [callInd_args hpos hrg]
     rw [symAt_unit, callInd_target hpos hrg] at h0
     rw [findDef_unit, Option.map_eq_none_iff] at h1
     rw [declFits_unit] at h3
-    refine ⟨0, _, Step.callIndExt h0 h1 h2 h3, ?_⟩
+    refine ⟨0, .wait (.pending a ret r term :: stk) m a.sp a.heap, ?_, ?_⟩
+    · rw [hs.sp]; exact Step.callIndExt h0 h1 h2 h3
     rw [hs.sp, hs.heap]
     exact .wait (.cons (.pending (susp_call hs hfn hok hrg hpos ret)) hstk)
   | callIndWrong h =>
@@ -280,8 +282,8 @@ theorem br_edge {a' a : Act} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e
     (ht : takeEdge a' (if (emF a.fn (brEdge j e₁ e₂)).isEmpty then ⟨(brEdge j e₁ e₂).target, []⟩
       else ⟨splitLabel (splitBase a.fn) l j, []⟩) = some (ρ', b')) :
     ∃ n s1, SR FL n (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 ∧
-      (Plus (Mx.lts P FL (.below FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∨
-        (Star (Mx.lts P FL (.below FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∧ n < idx a.fn (.br w c x y e₁ e₂))) := by
+      (Plus (Mx.lts P FL (.windows FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∨
+        (Star (Mx.lts P FL (.windows FL)) (.run a [] (.br w c x y e₁ e₂) stk m) [] s1 ∧ n < idx a.fn (.br w c x y e₁ e₂))) := by
   split at ht
   · rename_i hE
     have hseq : seqF a.fn (brEdge j e₁ e₂) = [] := by
@@ -306,7 +308,7 @@ theorem br_edge {a' a : Act} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e
       split <;> omega
 
 theorem takes_br {a : Act} {stk : List Frame} {m : FMem} {w : Bits} {c : Cond} {x : VReg} {y : Opnd} {e₁ e₂ : Edge}
-    {v : BitVec 64} (h : readOp FL (fun z => a.reserved z || stkReserved stk z) a m w y = .ok v) (j : Nat)
+    {v : BitVec 64} (h : readOp FL (accReserved FL a stk) a m w y = .ok v) (j : Nat)
     (hj : j = if c.eval (low w (a.regs x)) (low w v) then 0 else 1) :
     Takes FL a stk m (.br w c x y e₁ e₂) (brEdge j e₁ e₂) :=
   ⟨v, h, by subst hj; unfold brEdge; split <;> simp⟩
@@ -320,9 +322,9 @@ theorem readOp_agree {f : Func} {a' a : Act} (hs : Same a' a) (hrg : Agree f a'.
 theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' stk : List Frame} {m : FMem}
     (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hrg : Agree a.fn a'.regs a.regs)
     (hpos : Pos a.fn [] term l b) (hstk : StkRel stk' stk) {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
-    ∃ n s1, SR FL n t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∨
-      (Star (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∧ n < idx a.fn term)) := by
+    (ht : Step (P.map Destruct.unit) FL (.windows FL) (.run a' (tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
+    ∃ n s1, SR FL n t1 s1 ∧ (Plus (Mx.lts P FL (.windows FL)) (.run a [] term stk m) lb.toList s1 ∨
+      (Star (Mx.lts P FL (.windows FL)) (.run a [] term stk m) lb.toList s1 ∧ n < idx a.fn term)) := by
   cases term with
   | jmp e =>
     rw [tailF_jmp, dT_jmp, ← List.drop_zero (l := emF a.fn e)] at ht
@@ -333,7 +335,7 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
     have hx : a'.regs x = a.regs x := hpos.tuses hrg x (by simp [Mx.Term.uses])
     cases ht with
     | @br _ _ _ _ _ _ _ _ _ v ρ' b' h1 h2 =>
-      rw [hs.reserved, stkReserved_rel hstk, readOp_agree FL hs hrg _ m w y hy] at h1
+      rw [accReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
       rw [hx] at h2
       cases hc : c.eval (low w (a.regs x)) (low w v) with
       | true =>
@@ -343,7 +345,7 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
         rw [hc] at h2
         exact br_edge P FL hs hfn hok hrg hpos hstk (j := 1) (by omega) (takes_br FL h1 1 (by simp [hc])) h2
     | brWrong h1 =>
-      rw [hs.reserved, stkReserved_rel hstk, readOp_agree FL hs hrg _ m w y hy] at h1
+      rw [accReserved_rel hs hstk, readOp_agree FL hs hrg _ m w y hy] at h1
       exact ⟨_, _, .wrong, .inl (plus_one P FL (Step.brWrong h1))⟩
   | ret v =>
     rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_ret] at ht
@@ -363,13 +365,13 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
       rw [retVal_agree hpos hrg, show a'.fn.rflt = a.fn.rflt by simp [Mx.Func.rflt, hs.sig], hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      rw [hs.outSP, hs.heap, snapAt_rel hstk] at h3
       exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOut ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
     | retOutMissing h0 h1 h2 h3 =>
       rw [hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      rw [hs.outSP, hs.heap, snapAt_rel hstk] at h3
       exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
   | trap =>
     rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap] at ht
@@ -383,8 +385,8 @@ variable (hP : ∀ m ∈ P, m.Ok)
 include hP
 
 theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.Heap} (hstk : StkRel stk' stk)
-    {lb : Option C.Event} {t1 : State} (ht : Step (P.map Destruct.unit) FL (.below FL) (.wait stk' m sp h) lb t1) :
-    ∃ n s1, Step P FL (.below FL) (.wait stk m sp h) lb s1 ∧ SR FL n t1 s1 := by
+    {lb : Option C.Event} {t1 : State} (ht : Step (P.map Destruct.unit) FL (.windows FL) (.wait stk' m sp h) lb t1) :
+    ∃ n s1, Step P FL (.windows FL) (.wait stk m sp h) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
   | extRet h1 h2 h3 =>
     rw [envResp_rel FL P hstk] at h2
@@ -394,7 +396,7 @@ theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat
       | pending hs =>
         rw [hs.eret] at h1 h3
         obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hs.regs h3
-        obtain ⟨n, hr⟩ := sr_resume FL hs hag _ _ rfl hstk' _
+        obtain ⟨n, hr⟩ := sr_resume FL hs hag _ _ (congrArg (fun T => Bridge.Flat.heapDrop FL.stackLo T _) (chainBase_rel hstk' hs.same.base)) hstk' _
         exact ⟨n, _, Step.extRet h1 h2 hρ, hr⟩
   | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
     rw [envResp_rel FL P hstk] at h1
@@ -434,9 +436,9 @@ theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat
 theorem step_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label} {b : Block} {stk' stk : List Frame}
     {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hrg : Agree a.fn a'.regs a.regs)
     (hpos : Pos a.fn code term l b) (hstk : StkRel stk' stk) {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
-    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) (.run a code term stk m) lb.toList s1 ∨
-      (Star (Mx.lts P FL (.below FL)) (.run a code term stk m) lb.toList s1 ∧ i' < idx a.fn term)) := by
+    (ht : Step (P.map Destruct.unit) FL (.windows FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) lb t1) :
+    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.windows FL)) (.run a code term stk m) lb.toList s1 ∨
+      (Star (Mx.lts P FL (.windows FL)) (.run a code term stk m) lb.toList s1 ∧ i' < idx a.fn term)) := by
   obtain ⟨sl, rest, rfl, hsl, hd, hrest⟩ := split_self code
   have hstar := star_selfs P FL (a := a) (term := term) (stk := stk) (m := m) (rest := rest) hsl
   have hpos' := hpos.drop
@@ -456,8 +458,8 @@ theorem step_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Labe
 units: by at least one step with the same label, or by none with a
 smaller index. -/
 theorem step_back {i : Nat} {t s t1 : State} {lb : Option C.Event} (hr : SR FL i t s)
-    (ht : Step (P.map Destruct.unit) FL (.below FL) t lb t1) :
-    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) s lb.toList s1 ∨ (Star (Mx.lts P FL (.below FL)) s lb.toList s1 ∧ i' < i)) := by
+    (ht : Step (P.map Destruct.unit) FL (.windows FL) t lb t1) :
+    ∃ i' s1, SR FL i' t1 s1 ∧ (Plus (Mx.lts P FL (.windows FL)) s lb.toList s1 ∨ (Star (Mx.lts P FL (.windows FL)) s lb.toList s1 ∧ i' < i)) := by
   cases hr with
   | run hrun hstk =>
     cases hrun with

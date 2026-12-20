@@ -12,11 +12,21 @@ While a call out is pending, the target lets the environment change the
 the callee owns its stack arguments, psABI §3.2.3). A function that may
 call out (`callsOut`) has its outgoing argument area there: the frame's
 bottom, `[sp, sp + outAreaOf f)`, below the edge buffer
-(`Layout.outEnd`). This file shows that emission's simulation relation
-reads none of those bytes:
+(`Layout.outEnd`). This file shows that the frames emission's simulation
+relation rebuilds read none of those bytes. A stack buffer the
+environment announces there that the source still records is a live
+allocation: `MemAgree` keeps its bytes equal while the program runs
+(`Mx.accReserved`), and `WaitAgree` while the environment has control
+(outside `E.O.free`, which leaves out the live allocations). The
+relations read only the current state, not a buffer's history: once the
+source forgets a record (`Bridge.Flat.heapDrop`), its bytes are what the
+current reservations make them (while the program runs, `MemAgree`
+requires byte equality wherever `Mx.accReserved` is false, including a
+later frame's ordinary slots; while the environment has control,
+outside `Mx.envReserved`, `WaitAgree` requires mapping agreement on
+`E.O.free` and byte agreement elsewhere):
 
-* they are the activation's reserved bytes (`reserved_of_window`), on
-  which `MemAgree` and `WaitAgree` ask nothing (`WaitAgree.congr_reserved`);
+* they are the activation's reserved bytes (`reserved_of_window`);
 * the homes, the save slots and the return address of the frame lie
   above them (`actHomes_congr_window`, `SaveByte.above_window`), so the
   pending calls and the frames below them read only bytes at
