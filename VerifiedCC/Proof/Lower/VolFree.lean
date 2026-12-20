@@ -9,8 +9,9 @@ import VerifiedCC.IR.Instr.Sem
 /-!
 # No volatile bytes in the objects of units that lower
 
-The intake refuses volatile types (`Slice.sliceQuals`, `Slice.memberOk`),
-so the objects the units allocate have no volatile ranges
+The intake refuses volatile qualifiers on the objects and accesses it
+checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration or a
+structure no object has is not checked), so the objects the units allocate have no volatile ranges
 (`C.volRanges`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
@@ -21,8 +22,10 @@ so the objects the units allocate have no volatile ranges
   intake checks only the used ones; an unused one is compatible with a
   used one (`Linked.WF.sameObjType`), but `C.CompMatch` compares the
   members of complete entries only, so an incomplete entry's members are
-  unconstrained by the link (the frontend leaves them empty, which no
-  hypothesis here states).
+  unconstrained by the link. `novol_init_of` takes the property that an
+  incomplete entry has no members as its premise `hinc`, and its caller
+  `correctAt` derives it from the intake (`Slice.checkIncomplete`,
+  `check_incompleteAt`).
 
 The route: `volRanges` of a type with no volatile part whose structures
 and unions are in a set `G` closed under `heldComps`, whose entries'
@@ -348,8 +351,13 @@ theorem qt_parts {R : Nat → Nat → Bool} {E : EnumCmp} {a b : QualType} (h : 
   simp only [qtCompatIn, Bool.and_eq_true] at h
   exact ⟨cvr_volatile h.1, h.2⟩
 
-/-- **Volatile freedom transfers across compatible types** (`tyCompatIn`,
-whose arrays compare their elements' qualifiers): `a` has no volatile
+/-- **Outer and element qualifiers transfer across compatible types**
+(`tyCompatIn`, whose arrays compare their elements' qualifiers): `a`'s
+own and array elements' `volatile` agree with `b`'s, and its structures
+and unions are related by `R`. It says nothing of their members (an
+unqualified structure with a volatile member has `hasVolatile = false`
+at its outer type): `transfer_closed` supplies the members, and
+`volRanges_compat` the empty ranges. In detail, `a` has no volatile
 part if `b` has none, and its structures and unions are related by `R`
 to those of `b`. -/
 theorem compat_transfer {R : Nat → Nat → Bool} {E : EnumCmp} : ∀ {a b : QualType},
@@ -674,8 +682,8 @@ theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : L
 open VolFree in
 /-- **The startup memory has no volatile byte**, for units that lower,
 given that every incomplete entry of the units' composite tables has no
-members (`hinc`; the frontend's `Composite.members` is "empty while
-incomplete", which no hypothesis here states). A function's block, a
+members (`hinc`, taken explicitly; `correctAt` derives it from the
+intake, `check_incompleteAt`). A function's block, a
 string literal's and the environment's own storage have none
 (`InitBlock`, `StrBlock`, `EnvStatic`); a unit's object is a kept global
 (`global_good`); an object no unit defines has the volatile ranges of

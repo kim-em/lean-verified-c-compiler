@@ -37,9 +37,12 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
-semantics with no `Red` step is (`Step.exprUB`); a volatile access with
+semantics in its coverage (`RedInSlice`) with no `Red` step is
+(`Step.exprUB`; a redex outside the coverage, such as a volatile
+bit-field read, is stuck instead); a volatile access with
 no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`, as `C.Step.volUB`). The instruction's undefined
-cases are not all the C rule's (a byte load of a `_Bool` reads any byte):
+cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
+an ordinary access to a volatile byte is undefined, `NoVolHit`):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
 
@@ -79,14 +82,21 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
 /-- No byte of the `n` bytes at offset `off` of block `b` of `m` is one
-of the block's volatile bytes (`Block.volatile`, `C.VolHit`): an
-ordinary access (`load`, `store`, `init`, `copy`) is undefined on a
-volatile byte, which only a volatile access (`VolInstrStep`) may touch
-(volatile part (c), c-1c-ii). The C semantics makes such an access
-undefined through a non-volatile lvalue (`RedUB.volObj`, C17 6.7.3p7
-(N1570's p6)); the lowering's obligation is that each ordinary access
-it emits touches no volatile byte (today every block has none: the
-intake refuses volatile types). -/
+of the block's volatile bytes (`Block.volatile`, `C.VolHit`). An
+ordinary program instruction (`load`, `store`, `init`, `copy`) is
+undefined on a volatile byte; of the program's instructions, only a
+volatile access (`VolInstrStep`) may touch one (the environment's
+operations, `EnvOps.write`, are not instructions). This is an IR
+restriction, stricter than C: C17 6.7.3p7 (N1570's p6), and the C
+semantics' `RedUB.volObj`, judge an access by the lvalue that
+designates the object (`VolTouch`), not by byte overlap, so `u.i` of a
+union with a volatile member is defined in C (#959), as is the
+initialisation of a volatile object (6.7.9p11). It adds no undefined
+behaviour to an accepted program because no memory the lowering's
+simulation meets has a volatile byte (`NoVolMem`: the startup memory,
+`novol_init_of`, and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). Admitting volatile objects (c-3) must not read source
+undefinedness off byte overlap. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
 
@@ -97,9 +107,12 @@ theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
   rw [h blk hb] at hr
   cases hr
 
-/-- No block of `m` has a volatile byte: true of every memory of a
-program the intake accepts, which refuses volatile types (volatile part
-(c): the lowering and the bridge keep it, c-1c-ii). -/
+/-- Every block of `m` has an empty volatile range list
+(`Block.volatile = []`), which is stronger than having no volatile byte
+(a list holding only empty ranges hits nothing). The lowering's proof
+keeps it of the C memories its simulation meets (`InvAt.novol`), from
+an accepted unit's startup memory (`novol_init_of`); the bridge only
+carries Cfg's `NoVolHit` premises through the steps it rebuilds. -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.volatile = []
 
 /-- In a memory with no volatile byte, no access hits one. -/

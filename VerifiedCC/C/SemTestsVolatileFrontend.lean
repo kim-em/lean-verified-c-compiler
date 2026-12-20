@@ -235,23 +235,27 @@ not (#962). -/
 def cyc (p : Ast.Program) : Ast.Program :=
   { p with composites := p.composites.modify 1 fun d => { d with members := d.members.modify 1 fun m => { m with type := .mk (.composite 1) {} none, offset := 0 } } }
 
-/-- The tag of composite 1, the intake's verdict and the lowered slots'
-volatile ranges, for `cyc` of the program. -/
-def cycSlots (src : String) : Except String (Option (Option String) × Bool × List (List (List (Nat × Nat)))) :=
+/-- The tag of composite 1, whether its member 1 is now a `struct S` at
+offset 0 (the cycle was made), the intake's verdict and the lowered
+slots' volatile ranges, for `cyc` of the program. -/
+def cycSlots (src : String) : Except String (Option (Option String) × Bool × Bool × List (List (List (Nat × Nat)))) :=
   match parse src with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p =>
     let q := cyc p
+    let cyclic := match q.composites[1]?.bind (·.members[1]?) with
+      | some m => (match m.type.ty with | .composite 1 => true | _ => false) && m.offset == 0
+      | none => false
     let ok := match VerifiedCC.Compile.sourceCheck q with | .ok _ => true | .error _ => false
     match VerifiedCC.Compile.lower q with
-    | .ok u => .ok (q.composites[1]?.map (·.tag), ok, u.funcs.map fun f => f.slots.map (·.volatile))
+    | .ok u => .ok (q.composites[1]?.map (·.tag), cyclic, ok, u.funcs.map fun f => f.slots.map (·.volatile))
     | .error _ => .error "the lowering refused it"
 
-/-- The intake accepts the cyclic table, and the local `v` lowers to a
-slot with no volatile range. -/
+/-- The table is cyclic, the intake accepts it, and the local `v` lowers
+to a slot with no volatile range. -/
 theorem cyclic_table_slot_not_volatile : True := by
   run_tac do
-    expectOk (cycSlots "struct S { unsigned x; unsigned y; }; void f(void) { struct S v; v.x = 1; }") (some (some "S"), true, [[[]]])
+    expectOk (cycSlots "struct S { unsigned x; unsigned y; }; void f(void) { struct S v; v.x = 1; }") (some (some "S"), true, true, [[[]]])
   trivial
 
 end VerifiedCC.C.SemTestsVolatileFrontend
