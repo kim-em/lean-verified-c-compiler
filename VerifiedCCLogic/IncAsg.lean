@@ -1,0 +1,535 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic.IncCmp
+import VerifiedCCLogic.AssignLv
+import VerifiedCCLogic.PEAvoid
+
+/-!
+# An assignment through `*(O + I)`, `I` an increment
+
+`*(out + len++) = R` (`out[len++] = letters[place]`): an assignment
+whose left operand designates the object `O + I` points to, for `O` a
+pointer expression without side effects (a `PE`), `I` a prefix or
+postfix `++`/`--` on an integer variable (as `exec_incDec`'s, `Inc`),
+and `R` an integer right operand without side effects. The operands of
+the assignment, and those of the pointer addition, are unsequenced
+(C17 6.5p1, 6.5.16p3); the store of `I` may be made at once or deferred
+(`Red.defer`), a deferred one staying pending past the pointer addition,
+the indirection and the assignment (`Red.pendLift`, 6.5p1: the value
+computations of `+`, `*` and `=` need not wait for an operand's side
+effect), and the assignment's own store may be deferred too. Every order
+gives the same result (`exec_asgInc`): the value of `R`, with `I`'s
+variable updated and `R`'s value stored in the object at `q`, the value
+of `O` advanced by `I`'s value (6.5.6p8).
+
+The orders are defined (6.5p2) when no access of `O` or `R` is to `I`'s
+variable (`LoadsAvoid`: no lvalue they read may designate its object),
+and the assignment's object is not `I`'s variable. While `I`'s store is
+pending or made, `O` and `R` evaluate in the memory before or after it:
+their values must agree there (`ValsAgree`), as they do when no lvalue
+they read is the variable.
+
+The forms of the evaluation are by level: `I`'s (`IF`), those of `O + I`
+(`PF`, with `I`'s value known `PV`), of `*(O + I)` (`DF`, `LV`), and of
+the assignment (`AF`). A level's form with `I`'s store pending carries
+the store over it (`.pend (incPend …) _`); one with the store made is in
+the memory after it.
+-/
+
+namespace VerifiedCC.Logic
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
+
+/-- The writes of `fp` are to block `bx`. -/
+def WAt (bx : BlockId) (fp : Footprint) : Prop := ∀ t ∈ fp, t.write = true → t.blk = bx
+
+section
+variable {bx : BlockId}
+
+theorem wat_reads {fp : Footprint} (h : Reads fp) : WAt bx fp := by
+  intro t ht hw; rw [h t ht] at hw; cases hw
+
+theorem wat_append {f g : Footprint} (hf : WAt bx f) (hg : WAt bx g) : WAt bx (f ++ g) := by
+  intro t ht hw
+  rcases List.mem_append.1 ht with ht | ht
+  · exact hf t ht hw
+  · exact hg t ht hw
+
+theorem wat_nil : WAt bx [] := fun _ h => by cases h
+
+theorem wat_of_last {fp : Footprint} {t : Touch} (hl : fp.getLast? = some t) (ht : t.blk = bx)
+    (hr : Reads fp.dropLast) : WAt bx fp := by
+  obtain ⟨l, rfl⟩ : ∃ l, fp = l ++ [t] := by
+    rw [List.getLast?_eq_some_iff] at hl
+    exact hl
+  intro y hy hw
+  rcases List.mem_append.1 hy with hy | hy
+  · have : y ∈ (l ++ [t]).dropLast := by simpa using hy
+    rw [hr y this] at hw; cases hw
+  · simp at hy; subst hy; exact ht
+
+/-- **Reads off `bx` conflict with no writes to `bx`**, either way. -/
+theorem not_conflict_avoid {f g : Footprint} (hf : Reads f) (ha : ∀ t ∈ f, t.blk ≠ bx) (hg : WAt bx g) :
+    ¬ Conflict f g ∧ ¬ Conflict g f := by
+  constructor
+  · rintro ⟨x, hx, y, hy, hs, hw⟩
+    rcases hw with hw | hw
+    · rw [hf x hx] at hw; cases hw
+    · exact ha x hx (hs.1.trans (hg y hy hw))
+  · rintro ⟨x, hx, y, hy, hs, hw⟩
+    rcases hw with hw | hw
+    · exact ha y hy (hs.1.symm.trans (hg x hx hw))
+    · rw [hf y hy] at hw; cases hw
+
+theorem noConflict_pair {f g : Footprint} (h₁ : ¬ Conflict f g) (h₂ : ¬ Conflict g f) : NoConflict [f, g] := by
+  intro i j f₁ f₂ hij hi hj hc
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+  | 0, 1, hi, hj => simp at hi hj; subst hi; subst hj; exact h₁ hc
+  | 1, 0, hi, hj => simp at hi hj; subst hi; subst hj; exact h₂ hc
+  | 1, 1, _, _ => exact hij rfl
+
+theorem not_kidsConflict_pair {n : ExprNode} {k₁ k₂ : RExpr} (h₁ : ¬ Conflict k₁.touched k₂.touched)
+    (h₂ : ¬ Conflict k₂.touched k₁.touched) : ¬ KidsConflict (unseqKids n [k₁, k₂]) := by
+  intro hc
+  obtain ⟨i, j, ki, kj, hij, hi, hj, hcf⟩ := hc.of_unseq
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+  | 0, 1, hi, hj => simp at hi hj; subst hi; subst hj; exact h₁ hcf
+  | 1, 0, hi, hj => simp at hi hj; subst hi; subst hj; exact h₂ hcf
+  | 1, 1, _, _ => exact hij rfl
+
+theorem not_kidsConflict_one {n : ExprNode} {k : RExpr} : ¬ KidsConflict (unseqKids n [k]) := by
+  intro hc
+  obtain ⟨i, j, ki, kj, hij, hi, hj, -⟩ := hc.of_unseq
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+
+/-- A write to an object of another block clashes with no write of `fp`. -/
+theorem not_writeClash_wat {fp : Footprint} {t : Touch} (h : WAt bx fp) (ht : t.blk ≠ bx) : ¬ WriteClash fp t := by
+  rintro ⟨y, hy, hw, -, hs⟩
+  exact ht (hs.1.symm.trans (h y hy hw))
+
+end
+
+/-! ### Conflicts and positions of nodes -/
+
+theorem not_exprConflict_pend' {st : PendStore} {e : RExpr} (h : ¬ ExprConflict e) : ¬ ExprConflict (.pend st e) := by
+  rintro ⟨n', ty', kids, r', e', hp, hc⟩
+  cases hp with
+  | pend hp => exact h ⟨n', ty', kids, _, _, hp, hc⟩
+
+theorem not_exprConflict_one {n : ExprNode} {ty : QualType} {k : RExpr} (h : ¬ ExprConflict k) :
+    ¬ ExprConflict (.op n ty [k]) := by
+  rintro ⟨n', ty', kids, r', e', hp, hc⟩
+  rcases plug_single hp with ⟨he, -⟩ | ⟨k', hp', -⟩
+  · cases he; exact not_kidsConflict_one hc
+  · exact h ⟨n', ty', kids, _, _, hp', hc⟩
+
+theorem not_exprConflict_two {n : ExprNode} {ty : QualType} {k₁ k₂ : RExpr} (h₁ : ¬ ExprConflict k₁)
+    (h₂ : ¬ ExprConflict k₂) (hk : ¬ KidsConflict (unseqKids n [k₁, k₂])) : ¬ ExprConflict (.op n ty [k₁, k₂]) := by
+  rintro ⟨n', ty', kids, r', e', hp, hc⟩
+  rcases plug_pair hp with ⟨he, -⟩ | ⟨k', hp', -⟩ | ⟨k', hp', -⟩
+  · cases he; exact hk hc
+  · exact h₁ ⟨n', ty', kids, _, _, hp', hc⟩
+  · exact h₂ ⟨n', ty', kids, _, _, hp', hc⟩
+
+theorem not_exprConflict_loc {p : Ptr} {fp : Footprint} : ¬ ExprConflict (.loc p fp) := by
+  rintro ⟨_, _, _, _, _, hp, -⟩; cases (plug_loc hp).1
+
+theorem inert_loc {L : Linked} {a : Act} {m : Mem} {p : Ptr} {fp : Footprint} : Inert L a m (.loc p fp) where
+  notBuiltin := rfl
+  notCall := by intros; simp
+  notVol := by intro _ _ _ _ h; cases h
+  notVolRedex := by simp [VolRedex]
+  notAtomic := by intro _ _ _ _ _ h; cases h
+  notAtomicVol := by intro _ _ _ _ _ h; cases h
+  notAtomicRedex := by simp [AtomicRedex]
+  notAtomicUBSome := by intro _ _ h; cases h
+  notAgg := by intros; simp_all
+  notStmtExpr := by intros; simp
+  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMWRedex := by simp [VolRMWRedex]
+  notUB := by
+    intro hu
+    cases hu with
+    | placed _ hs => simp [RedInSlice] at hs
+    | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+    | volObj hacc => simp [accessed] at hacc
+    | nullptrAccess hn => simp [NullptrRedex] at hn
+    | bitField _ hbf => cases hbf
+    | volBitField hba => simp [bfAccessed] at hba
+    | volAgg hacc => simp [accessed] at hacc
+    | volVa hva => simp [vaAccessed] at hva
+  slice := by intro hs; simp [RedInSlice] at hs
+
+/-! ### Memories -/
+
+theorem update_comm {m : Mem} {b₁ b₂ : BlockId} {x y : Block} (hne : b₁ ≠ b₂) :
+    (m.update b₁ x).update b₂ y = (m.update b₂ y).update b₁ x := by
+  simp only [Mem.update, Mem.mk.injEq]
+  refine ⟨?_, by simp⟩
+  funext b
+  by_cases h₁ : b = b₁ <;> by_cases h₂ : b = b₂
+  · exact absurd (h₁.symm.trans h₂) hne
+  · simp [h₁, hne]
+  · simp [h₂, Ne.symm hne]
+  · simp [h₁, h₂]
+
+theorem setMem_comm {m : Mem} {b₁ b₂ : BlockId} {o₁ o₂ : Nat} {bs₁ bs₂ : List AByte} (hne : b₁ ≠ b₂) :
+    setMem (setMem m b₁ o₁ bs₁) b₂ o₂ bs₂ = setMem (setMem m b₂ o₂ bs₂) b₁ o₁ bs₁ := by
+  have e₁ : (setMem m b₁ o₁ bs₁).blocks b₂ = m.blocks b₂ := setMem_blocks_ne (Ne.symm hne)
+  have e₂ : (setMem m b₂ o₂ bs₂).blocks b₁ = m.blocks b₁ := setMem_blocks_ne hne
+  rw [setMem.eq_def (setMem m b₁ o₁ bs₁), e₁, setMem.eq_def (setMem m b₂ o₂ bs₂), e₂]
+  cases h₂ : m.blocks b₂ <;> cases h₁ : m.blocks b₁ <;> simp only [setMem, h₁, h₂]
+  exact update_comm hne
+
+/-! ### Pure operands in an agreeing memory -/
+
+theorem Sub.trans {e₀ k e : Ast.Expr} (h₁ : Sub e₀ k) (h₂ : Sub k e) : Sub e₀ e := by
+  induction h₂ with
+  | refl => exact h₁
+  | kid _ hk ih => exact .kid ih hk
+
+theorem ValsAgree.symm {X : Ctx} {m' m : Mem} {e : Ast.Expr} (h : ValsAgree X m' m e) : ValsAgree X m m' e :=
+  ⟨h.1.symm, h.2.1.symm, h.2.2.symm⟩
+
+theorem valsAgree_refl {X : Ctx} {m : Mem} (e : Ast.Expr) : ValsAgree X m m e := ⟨rfl, rfl, rfl⟩
+
+theorem LoadsAvoid.agree {X : Ctx} {m' m : Mem} {bx : BlockId} {e : Ast.Expr} (h : LoadsAvoid X m bx e)
+    (hag : ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) : LoadsAvoid X m' bx e := by
+  intro s cst fe ty cat loc hs p hp
+  rw [(hag s (Sub.trans (.kid .refl .conv) hs)).2.2] at hp
+  exact h s cst fe ty cat loc hs p hp
+
+theorem TAvoid.src {bx : BlockId} {e : Ast.Expr} : TAvoid bx (.src e) := fun _ h => by cases h
+
+section
+variable {X : Ctx} {M m : Mem} {bx : BlockId} {e : Ast.Expr}
+
+/-- **A step of a pure operand** evaluated in a memory `M` where its
+values are those of `m`: the memory is kept, the form is one in `m`, its
+accesses still avoid `bx`, and it has less work left. -/
+theorem PE.step_agree (hag : ∀ e₀, Sub e₀ e → ValsAgree X M m e₀) (hav : LoadsAvoid X m bx e) {k : RExpr}
+    (h : PE X m e k) (ha : TAvoid bx k) {r₀ x k' : RExpr} {M' : Mem} (hp : Plug k r₀ x k')
+    (hred : Red X r₀ M x M') : M' = M ∧ PE X m e k' ∧ TAvoid bx k' ∧ W k' < W k := by
+  have hM := h.agree hag
+  obtain ⟨e₀, he₀, back⟩ := plug_PE hp hM
+  obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+  exact ⟨rfl, (back hx).agree fun e₁ hs => (hag e₁ hs).symm, red_PE_avoid hM ha (hav.agree hag) hp hred,
+    plug_W hp hw⟩
+
+theorem PE.inert_agree {L : Linked} {a : Act} {M m : Mem} {e : Ast.Expr}
+    (hag : ∀ e₀, Sub e₀ e → ValsAgree ⟨L, a⟩ M m e₀) {k : RExpr} (h : PE ⟨L, a⟩ m e k) {r₀ x k' : RExpr}
+    (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  obtain ⟨_, he₀, -⟩ := plug_PE hp (h.agree hag); exact he₀.inert
+
+theorem PE.inertRet_agree {L : Linked} {a : Act} {M m : Mem} {e : Ast.Expr}
+    (hag : ∀ e₀, Sub e₀ e → ValsAgree ⟨L, a⟩ M m e₀) {k : RExpr} (h : PE ⟨L, a⟩ m e k) {r₀ x k' : RExpr}
+    (hp : PlugRet k r₀ x k') : Inert L a M r₀ := by
+  obtain ⟨_, he₀⟩ := plugRet_PE hp (h.agree hag); exact he₀.inert
+
+/-- The accesses of a pure operand's forms are reads, off `bx`: they
+conflict with no writes to `bx`. -/
+theorem PE.not_conflict {k : RExpr} (h : PE X m e k) (ha : TAvoid bx k) {g : Footprint} (hg : WAt bx g) :
+    ¬ Conflict k.touched g ∧ ¬ Conflict g k.touched :=
+  not_conflict_avoid h.reads ha hg
+
+end
+
+/-! ### The shape of the evaluation -/
+
+/-- The syntax of `*(O + I) = R` and the numbers of its evaluation: `I`
+is `.incDec pre inc lv k ct fe` on the variable `lv` whose cell, at
+block `bx`, holds `x` (`Inc`, with `s`, `al`, `kl`, `r` as there); `O`'s
+value points at offset `o0` of block `bo`, and the object assigned is at
+offset `off`; `c`, `alA` are its access, `w` the value stored, `bs` its
+bytes. -/
+structure IAS where
+  O : Ast.Expr
+  R : Ast.Expr
+  lv : Ast.Expr
+  pre : Bool
+  inc : Bool
+  k : ArithKind
+  ct : QualType
+  fe : Bool
+  tyI : QualType
+  catI : ValueCat
+  locI : SrcPos
+  sz : Nat
+  sub : Bool
+  tP : QualType
+  catP : ValueCat
+  locP : SrcPos
+  sb : Bool
+  tL : QualType
+  lL : SrcPos
+  ty : QualType
+  cat : ValueCat
+  loc : SrcPos
+  bx : BlockId
+  n : Nat
+  s : Bool
+  al : Nat
+  x : Int
+  r : Int
+  kl : IntKind
+  bo : BlockId
+  o0 : Nat
+  off : Nat
+  c : Chunk
+  alA : Nat
+  w : Val
+  bs : List AByte
+
+namespace IAS
+variable (S : IAS)
+
+/-- `I`. -/
+abbrev I : Ast.Expr := .mk (.incDec S.pre S.inc S.lv S.k S.ct S.fe) S.tyI S.catI S.locI
+/-- `O + I`. -/
+abbrev P : Ast.Expr := .mk (.ptrAdd S.O S.I S.sz S.sub) S.tP S.catP S.locP
+/-- `*(O + I)`. -/
+abbrev Lx : Ast.Expr := .mk (.deref S.P S.sb) S.tL .lvalue S.lL
+/-- `*(O + I) = R`. -/
+abbrev A : Ast.Expr := .mk (.assign S.Lx S.R) S.ty S.cat S.loc
+/-- `I`'s value. -/
+abbrev vI (T : Target) : Int := incVal T S.pre S.kl S.x S.r
+/-- The value `I` stores. -/
+abbrev wI (T : Target) : Int := convInt T S.kl S.r
+/-- `I`'s pending store. -/
+abbrev iP (T : Target) : PendStore := incPend S.bx S.n (S.wI T)
+/-- The assignment's pending store. -/
+abbrev aP : PendStore := asgLPend S.bo S.off S.bs
+/-- The object assigned. -/
+abbrev q : Ptr := .blk S.bo S.off
+/-- The memory after `I`'s store. -/
+abbrev mS (T : Target) (m : Mem) : Mem := storeMem m S.bx S.n (S.wI T)
+
+end IAS
+
+/-- **The premises of `*(O + I) = R`** (module documentation). -/
+structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
+  inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
+  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0)
+  add : addPtr m (.blk S.bo S.o0) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
+  ne : S.bo ≠ S.bx
+  vol : volFree ⟨L, a⟩ S.Lx = true
+  acc : accessOf L.target S.tL = some (S.c, S.alA)
+  slot : SlotAt m S.bo S.off S.c.size S.alA
+  enc : Mem.encode S.c S.w = some S.bs
+  val : AsgVal ⟨L, a⟩ m S.Lx S.R S.c S.w
+  agO : ∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
+  agR : ∀ e₀, Sub e₀ S.R → ValsAgree ⟨L, a⟩ (S.mS L.target m) m e₀
+  avO : LoadsAvoid ⟨L, a⟩ m S.bx S.O
+  avR : LoadsAvoid ⟨L, a⟩ m S.bx S.R
+
+/-! ### The forms -/
+
+section
+variable (L : Linked) (a : Act) (m : Mem) (S : IAS)
+
+/-- The forms of `I`, before its store. -/
+inductive IF : RExpr → Prop
+  | src : IF (.src S.I)
+  | node {kl} : PE ⟨L, a⟩ m S.lv kl → IF (.op (.incDec S.pre S.inc S.lv S.k S.ct S.fe) S.tyI [kl])
+  | pend {fp} : WAt S.bx fp → IF (.pend (S.iP L.target) (.val (.int (S.vI L.target)) fp))
+
+/-- The forms of `O + I` with `I`'s value known. -/
+inductive PV : RExpr → Prop
+  | node {kO fp} : PE ⟨L, a⟩ m S.O kO → TAvoid S.bx kO → WAt S.bx fp →
+      PV (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, .val (.int (S.vI L.target)) fp])
+  | val {fp} : WAt S.bx fp → PV (.val (.ptr S.q) fp)
+
+/-- The forms of `O + I`, in the memory before `I`'s store or after it. -/
+inductive PF : RExpr → Mem → Prop
+  | src : PF (.src S.P) m
+  | node {kO kI} : PE ⟨L, a⟩ m S.O kO → TAvoid S.bx kO → IF L a m S kI →
+      PF (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) m
+  | vd {k} : PV L a m S k → PF k (S.mS L.target m)
+  | vp {k} : PV L a m S k → PF (.pend (S.iP L.target) k) m
+
+/-- The forms of `*(O + I)` with `I`'s value known. -/
+inductive LV : RExpr → Prop
+  | node {k} : PV L a m S k → LV (.op (.deref S.P S.sb) S.tL [k])
+  | loc {fp} : WAt S.bx fp → LV (.loc S.q fp)
+
+/-- The forms of `*(O + I)`. -/
+inductive DF : RExpr → Mem → Prop
+  | src : DF (.src S.Lx) m
+  | node {k M} : PF L a m S k M → DF (.op (.deref S.P S.sb) S.tL [k]) M
+  | vd {k} : LV L a m S k → DF k (S.mS L.target m)
+  | vp {k} : LV L a m S k → DF (.pend (S.iP L.target) k) m
+
+/-- The forms of `*(O + I) = R`. -/
+inductive AF : RExpr → Mem → Prop
+  | src : AF (.src S.A) m
+  | node {kL kR M} : DF L a m S kL M → PE ⟨L, a⟩ m S.R kR → TAvoid S.bx kR →
+      AF (.op (.assign S.Lx S.R) S.ty [kL, kR]) M
+  | vp {kL kR} : LV L a m S kL → PE ⟨L, a⟩ m S.R kR → TAvoid S.bx kR →
+      AF (.pend (S.iP L.target) (.op (.assign S.Lx S.R) S.ty [kL, kR])) m
+  | done {fp} : AF (.val S.w fp) (setMem (S.mS L.target m) S.bo S.off S.bs)
+  | pA {fp} : AF (.pend S.aP (.val S.w fp)) (S.mS L.target m)
+  | pI {fp} : AF (.pend (S.iP L.target) (.val S.w fp)) (setMem m S.bo S.off S.bs)
+  | pIA {fp} : AF (.pend (S.iP L.target) (.pend S.aP (.val S.w fp))) m
+
+end
+
+/-! ### The work left -/
+
+/-- In `O + I`. -/
+def pW (O lv : Ast.Expr) : RExpr → Nat
+  | .src _ => ew O + 2 * (ew lv + 3) + 3
+  | .op _ _ [kO, kI] => W kO + 2 * incW lv kI + 2
+  | .pend _ k => pW O lv k + 1
+  | _ => 0
+
+/-- In `*(O + I)`. -/
+def dW (O lv : Ast.Expr) : RExpr → Nat
+  | .src _ => 2 * (ew O + 2 * (ew lv + 3) + 3) + 2
+  | .op _ _ [k] => 2 * pW O lv k + 1
+  | .pend _ k => dW O lv k + 1
+  | _ => 0
+
+/-- In `*(O + I) = R`. -/
+def aW (O lv R : Ast.Expr) : RExpr → Nat
+  | .src _ => 2 * (2 * (ew O + 2 * (ew lv + 3) + 3) + 2) + ew R + 3
+  | .op _ _ [kL, kR] => 2 * dW O lv kL + W kR + 2
+  | .pend _ k => aW O lv R k + 1
+  | _ => 0
+
+/-! ### `I` -/
+
+/-- **The steps of the node of `I`**, with the writes of its accesses:
+to its variable's block. -/
+theorem Inc.red_node_wat {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {k : ArithKind} {ct : QualType}
+    {b n : Nat} {s : Bool} {al : Nat} {x r : Int} {kl : IntKind}
+    (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} {ty : QualType} {kk : RExpr}
+    (hl : PE X m lhs kk) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.incDec pre inc lhs k ct fe) ty [kk]) m r' m') :
+    (∃ fp, WAt b fp ∧ r' = .val (.int (incVal X.L.target pre kl x r)) fp ∧
+        m' = storeMem m b n (convInt X.L.target kl r)) ∨
+      (∃ fp, WAt b fp ∧ r' = .pend (incPend b n (convInt X.L.target kl r)) (.val (.int (incVal X.L.target pre kl x r)) fp) ∧
+        m' = m) := by
+  have hwp : ∀ st v fp, r' = .pend st (.val v fp) → WAt b fp := by
+    intro st v fp he
+    subst he
+    generalize hr' : RExpr.pend st (.val v fp) = r'' at hred
+    cases hred
+    all_goals first | (cases hr'; done) | skip
+    case defer =>
+      simp only [RExpr.pend.injEq, RExpr.val.injEq] at hr'
+      obtain ⟨-, -, rfl⟩ := hr'
+      obtain ⟨-, -, hlast, hr⟩ := h.red_val hl ‹Red _ _ _ (.val _ _) _›; exact wat_of_last hlast rfl hr
+    all_goals exact absurd (getElem_singleton_pend ‹_›) (fun he => by subst he; exact hl.not_pend)
+  rcases h.red_node hl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+  · obtain ⟨-, -, hlast, hr⟩ := h.red_val hl hred
+    exact .inl ⟨fp, wat_of_last hlast rfl hr, rfl, rfl⟩
+  · exact .inr ⟨fp, hwp _ _ _ rfl, rfl, rfl⟩
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
+
+theorem IF.not_done {k : RExpr} (h : IF L a m S k) : k.done = none := by cases h <;> rfl
+
+theorem IF.wat {k : RExpr} (h : IF L a m S k) : WAt S.bx k.touched := by
+  cases h with
+  | src => exact wat_nil
+  | node hl => simpa [RExpr.touched, touchedList] using wat_reads (bx := S.bx) hl.reads
+  | pend hf => simpa [RExpr.touched] using hf
+
+theorem IF.nc {k : RExpr} (h : IF L a m S k) : ¬ ExprConflict k := by
+  cases h with
+  | src => exact not_exprConflict_src
+  | node hl => exact not_exprConflict_single hl
+  | pend => exact not_exprConflict_pend
+
+theorem IF.not_loc {k : RExpr} (h : IF L a m S k) : ∀ p fp, k ≠ .loc p fp := by
+  intro p fp he; cases h <;> cases he
+
+theorem IF.not_pendLift {k : RExpr} (h : IF L a m S k) {st : PendStore} {e : RExpr} (he : k = .pend st e) :
+    st = S.iP L.target ∧ ∃ fp, e = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp := by
+  cases h <;> cases he; exact ⟨rfl, _, rfl, ‹_›⟩
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem IF.inert {k r₀ x k' : RExpr} (h : IF L a m S k) (hp : Plug k r₀ x k') : Inert L a m r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hl =>
+    rcases plug_single hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩
+    · exact hS.inc.inert_node hl
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hl; exact he₀.inert
+  | pend =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+
+theorem IF.inertRet {k r₀ x k' : RExpr} (h : IF L a m S k) (hp : PlugRet k r₀ x k') : Inert L a m r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hl =>
+    rcases plugRet_single hp with rfl | ⟨_, hp'⟩
+    · exact hS.inc.inert_node hl
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hl; exact he₀.inert
+  | pend =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+
+/-- **The steps of `I`**: to another of its forms, with less work left,
+or to its value, the store made. -/
+theorem IF.step {k r₀ x k' : RExpr} {m' : Mem} (h : IF L a m S k) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ m x m') :
+    (m' = m ∧ IF L a m S k' ∧ incW S.lv k' < incW S.lv k) ∨
+      (∃ fp, k' = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp ∧ m' = S.mS L.target m) := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      have hl : Good ⟨L, a⟩ m S.lv := by
+        obtain ⟨rr, t, l, he, hb, -⟩ := hS.inc.var
+        rw [he]; exact .inr (.inl ⟨rr, t, l, rfl, by simp [hb]⟩)
+      exact .inl ⟨rfl, .node (.src hl), by simp [incW, Wl, W]⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kk hl =>
+    rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨kk', hp'', rfl⟩
+    · rcases hS.inc.red_node_wat hl hred with ⟨fp, hf, rfl, rfl⟩ | ⟨fp, hf, rfl, rfl⟩
+      · exact .inr ⟨fp, rfl, hf, rfl⟩
+      · exact .inl ⟨rfl, .pend hf, by simp [incW]⟩
+    · obtain ⟨e₀, he₀, back⟩ := plug_PE hp'' hl
+      obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+      have := plug_W hp'' hw
+      exact .inl ⟨rfl, .node (back hx), by simp [incW, Wl]; omega⟩
+  | @pend fp hf =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hS.inc.red_pend hred
+      exact .inr ⟨fp, rfl, hf, rfl⟩
+    | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+
+/-- `I` has a step. -/
+theorem IF.exists {k : RExpr} (h : IF L a m S k) :
+    ∃ r₀ x k' m', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ m x m' ∧ r₀.isBuiltin = false := by
+  obtain ⟨blk, hb, hok⟩ := cellAt_of_cellVal hS.inc.cell
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node kk hl =>
+    cases hdl : kk.done with
+    | none =>
+      obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hl hdl
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, he₀.not_builtin⟩
+    | some _ =>
+      obtain ⟨r', m'', hred⟩ := hS.inc.red_exists (pre := S.pre) (fe := S.fe) (ty := S.tyI) hl (by simp [hdl])
+        hS.inc.cell
+      exact ⟨_, _, _, _, .here, hred, rfl⟩
+  | pend => exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb) hok.2.1, rfl⟩
+
+end
+
+end VerifiedCC.Logic
