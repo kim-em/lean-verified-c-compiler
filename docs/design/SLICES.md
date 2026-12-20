@@ -869,7 +869,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   buf[8]`, recorded alignment 1, unless a placement or a comparison has
   fixed its alignment) has no step, where C17 defines the placements
   that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-  (blocking, issue #433), a class already admitted through a checked
+  (blocking, issue #925), a class already admitted through a checked
   conversion from an equal-alignment source. Through `void *`
   (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
   later operation that needs the alignment (an `int` load), not at a
@@ -1623,7 +1623,8 @@ in `tests/run.sh`, each checked by its message, and
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
 The intake accepts objects whose type is an array of arrays of an
-integer or pointer type of the slice, to any depth (`int m[2][3]`,
+integer or pointer type of the slice (and since #869 of an unqualified
+`float` or `double`, docs/design/FLOATS.md section 17), to any depth (`int m[2][3]`,
 `unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
 (`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
 state_t[4][4]`), with what C17 does with them: the decay of an array of
@@ -1636,7 +1637,8 @@ while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it 
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
-  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  target only, never a value's type (as `Slice.Ty.flt` is, since #869,
+  for an unqualified `float` or `double` element or target). `Slice.QualType.elem?` gives it: a
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and

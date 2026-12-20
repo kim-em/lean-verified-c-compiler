@@ -3496,10 +3496,14 @@ sixth review of PR #142).
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
 
 `Linked.Resolves` and what it requires (`Linked.ResolveOK`), in
-`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. The compiler's
-slice still refuses every inline-only definition, and every attribute on
-a definition or on a declaration that a definition refers to (it does
-not look at other declarations).
+`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. When these
+mutations were added (semantics first), the compiler's slice refused
+every inline-only definition, and every attribute on a definition or on
+a declaration that a definition refers to (it does not look at other
+declarations). It still refuses those it checks (`Slice.checkAt`
+checks `Program.functions`; an inline definition in `sharedFunctions`
+is not checked, `FrozenTests.sharedVlaSrc`), and of the attributes it
+now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -7982,3 +7986,20 @@ after a stored address as its witness (`void *a[2] = {a, (a[0] = 0,
 `s1-self-write-any` and the two `checkCompInit` hunks the merge moved
 (`m4s-r1-union-init`, `m4s-r3-comp-init-struct`): 8/8 killed by their
 named tests.
+
+## Arrays of floating types and pointers to them (#869)
+
+`Slice.Ty.flt` is a pointer's target and an array's element only
+(docs/design/FLOATS.md, section 17). The mutations drop the floating
+case of `QualType.elem?` (so `double *` is refused) and of
+`QualType.object?` (so `double a[2]` is refused), miscount an array of
+`float`, and give `Ty.size` of a floating element the wrong value, so
+`checkAlign` refuses the type's own alignment. Registered and run once
+on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl869-elem-double` | Frontend/Slice | QualType.elem?: `double` is no element, so a pointer to `double` is refused | tests/lean/IntakeTests `flt_ptr_slice` | the floating-pointer `#guard`s |
+| `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
+| `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
+| `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |

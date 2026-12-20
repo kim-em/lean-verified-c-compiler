@@ -126,7 +126,8 @@ theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice
     simp only [QualType.erase, CType.erase, Slice.QualType.elem?] at ih ⊢; rw [ih]
   | .mk (.function f) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
   | .mk (.atomic b sz al) q w => by simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
-  | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.float _) q w | .mk (.complex _) q w
+  | .mk (.float k) q w => by cases k <;> simp [QualType.erase, CType.erase, Slice.QualType.elem?]
+  | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.complex _) q w
   | .mk (.composite _) q w | .mk .nullptr q w => by
     simp [QualType.erase, CType.erase, Slice.QualType.elem?]
 end

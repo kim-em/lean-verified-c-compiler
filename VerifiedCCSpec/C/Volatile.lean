@@ -10,7 +10,7 @@ import VerifiedCCSpec.C.Subobject
 Which bytes of an object are those of its volatile-qualified subobjects
 (`volRanges`). The block of an object records those bytes
 (`Mem.Block.volatile`). An access through a non-volatile lvalue to an
-object defined `volatile` is undefined (C17 6.7.3p6, `RedUB.volObj`;
+object defined `volatile` is undefined (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`;
 docs/C-SEMANTICS.md, *Volatile accesses*): judged by the designation
 when the lvalue names its object (`VolTouch`, `namedObj`: `u.i = 1`
 beside a volatile `u.v` touches nothing, though the two share bytes),

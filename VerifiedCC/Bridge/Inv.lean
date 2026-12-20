@@ -270,13 +270,14 @@ below the stack, the units' defined objects, their functions; the stack
 itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
-function of the environment that they declare), which the flat machine
-then treats as not writable by the program (`Cfg.writableB`). The source
-rejects both through the image's area (`EnvSpec.imageArea`,
-`Mem.EnvBadOps.allocBad`), which `Bridge.Correct` asks to cover them
-(`ImageAreaOK`): the C semantics knows no layout and no stack, and would
-otherwise accept an allocation over a block of the units it has not
-revealed, over the stack, or over a symbol that has no block (a
+function of the environment that they declare); in the flat machine
+that leaves each byte there as writable as it was (`Cfg.writableB`).
+The source rejects both allocations through the image's area
+(`EnvSpec.imageArea`, `Mem.EnvBadOps.allocBad`), which `Bridge.Correct`
+asks to cover them (`ImageAreaOK`): the C semantics knows no layout and
+no stack, and `Mem.ValidAddr` alone could accept an allocation over an
+unrevealed block of the units that no placement constraint pins, over
+the stack, or over a symbol that has no block (a
 declaration the units do not use, which `Cfg.syms` leaves out, as
 `C.Linked.syms` does, but the layout places, `FlatLayout.WF.sym`). -/
 

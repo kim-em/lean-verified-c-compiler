@@ -43,7 +43,16 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   the shared two-unit fixture's `int table[4]`, and, since aggregates PR
   C, arrays of such arrays, to any depth (`int m[2][3]`,
   `QualType.object?`); pointers may point to those arrays (`Ty.arr`:
-  `int (*)[3]`, the type `m` decays to, `QualType.elem?`).
+  `int (*)[3]`, the type `m` decays to, `QualType.elem?`). Since #869,
+  with or without the floats flag, objects may be arrays, to any depth,
+  of unqualified `float` and `double`, and pointers may point to those
+  and to unqualified `float` and `double` (`Ty.flt`, never a value's
+  type: `QualType.slice?` gives no floating type), as storage and
+  addresses; their floating values, and a floating element's
+  designator, need the flag. A structure's or a union's floating array
+  member is initialised by stores at its elements' offsets (an
+  automatic initialisation through an array of arrays is refused for
+  every element type, `rowsOnPath`) and, with the flag, subscripted.
   Objects may also be structures and unions, and one-dimensional arrays
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
@@ -57,8 +66,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
   (a structure or union member of such a type is carried by its enclosing
   aggregate, as any member is), no
-  structure or union parameters or results, no enums, floating types or
-  function pointers, no complex or atomic types, no variable length
+  structure or union parameters or results, no enums, floating values
+  or scalar objects (without the flag) or function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -224,13 +233,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   arithmetic, comparisons, negation, truth values and conversions (to and
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
-  floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins, a file-scope `#pragma STDC
-  FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
-  may be of a floating type: its elements are initialised by stores at
-  their offsets (an automatic initialisation through an array of arrays
-  is refused for every element type, `rowsOnPath`), but no expression
-  reaches them (that takes a pointer to a floating type). `check`, the intake of the
+  floating computation type, and the element reads and writes of the
+  floating arrays below. Not: qualified ones, the floating builtins, a file-scope
+  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 
@@ -314,6 +319,11 @@ inductive Ty where
   -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
   -- type `int a[2][3]` decays to), never a value's type.
   | arr (t : Ty) (n : Nat)
+  -- `float` or `double` (#869), unqualified (`plainQuals`): as a
+  -- pointer's target (`double *`) or an array's element (`double a[4]`,
+  -- `QualType.object?`) only, never a value's type. A floating scalar is
+  -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
+  | flt (k : FloatKind)
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
@@ -322,7 +332,8 @@ is never a scalar of the slice (`comp` is only a pointer's target), so
 its entry here is a placeholder, and so are `void`'s and an array's
 (`arr`, also only a pointer's target).
 An `arr`'s value is never read: the readers of `Ty.size` are
-`checkAlign` (of `QualType.object?`'s element, a slice type) and
+`checkAlign` (of `QualType.object?`'s element, a slice type or, since
+#869, `flt`, whose size is its type's) and
 `accessSize` (of `QualType.slice?`), and `QualType.slice?` is never an `arr`
 (`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
 and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
@@ -336,6 +347,8 @@ def Ty.size : Ty → Nat
   -- A placeholder, as for `comp`: an array is only a pointer's target
   -- (its size is `C.objSize`'s, which nothing here reads).
   | .arr _ _ => 1
+  -- Read by `checkAlign`, for an array of a floating type (`object?`).
+  | .flt k => (Target.x86_64_linux.floatLayout k).size
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -393,9 +406,10 @@ end
 
 mutual
 /-- The slice type of a `CType` (without its own qualifiers), if it has one.
-A pointer's target is a slice type, a structure or union, `void`, or an
-array of the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR
-C). -/
+A pointer's target is a slice type, a structure or union, `void`, an
+unqualified `float` or `double` (`Ty.flt`, since #869), or an array of
+the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C, and
+`double (*)[3]`). -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
@@ -412,7 +426,8 @@ def QualType.slice? : QualType → Option Ty
 target (aggregates PR C, arrays of arrays): a slice type, or an array,
 with the slice's qualifiers, of a positive, fixed number of such
 elements (`Ty.arr`; C17 6.7.6.2p3: `int a[2][3]` is an array of two
-arrays of three `int`s, to any depth). Not an array of structures or
+arrays of three `int`s, to any depth), or since #869 an unqualified
+`float` or `double` (`Ty.flt`), though that is no `QualType.slice?`. Not an array of structures or
 unions (`QualType.compObject?` has the one-dimensional ones), of
 unknown or variable length, or of length 0 (a GNU extension). The
 frontend keeps an array's qualifiers on its element type, so `const int
@@ -420,6 +435,10 @@ frontend keeps an array's qualifiers on its element type, so `const int
 def QualType.elem? : QualType → Option Ty
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none
+  -- `float` and `double`, unqualified (#869; `QualType.flt?`), so that
+  -- `CType.slice?` has `double *` and `object?`'s arrays decay.
+  | .mk (.float .float) q _ => if plainQuals q then some (.flt .float) else none
+  | .mk (.float .double) q _ => if plainQuals q then some (.flt .double) else none
   -- `QualType.slice?`, unfolded (so that the recursion is structural).
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
@@ -428,15 +447,23 @@ end
 
 The floating types are checked with `floats := true` only
 (docs/design/FLOATS.md, *Status (floats PR 3b-1)*): `float` and `double`
-(binary32 and binary64, `C.fltFmt`), unqualified. They are not `Ty`s:
-`QualType.slice?` has none, so the checks with `floats := false`, the
-language the compiler accepts (`check`, `InSlice`), are those of the
-integer slice, unchanged.
+(binary32 and binary64, `C.fltFmt`), unqualified. They are not values'
+`Ty`s: `QualType.slice?` has none, so the checks with `floats := false`
+are those of the integer slice for every value. The language the
+compiler accepts (`check`, `InSlice`) is `floats := true` since #692's
+S3b.
 
-The floats slice has floating scalars only: objects of a floating type,
-not arrays of them, and no pointers to floating types (`QualType.slice?`
-has no pointer to a type that is not a `Ty`). Those need a `Ty` of
-floating type, a later step. -/
+Since #869 the slice also has arrays of unqualified `float` and `double`
+(`QualType.object?`) and pointers to them (`QualType.elem?`), through
+`Ty.flt`, which is only a pointer's target or an array's element, so
+that `QualType.slice?` still gives no floating type. The floating values
+an element access reads or writes are checked with `floats` only, as a
+scalar's (`Typed.nodeF`); without it these types are storage and
+addresses alone. Not every address: `checkExpr` checks the type of
+every designator (`var`, `deref`, `member`) with `checkObjTy`, which
+refuses a floating scalar without the flag, so a floating element's
+designator is refused there even under `&` (`&a[1]`, `&*p`), while
+`a + 1` and `p` are not. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
@@ -452,7 +479,8 @@ def QualType.flt? : QualType → Option FloatKind
 def fltAlign (k : FloatKind) : Nat := (Target.x86_64_linux.floatLayout k).align
 
 /-- The object types of the slice: a slice type, or an array of a
-positive, fixed number of elements of a slice type or, since aggregates
+positive, fixed number of elements of a slice type, of an unqualified
+`float` or `double` (`Ty.flt`, since #869) or, since aggregates
 PR C, of such arrays, to any depth (`int a[2][3]`; the frontend keeps an
 array's qualifiers on its element type). The result is the scalar
 element type and the number of scalar elements, in all dimensions (`1`
@@ -461,6 +489,12 @@ for a scalar; `(int, 6)` for `int [2][3]`, whose layout is that of
 An array decays to a pointer to the type `QualType.elem?` gives of its
 element (`checkConv`: `int [2][3]` to `.ptr (.arr (.int .int) 3)`). -/
 def QualType.object? : QualType → Option (Ty × Nat)
+  -- An array of `float` or `double`, unqualified (#869; `QualType.flt?`).
+  -- A floating scalar is not an `object?` (it is `flt?`'s).
+  | .mk (.array (.mk (.float .float) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, n) else none
+  | .mk (.array (.mk (.float .double) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .double, n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.object? e).map (fun (t, m) => (t, n * m)) else none
   | t => (QualType.slice? t).map (·, 1)
@@ -491,9 +525,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, the float and double pointed to unqualified)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -504,9 +538,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, the float and double elements and pointees unqualified)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be
@@ -1411,7 +1445,7 @@ misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
 that some permitted placement misaligns has no step, though C17 defines
 the conversion in the placements that align it (an unrevealed `unsigned
 char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
-C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #433), a class the
+C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #925), a class the
 intake already admitted through a checked conversion from a source of
 equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
 *`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
@@ -2903,9 +2937,10 @@ def CType.boolHeld : CType → Bool
   | _ => false
 
 mutual
-/-- The type holds a type the semantics does not model at any depth
-through pointers, arrays and function types: a complex or atomic type
-(the semantics has no values of either: a restriction). -/
+/-- The type holds a type the slice does not admit at any depth
+through pointers, arrays and function types: a complex or atomic type.
+The semantics has rules for both (`Complex.lean`, `Atomic.lean`); the
+slice refuses them until the compiler supports them: a restriction. -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -3217,7 +3252,7 @@ aligned in all of them converts and one misaligned in all of them is
 undefined, as in C17 (6.3.2.3p7); a value that some permitted placement
 misaligns has no step, where C17 defines the placements that align it
 (SemTestsR1 `direct_struct_unrevealed_ub`): less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue
-#433), a class already admitted through a checked conversion from a
+#925), a class already admitted through a checked conversion from a
 source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
 spelling is more defined. `checkBackCast`'s recognised forms still
@@ -3445,7 +3480,9 @@ While a byte still holds `.undef`:
   a by-value entry (`deepAll` fails too; completeness is
   `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
-  a character, `_Bool` or enumerated type) of a member any of whose
+  a character, `_Bool` or enumerated type), or a floating read
+  (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
+  of an element of its floating array member), of a member any of whose
   bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
   (arithmetic, a comparison, a branch, passing or returning it) is
   undefined where C17 gives an unspecified value (a copy into an object of
@@ -3512,8 +3549,12 @@ member naming an enumerated type, or holding a complex or atomic type
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
-type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
-but not of those reached through a pointer member. An unused declaration's type
+type with its compatible integer type too, 6.7.2.2p4), so the comparison
+is not what this keeps out: the semantics has no load of an enumerated
+member object, and the slice admits no complex or atomic type until the
+compiler supports them (`CType.unmodelled`). `memberOk` keeps these
+members out of the entries held by value but not of those reached
+through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
