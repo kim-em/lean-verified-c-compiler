@@ -54,10 +54,11 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-! ### A statement of an operand's code -/
 
-/-- The first statements of a head's own code: an instruction or an
-`ite`. -/
+/-- The first statements of a head's own code: an instruction other than
+a volatile access, or an `ite`. -/
 def CodeHead : St → Prop
-  | .instr _ | .ite .. => True
+  | .instr i => Cfg.isVol i = false
+  | .ite .. => True
   | _ => False
 
 section
@@ -73,10 +74,11 @@ theorem HeadOf.cons {c : List St} (h : HeadOf c) : ∃ s rest, c = s :: rest ∧
   | nil => exact h.elim
   | cons s rest => exact ⟨s, rest, rfl, h⟩
 
-theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overflow.setsFrom n es ++ [.instr i]) := by
+theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) (hv : Cfg.isVol i = false) :
+    HeadOf (Overflow.setsFrom n es ++ [.instr i]) := by
   cases es with
-  | nil => exact trivial
-  | cons e es => obtain ⟨t, e⟩ := e; exact trivial
+  | nil => exact hv
+  | cons e es => obtain ⟨t, e⟩ := e; first | exact rfl | exact trivial
 
 /-- **A head's own code starts with an instruction or an `ite`**, or is
 the `trap` of `__builtin_trap()`; at either flag. -/
@@ -86,20 +88,20 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
   | cond h =>
     left
     cases h with
-    | logAnd _ hc | logOr _ hc | condVoid _ _ hc | condVal _ _ hc => cases hc <;> exact trivial
-    | _ => exact trivial
+    | logAnd _ hc | logOr _ hc | condVoid _ _ hc | condVal _ _ hc => cases hc <;> first | exact rfl | exact trivial
+    | _ => first | exact rfl | exact trivial
   | ptrConv h =>
     left
     cases h with
-    | conv _ _ hx => cases hx <;> exact trivial
-    | neg => exact trivial
-  | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _
-  | copy h => left; cases h <;> exact trivial
-  | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
-  | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
+    | conv _ _ hx => cases hx <;> first | exact rfl | exact trivial
+    | neg => first | exact rfl | exact trivial
+  | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl
+  | copy h => left; cases h <;> first | exact rfl | exact trivial
+  | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
+  | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
-  | fltConv _ _ _ _ hst _ => left; cases hst <;> exact trivial
-  | _ => exact .inl trivial
+  | fltConv _ _ _ _ hst _ => left; cases hst <;> first | exact rfl | exact trivial
+  | _ => left; first | exact rfl | exact trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
 is one in a C memory equal to it but for `extDefs`. -/
@@ -146,9 +148,11 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
+    | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
+    | volUB hv => rw [show Cfg.isVol i = false from hs] at hv; cases hv
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
@@ -210,7 +214,7 @@ theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comp
   have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
-    trivial, fun _ h => by cases h; rfl, ?_⟩
+    rfl, fun _ h => by cases h; rfl, ?_⟩
   rcases MLAt.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩

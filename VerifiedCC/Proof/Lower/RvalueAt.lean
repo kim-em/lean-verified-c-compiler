@@ -585,6 +585,33 @@ theorem expr_node {n : ExprNode} {ty : QualType} {c l} (h : Typed.expr Y (.mk n 
     · exact .inr ⟨rfl, h⟩
     · exact .inl h
 
+/-- A scalar assignment's operands' typing facts, at either flag (a
+structure assignment is excluded by the lvalue's type). -/
+theorem expr_assignScalar {lv rv : Ast.Expr} {ty : QualType} {c l}
+    (h : Typed.expr Y (.mk (.assign lv rv) ty c l) fl = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.expr Y rv fl = true := by
+  rcases expr_node h with h' | ⟨rfl, h'⟩
+  · obtain ⟨g₁, -, g₂, -⟩ := node'_assignScalar h' hk
+    exact ⟨g₁, g₂⟩
+  · simp only [Typed.nodeF, Bool.and_eq_true] at h'
+    exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+
+/-- A structure assignment's typing facts, at either flag (the floats
+slice's assignment is of a floating lvalue). -/
+theorem expr_assignAgg {lv e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c' l'} {ty : QualType} {c l} {k : Nat}
+    (h : Typed.expr Y (.mk (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty c l) fl = true)
+    (hk : lv.ty.ty = .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.lvalue Y e fl = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe) rty c' l') ty fl = true := by
+  rcases expr_node h with h' | ⟨rfl, h'⟩
+  · exact node'_assignAgg h' hk
+  · exfalso
+    obtain ⟨ln, ⟨t, q, w⟩, lc, ll⟩ := lv
+    simp only [Ast.Expr.ty, QualType.ty] at hk
+    subst hk
+    simp only [Typed.nodeF, Bool.and_eq_true] at h'
+    exact Bool.false_ne_true h'.1.1.1.2
+
 mutual
 /-- **Expressions**: lowering a `Typed` expression succeeds, at either
 flag. -/

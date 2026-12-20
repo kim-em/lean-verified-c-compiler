@@ -200,6 +200,29 @@ run = true
 args = ["-cq", "9"]
 
 [[program]]
+name = "nauty-dreadnaut"
+title = "nauty 2.9.3 dreadnaut (sparse graph isomorphism: sparse nauty and Traces)"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# The units the release's makefile.basic and makefile.in link dreadnaut
+# from (its link command: dreadnaut.c with naututil, nautinv, gtools,
+# traces and the nauty objects nauty, nautil, nausparse, naugraph,
+# schreier and naurng; gtnauty is only a prerequisite, not linked), each
+# built there with no defines (CFLAGS alone), as here.
+srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
+        "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
+incs = ["."]
+defs = []
+link = true
+run = true
+# Isomorphism of sparse graphs, with nauty in dreadnaut's sparse mode
+# (nausparse.c) and with Traces (traces.c): what the script does, and why
+# its statistics go to /dev/null, is in its generator,
+# scripts/tracker/packages/nauty/dreadnaut-sparse.py.
+stdin = "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
+
+[[program]]
 name = "quake"
 title = "Quake (WinQuake, null drivers; linked, not run)"
 kind = "software"
@@ -438,8 +461,9 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). mandel relies on the intake naming the
-# operand type of a refused comparison ('double', so floats); a result
+# later stages may refuse it). dsum, the floats demo since #692's S3b
+# (mandel, the demo before it, compiles), relies on the intake naming the
+# array of double and the pointer to double it is refused for; a result
 # with aggregates for it is a regression.
 
 [[program]]
@@ -509,6 +533,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["mandel.c"]
+link = true
+run = true
+
+[[program]]
+name = "dsum"
+title = "Mean of an array of doubles"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dsum.c"]
 link = true
 run = true
 witness = "floats"
@@ -699,7 +733,7 @@ witness = "names"
 
 [[program]]
 name = "states"
-title = "Vending machine (an initialiser naming a constant)"
+title = "Vending machine (a remainder folded in an initialiser)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"

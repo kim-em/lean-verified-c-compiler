@@ -41,9 +41,9 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The functions and objects the unit uses pass the slice's checks
   (`Slice.check`, `SliceRefs.used_refs`). -/
   funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
-    (Slice.checkFunction d).rejections.isEmpty = true
+    (Slice.checkFunction d true).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
-    (Slice.checkGlobal g).rejections.isEmpty = true
+    (Slice.checkGlobal g true).rejections.isEmpty = true
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
@@ -51,7 +51,7 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
 structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
-  check : (checkExpr e d).rejections.isEmpty = true
+  check : (checkExpr e d true).rejections.isEmpty = true
   comp : (compExpr X.P.composites e).rejections.isEmpty = true
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
@@ -59,7 +59,7 @@ structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
 theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
-    (hc : (checkExpr x d').rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
+    (hc : (checkExpr x d' true).rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
 
@@ -71,16 +71,18 @@ theorem compNode_of {cs : Array Composite} {n : ExprNode} {ty : QualType} {c : V
   simpa only [compExpr] using h
 
 /-- An object type of the slice: a scalar, structure or union, or an
-array of either (`Slice.checkObjTy`). -/
+array of either, or a floating type of the floats slice
+(`Slice.checkObjTy` with `floats`). -/
 def ObjTy (q : QualType) : Prop :=
-  (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true
+  (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true ∨
+    (Slice.QualType.flt? q).isSome = true
 
 /-- `Typed`'s fact of an expression: as a value, `Typed.expr`, of a slice
 type or `void`; as a designator, `Typed.lvalue`, of an object type of
 the slice. -/
 def Res (X : Typed.Ctx) (e : Expr) : Prop :=
-  (e.cat = .rvalue → Typed.expr X e = true ∧ ValTy e.ty) ∧
-    (e.cat = .lvalue → Typed.lvalue X e = true ∧ ObjTy e.ty)
+  (e.cat = .rvalue → Typed.expr X e true = true ∧ ValTy e.ty) ∧
+    (e.cat = .lvalue → Typed.lvalue X e true = true ∧ ObjTy e.ty)
 
 /-! ### Types of the slice -/
 
@@ -117,14 +119,14 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
   all_goals simp [Slice.QualType.compObject?] at h
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals compObject_quals
+  h.elim object_quals fun h => h.elim compObject_quals fun h => by rw [flt_quals h]; rfl
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
-    (h : (Slice.checkObjTy loc w q).rejections.isEmpty = true) : ObjTy q := by
+    (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
   unfold Slice.checkObjTy at h
   unfold ObjTy
   cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
-    simp_all [reject_ne]
+    cases hf : Slice.QualType.flt? q <;> simp_all [reject_ne]
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
@@ -138,26 +140,40 @@ theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualTyp
 theorem isIntTy_of {q : QualType} {P : Program} (h : ValTy q) (hk : Check.isIntegerTy P q.ty = true) :
     Typed.qIsIntTy q = true := by
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hk
-  rcases h with h | h
+  rcases h with h | h | h
   · rw [(void_quals h).2] at hk; simp [Check.intKindOf] at hk
   · simp [Typed.qIsIntTy, slice_int h hk]
+  · obtain ⟨k', hk'⟩ := Option.isSome_iff_exists.1 h
+    rw [(flt_parts hk').2.1] at hk; simp [Check.intKindOf] at hk
 
 theorem isPtr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true) : Typed.qIsPtr q = true := by
-  rcases h with h | h
+  rcases h with h | h | h
   · rw [(void_quals h).2] at hp; cases hp
+  rotate_left
+  · obtain ⟨k', hk'⟩ := Option.isSome_iff_exists.1 h
+    rw [(flt_parts hk').2.1] at hp; cases hp
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
     rcases Lower.ctype_slice ht with ⟨k', -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · cases hp
     · simp [Typed.qIsPtr, hτ]
 
-theorem isScalar_of {q : QualType} {T : Target} {P : Program} (h : ValTy q) (hs : Check.isScalarTy T P q.ty = true) :
-    (Slice.QualType.slice? q).isSome = true := by
-  rcases h with h | h
+/-- A scalar value: of a slice type or, with `floats`, of a floating type. -/
+theorem isScalarF_of {q : QualType} {T : Target} {P : Program} (h : ValTy q) (hs : Check.isScalarTy T P q.ty = true) :
+    ((Slice.QualType.slice? q).isSome || (Slice.QualType.flt? q).isSome) = true := by
+  rcases h with h | h | h
   · rw [(void_quals h).2] at hs
     simp [Check.isScalarTy, Check.isArithTy, Check.isRealTy, Check.isIntegerTy, Check.intKindOf,
       Check.isComplexTy] at hs
-  · exact h
+  · simp [h]
+  · simp [h]
+
+/-- A scalar value that is not floating has a slice type. -/
+theorem isScalar_of {q : QualType} {T : Target} {P : Program} (h : ValTy q) (hs : Check.isScalarTy T P q.ty = true)
+    (hf : (Slice.QualType.flt? q).isSome = false) : (Slice.QualType.slice? q).isSome = true := by
+  have := isScalarF_of h hs
+  simp only [hf, Bool.or_false] at this
+  exact this
 
 /-! ### The slice's checks of an expression -/
 
@@ -185,7 +201,7 @@ other than `__builtin_memcpy` and a structure assignment
 (`Slice.isAggAssign`). -/
 theorem checkExpr_disc {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool)
     (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false) :
-    checkExpr (.mk n ty c loc) d = checkExpr (.mk n ty c loc) := by
+    checkExpr (.mk n ty c loc) d true = checkExpr (.mk n ty c loc) false true := by
   cases d
   · rfl
   · cases n
@@ -211,46 +227,58 @@ theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : Value
     cases b
     case memcpy =>
       unfold checkExpr at h
+      split at h
+      · rename_i heq; cases heq
       split at h <;> simp [reject_ne] at h
     all_goals rfl
   all_goals rfl
 
 /-- The form of an expression the slice's checks admit is in the slice,
-whether or not its value is discarded. -/
+whether or not its value is discarded, unless it is a floating constant
+(which `checkExpr` with `floats` checks first). -/
 theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
-    (h : (checkExpr (.mk n ty c loc) d).rejections.isEmpty = true) : Slice.ExprNode.forbidden? n = none := by
+    (h : (checkExpr (.mk n ty c loc) d true).rejections.isEmpty = true)
+    (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
+    Slice.ExprNode.forbidden? n = none := by
   unfold checkExpr at h
+  split at h
+  · exact absurd rfl (hn _)
   cases hf : Slice.ExprNode.forbidden? n with
   | some r => rw [hf] at h; simp [reject_ne] at h
   | none => rfl
 
-/-- **What `checkExpr` says of one node**: its form is in the slice, its
-operands' checks (`checkNode`) find nothing, and it has a slice type or
-`void`, or, a designator, an object type of the slice. -/
+/-- **What `checkExpr` says of one node** other than a floating constant:
+its form is in the slice, its operands' checks (`checkNode`) find
+nothing, and it has a slice type, a floating type or `void`, or, a
+designator, an object type of the slice. -/
 theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (h : (checkExpr (.mk n ty c loc)).rejections.isEmpty = true) :
-    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n).rejections.isEmpty = true ∧
+    (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
+    (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
+    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n true).rejections.isEmpty = true ∧
       ((Desig n ∧ ObjTy ty) ∨ (¬ Desig n ∧ ValTy ty)) := by
+  have hf0 := forbidden_none h hn
   unfold checkExpr at h
-  cases hf : Slice.ExprNode.forbidden? n with
-  | some r => rw [hf] at h; simp [reject_ne] at h
-  | none =>
-    rw [hf] at h
-    simp only at h
-    split at h
-    all_goals first
-      | (simp [reject_ne] at h; done)
-      | (rw [rej_append, isEmpty_append] at h
-         exact ⟨rfl, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
-      | (split at h
-         · rename_i hv
-           refine ⟨rfl, h, .inr ⟨fun hd => ?_, ?_⟩⟩
-           · unfold Desig at hd; split at hd <;> simp_all
-           simp only [Bool.or_eq_true] at hv
-           exact hv
-         · split at h
-           · simp [reject_ne] at h
-           · unfold Slice.checkTy at h
+  split at h
+  · exact absurd rfl (hn _)
+  rw [hf0] at h
+  simp only at h
+  split at h
+  all_goals first
+    | (simp [reject_ne] at h; done)
+    | (rw [rej_append, isEmpty_append] at h
+       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
+    | (split at h
+       · rename_i hv
+         refine ⟨hf0, h, .inr ⟨fun hd => ?_, ?_⟩⟩
+         · unfold Desig at hd; split at hd <;> simp_all
+         simp only [Bool.or_eq_true] at hv
+         exact hv.elim (fun h => h.elim .inl (fun h => .inr (.inl h))) (fun h => .inr (.inr h))
+       · split at h
+         · simp [reject_ne] at h
+         · unfold Slice.checkTy at h
+           split at h
+           · exfalso; simp_all
+           · simp only at h
              split at h
              · exfalso; simp_all
              · simp [reject_ne] at h)
@@ -269,15 +297,23 @@ theorem slice_void {q : QualType} (hv : q.ty = .void) : Slice.QualType.slice? q 
   simp only [QualType.ty] at hv; subst hv
   simp [Slice.QualType.slice?, Slice.CType.slice?]
 
+theorem flt_of_ty {q : QualType} (h : ∀ k, q.ty ≠ .float k) : (Slice.QualType.flt? q).isSome = false := by
+  rw [flt_none h]; rfl
+
 theorem ValTy.void {q : QualType} (h : ValTy q) (hv : q.ty = .void) : isVoidTy q = true := by
-  rcases h with h | h
+  rcases h with h | h | h
   · exact h
   · rw [slice_void hv] at h; cases h
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    rw [(flt_parts hk).2.1] at hv; cases hv
 
-theorem ValTy.slice {q : QualType} (h : ValTy q) (hv : q.ty ≠ .void) : (Slice.QualType.slice? q).isSome = true := by
-  rcases h with h | h
+/-- A value type other than `void` and the floating types is a slice type. -/
+theorem ValTy.slice {q : QualType} (h : ValTy q) (hv : q.ty ≠ .void) (hf : (Slice.QualType.flt? q).isSome = false) :
+    (Slice.QualType.slice? q).isSome = true := by
+  rcases h with h | h | h
   · exact absurd (void_quals h).2 hv
   · exact h
+  · rw [hf] at h; cases h
 
 theorem erase_eq_void {t : CType} (h : t.erase = .void) : t = .void := by
   cases t <;> simp_all [CType.erase]
@@ -291,8 +327,9 @@ theorem ValTy.slice_eq {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h : a.ty.
 
 theorem slice_int_of {q : QualType} {k : IntKind} {P : Program} (h : ValTy q) (hk : Check.intKindOf P q.ty = some k) :
     Slice.QualType.slice? q = some (.int k) := by
-  refine slice_int (h.slice fun hv => ?_) hk
-  rw [hv] at hk; cases hk
+  refine slice_int (h.slice (fun hv => ?_) (flt_of_ty fun k' hf => ?_)) hk
+  · rw [hv] at hk; cases hk
+  · rw [hf] at hk; simp [Check.intKindOf] at hk
 
 theorem slice_ty_eq {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) : q.ty = .int k := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
@@ -336,14 +373,22 @@ theorem isPtr_of_slice {q : QualType} {τ : Ty} (hq : Slice.QualType.slice? q = 
 /-- The shapes of a slice type or `void`. -/
 theorem ValTy.cases {q : QualType} (h : ValTy q) :
     q.ty = .void ∨ (∃ k, q.ty = .int k ∧ Slice.QualType.slice? q = some (.int k)) ∨
-      ∃ p τ, q.ty = .pointer p ∧ Slice.QualType.slice? q = some (.ptr τ) := by
-  rcases h with h | h
+      (∃ p τ, q.ty = .pointer p ∧ Slice.QualType.slice? q = some (.ptr τ)) ∨
+      ∃ k, q.ty = .float k ∧ Slice.QualType.flt? q = some k ∧ Slice.QualType.slice? q = none := by
+  rcases h with h | h | h
   · exact .inl (void_quals h).2
+  rotate_left
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    have hp := flt_parts hk
+    refine .inr (.inr (.inr ⟨k, hp.2.1, hk, ?_⟩))
+    obtain ⟨t, qs, w⟩ := q
+    simp only [QualType.ty] at hp
+    rw [hp.2.1]; simp [Slice.QualType.slice?, Slice.CType.slice?]
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
     rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
     · exact .inr (.inl ⟨k, rfl, hτ⟩)
-    · exact .inr (.inr ⟨p, τ', rfl, hτ⟩)
+    · exact .inr (.inr (.inl ⟨p, τ', rfl, hτ⟩))
 
 theorem declLinkage_of_global {P : Program} {g : GlobalVar} {s : String} (hg : g ∈ P.globals.toList)
     (hs : g.symbol = s) : (C.declLinkage P s).isSome = true := by

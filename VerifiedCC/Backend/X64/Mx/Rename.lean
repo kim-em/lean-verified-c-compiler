@@ -57,6 +57,8 @@ def Instr.rename : Instr → Instr
   | .ftest f d a => .ftest f (σ d) (σ a)
   | .call f args ret => .call f (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.1, p.2.2.map σ))
   | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.1, p.2.2.map σ))
+  | .vload w d a => .vload w (σ d) (a.rename σ)
+  | .vstore w a s => .vstore w (a.rename σ) (s.rename σ)
 
 def Edge.rename (e : Edge) : Edge := { target := e.target, args := e.args.map σ }
 
@@ -71,7 +73,8 @@ def Block.rename (b : Block) : Block :=
 
 def Func.rename (f : Func) : Func :=
   { name := f.name, sig := f.sig, slots := f.slots, params := f.params.map (fun p => (p.1, σ p.2)),
-    entry := f.entry, blocks := f.blocks.map fun lb => (lb.1, lb.2.rename σ) }
+    entry := f.entry, blocks := f.blocks.map fun lb => (lb.1, lb.2.rename σ),
+    pos := f.pos, declPos := f.declPos }
 
 /-! ### What renaming keeps -/
 

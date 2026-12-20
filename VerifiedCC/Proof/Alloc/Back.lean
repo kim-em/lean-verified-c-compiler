@@ -69,6 +69,43 @@ theorem back_execWrong (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : 
   | wrong => exact ⟨_, Step.execWrong hsrc, .wrong⟩
   | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
 
+/-- A renamed volatile access is the original's, with its event. -/
+theorem back_vol (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
+    {ev : C.Event} {ρ' : Regs} {m' : FMem} (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (hex : vexec (P.map (renU S)) FL (fun x => a'.reserved x || stkReserved stk' x) a' m i' = .ok (ev, ρ', m')) :
+    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some ev) s1 ∧
+      SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  rw [vexec_renU, hrun.same.reserved, stkReserved_rel hstk] at hex
+  have hrel := vexec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+  rw [hex] at hrel
+  cases hsrc : vexec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+  | ok p =>
+    rcases p with ⟨ev₀, ρ, m''⟩
+    rw [hsrc] at hrel
+    obtain ⟨rfl, rfl, hup⟩ := hrel
+    refine ⟨_, Step.vol hsrc, .run ⟨hrun.same.with _ _, hrun.fn, ⟨l, b, pre ++ [i], hb, by simp [hbody], rfl⟩,
+      rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs hup ?_⟩ hstk⟩
+    intro d s hc
+    rw [Instr.copy_some hc] at hsrc
+    simp [vexec] at hsrc
+  | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
+  | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+
+theorem back_volWrong {i' : Mx.Instr} {is' : List Mx.Instr}
+    (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (hex : vexec (P.map (renU S)) FL (fun x => a'.reserved x || stkReserved stk' x) a' m i' = .wrong) :
+    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  rw [vexec_renU, hrun.same.reserved, stkReserved_rel hstk] at hex
+  have hrel := vexec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+  rw [hex] at hrel
+  cases hsrc : vexec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+  | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
+  | wrong => exact ⟨_, Step.volWrong hsrc, .wrong⟩
+  | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+
 /-- The callee of a renamed direct call is the renamed callee. -/
 theorem findDirect_back {u₀ : Nat} {f : SymRef} {u : Nat} {fn' : Func}
     (h : findDirect (P.map (renU S)) u₀ f = some (u, fn')) :
@@ -366,6 +403,8 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
     cases hst with
     | exec h => exact back_exec P FL hS hrun hstk h
     | execWrong h => exact back_execWrong P FL hS hrun hstk h
+    | vol h => exact back_vol P FL hS hrun hstk h
+    | volWrong h => exact back_volWrong P FL hrun hstk h
     | callInt h1 h2 h3 h4 h5 h6 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h5 h6
     | callFault h1 h2 h3 h4 => exact back_callFault P FL hrun h1 h2 h3 h4
     | callBad h1 h3 => exact back_callBad P FL hrun h1 h3

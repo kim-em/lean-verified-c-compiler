@@ -55,7 +55,7 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
-  obtain ⟨i₀, rest, rfl, hic⟩ := hH.head
+  obtain ⟨i₀, rest, rfl, hic, hiv⟩ := hH.head
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
@@ -81,9 +81,11 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)
     · exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl hwr)))
-  | instrUB _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
+  | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
+  | vol hs => exact absurd (VolInstrStep.isVol hs) (by rw [hiv]; decide)
+  | volUB hv => rw [hiv] at hv; cases hv
 
 /-- **The seam `MidStepAt`**, proved at either flag (a premise of
 `exprMatch_step_of` apart from `StepPartsAt`). -/

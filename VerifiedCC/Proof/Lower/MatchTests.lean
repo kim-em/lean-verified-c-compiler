@@ -54,7 +54,7 @@ the lowering (`LowerTests.lean`) do not reach:
   either of the sums C permits: a sum of `+0.0` reaches the store, which
   is C's step to `0` (`Red.fcompound`), and a quiet-NaN sum leaves the
   `ftoi` back with no step, so the redex is undefined (`fcompStage_stuck`,
-  `RedUB.fcompoundBack`; C17 4p2 with 6.3.1.4p1);
+  `RedUB.fcompoundBack`; C17 6.3.1.4p1);
 - `float x = 0x1p24f; x += -16777217.0;` goes from the lowered load to
   the store through the flag-indexed interfaces (`enter_fcompound`,
   `MidHAt.step`, the `fconv` both ways): the sum is the `double` `-1.0`,
@@ -409,9 +409,9 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (h
       (by simp [C.WriteClash])
 /-- The other choice: the sum is a quiet NaN. The `ftoi` back to `int`
 has no step, so the redex is undefined (`fcompStage_stuck`, by
-`RedUB.fcompoundBack`). C17 6.3.1.4p1 defines the conversion of finite
-values only; a NaN's has no definition, so it is undefined by C17 4p2,
-this profile not claiming Annex F (`docs/design/FLOATS.md`). -/
+`RedUB.fcompoundBack`). Under C17 6.3.1.4p1 a NaN has no integral part
+that can be represented, so its conversion is undefined, this profile
+not claiming Annex F (`docs/design/FLOATS.md`). -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))

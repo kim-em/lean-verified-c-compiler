@@ -26,8 +26,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
-  | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
-  | .store .. | .init .. | .copy .. => none
+  | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. => some x.idx
+  | .store .. | .init .. | .copy .. | .vstore .. => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/

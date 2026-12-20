@@ -891,8 +891,10 @@ length is greater than zero, so `int a[0]` is a constraint violation).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it
-may have a type without a size here (a `double`, or an array of unknown
-length). -/
+may have a type without a size here, `C.objSize` being `none` (a
+`long double` object declared and not defined, whose type has no format
+in the model and so no `C.objSize` on `x86_64_linux`, though
+`C.layoutSize` gives it 16, or an array of unknown length). -/
 def checkAt (floats : Bool) (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
@@ -904,11 +906,10 @@ def checkAt (floats : Bool) (p : Program) : Bool :=
   usedDeclsOk p floats
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
-without the floats slice. With `Slice.check`, the one place the floats
-flag is pinned: the compiler does not compile floating code yet
-(docs/design/FLOATS.md, *Status (floats PR 3b-1)*); when it does, this
-becomes `checkAt true`. -/
-def check (p : Program) : Bool := checkAt false p
+with the floats slice. With `Slice.check`, the one place the floats
+flag is pinned: the compiler compiles floating code since #692's S3b
+(docs/design/FLOATS.md, section 16). -/
+def check (p : Program) : Bool := checkAt true p
 
 end VerifiedCC.Frontend.Typed
 
@@ -918,7 +919,7 @@ namespace VerifiedCC.Frontend
 def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
-lowering (`Typed.check`), without the floats slice (`TypedAt false`):
+lowering (`Typed.check`), with the floats slice (`TypedAt true`):
 those of the language the compiler accepts. -/
 def Typed (p : LeanCFrontend.Ast.Program) : Prop := Typed.check p = true
 

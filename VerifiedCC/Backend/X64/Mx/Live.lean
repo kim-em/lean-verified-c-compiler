@@ -40,6 +40,8 @@ def Instr.uses : Instr → List VReg
   | .fneg _ _ a | .fcvt _ _ _ a | .itof _ _ _ _ a | .ftoi _ _ _ _ a | .ftest _ _ a => [a]
   | .call _ args _ => args.map (·.reg)
   | .callInd f args _ => f :: args.map (·.reg)
+  | .vload _ _ a => a.vregs
+  | .vstore _ a s => a.vregs ++ s.vregs
 
 /-- The registers an instruction writes. -/
 def Instr.defs : Instr → List VReg
@@ -50,6 +52,8 @@ def Instr.defs : Instr → List VReg
   | .store .. => []
   | .div _ _ q r _ _ => q.toList ++ r.toList
   | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2.2)).toList
+  | .vload _ d _ => [d]
+  | .vstore .. => []
 
 /-- A full-width register copy `d := s`: afterwards `d` and `s` hold the
 same value, so they need not differ (Chaitin's copy rule). -/

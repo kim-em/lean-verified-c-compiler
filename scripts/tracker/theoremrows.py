@@ -9,9 +9,11 @@ ValueError with the reason: the table holds `[[theorem]]` rows and nothing
 else; each row has exactly the keys `program` (a program of programs.toml),
 `namespace` (a Lean name), `ast` and `file` (repository-relative `.lean`
 paths), `statements` (two Lean names, the C theorem's, then the machine-code
-corollary's) and, optionally, `proofs` (two Lean names, in the same order;
-omitted until they are proved); no two rows share a program, namespace, ast
-or file, and no row's ast is a statements file.
+corollary's), `summary` (the page's statement of the fact in words: one line
+of at most SUMMARY_MAX printable characters, not starting or ending with
+whitespace) and, optionally, `proofs` (two Lean names, in the same order; omitted
+until they are proved); no two rows share a program, namespace, ast or file,
+and no row's ast is a statements file.
 """
 import os
 import re
@@ -23,8 +25,9 @@ import tomlsubset  # noqa: E402
 PROGRAM = re.compile(r"[a-z0-9][a-z0-9-]*")
 LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 LEAN_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\.lean")
-KEYS = {"program", "namespace", "ast", "file", "statements", "proofs"}
+KEYS = {"program", "namespace", "ast", "file", "statements", "summary", "proofs"}
 STATEMENTS = 2
+SUMMARY_MAX = 120
 
 
 def names(v, n):
@@ -57,6 +60,11 @@ def load(path, programs_path):
         if not names(r["statements"], STATEMENTS):
             raise ValueError(f"{path}: {prog}: statements must be {STATEMENTS} Lean names, the C theorem's,"
                              " then the corollary's")
+        summ = r["summary"]
+        if not (isinstance(summ, str) and summ and summ == summ.strip() and len(summ) <= SUMMARY_MAX
+                and summ.isprintable()):
+            raise ValueError(f"{path}: {prog}: summary must be one line of at most {SUMMARY_MAX} printable"
+                             f" characters, not starting or ending with whitespace, not {summ!r}")
         if "proofs" in r and not names(r["proofs"], STATEMENTS):
             raise ValueError(f"{path}: {prog}: proofs, if given, must be {STATEMENTS} Lean names, one per statement")
     for k in ("program", "namespace", "ast", "file"):
