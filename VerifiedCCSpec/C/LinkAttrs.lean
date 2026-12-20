@@ -115,9 +115,11 @@ symbol resolution sees it:
   or storage the link selects from the environment supplies, or merges
   with, a common symbol `s` of the units: a common symbol of its own of
   that name, which the linker merges with theirs (and may make larger or
-  more aligned), a foreign object's regular definition, whose storage
-  GNU ld uses, or a shared library's definition, strong or weak, that
-  GNU ld selects over the common one (it then binds the executable's
+  more aligned), a foreign object's strong regular definition, whose
+  storage GNU ld uses (a weak one does not: the common symbol keeps the
+  units' storage), or a shared library's definition, strong or weak, that
+  GNU ld selects over the common one (not over a hidden or protected
+  one, observed; it then binds the executable's
   references to the library's object, through a copy of it,
   `R_X86_64_COPY`, or through its address, `R_X86_64_GLOB_DAT`; observed
   for a strong library definition, and for a weak one in some orders of

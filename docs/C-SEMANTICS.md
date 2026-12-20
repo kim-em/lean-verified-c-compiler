@@ -10967,9 +10967,11 @@ with the units' external symbols, as far as resolution sees it.
   definition of the units does not override: the unit's definition
   supplies the storage. A shared library's definition prevails over no
   ordinary or weak definition of the executable (the dynamic linker
-  searches the executable first), but GNU ld lets a shared library's
-  strong definition prevail over a unit's common one (below, and
-  *Visibility and interposition*). For a common symbol of the units, `overrides` also
+  searches the executable first), but GNU ld may select a shared
+  library's definition over a unit's common one (a default-visible one;
+  a hidden or protected common keeps the executable's storage): whether
+  it does is the fact `overrides` records (below, and *Visibility and
+  interposition*). For a common symbol of the units, `overrides` also
   records storage the environment supplies to it or merges with it (the
   `LinkEnv` docstring). `ResolveOK.envStrong` refuses `overrides s` when
   the units have a strong definition of `s`: a foreign strong

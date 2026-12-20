@@ -830,8 +830,10 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
-refusal is the only reason a symbol fails). -/
-def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
+refusal is the only reason a symbol fails), but for `Linked.WF.commons`
+(`commonsOKB`, checked last, and by `coreProblemWith` only when these
+pass). -/
+def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
@@ -856,8 +858,14 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   (L.funDecls s).all (fun d => d.2.attrs.visOnly) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
-  (L.objDefs s).all (initOKB L) &&
-  commonsOKB L s
+  (L.objDefs s).all (initOKB L)
+
+/-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
+and the compiler slice's refusal of thread-local objects unless
+`allowTls` (`symOK` refuses them; `coreProblem` asks whether that
+refusal is the only reason a symbol fails). -/
+def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
+  symOKPre allowTls KC L s && commonsOKB L s
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
 refusal of thread-local objects, checked (soundly). -/
@@ -985,7 +993,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
       d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
           volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
-  simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
     fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
@@ -1186,7 +1194,7 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           (tlsInitProblem L).getD
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
-      else if !commonsOKB L s then
+      else if symOKPre true KC L s && !commonsOKB L s then
         s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
