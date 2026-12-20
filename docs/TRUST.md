@@ -153,9 +153,11 @@ C source, one trusts:
   `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N); of the
   pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8); and `sizeof` of a statement expression whose body ends
-  in a declaration takes it as `void`, 1 (`sizeof (({ 1L; typedef int
-  T; }))`, GCC gives 8, skipping the declaration). Reported to
+  GCC gives 8); and a statement expression whose body ends in a typedef
+  declaration has type `void`, so that its `sizeof` is 1 (`sizeof (({
+  1L; typedef int T; }))`, GCC gives 8, skipping the typedef; a
+  result-type difference, which also changes `__alignof__` and a
+  `_Generic` selection on it). Reported to
   lean-c-frontend (PR #978's review, round 1);
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the

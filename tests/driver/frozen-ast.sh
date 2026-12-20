@@ -388,6 +388,15 @@ done
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
        || fail "refuse: manifest: $(tail -1 r3.log)"; }
+# A document that does not declare the pinned encoder's capabilities (one
+# from an earlier frontend) is refused: the record would claim them.
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); d.pop("capabilities", None); json.dump(d, open(sys.argv[2], "w"))' fa.ast.json nocap.ast.json
+"$cc" --compile-frozen --ast=nocap.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o rc.o -fvcc-ast-record=rc.o.vcc.json -fPIE > rc.log 2>&1 && fail "refuse: a document without the capabilities accepted" \
+  || { has "does not declare the capabilities" < rc.log && [ ! -e rc.o ] && [ ! -e rc.o.vcc.json ] \
+       && pass "refuse: a document without the pinned encoder's capabilities, nothing written" \
+       || fail "refuse: capabilities: $(tail -1 rc.log)"; }
 # No output overwrites an input, or the other output through a hard link.
 cp fa.ast.json in.ast.json
 "$cc" --compile-frozen --ast=in.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \

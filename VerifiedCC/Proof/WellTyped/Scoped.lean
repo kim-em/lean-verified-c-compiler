@@ -162,7 +162,7 @@ theorem scN_builtin {B : List String} {loc : SrcPos} {ty : QualType} {b : Builti
       rcases hx with rfl | rfl | rfl
       · exact ptr _ (by simp) ha
       · exact ptr _ (by simp) hs
-      · exact scE_memcpyLen (ite_ok hn)
+      · exact scE_memcpyLen (ite_ok_ite hn)
     | [], hc, _ | [_], hc, _ | [_, _], hc, _ | _ :: _ :: _ :: _ :: _, hc, _ =>
       simp [checkNode, reject_ne] at hc
   all_goals

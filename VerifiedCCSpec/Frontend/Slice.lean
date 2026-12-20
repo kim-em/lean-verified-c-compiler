@@ -1047,7 +1047,7 @@ the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .floatConst _ => some ("slice.expr", "floating constants are outside the slice")
   | .sizeofType _ _ true | .alignofType _ _ true =>
-    some ("slice.vla", "a sizeof or alignof whose operand had a size expression of a variable length array, which the frontend drops (erasedVM), is outside the slice")
+    some ("slice.vla", "a sizeof or alignof whose operand, which the frontend drops, had a size expression or a variably modified typeof operand (erasedVM) is outside the slice")
   | .complexConst .. => some ("slice.complex", "complex constants are outside the slice")
   | .complexPart .. => some ("slice.complex", "__real__ and __imag__ are outside the slice")
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
@@ -1689,7 +1689,11 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if isPlainVoidPtrTy ty then ok else
       reject "slice.expr" loc "a __builtin_memcpy whose type is not 'void *'") ++
     checkMemcpyPtr loc d fl ++ checkMemcpyPtr loc s fl ++
-      (if (memcpyLen? n).isSome then ok else
+      (if (memcpyLen? n).isSome then ok
+       else if (match n.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
+        reject "slice.vla" n.loc
+          "a sizeof or alignof whose operand, which the frontend drops, had a size expression or a variably modified typeof operand (erasedVM) is outside the slice"
+       else
         reject "slice.expr" loc
           "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .., _ => reject "slice.expr" loc "__builtin_memcpy with other than three operands"

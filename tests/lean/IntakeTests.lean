@@ -870,8 +870,9 @@ theorem memcpy_value_discarded :
 `erasedVM` is refused (the size path does not reach `checkExpr`); the
 unmarked `sizeof` is admitted. -/
 theorem memcpy_size_erased_vm_rejected :
-    (idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.sizeofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)]))).isEmpty = false ∧
-      (idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)]))).isEmpty = false ∧
+    idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.sizeofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 false) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.expr"] ∧
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, sizeofQ 4] vpQ)])) = [] := by
   decide +kernel
 

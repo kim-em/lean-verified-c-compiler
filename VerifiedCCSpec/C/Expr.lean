@@ -1209,9 +1209,9 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- `sizeof` of a type that is not a variable length array (C11
   6.5.3.4p2): an integer constant, the size the frontend computed, of
   type `size_t`. The operand is not evaluated. The marker `e` (`erasedVM`:
-  the operand as written had a size expression that the frontend dropped,
-  which C may leave unevaluated, 6.5.3.4p2, or leave unspecified,
-  6.7.6.2p5) changes neither; the intake refuses a marked node
+  the operand as written, which the frontend dropped, had a size
+  expression or a variably modified `typeof` operand, which C may leave
+  unevaluated, 6.5.3.4p2, or leave unspecified, 6.7.6.2p5) changes neither; the intake refuses a marked node
   (`slice.vla`). -/
   | sizeofType {t v e ty cat loc m} : Red X (.src (.mk (.sizeofType t v e) ty cat loc)) m (.val (.int v) []) m
   /-- `_Alignof` (C11 6.5.3.4p3): an integer constant, the alignment the
