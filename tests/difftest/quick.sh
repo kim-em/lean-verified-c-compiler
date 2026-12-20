@@ -332,9 +332,9 @@ if [ "$real_slice" -eq 1 ]; then
   # called indirectly, in large seed 0 (of the real slice check's batch
   # above) and in medium seed 5 (of the differential run's, the cut-fnptr
   # comparison below, whose default seeds 0:60 include it and which must
-  # agree on every seed): under gcc --coverage, seed 5 must execute a
-  # dt_apply call and its local indirect call, so that moving them into
-  # an untaken branch fails here, not only the spelling.
+  # agree on every seed, and which must agree on seed 5 itself): seed 5
+  # must execute a dt_apply call and its local indirect call, so that
+  # moving them into an untaken branch fails here, not only the spelling.
   py "$here/gen_slice.py" --seed 0 --size large --features +fnptr,+loops,+switch > "$out/fnptr-l0.c"
   py "$here/gen_slice.py" --seed 5 --size medium --features +fnptr,+loops,+switch > "$out/fnptr-m5.c"
   pin_ok=1
@@ -342,15 +342,25 @@ if [ "$real_slice" -eq 1 ]; then
     [ "$(grep -c 'dt_apply(' "$f")" -ge 2 ] && grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$f" \
       && grep -qE '= fp[0-9]+\(' "$f" || pin_ok=0
   done
-  cov="$out/fnptr-m5-cov"; mkdir -p "$cov"
-  if [ "$pin_ok" -eq 1 ] && ( cd "$cov" && cp ../fnptr-m5.c m5.c && gcc --coverage -O0 -w -c m5.c -o m5.o \
-       && gcc -O0 -w -c "$here/rt.c" -o rt.o && gcc --coverage m5.o rt.o -o m5 && { ./m5 > /dev/null; true; } \
-       && gcov -t m5.c 2>/dev/null > m5.gcov ) \
-     && grep -qE '^ *[1-9][0-9]*\*?: +[0-9]+:.*dt_apply\(' "$cov/m5.gcov" \
-     && grep -qE '^ *[1-9][0-9]*\*?: +[0-9]+:.*= fp[0-9]+\(' "$cov/m5.gcov"; then :; else pin_ok=0; fi
+  # Each call form gets an execution marker (`(dt_mark_a(), dt_apply)(...)`,
+  # `= (dt_mark_f(), fpN)(...)`), counted at exit, so a call in an untaken
+  # branch on an executed line does not count.
+  cov="$out/fnptr-m5-marks"; mkdir -p "$cov"
+  cat > "$cov/mark.c" <<'MARKS'
+#include <stdio.h>
+static int na, nf;
+void dt_mark_a(void) { na++; }
+void dt_mark_f(void) { nf++; }
+__attribute__((destructor)) static void dt_mark_report(void) { fprintf(stderr, "dt_marks %d %d\n", na, nf); }
+MARKS
+  { echo 'void dt_mark_a(void); void dt_mark_f(void);'
+    sed -E '/^int dt_apply\(/!s/\bdt_apply\(/(dt_mark_a(), dt_apply)(/g; s/= (fp[0-9]+)\(/= (dt_mark_f(), \1)(/g' "$out/fnptr-m5.c"; } > "$cov/m5.c"
+  if [ "$pin_ok" -eq 1 ] && gcc -O0 -w "$cov/m5.c" "$here/rt.c" "$cov/mark.c" -o "$cov/m5" \
+     && { "$cov/m5" > /dev/null 2> "$cov/m5.err"; true; } \
+     && grep -qE '^dt_marks [1-9][0-9]* [1-9][0-9]*$' "$cov/m5.err"; then :; else pin_ok=0; fi
   if [ "$pin_ok" -eq 1 ] \
      && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1
-  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local (medium 5 executes both, by gcov), and pass the real slice check"
+  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local (medium 5 executes both, by execution markers), and pass the real slice check"
   else fail "the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr-m5.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 
@@ -800,6 +810,15 @@ print(f"{a} agree, {n} inconclusive")
 sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   then pass "$cut vs gcc -O0, function pointers, parameters included (+fnptr,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
   else fail "$cut vs gcc -O0 (+fnptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  # The pinned coverage seed (medium 5, checked above by execution markers to run
+  # dt_apply and a local indirect call) must itself agree, whatever
+  # $SEEDS holds: an inconclusive verdict on it does not pass.
+  d="$out/cut-fnptr-m5"
+  if dtc run --seeds 5:6 --features +fnptr,+loops,+switch --cc "$cut" --out "$d" $SL > "$d.log" 2>&1 \
+     && py -c 'import json, sys
+sys.exit(0 if json.load(open(sys.argv[1]))["counts"].get("agree", 0) == 1 else 1)' "$d/summary.json"
+  then pass "$cut vs gcc -O0 agrees on the pinned function-pointer seed (medium 5, +fnptr,+loops,+switch)"
+  else fail "$cut vs gcc -O0 on the pinned function-pointer seed (medium 5): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -3) (cases in $d/cases)"; fi
   d="$out/cut-voidptr"
   if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, void * round trips (+voidptr,+loops,+switch): $nseeds seeds, zero disagreements"

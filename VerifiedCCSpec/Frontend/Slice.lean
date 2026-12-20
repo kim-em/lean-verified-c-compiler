@@ -357,7 +357,12 @@ Those are fn-ptr F3b-ii's: the structure and union types whose entries of
 the unit's table a call through a converted pointer could confuse
 (decision-72 case 2, the planned `slice.fnptr-twin`). A pointer to an
 array (`Ty.arr`, aggregates PR C) is such a type when its elements are
-(`int (*)[3]`). -/
+(`int (*)[3]`). It is the recursive check on a type `QualType.slice?`
+has already projected, and on its children: it holds of a bare `.fn`
+with such parts too, which no C parameter or result has (a
+function-typed parameter is adjusted to a pointer, C17 6.7.6.3p8, and a
+result cannot be a function, p1); `QualType.sliceParams?` and `fnRet?`
+apply it only to the projections of the C types. -/
 def Ty.fnSigOk : Ty → Bool
   | .int _ | .void => true
   | .ptr t | .arr t _ => t.fnSigOk

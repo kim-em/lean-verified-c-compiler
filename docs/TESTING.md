@@ -225,7 +225,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`) in its batches, and one more, medium seed 5 with `+fnptr,+loops,+switch` (of the differential `cut-fnptr` run, which executes both forms, as measured under `gcc --coverage`), pinned beside large seed 0 of the `+fnptr` batch for the forms they must exercise (a call of `dt_apply`, a function-pointer local called indirectly), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`) in its batches, and one more, medium seed 5 with `+fnptr,+loops,+switch` (of the differential `cut-fnptr` run, and run again alone, where it must agree; built by gcc with an execution marker on each call form, it must execute both), pinned beside large seed 0 of the `+fnptr` batch for the forms they must exercise (a call of `dt_apply`, a function-pointer local called indirectly), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -1103,8 +1103,9 @@ by `tests/run.sh`) check:
 - the generators are seed-reproducible, and their output passes the
   lexical check (240 differential programs, with single programs for the
   feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
-  frontend, the real slice check (1,320 differential programs, 200 ABI
-  pairs); the opt-in function pointers (`+fnptr`) pass both too, the
+  frontend, the real slice check (1,440 differential programs in the
+  batches and medium seed 5 pinned, 200 ABI pairs); the opt-in function
+  pointers (`+fnptr`) pass both too, the
   lexical check with its function-pointer allowance, since fn-ptr F3b-i;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1

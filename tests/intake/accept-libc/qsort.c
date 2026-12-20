@@ -3,9 +3,11 @@
    qsort (C17 7.22.5.2), whose comparison parameter is a pointer to a
    function, called with static comparison functions of the unit, which
    qsort calls back; once through a pointer parameter of the unit's own;
-   once with a comparison that, on its first call, sorts another array
-   (C17 7.22.5p3 forbids altering the array being sorted only), so the
-   qsort calls nest; and once with no elements, which makes no comparison
+   once with a comparison that, on its first call, sorts another array,
+   so the qsort calls nest (C17 7.22.5p3 forbids altering only the array
+   being sorted; C17 leaves the library's reentrancy unguaranteed,
+   7.1.4p4, and the fixture relies on the tested glibc's reentrant
+   qsort); and once with no elements, which makes no comparison
    and leaves the array as it was (7.22.5p1), printed after it.
    calls (one name per call site): qsort qsort qsort qsort qsort printf printf printf printf printf printf printf */
 #include <stdio.h>
