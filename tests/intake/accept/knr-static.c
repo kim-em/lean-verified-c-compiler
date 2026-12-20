@@ -30,6 +30,10 @@ static int isnull(p)
   return p == 0;
 }
 
+/* Called before its definition, through this declaration without a
+   prototype: unprotoCallOk finds the later definition in the unit. */
+static int late();
+
 int main(void) {
   int v = 3;
   signed char c = -2;
@@ -38,5 +42,12 @@ int main(void) {
   long d = sub(0x500000000L, 1L);
   /* A typed null pointer is an int *, as the parameter (f(0) would pass
      an int: knr-int-zero.c). */
-  return twice(c) != -4 || seven() != 7 || d != 0x4ffffffffL || deref(&v) != 3 || !isnull((int *)0);
+  return twice(c) != -4 || seven() != 7 || d != 0x4ffffffffL || deref(&v) != 3 || !isnull((int *)0)
+    || late(3) != 3;
+}
+
+static int late(x)
+  int x;
+{
+  return x;
 }

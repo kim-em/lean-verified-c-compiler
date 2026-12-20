@@ -4231,9 +4231,17 @@ printf 'static int f();\nint main(void) { return f(1) != 1; }\nstatic int f(x) i
 "$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; rc=$?
 if [ "$rc" -eq 0 ]; then fail "intake: knr-merged.c must be refused"
 elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
-elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too .*\[slice\.call\]$" < "$out/s1.err"; then
+elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
+# 'unsigned char *'): the advice says a prototype needs a cast there.
+printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
+"$cc" -fsyntax-only "$out/knr-merged-cp.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: knr-merged-cp.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*such as a 'char \*' for an 'unsigned char \*', needs a cast.*, and write the K&R definition in prototype form too, its parameters at their promoted types .*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
+else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4337,6 +4345,7 @@ knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
 knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
 knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
 knr_param "a K&R double parameter" 'static int f(x) double x; { return 0; }\nint main(void) { return 0; }\n' no 'double'
 # A system header's unused function whose block-scope static, kept by

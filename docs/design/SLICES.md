@@ -1247,8 +1247,11 @@ shipped C intake, floats off, is always 0.
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
-  emission proof needs (`Bounds` bounds only fixed parameters: of the
-  definitions, the used declarations and the calls' function types, at
+  emission proof needs (for a call through a variadic prototype,
+  `Bounds` bounds only its fixed parameters; a call without a prototype
+  it bounds at its arguments, `Slice.callType`, *Functions without a
+  prototype* below. `Bounds` bounds the definitions, the used
+  declarations and the calls' function types at
   22 INTEGER and eight SSE ones, so a call through a variadic prototype
   of 23 INTEGER parameters also gets `bounds.params`; one through a
   prototype of seven INTEGER parameters is in the intake, its foreign
@@ -1312,9 +1315,11 @@ Refused, with their C17 status:
 * an external function without a prototype, a declaration of a symbol
   the unit uses or a definition the intake keeps (another unit or the
   environment can call or define it, and the slice lowers such a call by
-  a prototype; an unused declaration, `int unused();`, is not checked, as
-  every unused declaration): defined by C17, a slice restriction
-  (`tests/intake/reject/knr.c`, `unproto.c`);
+  a prototype; an unused declaration, `int unused();`, skips this
+  intake prototype check, though it still takes part in the link's
+  compatibility check when its symbol is in the program, C17 6.2.7p2): defined by C17, a slice restriction
+  (`tests/intake/reject/knr.c`, `knr-empty-ext.c` for an external
+  definition with an empty list, `unproto.c`);
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
   (6.5.2.2p6, the definition's type including a prototype), a slice

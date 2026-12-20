@@ -287,8 +287,8 @@ check("classify: a call without a prototype outside the slice is functions",
                    "match in number and type is outside the slice", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
-                       "to static definitions without one, so declare the prototype before the call, and write the K&R definition "
-                       "in prototype form too (the slice refuses a K&R definition of a function with a prototype)",
+                       "to static definitions without one; to bring the call in, declare a prototype compatible with the definition "
+                       "before the call, under which each argument must convert to its parameter's type as by assignment",
                        rules) == "functions")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its

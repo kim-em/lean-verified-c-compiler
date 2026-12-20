@@ -17,9 +17,15 @@ when that declaration is a definition, and is prototyped when the
 declaration is not (both conjuncts of `callTarget`'s first part): a function
 without a prototype is a static definition of its unit
 (`Slice.checkFunction`), which only its unit's own name reaches. Hence
-the definition C enters is one the call's type is checked against
-(`Slice.CallDefOK`, from `Slice.unprotoCallOk`), and a call reaching the
-environment is through a prototype (`callTarget`).
+the definition C enters has a prototype unless it is the unit's own
+static definition without one, and for that definition the call's type
+is checked against the type it is entered at (`Slice.CallDefOK`'s second
+branch, from `Slice.unprotoCallOk`); `CallDefOK`'s first branch gives
+only the two prototype flags. For a definition with a prototype, in this
+unit or another, the call's compatibility with it comes from C itself
+(`C.CallStep.internal`'s check, `Linked.CompatTy`, C17 6.5.2.2p9; used
+by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`. A call
+reaching the environment is through a prototype (`callTarget`).
 -/
 
 namespace VerifiedCC.Proof.Lower

@@ -214,32 +214,35 @@ def knrTempOf {t : IR.Sty} : IR.Expr t → Option Nat
   | .temp x => some x.idx
   | _ => none
 
-/-- The `float`-to-`double` conversions of a statement (`fconv`), as the
-temporary each reads (if it reads one) and the one it writes, and the
-temporaries its calls pass (`none` for an argument that is no
-temporary). -/
-def knrFlow : Lc.Stmt → List (Option Nat × Nat) × List (List (Option Nat))
+/-- The loads of a statement from a slot (the slot and the temporary
+written), its `float`-to-`double` conversions (`fconv`: the temporary
+read, if one, and the one written), and the temporaries its calls pass
+(`none` for an argument that is no temporary). -/
+def knrFlow : Lc.Stmt → List (Nat × Nat) × List (Option Nat × Nat) × List (List (Option Nat))
+  | .instr (.load x (.slot s) _ _) => ([(s, x.idx)], [], [])
   | .instr (.fconv (f := f) (f' := f') x a) =>
-    (if f == .f32 && f' == .f64 then [(knrTempOf a, x.idx)] else [], [])
-  | .instr (.call _ _ _ args) => ([], [args.map fun e => knrTempOf e.2])
-  | .seq a b | .ite _ a b => let (c, d) := knrFlow a; let (c', d') := knrFlow b; (c ++ c', d ++ d')
+    ([], if f == .f32 && f' == .f64 then [(knrTempOf a, x.idx)] else [], [])
+  | .instr (.call _ _ _ args) => ([], [], [args.map fun e => knrTempOf e.2])
+  | .seq a b | .ite _ a b =>
+    let (l, c, d) := knrFlow a; let (l', c', d') := knrFlow b; (l ++ l', c ++ c', d ++ d')
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => knrFlow b
-  | _ => ([], [])
+  | _ => ([], [], [])
 
-/-- Whether function `f` of a unit lowered at the flag passes, as each
-argument of its one call, the result of a `float`-to-`double`
-conversion of a temporary. -/
+/-- Whether function `f` of a unit lowered at the flag passes, as the one
+argument of its one call, the `float`-to-`double` conversion of a value
+loaded from its first parameter's slot. -/
 def knrPromotedAt (src f : String) : Bool :=
   match parse src with
   | .ok p => match lowerAt true p with
     | .ok U => match U.funcs.find? (·.name.name == f) with
       | some fn =>
-        let (cs, calls) := knrFlow fn.body
-        match calls with
-        | [args] => !args.isEmpty && args.all fun
-            | some i => cs.any fun (src, dst) => src.isSome && dst == i
+        let (ls, cs, calls) := knrFlow fn.body
+        match calls, fn.params with
+        | [[some i]], (s0, _) :: _ =>
+          cs.any fun (src, dst) => dst == i && match src with
+            | some j => ls.any fun (s, t) => s == s0 && t == j
             | none => false
-        | _ => false
+        | _, _ => false
       | none => false
     | .error _ => false
   | .error _ => false
@@ -248,13 +251,15 @@ def knrPromotedAt (src f : String) : Bool :=
 parameter and result, as the call passing a promoted `float` is: `g`'s
 call of `f` has the signature `(double) -> double` and passes a `double`
 (the promoted `float`, C17 6.5.2.2p6), the result of converting `x`
-(`knrPromotedAt`; a constant argument fails it). -/
+(`knrPromotedAt`: loaded from `x`'s slot and converted; a constant, or
+another `float` local, fails it). -/
 #guard knrSigsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
   some [([.flt .f64], some (.flt .f64)), ([.flt .f32], some (.flt .f64))]
 #guard knrCallsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g" =
   some [(([.flt .f64], some (.flt .f64)), [.flt .f64])]
 #guard knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g"
 #guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(1.0); }" "g"
+#guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { float y = 1.0f; return f(y); }" "g"
 
 /- The SSE bound of a static K&R definition and its direct call: eight
 `double` parameters are admitted and lowered at the flag; nine get

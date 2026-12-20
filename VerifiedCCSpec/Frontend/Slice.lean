@@ -3024,8 +3024,8 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
         | some d =>
           if d.type.prototyped && !fty.prototyped then
             let knr := match d.body with | some b => b.knr | none => false
-            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one, so declare the prototype before the call" ++
-              (if knr then ", and write the K&R definition in prototype form too (the slice refuses a K&R definition of a function with a prototype)" else "")
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument must convert to its parameter's type as by assignment (C17 6.5.2.2p2 and p7: an argument C17 6.5.2.2p6 admits only by an exception, such as a 'char *' for an 'unsigned char *', needs a cast)" ++
+              (if knr then ", and write the K&R definition in prototype form too, its parameters at their promoted types and each converted to its declared type in the body, as on entry (C17 6.9.1p10; the slice refuses a K&R definition of a function with a prototype)" else "")
           else unprotoMsg
         | none => unprotoMsg
       | _ => unprotoMsg)
