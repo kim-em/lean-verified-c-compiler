@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Proof.Progress.StmtExpr
 
 /-!
 # The lowering of `Typed` statements, functions and units succeeds
@@ -505,16 +506,71 @@ theorem succ_switchVal {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y)
       exact Succ.pure ⟨rfl, rfl⟩)) fun _ h => ⟨h.2, h.1⟩
 
 mutual
+/-- The statements of a statement expression at statement position
+(`seStmtOk`) have no label, no `case` and no jump. -/
+theorem seOk_facts : ∀ {s : Ast.Stmt}, seStmtOk s = true →
+    labs s = [] ∧ nlabels s = 0 ∧ Typed.caseRanges s = [] ∧ ∀ b c, Typed.jumps b c s = true
+  | .expr _, _ | .null, _ => by simp [labs, nlabels, Typed.caseRanges, Typed.jumps]
+  | .block xs body, h => by
+    obtain ⟨ss⟩ := body
+    simp only [seStmtOk, seStmtsOk, Bool.and_eq_true] at h
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := seListOk_facts h.2
+    simp [labs, labsArr, nlabels, nlabelsArr, Typed.caseRanges, Typed.caseRangesArr, Typed.jumps, Typed.jumpsArr,
+      h₁, h₂, h₃, h₄]
+  | .ite _ t e, h => by
+    simp only [seStmtOk, Bool.and_eq_true] at h
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := seOk_facts h.1
+    obtain ⟨h₁', h₂', h₃', h₄'⟩ := seOk_facts h.2
+    simp [labs, nlabels, Typed.caseRanges, Typed.jumps, h₁, h₂, h₃, h₄, h₁', h₂', h₃', h₄']
+  | .while _ b, h | .doWhile b _, h | .for _ _ b _, h => by
+    simp only [seStmtOk] at h
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := seOk_facts h
+    simp [labs, nlabels, Typed.caseRanges, Typed.jumps, h₁, h₂, h₃, h₄]
+  | .init .., h | .switch .., h | .case .., h | .default _, h | .label .., h | .goto _, h | .computedGoto _, h
+  | .break, h | .continue, h | .ret _, h | .vlaBound .., h | .vlaAlloc .., h | .vlaFree _, h | .vlaExit .., h
+  | .vmDecl _, h | .vmStatic .., h | .asm .., h | .pragma _, h => by simp [seStmtOk] at h
+
+theorem seListOk_facts : ∀ {ss : List Ast.Stmt}, seStmtListOk ss = true →
+    labsList ss = [] ∧ nlabelsList ss = 0 ∧ Typed.caseRangesList ss = [] ∧ ∀ b c, Typed.jumpsList b c ss = true
+  | [], _ => by simp [labsList, nlabelsList, Typed.caseRangesList, Typed.jumpsList]
+  | s :: ss, h => by
+    simp only [seStmtListOk, Bool.and_eq_true] at h
+    obtain ⟨h₁, h₂, h₃, h₄⟩ := seOk_facts h.1
+    obtain ⟨h₁', h₂', h₃', h₄'⟩ := seListOk_facts h.2
+    simp [labsList, nlabelsList, Typed.caseRangesList, Typed.jumpsList, h₁, h₂, h₃, h₄, h₁', h₂', h₃', h₄']
+end
+
+/-- `seListOk_facts` for an array. -/
+theorem seArrOk_facts {ss : Array Ast.Stmt} (h : seStmtsOk ss = true) :
+    labsArr ss = [] ∧ nlabelsArr ss = 0 ∧ Typed.caseRangesArr ss = [] ∧ (∀ b c, Typed.jumpsArr b c ss = true) ∧
+      Typed.blockVarsArr ss = [] ∧ Typed.gotoNamesArr ss = [] := by
+  obtain ⟨ss⟩ := ss
+  simp only [seStmtsOk] at h
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := seListOk_facts h
+  exact ⟨h₁, h₂, h₃, fun b c => h₄ b c, by simpa [Typed.blockVarsArr] using Progress.seStmtListOk_blockVars h,
+    by simpa [Typed.gotoNamesArr] using Progress.seStmtListOk_gotoNames h⟩
+
+mutual
 /-- **Statements**: lowering a `Typed` statement succeeds, with a
 well-formed result. -/
 theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
     ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st fl) (SOk sret X st)
-  | X, .expr e, _, _, hc, _, h, _, hla, hgo => by
-    simp only [Typed.stmt] at h
+  | X, .expr e, brk, cont, hc, hl, h, _, hla, hgo => by
     rw [stmt]
-    exact Succ.mono (succ_exprStmt hc h) fun r h' => SOk.of_stOk h' rfl rfl rfl
+    split
+    · rename_i body hv
+      rw [Progress.typed_stmt_expr_some hv, Bool.and_eq_true] at h
+      obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := seArrOk_facts h.1
+      rw [if_pos h.1]
+      exact Succ.mono (stmts_succ hr X body brk cont hc hl h.2 (h₄ _ _) (by rw [h₁]; intro i x hx; simp at hx)
+          (by rw [h₆]; intro x hx; cases hx))
+        fun r ⟨k₁, k₂, k₃, k₄, k₅⟩ => ⟨k₁, by rw [k₂, h₅]; simp [Typed.blockVars], by rw [k₃, h₂]; simp [nlabels],
+          by rw [h₆] at k₄; simpa [Typed.gotoNames] using k₄, by rw [k₅, h₃]; simp [Typed.caseRanges]⟩
+    · rename_i hv
+      rw [Progress.typed_stmt_expr_none hv] at h
+      exact Succ.mono (succ_exprStmt hc h) fun r h' => SOk.of_stOk h' rfl rfl rfl
   | X, .init x steps, _, _, hc, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     split at h
@@ -634,7 +690,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
       rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2]; simp [Typed.caseRanges]
   | X, .for c step b i, _, _, hc, _, h, hj, hla, hgo => by
     have hb : Typed.stmt Y ret b fl = true := by
-      cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.2
+      cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.2
     simp only [Typed.jumps] at hj
     have key : ∀ (T S : LM Lc.Stmt),
         Succ T (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) →
@@ -665,12 +721,12 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) :=
       Succ.pure ⟨fun _ _ _ => rfl, rfl, rfl⟩
     have hst : ∀ e, step = some e → Typed.expr Y e fl = true := by
-      rintro e rfl; cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.2
+      rintro e rfl; cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;> exact h.1.2
     cases c with
     | some c =>
       obtain ⟨hcc, -⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := True)
-        (fun h0 => by subst h0; simp only [Typed.stmt, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
-        (fun h1 => by subst h1; simp only [Typed.stmt, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
+        (fun h0 => by subst h0; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
+        (fun h1 => by subst h1; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
       cases step with
       | some e => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) (succ_exprStmt hc (hst e rfl))
       | none => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) hskip
@@ -814,11 +870,18 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
       rw [ht'.2.2.1]; simp only [SCtx.shift, nlabels]; rw [List.range'_succ]
     · show caseRangesLc t' = _
       rw [ht'.2.2.2.2]; rfl
+  | _, .vlaBound .., _, _, _, _, h, _, _, _ | _, .vlaAlloc .., _, _, _, _, h, _, _, _
+  | _, .vlaFree _, _, _, _, _, h, _, _, _ | _, .vlaExit .., _, _, _, _, h, _, _, _
+  | _, .vmDecl _, _, _, _, _, h, _, _, _ | _, .vmStatic .., _, _, _, _, h, _, _, _
+  | _, .asm .., _, _, _, _, h, _, _, _ | _, .pragma _, _, _, _, _, h, _, _, _
+  | _, .computedGoto _, _, _, _, _, h, _, _, _ => by rw [Typed.stmt] at h; cases h
   | X, .goto x, _, _, _, _, _, _, _, hgo => by
     obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp (hgo x (by simp [Typed.gotoNames]))
     rw [stmt, hl]
     exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed.blockVars]; rfl, rfl,
       fun l' hl' => ⟨x, by simp [Typed.gotoNames], by simp [gotoTargets] at hl'; rw [hl', hl]⟩, rfl⟩
+  termination_by _ st _ _ _ _ _ _ _ _ => sizeOf st
+  decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
 theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
@@ -842,6 +905,7 @@ theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bo
       obtain ⟨st, hst, hl'⟩ := List.mem_flatMap.1 hl'
       simpa [Typed.gotoNamesArr] using hl.2.2.2.1 st hst l' hl'
     · rw [seqList_caseRanges, hl.2.2.2.2]; rfl
+  termination_by _ ss _ _ _ _ _ _ _ _ => sizeOf ss
 
 theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk fl ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
@@ -876,6 +940,7 @@ theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl :
         · exact hs.2.2.2.1.mono (by simp [Typed.gotoNamesList])
         · exact (hl.2.2.2.1 x hx).mono (by simp [Typed.gotoNamesList]), by
         simp only [List.flatMap_cons, hs.2.2.2.2, hl.2.2.2.2, Typed.caseRangesList]⟩
+  termination_by _ ss _ _ _ _ _ _ _ _ => sizeOf ss
 end
 
 end VerifiedCC.Proof.Lower

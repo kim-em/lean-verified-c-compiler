@@ -231,6 +231,9 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
   case block =>
     intro X xs body n ss sts n₁ hxs _ ih
     simp only [setPaths, setPaths_seqList_map]; exact .block hxs ih
+  case stmtExpr =>
+    intro X e body n sts n₁ hv hok _ ih
+    rw [setPaths_seqList_map]; exact .stmtExpr hv hok ih
   case ite =>
     intro X c t e n sc cv n₁ st n₂ se n₃ hc _ _ iht ihe
     simp only [setPaths, setPaths_id_of_jf B (condS_jf hc)]; exact .ite hc iht ihe
@@ -408,6 +411,31 @@ theorem lc_seek_scope {J : Lc.JumpTo} {ss : List SlotId} {b : St} :
 theorem c_seekArr {J : C.JumpTo} (body : Array Stmt) : C.seekArr J body = C.seekList J body.toList := by
   cases body; simp [C.seekArr]
 
+mutual
+/-- A jump finds no target in the statements of a statement expression at
+statement position (`seStmtOk`: they have no label). -/
+theorem seek_seOk (J : C.JumpTo) : ∀ {s : Stmt}, Frontend.seStmtOk s = true → C.seek J s = none
+  | .expr _, _ | .null, _ => by simp [C.seek]
+  | .block xs body, h => by
+    obtain ⟨ss⟩ := body
+    simp only [Frontend.seStmtOk, Frontend.seStmtsOk, Bool.and_eq_true] at h
+    simp [C.seek, C.seekArr, seekList_seOk J h.2]
+  | .ite _ t e, h => by
+    simp only [Frontend.seStmtOk, Bool.and_eq_true] at h
+    simp [C.seek, seek_seOk J h.1, seek_seOk J h.2]
+  | .while _ b, h | .doWhile b _, h | .for _ _ b _, h => by
+    simp only [Frontend.seStmtOk] at h; simp [C.seek, seek_seOk J h]
+  | .init .., h | .switch .., h | .case .., h | .default _, h | .label .., h | .goto _, h | .computedGoto _, h
+  | .break, h | .continue, h | .ret _, h | .vlaBound .., h | .vlaAlloc .., h | .vlaFree _, h | .vlaExit .., h
+  | .vmDecl _, h | .vmStatic .., h | .asm .., h | .pragma _, h => by simp [Frontend.seStmtOk] at h
+
+theorem seekList_seOk (J : C.JumpTo) : ∀ {ss : List Stmt}, Frontend.seStmtListOk ss = true → C.seekList J ss = none
+  | [], _ => rfl
+  | s :: ss, h => by
+    simp only [Frontend.seStmtListOk, Bool.and_eq_true] at h
+    simp [C.seekList, seek_seOk J h.1, seekList_seOk J h.2]
+end
+
 /-- **The jumps of a `switch` in a lowered statement** find the lowering
 of the target C's jumps find, along related paths, or neither finds
 one. -/
@@ -428,6 +456,14 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     intro X xs body n ss sts n₁ hxs _ ih hX
     simp only [C.seek, c_seekArr, lc_seek_scope]
     exact (ih hX).map fun _ _ _ hp => .block hxs hp
+  case stmtExpr =>
+    intro X e body n sts n₁ _ hok _ ih hX
+    obtain ⟨ss⟩ := body
+    have hc : C.seekList J ss = none := seekList_seOk J (by simpa [Frontend.seStmtsOk] using hok)
+    have := ih hX
+    simp only [hc] at this
+    simp only [C.seek]
+    revert this; cases Lc.seek J' (seqList sts) <;> simp [SeekRAt]
   case ite =>
     intro X c t e n sc cv n₁ st n₂ se n₃ hc _ _ iht ihe hX
     rw [lc_seek_seq_left (seek_jf J' (condS_jf hc))]

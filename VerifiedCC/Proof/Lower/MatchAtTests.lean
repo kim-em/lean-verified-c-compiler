@@ -67,7 +67,7 @@ theorem dbl_lowers :
     (match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true with | .ok _ => true | .error _ => false,
       match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body with | .ok _ => true | .error _ => false) =
       (true, false) := by
-  decide
+  decide +kernel
 
 theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn := by
   have h := congrArg Prod.fst dbl_lowers
@@ -99,7 +99,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblF
 
 /-- `return 1.0;` typed at the flag. -/
 theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src oneD) .ret .stop dblAct [] m) :=
-  ⟨⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide, trivial⟩, fun _ h => nomatch h⟩
+  ⟨.inl ⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- **`return 1.0;` starts a full expression that matches at the flag**
 (`exprMatch_start`): the code of `1.0`, then the lowered `ret`, whose

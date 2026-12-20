@@ -164,9 +164,24 @@ in scope** (`Typed.stmtScoped`), for a scope that holds the judgement's. -/
 theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtWT Γ s → NoVLA Γ →
     (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmt loc s true).rejections.isEmpty = true →
     Typed.stmtScoped inScope s = true
-  | .expr _, _, _, _, hw, hvm, hsc, _ => by
+  | .expr e, Γ, _, _, hw, hvm, hsc, hc => by
+    rw [Slice.checkStmt] at hc
+    rw [Typed.stmtScoped]
     cases hw with
-    | expr _ he => simp only [Typed.stmtScoped]; exact exprScoped_of hvm hsc he
+    | expr _ he =>
+    split
+    · next body hv =>
+      split at hc
+      · next body' hv' =>
+        rw [hv] at hv'; cases hv'
+        simp only [rej_append, isEmpty_append] at hc
+        obtain ⟨ss⟩ := body
+        rw [Slice.checkStmts] at hc
+        rw [Typed.stmtArrScoped]
+        exact scopedList_of ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (VerifiedCC.Proof.Lower.view_wt he hv) ⟨hvm.vm, hvm.inl⟩
+          (fun x hx => hsc x (by simpa [Env.enterStmtExpr] using hx)) hc.2
+      · next hn => rw [hv] at hn; cases hn
+    · exact exprScoped_of hvm hsc he
   | .init x ⟨steps⟩, _, _, _, hw, hvm, hsc, _ => by
     cases hw with
     | init hx _ _ _ hst =>
@@ -207,10 +222,12 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
       simp only [Typed.stmtScoped, Bool.and_eq_true]
       exact ⟨exprScoped_of hvm hsc hc', (scoped_of b hb hvm.enterLoop hsc hc.1 :)⟩
   | .for c st b _, _, _, _, hw, hvm, hsc, hc => by
-    simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
+    rw [Slice.checkStmt.eq_def] at hc
+    simp only [rej_append, isEmpty_append] at hc
     cases hw with
     | «for» _ hc' hst hb =>
-      simp only [Typed.stmtScoped, Bool.and_eq_true]
+      rw [Typed.stmtScoped.eq_def]
+      simp only [Bool.and_eq_true]
       refine ⟨⟨?_, ?_⟩, (scoped_of b hb hvm.enterLoop hsc hc.2 :)⟩
       · cases c with
         | none => rfl
@@ -249,11 +266,19 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     simp only [Slice.checkStmt] at hc
     rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
     cases hc
+  termination_by s => sizeOf s
+  decreasing_by
+    all_goals first
+      | decreasing_tactic
+      | (have := VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf ‹_›
+         simp_wf
+         simp only [Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec] at this ⊢
+         omega)
 
 theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
     NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true →
     Typed.stmtListScoped inScope ss = true
-  | [], _, _, _, _, _, _, _ => rfl
+  | [], _, _, _, _, _, _, _ => by rw [Typed.stmtListScoped]
   | s :: ss, Γ, _, _, hw, hvm, hsc, hc => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc
     cases hw
@@ -264,6 +289,7 @@ theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope 
         rw [after_slice hc.1]; exact hvm.vm n, hvm.inl⟩
       exact ⟨(scoped_of s h1 hvm hsc hc.1 :), (scopedList_of ss h2 hvm' hsc hc.2 :)⟩
     all_goals simp [Slice.checkStmt, reject_ne] at hc
+  termination_by ss => sizeOf ss
 end
 
 end VerifiedCC.Proof.WellTyped

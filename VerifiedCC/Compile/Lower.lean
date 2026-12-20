@@ -1191,10 +1191,15 @@ mutual
 def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   -- A statement expression at statement position (`Stmt.voidStmtExpr?`):
   -- its statements, in sequence (`C.Step.stmtExprS`, its statements,
-  -- `C.Step.stmtExprVoid`; it has no objects, so no `scope`).
+  -- `C.Step.stmtExprVoid`; it has no objects, so no `scope`), when they
+  -- are of the forms the intake admits (`seStmtsOk`: no label, so no
+  -- jump finds one inside the lowered statements that the semantics'
+  -- `C.seek` does not).
   | .expr e, fl =>
     match h : Frontend.Stmt.voidStmtExpr? (.expr e) with
-    | some body => stmts X body fl
+    | some body =>
+      if Frontend.seStmtsOk body then stmts X body fl
+      else fail "a statement expression whose statements are outside the slice"
     | none => exprStmt X e fl
   | .init x steps, fl => do
     let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
