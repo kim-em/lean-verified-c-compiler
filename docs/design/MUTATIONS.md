@@ -7748,3 +7748,20 @@ killed by its named test.
 | `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
 | `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
 | `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |
+
+## Arrays of floating types and pointers to them (#869)
+
+`Slice.Ty.flt` is a pointer's target and an array's element only
+(docs/design/FLOATS.md, section 17). The mutations drop the floating
+case of `QualType.elem?` (so `double *` is refused) and of
+`QualType.object?` (so `double a[2]` is refused), miscount an array of
+`float`, and give `Ty.size` of a floating element the wrong value, so
+`checkAlign` refuses the type's own alignment. Registered and run once
+on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl869-elem-double` | Frontend/Slice | QualType.elem?: `double` is no element, so a pointer to `double` is refused | tests/lean/IntakeTests `flt_ptr_slice` | the floating-pointer `#guard`s |
+| `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
+| `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
+| `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |

@@ -1271,7 +1271,7 @@ array element within its size (section 8).
 **Blocking follow-ups** (decision 72; refusal PRs and semantic fixes): none open among the
 refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
-or may not meet), blocked on the choice-oracle work and #433;
+or may not meet), blocked on the choice-oracle work and #925;
 `c17-148` (GNU C: a local whose only address use is a memory `asm`
 operand the frontend erases, taken as `register`-like), blocked on
 lean-c-frontend#312, a frontend change that marks such an operand's

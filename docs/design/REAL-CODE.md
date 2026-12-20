@@ -698,8 +698,8 @@ C99 test, is its VLA (`profile.vla`). The `__STDC_NO_VLA__` the profile
 defines does not help, since 2.71's test does not consult it. The same
 test also defines a variadic function with automatic `va_list`
 objects, `va_copy` and `va_arg` (of a `double` too), and a flexible
-`double` array member it subscripts (a pointer to a floating type),
-which the VLA hides: with the VLA replaced by a fixed array, the
+`double` array member it subscripts (a pointer to a floating type, in
+the slice since #869), which the VLA hides: with the VLA replaced by a fixed array, the
 `va_list` declarations get `slice.type` and `slice.init`. So the
 milestone 5 Autoconf project needs the VLA slice and those (RC-13 with
 its automatic `va_list` objects and floating part, RC-10, and floating
@@ -756,9 +756,9 @@ From the gcc builds' undefined symbols: Redis imports 312 symbols (18
 
 These are ordinary calls, gated by floats S3 and the classes above;
 `frexp` and `modf` also need pointers to their output objects, and
-`modf`'s `double *` is a pointer to a floating type, which the floats
-design leaves out (`docs/design/FLOATS.md`) and which the bootstrap
-needs as well (3.8), a prerequisite of its own. The builtin forms (`__builtin_floor` and the like) are a separate
+`modf`'s `double *` is a pointer to a floating type, which the intake
+admits since #869 (`docs/design/FLOATS.md`, section 17), as the
+bootstrap needs as well (3.8). The builtin forms (`__builtin_floor` and the like) are a separate
 unblocker, `math-builtins`.
 
 Threads and signals are not milestone 10's alone. Milestone 10's

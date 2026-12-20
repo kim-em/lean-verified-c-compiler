@@ -93,10 +93,13 @@ theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = tru
   case array e len =>
     cases len
     case fixed n =>
-      simp only [Slice.QualType.object?, QualType.quals] at h ⊢
-      split at h
-      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1
-      · cases h
+      -- An array of `float` or `double` (#869) has its own case.
+      obtain ⟨et, eq, ew⟩ := e
+      simp only [QualType.quals]
+      cases et
+      case float fk =>
+        cases fk <;> simp only [Slice.QualType.object?] at h <;> split at h <;> simp_all
+      all_goals simp only [Slice.QualType.object?] at h; split at h <;> simp_all
     all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
   all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
 

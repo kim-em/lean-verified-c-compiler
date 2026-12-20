@@ -1959,8 +1959,9 @@ since S2b2b), `gen_slice.py`
 features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
 - **Program shapes:** float and double locals, globals with
   initialisers, parameters, results and structure members (the intake
-  refuses standalone floating arrays, element access through a floating
-  pointer, and `__builtin_fabs` and `__builtin_sqrt`, section 9, so the first generator leaves them out, and with them
+  refused standalone floating arrays and element access through a
+  floating pointer until #869, section 17, and refuses `__builtin_fabs`
+  and `__builtin_sqrt`, section 9, so the first generator leaves them out, and with them
   `fabs`, a `memcpy` from a floating object's address and a static
   initialiser with a free result, `slice.init`; the observations below
   that use them are for a later generator). Mixed int/float
@@ -2687,7 +2688,9 @@ it to be closed.
    arrays of floating types as objects and any floating element access
    (a structure's or a union's floating array member is admitted as
    storage, defined and initialised, as `struct S { double a[2]; } s =
-   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; an
+   {{1.0, 2.0}};`, but `s.a[0]` needs a pointer to a floating type; since
+   #869 the arrays, their element accesses and the pointers are
+   admitted, section 17; an
    automatic initialisation whose path meets an array of arrays is
    refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
@@ -2710,8 +2713,9 @@ it to be closed.
 
 ## 17. Arrays of floating types and pointers to them (#869): plan
 
-Status: **plan**, 2026-12-20, against `main` at `736b7158c` (S3b). Not
-implemented yet.
+Status: **as built**, 2026-12-20: the plan below, written against
+`main` at `736b7158c` (S3b), with the coordinator's rulings on its
+questions (at the end of this section).
 
 **Why they are refused.** The intake's `Ty` has no floating type, so
 `CType.slice?` has no pointer to `float` or `double` and
@@ -2745,7 +2749,8 @@ need nothing.
   `double m[2][3]`;
 - `QualType.object?` gives `(.flt k, count)` for an array, to any depth,
   of fixed positive lengths, whose scalar element is an unqualified
-  `float` or `double`. A floating scalar still gives `none`, so the
+  `float` or `double` (two cases of its own, before the generic array
+  case, so that no new definition is needed). A floating scalar still gives `none`, so the
   `flt?` branches of `checkObjTy` and `checkAlign` stay as they are;
 - the diagnostic text of `checkTy` and `checkObjTy`, and the doc comments
   of the floats section.
@@ -2812,7 +2817,7 @@ reads (Q1).
      the class becomes reachable directly.
 6. *Misaligned pointers.* `(double *)buf`, for an unrevealed
    `unsigned char buf[16]`, is `c17-129`'s class with a floating
-   destination: alignment that depends on placement (blocking, #433).
+   destination: alignment that depends on placement (blocking, #925).
    The row's text needs updating, and no refusal is added (Q3).
 
 **Tests.** Each test is checked to fail without the change.
@@ -2845,13 +2850,38 @@ test.
 - **A backend PR before it**, only if the tests find a gap. None is
   expected.
 
-**Questions.**
+**As built.**
+- The trusted change is the list above, and nothing else.
+- In the proofs, `sty (.flt k)` and `stySl (.flt k)` are `.ptr`, the
+  placeholder of the other pointee-only types: `.flt` is never a value's
+  type. `elem_compat` has a floating case: compatible floating elements
+  are the same `Ty.flt`.
+- The backend needed nothing: `dsum.c` and the accept fixture compile
+  and run as gcc's at `-O0` and `-O1`.
+- The ABI coverage is in the accept fixture
+  (`tests/intake/accept/float-arrays.c`, with its gcc-built component in
+  `accept-env`): pointers to `double` and `float` passed and returned in
+  both directions, with a callback. There is no separate `abi.py`
+  subcommand.
+- The tracker's `floats` demo is now `dnorm.c`, refused for a pointer
+  to `const double` (#870). `dsum.c` compiles, and is in `LEAN_OK`.
+
+**Questions, with the rulings.**
 - **Q1:** gate `checkAt false` or not.
+  *Ruling: no gate.* docs/design/AARCH64.md's floating row says that
+  `checkAt false` admits these types as storage and addresses, and no
+  floating value.
 - **Q2:** what to do about indeterminate floating loads:
   - (a) widen `c17-147` and #574 to floating loads (recommended);
   - (b) a new row, `c17-164`, with its own fix issue;
   - (c) refuse automatic floating arrays without an initialiser.
     This leaves reads through pointers into arrays that are only
     partly written.
+
+  *Ruling: (a).* `c17-147` names floating loads, with S3b's
+  structure-member case recorded explicitly. The witnesses are
+  `SemTestsIndetFloat.a0_read_mixed` and `cmp_mixed_no_step`.
 - **Q3:** widen `c17-129`'s text to floating destinations, or refuse
   those conversions.
+  *Ruling: widen the text*, with no refusal. `c17-143`'s sentence on
+  pointers to floating types is updated too.

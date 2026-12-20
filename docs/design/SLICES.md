@@ -797,7 +797,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   buf[8]`, recorded alignment 1, unless a placement or a comparison has
   fixed its alignment) has no step, where C17 defines the placements
   that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-  (blocking, issue #433), a class already admitted through a checked
+  (blocking, issue #925), a class already admitted through a checked
   conversion from an equal-alignment source. Through `void *`
   (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
   later operation that needs the alignment (an `int` load), not at a

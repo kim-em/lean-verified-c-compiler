@@ -781,7 +781,9 @@ back to a pointer to a structure of a stricter alignment
 (`Slice.checkCompCast`, removed by #755 PR 3); and `mandel.c`, the
 `floats` demo until the slice took `float` and `double` scalars (#692's
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
-subscript takes.
+subscript takes, and `dsum.c`, once the slice took those (#869), by
+`dnorm.c`, a pointer to `const double` (a qualified floating type,
+#870).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,

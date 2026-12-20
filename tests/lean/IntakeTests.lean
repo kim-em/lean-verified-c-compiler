@@ -2304,9 +2304,8 @@ private def floatsOnly (src : String) : Bool :=
 #guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
 #guard floatsOnly "int f(double x) { return (int)x % 2; }"
 -- Floating constants read nothing (`Expr.readsNothing`): designators out
--- of layout order with them are no `slice.init-order` (arrays of `double`
--- are outside the floats slice, `slice.type`), nor a range of one a
--- `slice.range`.
+-- of layout order with them are no `slice.init-order`, nor a range of one
+-- a `slice.range`.
 #guard (idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }").map
   (fun ids => !ids.contains "slice.init-order") == some true
 #guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
@@ -2316,15 +2315,27 @@ private def floatsOnly (src : String) : Bool :=
 -- whose NaN's sign and payload are unspecified) is not.
 #guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
 #guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
--- Outside the floats slice too: an array of `double`, a pointer to one,
--- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
-#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
--- A structure's or a union's floating array member, as storage: defined
--- and initialised; its element access needs a pointer to `double`.
+-- Arrays of `float` and `double` and pointers to them (#869): in the
+-- floats slice, and in the integer slice too as storage and addresses,
+-- whose floating values stay outside it (`Typed.nodeF`).
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some []
+#guard idsAt? false "double a[2]; int f(void) { return 0; }" == some []
+#guard idsAt? true "float m[2][3]; float *p = &m[1][2]; double *q[4]; int f(void) { return 0; }" == some []
+#guard idsAt? true "double f(double *p, int i) { double a[3] = {1.0, 2.0, 3.0}; p[i] = a[1]; return *p; }" == some []
+#guard idsAt? true "int f(double *p, double *q) { return (int)(q - p) + (p < q); }" == some []
+#guard idsAt? true "double f(void) { double m[2][2]; double (*r)[2] = m; r[1][0] = 1.0; return m[1][0]; }" == some []
+-- Not yet: a qualified floating pointee or element (#870), `long double`.
+#guard (idsAt? true "double f(const double *p) { return *p; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Off the floats slice, an element's value is refused.
+#guard (idsAt? false "double f(double *p) { return *p; }").map (· != []) == some true
+-- A structure's or a union's floating array member: defined, initialised,
+-- and since #869 its elements read and written through `double *`.
 #guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
 #guard ids? "union U { double a[2]; int i; }; union U u = {{1.0, 2.0}}; int f(void) { return sizeof u.a; }" == some []
-#guard (ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }").map
-  (·.contains "slice.type") == some true
+#guard ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }" == some []
 -- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:
 -- admitted, the rounding left the default.
 #guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []
@@ -2339,7 +2350,7 @@ private def floatsOnly (src : String) : Bool :=
   let (_, ds') := Elab.elaborate {} sys tu
   let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
   ds.any bad || ds'.any bad
-#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some []
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
 -- `fabsf` and `fabsl` are the same node at `float` and `long double`
@@ -2503,11 +2514,10 @@ theorem label_values_rejected :
   (·.contains "slice.fenv") == some true
 #guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
 -- An array member of a structure may be of a floating type, and its
--- elements initialised (stores at their offsets); an expression on
--- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+-- elements initialised (stores at their offsets); since #869 an
+-- expression on them (`s.a[0]`, through a `float *`) is in the slice.
 #guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
-#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
-  (· != []) == some true
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }" == some []
 
 -- Conversions between an enumerated and a floating type stay outside the
 -- floats slice (docs/C-SEMANTICS.md, *Enumerated types and the floating
@@ -2528,6 +2538,41 @@ theorem float_unit_rejected :
       idsOf (check (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
   decide +kernel
+
+/-- **Pointers to floating types** (#869): `double *`, `float **` and
+`double (*)[3]` are slice types (`QualType.elem?`'s floating case);
+`long double *` and `const double *` are not. -/
+theorem flt_ptr_slice :
+    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer dblQ) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice?
+        (.mk (.pointer (.mk (.pointer (.mk (.float .float) {} none)) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none)) =
+      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none, none) := by
+  decide
+
+/-- **Arrays of floating types** (#869): `double [2]` and `float [2][3]`
+are object types (`QualType.object?`'s floating cases), a scalar `double`
+and `long double [2]` are not. -/
+theorem flt_array_object :
+    (VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array dblQ (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object? dblQ,
+      VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
+      (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
+  decide
+
+/-- An array of a floating type has its element's alignment, or 16 from
+16 bytes (`checkAlign`, reading `Ty.size` of `Ty.flt`, #869). -/
+theorem flt_array_align :
+    ((checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 8 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 2)) {} none) 16 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array (.mk (.float .float) {} none) (.fixed 1)) {} none) 4 true).rejections.isEmpty,
+      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 4 true).rejections.isEmpty) =
+      (true, true, true, false) := by
+  decide
 
 /-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
 is refused (`fenvPragmas`); without them it is not. -/
