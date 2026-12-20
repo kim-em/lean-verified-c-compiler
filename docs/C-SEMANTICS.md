@@ -8563,11 +8563,10 @@ area and the stack the calls in progress hold, `activeCalls`: the
 image's part in `env_alloc_area_violation`, the held stack's in
 `SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
 addresses the program occupies once linked and loaded; the main theorems
-ask it to include the loaded image's footprint (`Open.footprint`): the
-stack term (an executable's stack with the 16 bytes below it; a shared
-object's 16 bytes alone, since #645's PR C2b), the whole `.text` hull,
-our pieces of every kind, and the extent of every object symbol the link
-keeps, also a foreign object no unit declares (*Restrictions*, 8 (d)).
+ask it to include the loaded image's footprint (summary; the exact rule
+is `Open.footprint`'s docstring: the stack, for a shared object only the
+16 bytes below it since #645's PR C2b, the code, our pieces and the
+linked symbol table's objects, *Restrictions*, 8 (d)).
 It is fixed for the whole
 execution at the chosen load addresses and stack bounds, and given with
 the environment's contracts. The main theorems assume an
@@ -12742,29 +12741,19 @@ justified*):
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (the image's, and since #645's PR C2a the
-   stack the calls in progress hold) is a bad operation where the
-   response's operations reach it, and the response, of an admissible
-   shape, is then a contract violation (`EnvViolation`; an inline
-   assembly block's reply, by `AsmViolation`). For an
-   executable the main theorems' premise asks the image's fixed area,
-   `E.imageArea`, to cover the whole stack (`Open.footprint`), so a
-   foreign function's automatic object that it shares with the units
-   (passing its address to a callback) ends the guarantee at that
-   allocation, although System V (AMD64 psABI 3.2.2) lets the host use
-   the stack below the suspended unit's stack pointer for its own frames
-   once it reserves them. For a shared object (`Link.Profile.lib`,
-   since #645's PR C2b) the footprint keeps only the 16 bytes below the
-   stack, which lifts the fixed whole-stack reservation: the caller may
-   announce its own stack's objects outside both components of
-   `E.area log`, its chosen `E.imageArea` (which may reserve more than
-   the footprint) and the ranges our calls in progress hold, subject to
-   the operation's other guards. The checks on ranges a response itself hands over
-   remain, for a response of an admissible shape (`CallInShape`,
-   `RetShape`) whose operations have an outcome: a call in after which
-   a live announcement meets the callee's `[lo, top)` (`Mem.EnvMeets`),
-   and a return from a call out after which one meets the innermost
-   waiting call's `[lo, sp)` (`RetBreach`), are the environment's
-   violations.
+   stack the calls in progress hold) can make the response a contract
+   violation (summary; the exact rules are the held-stack note of
+   `VerifiedCCSpec/C/Env.lean`). For an executable the main theorems'
+   premise asks the image's fixed area, `E.imageArea`, to cover the
+   whole stack, so a foreign function's automatic object that it shares
+   with the units (passing its address to a callback) ends the guarantee
+   at that allocation, although System V (AMD64 psABI 3.2.2) lets the
+   host use the stack below the suspended unit's stack pointer for its
+   own frames once it reserves them. For a shared object (since #645's
+   PR C2b) the footprint keeps only the 16 bytes below the stack, which
+   lifts the restriction: the caller may announce its own stack's
+   objects outside `E.area log` (summary; the exact rule is
+   `Open.footprint`'s docstring).
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a
@@ -15341,10 +15330,8 @@ refusal.
   theorems assume an environment that keeps its allocations out of our
   image: their premise `∀ x, Open.footprint L st (ifaceOf
   Target.x86_64_linux units) x → E.imageArea x` (`ifaceOf T units` in the
-  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: for an executable
-  the stack with the 16 bytes below it, for a shared object the 16 bytes
-  alone, the `.text` hull, our pieces and the symbol table's
-  objects), from which the composition gives `Bridge.ImageAreaOK`
+  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's
+  footprint; summary and exact rule as under *The environment*), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the
   frontend's flattened items alone, which give padding as zero (*The

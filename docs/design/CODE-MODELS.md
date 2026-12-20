@@ -1165,11 +1165,9 @@ names another, and that PR may refine, merge or replace them.
   the guarantee covers instead of being a source-level `envBad` case.
   (#645's Q2 made a breach of a caller-side premise the environment's
   violation, `envBad`; for qualified objects ruling R3(a) keeps the
-  premise instead. An allocation over a held range, after operations
-  that are each possible, is a bad operation (`EnvBadOps.allocBad`),
-  and the two stack-ownership breaches below need a response of an
-  admissible shape whose operations have an outcome; each is then
-  `envBad`.)
+  premise instead. The stack-ownership violations are a different case,
+  `envBad`: summary; the exact rules are the held-stack note of
+  `VerifiedCCSpec/C/Env.lean`.)
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between
@@ -1438,26 +1436,16 @@ names another, and that PR may refine, merge or replace them.
   PR C2b-ii drops the stack term, above the 16-byte margin, from a
   shared object's footprint (its symbol extents still count). The link
   records its profile (`Link.Linked.profile`, `LibLink.link_profile`), and
-  `Open.footprint` keeps, of the stack, `[stackLo - 16, top)` for an
-  executable and only `[stackLo - 16, stackLo)` for a shared object; the
-  statements' text is unchanged. The argument that this is sound for a
-  shared object: between calls into it, it has no live frame, so the
-  whole stack is the caller's; while a call into it runs, or waits on a
-  call out, the frames it holds (above a pending call out's argument
-  window, the environment's while it waits) lie in the environment's
-  area (`C.EnvSpec.area`, `C.ActiveCall.Holds`), so an announcement
-  over them that the response's operations reach is a bad operation,
-  and a response of an admissible shape carrying it is `envBad`
-  (`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`, `C.CallInShape`,
-  `C.RetShape`; an inline assembly block's reply by `C.Mem.AsmBadOps` and
-  `C.AsmViolation`; `C.SemTestsStackOwn.alloc_nested_frames_envBad`
-  during a callback); a response of an admissible shape whose operations have
-  an outcome and leave a live announcement meeting a call in's `[lo,
-  top)`, or at a return the innermost waiting call's `[lo, sp)`, is one
-  too (`C.Mem.EnvMeets`, `C.RetBreach`; above). An executable keeps its
-  stack, as before: it is the process's own from startup, and the
-  planned closed corollary calls `main` silently (`Open.CStep.boot`), a
-  call no held range records. The bridge needs the image's area
+  `Open.footprint` keeps, of the stack, the 16 bytes below it and, for
+  an executable only, the stack itself; the statements' text is
+  unchanged. Summary of the soundness argument; the exact statement is
+  `Open.footprint`'s docstring (with the held-stack note of
+  `VerifiedCCSpec/C/Env.lean`): a shared object has no live frame
+  between calls into it, and the frames its calls in progress hold lie
+  in the environment's area (`C.EnvSpec.area`), where the caller-side
+  rules refuse announcements (tested during a callback by
+  `C.SemTestsStackOwn.alloc_nested_frames_envBad`); an executable keeps
+  its whole stack for the reason given there. The bridge needs the image's area
   only on the 16 bytes below the stack and the symbols
   (`Bridge.ImageAreaOK`, `Cfg.Owned`), which both footprints hold
   (`Main.SymsInFootprint`, `Proof.Emit.symsInFootprint_of`).
@@ -1753,7 +1741,8 @@ exception or keeps the old interception rule alive.
   for both, while each file kind keeps its own bias rule (a shared
   object's bias a multiple of the page, a PIE's of `loadAlign`,
   `Elf.File.biasAlign`). The stack, the entries, `ImageStart` and the
-  footprint are as for an executable. The proofs prove both profiles, and for `exe` the
+  footprint are as for an executable (at PR 5; since PR C2b-ii a shared
+  object's footprint drops the stack, section 10). The proofs prove both profiles, and for `exe` the
   statements are unchanged. The start's trusted premises are in
   docs/TRUST.md, *Shared objects*. The simulation work after the start
   is #645.

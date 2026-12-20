@@ -1489,18 +1489,15 @@ assumes of the other code in the process:
   check. So in a source
   execution of its own, say under `EnvSpec.any`, a different witness can
   change whether a response is a violation; the contracts still see the
-  erased events. An executable's linked footprint reserves the whole
-  stack, so on its executions the ABI relation matches these rules
-  refuse nothing more. A shared object's (`Link.Linked.profile`,
-  #645's PR C2b) keeps only the 16 bytes below the stack: its caller
-  may announce its own stack's objects, and these rules keep them off
-  the frames of our calls in progress. A shared object has no live
-  frame between calls into it; during one, the frames it holds lie in
-  `EnvSpec.area` while it runs or waits on a call out, where an
-  announcement the response's operations reach is a bad operation. The
-  held range starts at a pending call out's witness: the argument window
-  below it (`Abi.outWitness`, 128 bytes) is the environment's while the
-  call waits, and the compiler keeps no live data there across the call
+  erased events. Summary of the footprint's stack; the exact rule is
+  `Open.footprint`'s docstring: an executable's footprint reserves the
+  whole stack, so on its executions the ABI relation matches these rules
+  refuse nothing more; a shared object's (`Link.Linked.profile`, #645's
+  PR C2b) keeps only the 16 bytes below it, so its caller may announce
+  its own stack's objects, and these rules keep them off the frames of
+  our calls in progress. Why the held range starts at a pending call
+  out's witness: the argument window below it (`Abi.outWitness`, 128
+  bytes) is the environment's while the call waits, and the compiler keeps no live data there across the call
   (the frame's homes, save slots and return address lie above it,
   `FrameLayout.WF.out` for the units' slots, `Frame.ofFunc` for the
   back end's save slots and outgoing area); the resumed call may reuse
@@ -3182,9 +3179,9 @@ information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
 refused). The statements cover a shared object as the profile `lib`
 (`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
 *Executables and shared objects*); since #645's PR C2b a shared
-object's caller may announce its own stack's objects: its footprint
-keeps only the 16 bytes below its stack (`Link.Linked.profile`), and
-the held ranges keep our frames (*The layout witness*, above).
+object's caller may announce its own stack's objects (summary; the
+exact rule is `Open.footprint`'s docstring, and *The layout witness*,
+above).
 The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
 objects*), and checks it with this reader and check (the checker's
 shared-object profile) and with the checks on its link below;
