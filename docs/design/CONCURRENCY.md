@@ -459,7 +459,7 @@ anyway; section 5.3 and 7.2 give the argument.
     machine takes that reading: unordered accesses through overlapping
     union members, at least one a write and one not atomic, are a data
     race. No implementation gives the literal reading. The C-SEMANTICS
-    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-assign.c`, `struct-param.c`, `struct-return.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
+    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-param.c`, `struct-return.c`) but the structure assignment of the aggregates unblocker's PR B, which only admits a structure with no padding byte (`Slice.copyOk`, `tests/intake/reject/struct-assign.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
     different questions (5.1.2.4p4 and 6.5p2) and are kept separate; the
     race check does not use `Touch.Same`. The alternative, per-object
     locations from effective types, is decision D12.
