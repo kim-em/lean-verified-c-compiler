@@ -1644,8 +1644,12 @@ milestone 11 closes.
   dynamic frontier guarantee covers the linked executions with no
   matched `.ub` or `.envBad` source behaviour, and makes no claim on
   the others, not even before their failing step, because the public
-  trace relation cannot locate a silent source failure. A narrower
-  public claim than a cutoff; for the coordinator to confirm.
+  trace relation cannot locate a silent source failure. Settled
+  (coordinator ruling, 2026-12-20; in Kim's digest): no
+  source-step-indexed criterion is built; S2b's first sentence and the
+  `Hardening.lean` docstring state the scope as "for executions whose
+  source has no undefined behaviour and no rejected environment
+  event"; the three fixtures stay.
 * **The indeterminate-bound inventory** (section 3.4, #574): the list
   of VLA spellings (a declarator, parameter or type-name bound, a value
   read from a VLA element) stays for the coordinator's inventory check

@@ -907,7 +907,13 @@ design note before its first PR*.
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
-- **S2b. TRUSTED: the guarantee for dynamic allocations.** Needs S2a,
+- **S2b. TRUSTED: the guarantee for dynamic allocations, for executions
+  whose source has no undefined behaviour and no rejected environment
+  event** (coordinator ruling, 2026-12-20: whole executions with no
+  matched `.ub` or `.envBad` source behaviour are covered, the others
+  not at all; a defined allocation reaching the guard stays covered;
+  `VerifiedCCSpec/Hardening.lean`'s docstring for the statement says
+  the same in these words). Needs S2a,
   S1b2 and milestone 9's VLA admission PR (7b in docs/design/VLA.md;
   S2b lifts the refusal 7a installed), and covers every dynamic form,
   the `alloca` ones included, so it does not wait for the `alloca`
