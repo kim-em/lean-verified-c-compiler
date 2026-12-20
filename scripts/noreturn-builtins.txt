@@ -1,6 +1,6 @@
-# gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5) (gcc): 675 names
-# gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7) (gcc14-gcc): 1038 names
-# the union, 1038 names, follows
+# gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5) (gcc): 677 names
+# gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7) (gcc14-gcc): 1040 names
+# the union, 1040 names, follows
 __builtin_abs
 __builtin_acc_on_device
 __builtin_add_overflow_p
@@ -480,6 +480,7 @@ __builtin_popcountll
 __builtin_powi
 __builtin_powif
 __builtin_powil
+__builtin_realloc
 __builtin_rindex
 __builtin_rint
 __builtin_rintf
@@ -950,6 +951,7 @@ nearbyintf32x
 nearbyintf64
 nearbyintf64x
 nearbyintl
+realloc
 rindex
 rint
 rintf

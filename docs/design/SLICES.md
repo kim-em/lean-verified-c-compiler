@@ -1305,8 +1305,11 @@ case, below). `Step.extRetNoreturnUB` is for one the environment
 defines: it applies to a return that `Step.extRet` would take, one that
 its contract allows, whose operations succeed on memory (`EnvOps`),
 whose result decodes as an ABI value of the result type (`OfAbiRet`),
-and which leaves no live announcement in the stack below the pending
-call out (`¬ RetBreach`, #645). A return outside it is the
+and which leaves no live announcement meeting `[lo, sp)` (`¬ RetBreach`,
+#645): when the trace's innermost call in progress (a call in) waits for
+a call out with stack witness `sp`, from that call's `lo`; with no such
+call (a closed `main` calling out, no call in before it) there is no
+range and no breach. A return outside it is the
 environment's violation (`envBad`, `EnvViolation`) when it has the shape
 `RetShape` asks (that of the pending call's result, or, with no pending
 external call at the head of the stack, any shape but `unread`) and
@@ -1381,8 +1384,8 @@ under `sizeof` or `__typeof__` or in an array bound), a structure,
 union or enumeration body, and, for a `{`, after an `=` in the piece
 (an initialiser, compound literals in it included); a declaration, or a
 prototype-form definition's part before its body, is in one piece (an
-old-style definition's parameter declarations, C17 6.9.1, are pieces of
-their own), which may hold more, as a `for` header does, so adding only
+old-style definition's parameter declarations, C17 6.9.1, are cut at
+their `;`, the first sharing a piece with the function's header), which may hold more, as a `for` header does, so adding only
 refusals:
 
 * a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
@@ -1401,16 +1404,32 @@ refusals:
   (`scripts/probe-noreturn-builtins.sh`, which writes
   `scripts/noreturn-builtins.txt` and the table
   `Driver/NoreturnBuiltins.lean`; `tests/run.sh` checks the table is the
-  list's rendering), whatever the promise's spelling.
+  list's rendering), whatever the promise's spelling; the probe counts
+  GCC's warning in its built-in form and, for the built-in candidates,
+  its plain conflict form (`realloc` and `__builtin_realloc`, with
+  `alloc_size` and `warn_unused_result`), and fails, writing nothing,
+  on a compiler failure or a missing control;
+* the name of a function with the flag not followed by `(`, anywhere:
+  its type can come from a typedef name or `__typeof__` carrying a
+  conflicting attribute the pieces do not show (`typedef int Fn(void)
+  __attribute__((warn_unused_result)); Fn f __attribute__((noreturn));`,
+  or `__typeof__(realloc) f`), so a declaration through a typedef name or
+  `__typeof__`, `__typeof__(f)`, a parenthesised declarator `(f)` and
+  the name used as a value are all refused, conservatively.
 
 Tests: `tests/run.sh` (each attribute but `copy`, which the pinned
 frontend refuses first, in both orders, a redeclaration, a
-type position, a structure body in the declaration, `abs` and `strlen`,
-GCC's returning compilation of the structure and built-in cases, and the
-controls, `exit` among them) and `DriverTests.noreturn_attrs` (`copy`
+type position, a structure body in the declaration, `abs`, `strlen`,
+`realloc` and `__builtin_realloc`, a typedef name and `__typeof__`
+carrying a conflict, GCC's returning compilation of the structure,
+built-in, `realloc` and typedef cases, and the controls, `exit` among
+them) and `DriverTests.noreturn_attrs` (`copy`
 in both orders, an initialiser's braces and a compound literal in one,
 compound literals and a statement expression inside parentheses) and
-`noreturn_builtins` (the refused names, `__builtin_abs` among them). The driver is untrusted, so these rules have no
+`noreturn_builtins` (the refused names, `__builtin_abs` and `realloc`
+among them) and `noreturn_bare_name` (the name without a `(`: typedef
+and `__typeof__` declarations, `__typeof__(g)`, `(h)`, a value use; and
+calls, which are not refused). The driver is untrusted, so these rules have no
 mutations.
 
 Refused at the link, which no unit's intake can see when the marked

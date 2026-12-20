@@ -4279,13 +4279,21 @@ nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\
 nr_refused "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
 nr_refused "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
 nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
+nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
+nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a typedef-declared function marked _Noreturn later" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f;\n_Noreturn int f(void);\nint f(void) { return 7; }\n"
+nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __attribute__((pure));\n__typeof__(orig) f __attribute__((noreturn));\nint f(void) { return 7; }\n"
+nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
 nr_admitted "noreturn on exit" "__attribute__((noreturn)) void exit(int);\nint main(void) { exit(0); }\n"
 # GCC's side of the cases without a written conflict next to the
 # promise: GCC says it ignores the promise (the refusal's reason), and
 # the program, at -O0, returns 0.
 if command -v gcc >/dev/null 2>&1; then
-  for t in struct builtin explicit; do
+  for t in struct builtin explicit realloc typedef; do
     case $t in
+      realloc) printf '__attribute__((noreturn)) void *realloc(void *, unsigned long);\nint main(void) { void *p = realloc(0, 1); return p == 0; }\n' > "$out/nr-gcc.c" ;;
+      typedef) printf 'typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-gcc.c" ;;
       struct) printf '__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\nstruct S *f(void) { return 0; }\nint main(void) { return f() != 0; }\n' > "$out/nr-gcc.c" ;;
       builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(int argc, char **argv) { return abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;
       explicit) printf 'int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;

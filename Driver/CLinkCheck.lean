@@ -1099,7 +1099,7 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       | none =>
         if !L.noreturnNamesOK then
           some <| match noreturnNamePair L with
-          | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+          | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (at least one of them names the symbol by __asm__ or an alias), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
           | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
         else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 

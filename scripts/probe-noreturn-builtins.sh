@@ -23,9 +23,16 @@
 # headers listed below (`headers`) declare, probed at its declared type.
 # A candidate is in the table when the compiler gives the built-in
 # warning, "ignoring attribute 'noreturn' in declaration of a built-in
-# function"; another warning (a conflict with an attribute of a header's
-# declaration) adds no name, the declaration being in the source the
-# driver scans.
+# function", in any probe; or, in the probes with no header (the
+# built-in candidates), the plain conflict warning "ignoring attribute
+# 'noreturn' because it conflicts with attribute ..." at its line, the
+# conflicting declaration being the built-in one (`realloc`, with
+# `alloc_size` and `warn_unused_result`). In the header probe the plain
+# warning (a conflict with an attribute of a header's declaration) adds
+# no name, the declaration being in the source the driver scans. A
+# compile that exits other than 0 or 1 (errors), or a list that lacks one of the controls
+# (`abs`, `__builtin_abs`, `strlen`, `realloc`, `__builtin_realloc`),
+# fails the probe and writes nothing.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -114,17 +121,46 @@ probe() {
   { echo '#pragma GCC diagnostic warning "-Wattributes"'
     while read -r n; do echo "__attribute__((noreturn)) __typeof__($n) $n;"; done < "$work/$tag.ex"
   } > "$work/$tag.p3.c"
+  # Each probe is a syntax check; some candidates are not functions
+  # (`__builtin_va_list`) and give errors, exit status 1. Any other
+  # status (an internal error, or the compiler killed) fails the probe
+  # rather than giving a partial list.
   for p in p1 p2 p3; do
-    { LC_ALL=C "$cc" -std=gnu17 -D_GNU_SOURCE -fmax-errors=0 -fsyntax-only "$work/$tag.$p.c" 2>&1 || true; } |
+    rc=0
+    LC_ALL=C "$cc" -std=gnu17 -D_GNU_SOURCE -fmax-errors=0 -fsyntax-only "$work/$tag.$p.c" > "$work/$tag.$p.log" 2>&1 || rc=$?
+    if [ "$rc" -gt 1 ]; then
+      echo "$cc: probe $p exited $rc" >&2; tail -5 "$work/$tag.$p.log" >&2; exit 1
+    fi
+  done
+  {
+    # The built-in form, naming the function.
+    cat "$work/$tag.p1.log" "$work/$tag.p2.log" "$work/$tag.p3.log" |
       sed -nE "s/.*ignoring attribute 'noreturn' in declaration of a built-in function '([A-Za-z_0-9]+)'.*/\1/p"
-  done | sort -u > "$work/$tag.out"
+    # The plain conflict form ("ignoring attribute 'noreturn' because it
+    # conflicts with attribute 'alloc_size'", for `realloc`), which does
+    # not name the function: in p1 and p3, with no header in the source,
+    # the conflicting declaration is the built-in one, and the warning's
+    # line N is the declaration of candidate N - 1 (after the pragma).
+    for p in p1 p3; do
+      src=$work/$tag.bi; [ "$p" = p3 ] && src=$work/$tag.ex
+      sed -nE "s/^[^:]*$tag\.$p\.c:([0-9]+):[0-9]+: warning: ignoring attribute 'noreturn' because it conflicts with attribute .*/\1/p" "$work/$tag.$p.log" |
+        sort -un | while read -r n; do sed -n "$((n - 1))p" "$src"; done
+    done
+  } | sort -u > "$work/$tag.out"
+  # Positive controls: a probe that lost its warnings fails.
+  for n in abs __builtin_abs strlen realloc __builtin_realloc; do
+    grep -qx -- "$n" "$work/$tag.out" || { echo "$cc: control '$n' missing from the probe" >&2; exit 1; }
+  done
 }
 probe "$CC_A" a
 probe "$CC_B" b
+# Write both files only once both probes succeeded, each by a rename.
 {
   echo "# $("$CC_A" --version | head -1) ($CC_A): $(wc -l < "$work/a.out") names"
   echo "# $("$CC_B" --version | head -1) ($CC_B): $(wc -l < "$work/b.out") names"
   echo "# the union, $(sort -u "$work/a.out" "$work/b.out" | wc -l) names, follows"
   LC_ALL=C sort -u "$work/a.out" "$work/b.out"
-} > "$list"
-render "$lean"
+} > "$list.new"
+mv "$list.new" "$list"
+render "$lean.new"
+mv "$lean.new" "$lean"

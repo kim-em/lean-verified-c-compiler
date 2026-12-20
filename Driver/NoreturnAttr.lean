@@ -58,7 +58,15 @@ such `(` `*`, is not refused. One after a `*` (`int
 *__attribute__((noreturn)) f(void);`) is dropped by the frontend, which
 leaves the function only more defined than GCC's. A function with the
 flag whose name is in `NoreturnBuiltins.names` is refused whatever the
-promise's spelling (`builtinRefusals`). -/
+promise's spelling (`builtinRefusals`). A function's type can also
+carry such an attribute from a typedef name or `__typeof__`
+(`typedef int Fn(void) __attribute__((warn_unused_result)); Fn f
+__attribute__((noreturn));`, or `__typeof__(realloc) f`), which the
+pieces do not show; so an identifier naming a function of the unit with
+the flag that is not followed by `(` is refused, wherever it is (a
+declaration through a typedef name or `__typeof__`, `__typeof__(f)`
+itself, a parenthesised declarator `(f)`, or the name used as a value),
+conservatively. -/
 
 namespace Driver.NoreturnAttr
 
@@ -154,7 +162,8 @@ outside the braces of a structure, union or enumeration body
 (`__attribute__((pure)) struct S { int x; } *f(void);` is one piece). A
 declaration, or the part of a prototype-form definition before its
 body, is so in one piece (an old-style definition's parameter
-declarations, C17 6.9.1, are pieces of their own); a piece may hold
+declarations, C17 6.9.1, are cut at their `;`, the first sharing a
+piece with the function's header); a piece may hold
 more (the header of a `for`, a statement expression's statements),
 which can only add refusals. -/
 def pieces (toks : Array Token) : List (Nat × Nat) :=
@@ -195,9 +204,20 @@ def scan (toks : Array Token) (nr : List String) : List (SrcPos × String) :=
       | none => none
     let ty := if !typePosition toks a b then [] else pes.filterMap fun e =>
       if isNoreturnEntry toks e && (gnuName? toks e).isSome then
-        some (e.name, "a GNU 'noreturn' in a declaration with a typedef or a parenthesised pointer declarator, where it can be in a type position: a possible type placement (GCC ignores it there, since it does not apply to types, and may compile the function's return), refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
+        some (e.name, "a GNU 'noreturn' in a declaration with a typedef or a parenthesised pointer declarator, where it can be in a type position: a possible type placement (GCC ignores it there, since it does not apply to types, and may compile the function's return), refused conservatively, since lean-c-frontend may keep the promise (on a function declared so) and lean-cc's semantics would make that return undefined")
       else none
     conf ++ ty
+  -- A name of a function with the flag not followed by `(`: its type can
+  -- come from a typedef name or `__typeof__` that carries a conflicting
+  -- attribute the pieces do not show (`Fn f;`, `__typeof__(f) g;`).
+  let bare := (List.range toks.size).filterMap fun i =>
+    match toks[i]!.kind with
+    | .ident n =>
+      if nr.contains n && kindAt toks (i + 1) != .punct .lparen then
+        some (i, s!"the function '{n}', which has a noreturn promise, is named here without a following '(': a declaration of it through a typedef name or '__typeof__' (or a use of it as a value) can give it an attribute that conflicts with 'noreturn' from a type the scan does not see (GCC ignores 'noreturn' then, and may compile the function's return), refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
+      else none
+    | _ => none
+  let hits := hits ++ bare
   let hits := hits.filterMap fun (i, why) => toks[i]?.map fun t => (i, t.pos, why)
   (hits.mergeSort fun x y => x.1 ≤ y.1).map fun (_, p, w) => (p, w)
 

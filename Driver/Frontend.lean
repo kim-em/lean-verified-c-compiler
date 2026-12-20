@@ -640,9 +640,11 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
 
 /-- The rejections of `NoreturnAttr.noreturnAttrsIn` and
 `NoreturnAttr.builtinRefusals`: a `noreturn` that GCC can ignore (after
-a possibly conflicting attribute, in a possible type position, or on a
-name GCC's built-in declaration gives a conflicting attribute), which
-the frontend keeps as a promise. `nr` is the C names and positions of
+a possibly conflicting attribute, in a possible type position, on a
+name GCC's built-in declaration gives a conflicting attribute, or on a
+function named without a following `(`, whose type a typedef name or
+`__typeof__` can give one), which the frontend may keep as a promise (a
+`noreturn` in a typedef is refused though no function has it yet). `nr` is the C names and positions of
 the unit's functions with the flag. -/
 def noreturnRejections (d : LeanCFrontend.Dialect) (file text : String) (nr : List (String × SrcPos))
     (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=

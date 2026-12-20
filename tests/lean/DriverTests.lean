@@ -1329,15 +1329,41 @@ int k(void) __attribute__((noreturn, __copy__(h)));" []) [1, 2]
 int k(void) __attribute__((pure));" ["f"]) []
   trivial
 
+/-- A name of a function with the flag not followed by `(` is refused:
+declared through a typedef name (on the marked declaration or an earlier
+one) or `__typeof__`, under `__typeof__`, parenthesised, or used as a
+value; its declarations and calls with a `(` are not, nor is a
+function without the flag named so. -/
+theorem noreturn_bare_name : True := by
+  run_tac expectEq (noreturnLines "typedef int Fn(void) __attribute__((warn_unused_result));
+Fn f __attribute__((noreturn));
+int f(void) { return 7; }" ["f"]) [2]
+  run_tac expectEq (noreturnLines "typedef int Fn(void);
+Fn f;
+_Noreturn int f(void);
+int orig(void) __attribute__((pure));
+__typeof__(orig) g __attribute__((noreturn));
+__typeof__(g) *p;
+int (h)(void) __attribute__((noreturn));
+void (*q)(void) = k;" ["f", "g", "h", "k"]) [2, 5, 6, 7, 8]
+  run_tac expectEq (noreturnLines "_Noreturn void f(void);
+void g(int b) { if (b) f(); }
+int orig(void);
+__typeof__(orig) *p;" ["f"]) []
+  trivial
+
 /-- A function with the flag whose name GCC declares as a built-in with a
 conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
 `malloc`, and `__builtin_abs`, the explicit spelling, `const`) is
-refused, wherever its promise came from; `exit`, `__builtin_exit` and a
-function of the unit's own name are not. -/
+refused, wherever its promise came from, as are `realloc` and
+`__builtin_realloc` (`alloc_size`, `warn_unused_result`: GCC's plain
+conflict warning); `exit`, `__builtin_exit` and a function of the unit's
+own name are not. -/
 theorem noreturn_builtins : True := by
   run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", { file := "t.c", line := 1, col := 1 }), ("strlen", { file := "t.c", line := 2, col := 1 }),
     ("malloc", { file := "t.c", line := 3, col := 1 }), ("exit", { file := "t.c", line := 4, col := 1 }), ("fail", { file := "t.c", line := 5, col := 1 }),
-    ("__builtin_abs", { file := "t.c", line := 6, col := 1 }), ("__builtin_exit", { file := "t.c", line := 7, col := 1 })]).map (·.1.line)) [1, 2, 3, 6]
+    ("__builtin_abs", { file := "t.c", line := 6, col := 1 }), ("__builtin_exit", { file := "t.c", line := 7, col := 1 }),
+    ("realloc", { file := "t.c", line := 8, col := 1 }), ("__builtin_realloc", { file := "t.c", line := 9, col := 1 })]).map (·.1.line)) [1, 2, 3, 6, 8, 9]
   trivial
 
 /-- A pragma that the parser lifts out of the token stream (one GCC

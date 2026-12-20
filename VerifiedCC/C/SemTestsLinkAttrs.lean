@@ -2397,8 +2397,10 @@ theorem noreturn_alias_resolved :
 def stopAliasDecl : FunctionDecl :=
   { stopDef with name := "stop_alias", symbol := "stop_alias", noreturn := false, body := none, definition := .none }
 
-/-- `_Noreturn int stop(void) __asm__("t") { ... }`, and its alias by the
-assembler name, `int stop_alias(void) __attribute__((alias("t")));`. -/
+/-- `_Noreturn int stop(void) __asm__("t");` followed by its definition
+`_Noreturn int stop(void) { ... }` (GCC takes the assembler name only
+on a declaration without a body), and its alias by the assembler name,
+`int stop_alias(void) __attribute__((alias("t")));`. -/
 def stopAsmDef : FunctionDecl := { stopDef with symbol := "t" }
 def stopAsmAlias : FunctionDecl := { stopAlias with attrs := { aliasOf := some "t" } }
 
@@ -2433,7 +2435,9 @@ theorem noreturn_alias_identifier :
     ((LOf [UAsmAlias, unitOf #[] #[{ stopAliasDecl with name := "b", symbol := "b" }]]).resolveWith LinkEnv.plain
       noInl).noreturnNamesOK = false ∧
     ((LOf [unitOf #[] #[{ stopAliasDecl with name := "b", symbol := "b" }], UAsmAlias]).resolveWith LinkEnv.plain
-      noInl).noreturnNamesOK = false := by
+      noInl).noreturnNamesOK = false ∧
+    ((LOf [UAsmAlias, unitOf #[] #[{ stopAliasDecl with name := "b", symbol := "b", noreturn := true }]]).resolveWith
+      LinkEnv.plain noInl).noreturnNamesOK = false := by
   decide
 
 /-- `int other(void) { return 1; }`. -/
