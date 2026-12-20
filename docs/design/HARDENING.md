@@ -848,8 +848,9 @@ design note before its first PR*.
   VLA/`alloca` case, `alloca_after_vla_exit`, are the source
   semantics' witnesses), which the companion's fitting-reservation theorem does
   not give. The intake refuses the mixed case (`slice.vla-alloca`,
-  docs/design/VLA.md section 3.2: no `alloca` runs while a VLA of the
-  same activation is live). S2a's emission theorem covers hand-built
+  docs/design/VLA.md section 3.2: no `alloca` the AST keeps runs while a
+  VLA of the same activation is live; one in `__builtin_expect`'s dropped
+  hint runs nowhere, #358's route). S2a's emission theorem covers hand-built
   `Mx` too, so the rule that a VLA's release frees no `alloca` block
   comes from `Mx`'s own semantics, in which a release crossing a live
   `alloca` entry is undefined (VLA.md section 4.5); the compiler's
@@ -926,7 +927,12 @@ design note before its first PR*.
   and `emit_stackProbed` and S1b2's `emit` corollary, which quantify over
   an `Mx.Unit`, the premise that it has no dynamic frame, connected to
   the first by lowering (S2b keeps both on the section-wide statements
-  and covers dynamic units by a separate statement): 7b
+  and covers dynamic units by a separate statement; the premise changes
+  `StackFrontierStatement`'s dependencies, so 7b updates its golden
+  file under `tests/statement-deps/` and runs the statement-dependency
+  check, and S2b adds its new public statement to
+  `scripts/main-statements.txt` with its golden file and its
+  `main-proved.txt` row): 7b
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
@@ -1907,7 +1913,9 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
-  is not variably modified, so the slice can refuse it on the source
+  is not a variable length array type (a pointer result such as
+  `sizeof(int (*)[++n])` included; VLA.md section 3.4), and, by
+  lean-c-frontend #403, from a folded array dimension, so the slice can refuse it on the source
   and frozen paths (frozen intake then refuses every input from an
   older, pre-marker producer, since one can erase the only VLA-related
   construct); the request includes a capability visible on every
