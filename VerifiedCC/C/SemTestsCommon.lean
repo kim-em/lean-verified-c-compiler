@@ -27,7 +27,8 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   (`common_vol_refused`), a common definition with an initialiser
   (`common_init_refused`), an environment's storage for a common symbol
   (`common_env_refused`), a common symbol with an assembler template
-  (`common_asm_refused`, `common_shared_asm_refused`), one with a name GNU ld assigns
+  (`common_asm_refused`, `common_shared_asm_refused`,
+  `common_goto_asm_refused`), one with a name GNU ld assigns
   (`common_ld_name_refused`), and a weak common symbol
   (`common_weak_refused`);
 * a common definition prevails over a weak one, whose initialiser
@@ -92,8 +93,10 @@ theorem common_plain : LC2.plain = false := by decide
 /-- The units resolve in the plain environment (`ResolveOK`), and the
 resolved units keep the first common definition as the definition. -/
 theorem common_resolves : LC2.ResolveOK LinkEnv.plain LinkChoice.none ∧
-    (LC2.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(0, gc)] := by
-  refine ⟨?_, rfl⟩
+    (LC2.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(0, gc)] ∧
+    ((LC2.resolveWith LinkEnv.plain LinkChoice.none).objDecls ⟨none, "c"⟩).map
+      (fun d => (d.1, d.2.status, d.2.common)) = [(0, .tentative, true), (1, .tentative, true)] := by
+  refine ⟨?_, rfl, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
@@ -222,9 +225,24 @@ definition of `sharedFunctions` (another C name's, which GCC may emit
 with its template, `.globl c` and `c: .long 7`, though no call reaches
 it). -/
 def sharedAsmUnit : Program :=
-  { unitOf #[gc] #[] with
-    sharedFunctions := #[mainFd { mainRet0 with
-      body := .asm { template := ".globl c\nc: .long 7", volatile := true, clobbers := #[] } #[] #[] }] }
+  { unitOf #[gc] #[mainFd mainRet0] with
+    sharedFunctions := #[{ mainFd { mainRet0 with
+      body := .asm { template := ".globl c\nc: .long 7", volatile := true, clobbers := #[] } #[] #[] } with
+        name := "main2", definition := .inlineOnly }] }
+
+/-- A unit with a common `c` whose only template is in the target of a
+computed `goto` (`goto *({ __asm__ volatile(".globl c ..."); &&done; });`,
+emitted though `main` never runs it). -/
+def gotoAsmUnit : Program :=
+  unitOf #[gc] #[mainFd { mainRet0 with
+    body := .computedGoto (ex (.stmtExpr #[]
+      #[.asm { template := ".globl c\nc: .long 7", volatile := true, clobbers := #[] } #[] #[]] none)) }]
+
+/-- **Refused**: a template in a computed `goto`'s target counts
+(`asmTemplates`). -/
+theorem common_goto_asm_refused : ¬ ∃ ch, (LOf [gotoAsmUnit]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmPlain (by decide)) (by decide)
 
 /-- **Refused**: the template of a `sharedFunctions` body counts
 (`asmTemplates`), so `ResolveOK.asmPlain` refuses the link. -/

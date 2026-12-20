@@ -321,7 +321,8 @@ others). Which one is kept does not matter in a well-formed link
 (`Linked.WF.commons`, with `sameSize`): each would give the same block
 (`Linked.commonDefs_agree`, VerifiedCC/C/ObjDefs.lean). A common
 definition together with one that is not common is two definitions
-(`oneDef`), refused: the linker would let the other prevail. -/
+(`oneDef`), refused: the linker would let the other prevail (a weak one
+aside, which resolution drops, `defsExt`). -/
 def Linked.objDefs (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
   keepFirstCommon ((L.objDecls s).filter fun (_, g) => g.status != .declaration)
 

@@ -95,8 +95,10 @@ theorem Linked.commons_none {L : Linked} (h : ∀ P ∈ L.units, ∀ g ∈ P.glo
 definitions `d`, `d'` of an object of a well-formed link are tentative,
 with no initialiser, have one alignment and one size `n`, give the same
 initial bytes, `n` zeros (`initBytes`), and the same volatile bytes
-(`volRanges`): the block `InitBlock.objUnit` makes of one is the block
-it would make of the other. -/
+(`volRanges`): the fields of the block `InitBlock.objUnit` makes of
+one that come from these are those it would make of the other (its
+kind, `objKind`, comes from the qualifiers, which `sameObjType` makes
+agree). -/
 theorem Linked.commonDefs_agree {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
     {d d' : Nat × GlobalVar} (hd : d ∈ L.objDecls s) (hd' : d' ∈ L.objDecls s)
     (hc : d.2.common = true) (hc' : d'.2.common = true) :

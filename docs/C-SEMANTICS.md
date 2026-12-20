@@ -10648,8 +10648,9 @@ its definition, and each later one is a declaration of it
 does not matter (`Linked.WF.commons`, `sameSize`): the definition not
 kept would give the same startup block (`Linked.commonDefs_agree`,
 `common_choice_irrelevant`, `common_block`). Units with one go through
-resolution (they are not `Linked.plain`), which keeps them as they are
-(`common_resolves`), so its checks apply to them; and one prevails over
+resolution (they are not `Linked.plain`), which keeps them common (it
+may erase their visibility, *`common`* below; `common_resolves`), so
+its checks apply to them; and one prevails over
 a weak definition of its name, as a strong definition does (`defsExt`,
 `common_drops_weak`). Refused
 (**model restriction**): a common definition together with a definition
@@ -10673,14 +10674,17 @@ with `.weak`). The semantics without attributes (`openInit`,
 `closedInit`, with `Linked.WF` alone) does not check the units'
 assembler text or the environment's storage for a common symbol: it
 takes them as premises. The attribute-aware semantics checks them
-(above); on the main theorems' path, the intake refuses every `asm`,
-and the linked-image check is to refuse the environment's storage for
-a unit's common symbol before the intake admits commons (issue #960).
-Alignments are the AST's (`GlobalVar.align`): GCC may emit a common
-symbol with a stronger alignment than the AST records (`.comm c,64,32`
-for a 64-byte object recorded with alignment 1 or 16), which the merge
-and `Linked.commonDefs_agree` do not see; a block aligned more than the
-model's is only more constrained. Tests:
+(above). On the main theorems' path, the compiled code carries no
+assembler template of the units (the intake refuses every `asm` in the
+bodies it compiles, and it compiles no other C name's inline definition
+in `sharedFunctions`, *Names sharing a symbol*), and the linked-image
+check is to refuse the environment's storage for a unit's common
+symbol before the intake admits commons (issue #960). Alignments are
+the AST's (`GlobalVar.align`), the ones the compiler is to emit for its
+common symbols: GCC emits some with a stronger alignment than the AST
+records (`.comm c,32,32` for `char c[32]`, recorded with 16), which
+this model does not describe (an object GCC compiles is the
+environment's, not a unit). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
@@ -10771,7 +10775,8 @@ shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 driver's `-shared` links has `pic` units alone, a requirement of the
 driver's, not of the `lib` profile or the standalone check); a definition in the executable binds every reference from
 the executable: no other component can interpose it (a common symbol
-aside, which a shared library's definition prevails over, refused:
+aside, over which a shared library's definition prevails where the
+static link selects the library's storage, refused:
 *Common symbols* above). In a shared object
 the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
 function the library defines binds to that definition whatever another
@@ -10789,7 +10794,10 @@ inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
 the attributes and inline-only definitions (`Linked.WF`). It merges the
 common definitions of a name (`GlobalVar.common`, `Linked.objDefs`,
-*Common symbols*), which need no resolution; the intake rejects them.
+*Common symbols*), but only after resolution, which keeps them common
+and checks the link (units with one are not `Linked.plain`); the
+semantics without attributes takes their assembler text and the
+environment's storage for them as premises; the intake rejects them.
 Units that have the attributes get their meaning from **symbol
 resolution** (`Linked.Resolves LE L L'`), which does what the static
 linker does and maps them to units without attributes. Those units then
@@ -10868,7 +10876,9 @@ with the units' external symbols, as far as resolution sees it.
   reference does not link).
 * `overrides s`: a foreign object file linked into the executable has a
   strong definition of `s`, which prevails over a weak definition in
-  the units. A shared library's definition prevails over no other
+  the units, or over a common one (GNU ld uses the regular definition's
+  storage; resolution counts a common definition as strong, `defsExt`,
+  so `envStrong` refuses this, a model restriction). A shared library's definition prevails over no other
   definition of the executable (the dynamic linker searches the
   executable first) but a common one, over which GNU ld may let a
   library's definition prevail: `overrides` covers that case, and any

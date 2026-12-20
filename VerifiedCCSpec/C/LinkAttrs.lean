@@ -63,7 +63,7 @@ would be the entry).
   `Linked.plain`), so that resolution's checks apply to it: a non-empty
   assembler template, which may enlarge or define it, is refused
   (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
-  and a weak common symbol (`commonWeak`). It is a definition as strong
+  and a weak common symbol (`commonWeak`). To resolution it is a definition as strong
   as any other (it makes a weak definition be dropped, `defsExt`, and
   the environment's storage for it is refused, `LinkEnv.overrides`,
   `envStrong`), and the common definitions of a name in several units
@@ -109,14 +109,16 @@ symbol resolution sees it:
   or storage the link selects from the environment supplies, or merges
   with, a common symbol `s` of the units: a common symbol of its own of
   that name, which the linker merges with theirs (and may make larger or
-  more aligned), or a shared library's strong definition that prevails
+  more aligned), a foreign object's regular definition, whose storage
+  GNU ld uses, or a shared library's strong definition that prevails
   over the common one (GNU ld then binds the executable's references to
   the library's object, through a copy of it, `R_X86_64_COPY`, or through
   its address, `R_X86_64_GLOB_DAT`; observed for a non-weak library
   definition, while a library's weak one left the common allocated and
   zero-filled). Whether it does is a fact of the link, which `overrides`
-  records. A unit's common definition is strong (`defsExt`), so
-  `ResolveOK.envStrong` refuses each of these.
+  records. Resolution counts a unit's common definition as strong
+  (`defsExt`; a classification of this model, not GNU ld's precedence),
+  so `ResolveOK.envStrong` refuses each of these.
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
 
@@ -992,6 +994,7 @@ def stmtAsms : Stmt → List String
   | .ret e => optAsms e
   | .vlaBound _ e | .vlaAlloc _ e _ => exprAsms e
   | .vlaExit _ j => stmtAsms j
+  | .computedGoto t => exprAsms t
   | .asm i outs ins => i.template :: (exprArrAsms outs ++ exprArrAsms ins)
   | _ => []
 
@@ -1256,7 +1259,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   `.weak c`, which GNU as refuses. The frontend's typed check refuses
   such an entry, but its elaboration can merge an alternate name's
   `weak` (`int c __attribute__((common)); extern int wc __asm__("c")
-  __attribute__((weak));`) onto the common entry, and resolution would
+  __attribute__((weak)); int f(void) { return wc; }`, where the
+  reference makes the merge) onto the common entry, and resolution would
   then erase the attribute and keep the common. Every object: a
   block-scope `static` is never common. -/
   commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false
