@@ -149,7 +149,9 @@ itself; a conversion that only adds qualifiers keeps any pointer,
 misaligned or not (6.3.2.3p2, `castPtr_addsQuals`), and so does the
 implicit removal of a qualifier the frontend makes for an operand of a
 comparison (`p == q` for `int *p`, `const int *q`: `Red.convQualImplicit`,
-6.5.9p2, p6), which `castPtr` does not cover. (Sketch; the definition is normative.) -/
+6.5.9p2, p6). This theorem covers that conversion too where its premises
+hold; a misaligned pointer there, which `Red.convQualImplicit` keeps, is
+not covered. (Sketch; the definition is normative.) -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :

@@ -296,7 +296,9 @@ docs/C-SEMANTICS.md, *Alignment*): `.blk b 2` of a live block of
 recorded alignment 4, from `void *` to `unsigned *`, is one; and of the
 implicit removal of a qualifier from an operand of a comparison
 (`Red.convQualImplicit`, which keeps the pointer, aligned or not:
-`p == q` for `int *p` and `const int *q`, C17 6.5.9p2, p6). (Sketch; the definition is normative.) -/
+`p == q` for `int *p` and `const int *q`, C17 6.5.9p2, p6) where the
+ordinary checks above fail; where they pass, `castPtr` keeps the pointer
+for it too. (Sketch; the definition is normative.) -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>

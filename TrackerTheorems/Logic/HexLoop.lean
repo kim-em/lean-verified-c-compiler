@@ -24,9 +24,11 @@ write nothing, C17 7.21.7.3p3, 7.21.7.8p2), most significant digit first, from t
 (`hxLoop`: the `for` node with `ForInit.expr`, its first clause the
 statement before it in its block, as the frontend gives it; a loop
 written `for (; …)` has `ForInit.none` and is not covered), with `n`
-read as an `int` with `0 <= n && n <= 8` (an unsigned `n`, such as a
-`size_t n = 0`, would make `4 * (n - 1)` unsigned arithmetic, C17
-6.2.5p9; the theorem takes the counter's initial value `hexI n 0` as a
+read as an `int` with `0 <= n && n <= 8` (an `n` whose type promotes to
+an unsigned type, such as a `size_t n = 0`, `unsigned long` on this
+target, would make `4 * (n - 1)` unsigned arithmetic, C17 6.2.5p9; an
+`unsigned short n` promotes to `int`, 6.3.1.1p2, 6.3.1.8p1, and stays
+signed; the theorem takes the counter's initial value `hexI n 0` as a
 premise, however it was computed), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
 `hexI 0 0`, the condition is false and no `putchar` call is made, C17
 6.8.5.3p1), in any function, its counter `i` an `int` and `x` an
