@@ -173,8 +173,9 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | _ => True
 
 open Proof.Lower (SymGood) in
-/-- A selected instruction: its symbols are the unit's, by their linkage,
-used by its definitions, and a call is an `MCall`. -/
+/-- A selected instruction: each of its symbols is the unit's, by its
+linkage, used by its definitions, or the internal object of one of the
+unit's string literals (`SymGood`), and a call is an `MCall`. -/
 def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
   (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
 
