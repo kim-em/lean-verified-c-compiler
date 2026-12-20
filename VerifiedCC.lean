@@ -147,10 +147,12 @@ import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
 import VerifiedCC.Compile.PosTests
+import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Compile.OpenLoadedTests
