@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Words.Body
 import TrackerTheorems.Words.Output
 import TrackerTheorems.Logic.CallVal
+import TrackerTheorems.Logic.Bits
 import VerifiedCCLogic.Arrays
 import VerifiedCCLogic.Rules
 import VerifiedCCLogic.IncDec
@@ -220,18 +221,6 @@ theorem pureVal_rdInt {x : String} {t : QualType} {l₁ l₂ : SrcPos} {bx : Blo
     pureVal X m (rdV x t l₁ l₂) = some v := by
   simp only [pureVal]; rw [readVal_eq ht hd hb ha, hc]
 end
-
-theorem bitOr_nat {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
-    (BitVec.ofInt 32 (a : Int) ||| BitVec.ofInt 32 (b : Int)).toNat = a ||| b := by
-  have e1 : BitVec.ofInt 32 (a : Int) = BitVec.ofNat 32 a := by simp
-  have e2 : BitVec.ofInt 32 (b : Int) = BitVec.ofNat 32 b := by simp
-  rw [e1, e2, BitVec.toNat_or, BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
-
-theorem bitXor_nat {a b : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) :
-    (BitVec.ofInt 32 (a : Int) ^^^ BitVec.ofInt 32 (b : Int)).toNat = a ^^^ b := by
-  have e1 : BitVec.ofInt 32 (a : Int) = BitVec.ofNat 32 a := by simp
-  have e2 : BitVec.ofInt 32 (b : Int) = BitVec.ofNat 32 b := by simp
-  rw [e1, e2, BitVec.toNat_xor, BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
 
 theorem intArith_shl5 (s : Nat) : intArith .shl false 32 (s : Int) 5 = some ((u32 (s <<< 5) : Nat) : Int) := by
   simp [intArith, wrapU, Nat.shiftLeft_eq]

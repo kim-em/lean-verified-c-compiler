@@ -10,6 +10,7 @@ import TrackerTheorems.Writes
 import TrackerTheorems.Decimal
 import TrackerTheorems.Says
 import TrackerTheorems.Place
+import TrackerTheorems.Logic.Bits
 import TrackerTheorems.Logic.Call
 import TrackerTheorems.Logic.CallIn
 import TrackerTheorems.Logic.Call1
@@ -160,3 +161,14 @@ import TrackerTheorems.Words.Machine
 import TrackerTheorems.Records.Program
 import TrackerTheorems.Records.Spec
 import TrackerTheorems.Records.Output
+import TrackerTheorems.Records.Start
+import TrackerTheorems.Records.Body
+import TrackerTheorems.Records.CkFacts
+import TrackerTheorems.Records.Checksum
+import TrackerTheorems.Records.CkCall
+import TrackerTheorems.Records.MainFacts
+import TrackerTheorems.Records.MainInv
+import TrackerTheorems.Records.Main
+import TrackerTheorems.Records.Whole
+import TrackerTheorems.Records.Theorem
+import TrackerTheorems.Records.Machine

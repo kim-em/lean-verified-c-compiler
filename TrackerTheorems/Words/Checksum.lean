@@ -29,21 +29,6 @@ namespace TrackerTheorems.Words
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic TrackerTheorems.Common LeanCFrontend
   LeanCFrontend.Ast
 
-/-! ### Reads that depend on one block -/
-
-section
-variable {m m' : Mem} {b : BlockId}
-
-theorem cellVal_eqB (h : m'.blocks b = m.blocks b) (n : Nat) (s : Bool) (al : Nat) :
-    cellVal m' b n s al = cellVal m b n s al := by simp only [cellVal, h]
-theorem cellValAt_eqB (h : m'.blocks b = m.blocks b) (off n : Nat) (s : Bool) (al : Nat) :
-    cellValAt m' b off n s al = cellValAt m b off n s al := by simp only [cellValAt, h]
-theorem ptrCellAt_eqB (h : m'.blocks b = m.blocks b) (off al : Nat) :
-    ptrCellAt m' b off al = ptrCellAt m b off al := by simp only [ptrCellAt, h]
-theorem cellAt_eqB {n al : Nat} (h : m'.blocks b = m.blocks b) (hc : CellAt m b n al) : CellAt m' b n al := by
-  obtain ⟨blk, hb, hok⟩ := hc; exact ⟨blk, h.trans hb, hok⟩
-end
-
 /-! ### The entry -/
 
 section

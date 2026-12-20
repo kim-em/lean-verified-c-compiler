@@ -49,10 +49,6 @@ structure WInv (L : Linked) (E : EnvSpec) (u bb bk bc bh N : Nat) (b : BlockId) 
 section
 variable {L : Linked} {E : EnvSpec} {u bb bk bc bh N : Nat} {b : BlockId} {M M' : Mem}
 
-theorem cellAt_eqB' {c : BlockId} {n al : Nat} (h : M'.blocks c = M.blocks c) (hc : CellAt M c n al) :
-    CellAt M' c n al := by
-  obtain ⟨blk, hb, hok⟩ := hc; exact ⟨blk, h.trans hb, hok⟩
-
 /-- **A memory whose blocks below `b + 3` are as they were** keeps
 `WInv`, given its soundness and `ExtInv` (the globals' blocks are below
 `N ≤ b`). -/
@@ -75,9 +71,9 @@ theorem WInv.of_low (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
     table := h.table.of_blocks (hg bh (by simp))
     hN := hN
     next := Nat.lt_of_lt_of_le h.next hn
-    cd := cellAt_eqB' (hlow b (by bomega)) h.cd
-    cs := cellAt_eqB' (hlow (b + 1) (by bomega)) h.cs
-    ci := cellAt_eqB' (hlow (b + 2) (by bomega)) h.ci
+    cd := cellAt_eqB (hlow b (by bomega)) h.cd
+    cs := cellAt_eqB (hlow (b + 1) (by bomega)) h.cs
+    ci := cellAt_eqB (hlow (b + 2) (by bomega)) h.ci
     priv := fun c h1 h2 blk hb => h.priv c h1 h2 blk (by rw [← hlow c h2]; exact hb) }
 
 /-- A call keeps `WInv`. -/
@@ -104,7 +100,7 @@ theorem WInv.of_local (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [
   have hc' : ∀ c', ∀ {n al}, CellAt M c' n al → CellAt M' c' n al := fun c' n al hc => by
     by_cases e : c' = c
     · subst e; exact hcell n al hc
-    · exact cellAt_eqB' (hne c' e) hc
+    · exact cellAt_eqB (hne c' e) hc
   obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := h.bo
   obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := h.ck
   obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := h.pc
@@ -170,9 +166,6 @@ end
 /-- `data`'s first `j` elements hold the words: `data[k] = word k`. -/
 def DataTo (M : Mem) (b : BlockId) (j : Nat) : Prop :=
   ∀ k, k < j → cellValAt M b (4 * k) 4 false 4 = some (word k : Int)
-
-theorem bytesInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by
-  simp [bytesOfInt]
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u bb bk bc bh N : Nat} {b : BlockId}
