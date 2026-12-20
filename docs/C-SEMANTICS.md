@@ -14010,7 +14010,8 @@ profile refusal):
   dropped hint, VLA routes included.
   - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
     1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
-    here (the elaborated `a[0] = a[0]++`, 6.5p2), where GCC 11.5
+    here (the elaborated expression, after stripping its value
+    conversions to and from `long`, is `a[0] = a[0]++`, 6.5p2), where GCC 11.5
     returns 1 (6.5.2.2p10, 6.5.16p3).
   - *A VLA bound setter in a dropped hint* (7b; frozen, already): in `int n = 1;
     (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L)); return
