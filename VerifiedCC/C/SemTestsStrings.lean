@@ -475,10 +475,25 @@ def unitD : Program :=
 
 def LD : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitD] }
 
-/-- The literal `"x"`, unrevealed. -/
+/-- The literal `"x"`, unrevealed: a `char[2]`, its terminating null an
+element (C17 6.4.5p6). -/
 def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit, ty := .untyped }
+    exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit,
+    ty := LD.declTy 0 (arrTy 2) }
+
+/-- **The type of an ordinary literal**: `"x"` is a `char[2]`, its
+terminating null included, of unqualified `char` (C17 6.4.5p6), though
+its array is read-only (`StrBlock.kind`, 6.4.5p7). -/
+theorem strTy_plain : strTy sX0 = .mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none := rfl
+
+/-- `__func__` of a function `f` (C17 6.4.2.2p1). -/
+def sFuncF : StringData := { symbol := "__func__.0", elem := .char, units := #[102, 0], func := true }
+
+/-- **The type of `__func__`**: `static const char __func__[] = "f";` is a
+`const char[2]`, its terminating null included (C17 6.4.2.2p1), where the
+ordinary literal of the same characters is a `char[2]` (`strTy_plain`). -/
+theorem strTy_func : strTy sFuncF = .mk (.array (.mk (.int .char) { const := true } none) (.fixed 2)) {} none := rfl
 
 def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -661,20 +676,24 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
 
 /-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
 
-/-- An automatic object of 8 bytes at block 0, indeterminate. -/
-def blkL : Block :=
-  { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+/-- The automatic object of type `ty` at block 0, indeterminate: its
+size, alignment and declared type are its declaration's. -/
+def blkL (ty : QualType) : Block :=
+  { size := (objSize T (LS.comps 0) ty.ty).getD 0, align := (objAlign T (LS.comps 0) ty.ty).getD 1,
+    contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := LS.declTy 0 ty }
 
-def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mL (ty : QualType) : Mem :=
+  { blocks := fun b => if b = 0 then some (blkL ty) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+    ambRep := id, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
 def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
-  .stmt .null (.initRest 0 ty [st] k) a [] mL
+  .stmt .null (.initRest 0 ty [st] k) a [] (mL ty)
 
 /-- The state after, with `bs` written at offset 0. -/
 def afterSt (ty : QualType) (bs : List AByte) (k : Cont) (a : Act) : State :=
-  .stmt .null (.initRest 0 ty [] k) a [] (mL.update 0 (Mem.setBytes blkL 0 bs))
+  .stmt .null (.initRest 0 ty [] k) a [] ((mL ty).update 0 (Mem.setBytes (blkL ty) 0 bs))
 
 /-- `char s[4] = "abc"` (or `char s[] = "abc"`): all four units, the
 terminating null included (C11 6.7.9p14). -/
@@ -758,7 +777,8 @@ def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
 def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
-    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := LC.declTy 0 (sTy {}) }
 
 def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

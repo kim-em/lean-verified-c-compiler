@@ -858,7 +858,7 @@ theorem lit_flex_stuck (m : Mem) :
     exact hf (.here rfl rfl)
 
 /-- The packed literal's block, one byte aligned. -/
-def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
+def pkMem : Mem := SemTests.mem1 (SemTests.blk0 (LV.declTy 0 pkTy) 8 1 (.object true) .unit none false)
 
 /-- The store to `x`, at offset 1 of a packed literal, is never picked:
 the `int` access there is misaligned in a placement of the block (at 8),

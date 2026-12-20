@@ -134,7 +134,16 @@ theorem flt_abi_bits :
 
 /-! ### A program -/
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [] }
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩

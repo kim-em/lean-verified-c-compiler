@@ -75,7 +75,7 @@ and entry 5 `union ub { _Bool b; char c; }`; entry 6 is
 namespace VerifiedCC.C.SemTestsStructAbi
 
 open LeanCFrontend LeanCFrontend.Ast
-open VerifiedCC.C.SemTests (T intTy blk0 mem1)
+open VerifiedCC.C.SemTests (T intTy blk0 mem1 fixTy fxArr fxQ fxBytes fxLong)
 open VerifiedCC.C.SemTestsStructs (charTy longTy ptComp ptTy cs)
 open VerifiedCC.C.SemTestsR1 (aligned_of)
 
@@ -171,10 +171,16 @@ def lv (ty : QualType) : Ast.Expr := .mk (.var (.local "s")) ty .lvalue default
 /-- The lvalue conversion of `s` of type `ty`. -/
 def rd (ty : QualType) : Ast.Expr := .mk (.conv .lvalue (lv ty) false false) ty .rvalue default
 
+/-- The `char[size]` (`const` for a read-only block) that the structure
+fixtures' blocks are: storage of a whole number of bytes, read and
+written through the structure lvalues of each test. -/
+def bytesTy (size : Nat) (kind : BlockKind) : DeclTy :=
+  fixTy (fxArr (fxQ .char { const := kind == .object false }) size)
+
 /-- One block of `size` bytes, aligned to 8, holding `byte` everywhere
 but `undef` at offset 1 (the padding after `pt.c`). -/
 def objWith (size : Nat) (kind : BlockKind) (byte : AByte) : Block :=
-  { blk0 size 8 kind .unit none false byte with
+  { blk0 (bytesTy size kind) size 8 kind .unit none false byte with
     contents := fun i => if i = 1 then .undef else byte }
 
 def mObj (size : Nat) (kind : BlockKind := .object true) : Mem := mem1 (objWith size kind (.int 7))
@@ -806,9 +812,9 @@ theorem cond_lvalue_branch (flag other : Ast.Expr) (bs : List AByte) :
   ⟨.valR (.inl ⟨_, _, _, rfl⟩) (.inr ⟨pt_noArr, rfl⟩), ⟨8, rfl, by decide, by decide, by decide⟩⟩
 
 /-- A block of 24 bytes, aligned to 8, every byte 7. -/
-def m7 : Mem := mem1 (blk0 24 8 (.object true) .unit none false (.int 7))
+def m7 : Mem := mem1 (blk0 (fxBytes 24) 24 8 (.object true) .unit none false (.int 7))
 
-def sevens : List AByte := Mem.getBytes (blk0 24 8 (.object true) .unit none false (.int 7)) 0 16
+def sevens : List AByte := Mem.getBytes (blk0 (fxBytes 24) 24 8 (.object true) .unit none false (.int 7)) 0 16
 
 /-- `s = s` through the rules: the read's footprint (`Red.loadAgg`, the
 whole read of `s`) is the assignment's right operand's, an exact
@@ -1250,7 +1256,7 @@ theorem ofAbi_agg_bool_any :
     OfAbi T cs2 #[] Mem.empty (.composite 4) (.agg [2, 0]) Mem.empty (.agg [.int 2, .int 0]) :=
   .agg rfl
 
-def pteeMem : Mem := mem1 (blk0 8 8 (.object true) .unit (some 0x1238) false)
+def pteeMem : Mem := mem1 (blk0 fxLong 8 8 (.object true) .unit (some 0x1238) false)
 
 /-- Such a structure does cross the boundary (`ToAbi.agg`): its pointer
 fragment's block is exposed (`Mem.ExposeFrags.fragLive`), and the bytes
@@ -1258,9 +1264,9 @@ are read with the address revealed (`AbiBytes`); `toAbi_agg_ptr_exposes`
 then says what any such crossing does. -/
 theorem toAbi_agg_ptr_ok :
     ∃ m' vs, ToAbi T cs2 #[] pteeMem (.composite 4) (.agg [.frag (.blk 0 0) 0, .int 1]) m' (.agg vs) := by
-  have hb : pteeMem.blocks 0 = some (blk0 8 8 (.object true) .unit (some 0x1238) false) := rfl
+  have hb : pteeMem.blocks 0 = some (blk0 fxLong 8 8 (.object true) .unit (some 0x1238) false) := rfl
   have he : Mem.ExposeFrags pteeMem [.frag (.blk 0 0) 0, .int 1]
-      (pteeMem.update 0 { blk0 8 8 (.object true) .unit (some 0x1238) false with exposed := true }) :=
+      (pteeMem.update 0 { blk0 fxLong 8 8 (.object true) .unit (some 0x1238) false with exposed := true }) :=
     .fragLive (v := BitVec.ofNat 64 (0x1238 + 0)) (show pteeMem.isAlive 0 from by simp [Mem.isAlive, hb, blk0])
       (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)) (.other (fun _ _ h => nomatch h) .nil)
   have hab : ∀ m (bs : List AByte), ∃ vs, AbiBytes m bs vs := by
@@ -1272,7 +1278,7 @@ theorem toAbi_agg_ptr_ok :
       cases hi : m.intByte b with
       | none => exact ⟨0 :: vs, .cons (.inr hi) h⟩
       | some v => exact ⟨v :: vs, .cons (.inl hi) h⟩
-  obtain ⟨vs, hvs⟩ := hab (pteeMem.update 0 { blk0 8 8 (.object true) .unit (some 0x1238) false with exposed := true })
+  obtain ⟨vs, hvs⟩ := hab (pteeMem.update 0 { blk0 fxLong 8 8 (.object true) .unit (some 0x1238) false with exposed := true })
     [.frag (.blk 0 0) 0, .int 1]
   have hlen : vs.length = 2 := by
     have : ∀ m bs vs, AbiBytes m bs vs → vs.length = bs.length := by
@@ -1334,7 +1340,7 @@ def L2u : Linked :=
   { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P, { P with composites := #[VerifiedCC.C.SemTestsStructs.uComp], functions := #[gF] }] }
 
 /-- `g`, exported, shared at 64. -/
-def gMem : Mem := mem1 (blk0 1 1 (.function (some 1) "g") .unit (some 64) true)
+def gMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 1) "g") .unit (some 64) true)
 
 theorem callIn_agg_target : CallInTarget L2u gMem 64 1 gF gBody :=
   ⟨0, _, "g", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
@@ -2023,7 +2029,7 @@ def Lh : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- `h` as block 0. -/
 def hMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none, next := 1,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit none false) else none, next := 1,
     clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `h(t)` for a `struct pt t` already read. -/

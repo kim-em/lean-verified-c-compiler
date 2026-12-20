@@ -388,7 +388,7 @@ theorem compound_read_cond_call :
 /-- `int *p` at block 0, its bytes integer zeros (`p`'s value an
 integer converted, not a pointer copied whole), and `p += _`. -/
 def ptrTy : QualType := .mk (.pointer intTy) {} none
-def pMem : Mem := SemTests.mem1 (SemTests.blk0 8 8 (.object true) .unit none false)
+def pMem : Mem := SemTests.mem1 (SemTests.blk0 (SemTests.fixTy ptrTy) 8 8 (.object true) .unit none false)
 def pN : ExprNode := .ptrCompoundAssign (ex (.var (.global "p")) ptrTy) (rv (.intConst 1) intTy) 4 false
 
 /-- **A pointer whose bytes are an integer's is not read early**
@@ -593,7 +593,7 @@ theorem early_read_vol_expose_not_ub :
       | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
 
 /-- A never-written volatile byte, not `register`-like, placed. -/
-def vcBlk : Block := { SemTests.blk0 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
+def vcBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.int .char) { volatile := true } none)) 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
 def vcMem : Mem := SemTests.mem1 vcBlk
 
 /-- **The early volatility judgement where the early read would pick**
@@ -618,7 +618,7 @@ def cNp : ExprNode :=
 
 /-- An uninitialised `int *volatile p`: eight indeterminate bytes, all
 volatile, placed. -/
-def vuBlk : Block := { SemTests.blk0 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
+def vuBlk : Block := { SemTests.blk0 (SemTests.fixTy (.mk (.pointer intTy) { volatile := true } none)) 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
 def vuMem : Mem := SemTests.mem1 vuBlk
 
 theorem revealFrags_undef (m : Mem) : ∀ n, Mem.RevealFrags m (List.replicate n .undef) m
@@ -790,7 +790,7 @@ variable (log : List Event)
 /-- `x`, the `int` at block 0 (`SemTestsCompoundCall.memI`'s object)
 holding `v`, and `add` at block 2. -/
 def xB (v : BitVec 8) : Block :=
-  { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
+  { blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 def mXA (xb : Block) : Mem :=
   { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1142,8 +1142,8 @@ theorem rmw_builtin_outcomes (fp : Footprint) :
       Red SemTests.ctxA (SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)) m₁ (.val (.int 0) []) m₂ ∧ m₂.blocks 0 = some blk ∧
       Mem.getBytes blk 0 4 = (bytesOfInt 4 5).map .int) := by
   refine ⟨rfl, ⟨_, _, _, ovf5_step _ rfl rfl rfl rfl, .pendFire rfl rfl, rfl, by decide⟩, ?_⟩
-  have h₁ : (SemTests.intObj.update 0 (Mem.setBytes (SemTests.blk0 8 4 (.object true) .unit none false) 0 stI.bytes)) =
-      SemTests.mem1 (Mem.setBytes (SemTests.blk0 8 4 (.object true) .unit none false) 0 stI.bytes) := by
+  have h₁ : (SemTests.intObj.update 0 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes)) =
+      SemTests.mem1 (Mem.setBytes (SemTests.blk0 (SemTests.fxInts 2) 8 4 (.object true) .unit none false) 0 stI.bytes) := by
     unfold SemTests.intObj SemTests.mem1 Mem.update; congr 1; funext b; by_cases h : b = 0 <;> simp [h]
   refine ⟨_, _, _, .pendFire rfl rfl, h₁ ▸ ovf5_step _ rfl rfl rfl rfl, rfl, by decide⟩
 

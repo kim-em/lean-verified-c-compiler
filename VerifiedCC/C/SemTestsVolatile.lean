@@ -39,10 +39,11 @@ def zeros : Nat → AByte := fun _ => .int 0
 
 /-- A live block of `size` bytes, alignment 4, revealed at 16 (not
 exposed or shared), with the bytes `contents`: a volatile object
-(`Block.volatile`). -/
+(`Block.volatile`), a `volatile unsigned char[size]`. -/
 def blk (size : Nat) (contents : Nat → AByte := zeros) : Block :=
   { size, align := 4, contents, alive := true, addr := some 16, exposed := false, born := 0,
-    died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit, ty := .untyped }
+    died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit,
+    ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .uchar { volatile := true }) size) }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
   { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -190,11 +191,12 @@ def vptrTy : QualType := .mk (.pointer intTy) { volatile := true } none
 
 def blkP : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 1 0) i, alive := true, addr := some 16,
-    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    exposed := false, born := 0, died := none, volatile := [(0, 8)], kind := .object true, owner := .unit,
+    ty := SemTests.fixTy vptrTy }
 
 def blkX : Block :=
   { size := 4, align := 4, contents := zeros, alive := true, addr := some 32, exposed := false, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := SemTests.fxInt }
 
 def memP : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -442,10 +444,10 @@ def vboolTy : QualType := .mk (.int .bool) { volatile := true } none
 
 def bBlk0 : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 16, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [(0, 1)], kind := .object true, owner := .unit, ty := SemTests.fixTy vboolTy }
 
 def bBlk1 : Block :=
-  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := SemTests.fxChar }
 
 def bmem : Mem :=
   { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -2442,8 +2444,8 @@ theorem vol_obj_overflow_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven) :=
 /-- **A volatile local's block records its volatile bytes**
 (`AllocLocals`, `volRanges`), and a plain local's none. -/
 theorem alloc_vol_local (m : Mem) :
-    ((m.alloc 4 4 .untyped (volRanges T #[] 4 vintTy) (localKind vintTy) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
-      ((m.alloc 4 4 .untyped (volRanges T #[] 4 intTy) (localKind intTy) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
+    ((m.alloc 4 4 (SemTests.fixTy vintTy) (volRanges T #[] 4 vintTy) (localKind vintTy) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
+      ((m.alloc 4 4 (SemTests.fixTy intTy) (volRanges T #[] 4 intTy) (localKind intTy) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
   simp [Mem.alloc, Mem.update, volRanges_scalar.1, volRanges_scalar.2]
 
 /-- **A startup block's mask is its type's** (`InitBlock`): a unit's

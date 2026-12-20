@@ -656,7 +656,7 @@ def bytesG : List AByte := List.replicate 4 (.int 0)
 def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0) i
 
 /-- A block of `LV`'s startup memory: shared, exposed, revealed at `a`. -/
-def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) (ty : DeclTy := .untyped) : Block :=
+def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) (ty : DeclTy) : Block :=
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
     shared := true, kind, owner := .unit, volatile := [], ty }
 
@@ -665,7 +665,7 @@ def mV : Mem where
     if b = 0 then some (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type))
     else if b = 1 then some (vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true) (LV.declTy 0 (gv "g" .external .tentative false).type))
     else if b = 2 then some (vBlk 8 8 48 (fun i => bytesQ.getD i .undef) (.object true) (LV.declTy 0 qAddrG.type))
-    else if b = 3 then some (vBlk 1 1 64 (fun _ => .undef) (.function (some 1) "f"))
+    else if b = 3 then some (vBlk 1 1 64 (fun _ => .undef) (.function (some 1) "f") .untyped)
     else none
   next := 4
   clock := 1
@@ -779,7 +779,8 @@ theorem init_copy_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p 
 not `register`-like, beside `LV`'s startup memory `mV`. -/
 def cLocal : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, shared := false, kind := .object true, owner := .unit, volatile := [], ty := .untyped }
+    died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    ty := LV.declTy 0 (.mk (.int .uchar) {} none) }
 def mC : Mem := { mV with blocks := fun b => if b = 4 then some cLocal else mV.blocks b, next := 5 }
 /-- `mC` after `__builtin_memcpy(&g, &c, 1)`: `g`'s byte 0 is now `.undef`. -/
 def gBlk : Block := vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true) (LV.declTy 0 (gv "g" .external .tentative false).type)
@@ -994,7 +995,7 @@ theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
 /-- An object of the environment holding a whole pointer to block `b`. -/
 def envPtrBlk (b : Nat) : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk b 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .untyped }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- **No startup pointer to an instance** (`EnvBytes`; C11 6.6p9,
 6.7.9p4): a foreign object's startup bytes cannot hold the address of
@@ -1057,7 +1058,8 @@ theorem resolveIn_other_thread :
 /-- The main thread's instance of `x`, holding 3, revealed at 16. -/
 def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [], ty := .untyped }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [],
+    ty := LT.declTy 0 (gv "x" .external .definition true init3).type }
 
 def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1077,7 +1079,7 @@ theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map
 the main thread's instance of `x` in `mX`. -/
 def envIntBlk : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 16 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .untyped }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- **A startup integer may equal an instance's address** (`EnvBytes`
 refuses only pointer fragments to an instance; C11 6.6p9 allows an
@@ -1192,10 +1194,11 @@ theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : S
       · cases hb
 
 
-/-- An automatic object of `main`, block 1, born at its block's entry. -/
+/-- An automatic `int` of `main`, block 1, born at its block's entry. -/
 def locBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [], ty := .untyped }
+    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [],
+    ty := LT.declTy 0 intTy }
 
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
@@ -1292,7 +1295,7 @@ def LH : Linked :=
 def aMain : Act := { unit := 0, fn := mainHFd, body := mainHBody, locals := fun _ => none, va := none }
 
 /-- `h`'s function block, shared (its address, 64, passed to `atexit`). -/
-def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h")
+def hBlk : Block := vBlk 1 1 64 (fun _ => .undef) (.function (some 0) "h") .untyped
 
 /-- The memory before `x = 7;`: the main thread's instance of `x`
 holding its initialiser, and `h`'s block. -/
@@ -1646,7 +1649,7 @@ theorem threadStart_placed : ThreadStart LV mV mV2 1 (mV.threadStart LV).2.2 := 
 def mV7 : Mem :=
   { mV with blocks := fun b =>
       if b = 0 then some (vBlk 4 4 16 (fun i => ([.int 7, .int 0, .int 0, .int 0] : List AByte).getD i .undef)
-        (.object true))
+        (.object true) (LV.declTy 0 (gv "x" .external .definition true init3).type))
       else mV.blocks b }
 
 /-- **A new thread's instance holds the initialiser, not the main
@@ -1662,7 +1665,7 @@ theorem threadStart_after_change :
 space but its first byte. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [], ty := .untyped }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [], ty := .unknown }
 
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
@@ -1792,7 +1795,7 @@ theorem threadStart_tick_used (m' : Mem) (t : Nat) (inst : TlsMap) : ¬ ThreadSt
 /-- `mV` with an object of the environment at its next block, 4, born at
 startup: a memory no allocation keeps (`InitMem.noOther`). -/
 def mVOcc : Mem :=
-  { mV with blocks := fun b => if b = 4 then some (vBlk 4 4 80 (fun _ => .undef) (.object true)) else mV.blocks b }
+  { mV with blocks := fun b => if b = 4 then some (vBlk 4 4 80 (fun _ => .undef) (.object true) .unknown) else mV.blocks b }
 
 /-- **A thread's start overwrites no block** (`ThreadStart`): in `mVOcc`
 the next block is taken, so `Mem.allocTls` would replace it with the new

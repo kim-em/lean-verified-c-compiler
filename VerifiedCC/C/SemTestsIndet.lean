@@ -21,14 +21,14 @@ leaves it no step, and only through the byte the redex reads.
 namespace VerifiedCC.C.SemTestsIndet
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTests (T intTy ctxA blk0 mem1 plusNode)
+open VerifiedCC.C.SemTests (T intTy ctxA blk0 mem1 plusNode fixTy fxQ fxInt fxChar fxBytes)
 open VerifiedCC.C.SemTestsFloatFrontend (parse)
 
 def ucTy : QualType := .mk (.int .uchar) {} none
 def scTy : QualType := .mk (.int .schar) {} none
 
 /-- A never-written object of 4 bytes, not `register`-like (block 0). -/
-def uBlk : Block := blk0 4 4 (.object true) .unit none false .undef
+def uBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false .undef
 def uMem : Mem := mem1 uBlk
 /-- The same object, `register`-like. -/
 def rBlk : Block := { uBlk with regLike := true }
@@ -148,7 +148,7 @@ theorem regLike_read_only {s : Bool} {m' : Mem} {v : Val}
 
 /-- An object whose bytes are a fragment of a pointer to no live object
 (block 5 does not exist). -/
-def fBlk : Block := blk0 4 4 (.object true) .unit none false (.frag (.blk 5 0) 0)
+def fBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false (.frag (.blk 5 0) 0)
 def fMem : Mem := mem1 fBlk
 
 theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
@@ -587,7 +587,7 @@ theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 
 /-- `c` (block 0, `register`-like, never written) and `d` (block 1, a
 written byte 7, as on a second pass through its declaration). -/
-def dBlk : Block := blk0 1 1 (.object true) .unit none false (.int 7)
+def dBlk : Block := blk0 fxChar 1 1 (.object true) .unit none false (.int 7)
 def rdMem : Mem :=
   { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -674,7 +674,7 @@ theorem bits_no_load (m : Mem) :
 unsigned char c; (void)&c; return c;`): the pick writes the byte back
 into a read-only block, no store, so it is not refused as a write
 (C17 6.7.3p6 forbids a modification, and the read makes none). -/
-def kBlk : Block := blk0 1 1 (.object false) .unit none false .undef
+def kBlk : Block := blk0 (fixTy (fxQ .uchar { const := true })) 1 1 (.object false) .unit none false .undef
 def kMem : Mem := mem1 kBlk
 
 theorem const_pick (x : BitVec 8) :
@@ -684,7 +684,7 @@ theorem const_pick (x : BitVec 8) :
     (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
 
 /-- Two bytes: byte 0 written (7), byte 1 never written. -/
-def wBlk : Block := { blk0 2 2 (.object true) .unit none false .undef with
+def wBlk : Block := { blk0 (fxBytes 2) 2 2 (.object true) .unit none false .undef with
   contents := fun i => if i = 0 then .int 7 else .undef }
 def wMem : Mem := mem1 wBlk
 

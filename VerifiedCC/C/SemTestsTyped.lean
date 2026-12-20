@@ -17,6 +17,7 @@ and 4.3), on the x86-64 layouts of
 struct P { int a; const int b[2]; };   /* size 12 */
 union V { const int c; char d; };      /* size 4 */
 struct F { int n; int a[]; };          /* size 4, a flexible array member */
+struct Q { int x; unsigned b:3; };     /* size 8 */
 const int x;  volatile int y;  _Atomic int z;  int w;
 double _Complex cd[2];
 ```
@@ -53,7 +54,17 @@ def fComp : Composite :=
   { tag := some "F", isUnion := false, complete := true, hasFlexibleArray := true, packed := false,
     size := 4, align := 4, members := #[fN, fA] }
 
-def cs : Array Composite := #[pComp, vComp, fComp]
+def uintTy : QualType := .mk (.int .uint) {} none
+def qX : Member := { name := some "x", type := intTy, offset := 0, align := 4 }
+def bfQ : BitFieldLayout := { unitOffset := 4, unitSize := 4, bitPos := 0, width := 3, «signed» := false }
+def qB : Member := { name := some "b", type := uintTy, offset := 4, bitField := some bfQ, align := 4 }
+
+/-- `struct Q { int x; unsigned b:3; }`, size 8. -/
+def qComp : Composite :=
+  { tag := some "Q", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 8, align := 4, members := #[qX, qB] }
+
+def cs : Array Composite := #[pComp, vComp, fComp, qComp]
 
 def obj (t : QualType) : ObjType := { target := T, unit := 0, comps := cs, enums := #[], type := t }
 
@@ -94,6 +105,19 @@ theorem subobject_p_b1 : subobject T cs OP.type [.member 0 1, .element 1] = some
 
 theorem sub_p_b1' : ∃ q, Sub OP 12 [.member 0 1, .element 1] 8 cIntTy q :=
   sub_of_subobject_root subobject_p_b1
+
+def OQ2 : ObjType := obj (.mk (.array (.mk (.composite 3) {} none) (.fixed 2)) {} none)
+
+/-- The initialisation rules' `bfSubobject` finds `q[1].b` of `struct Q
+q[2]` in the structure at offset 8, with `b`'s layout. -/
+theorem bfSubobject_q1b : bfSubobject T cs OQ2.type [.element 1, .member 3 1] = some (8, bfQ) := by
+  decide +kernel
+
+/-- So `b` is a bit-field member of the `Sub` structure `q[1]` at offset 8. -/
+theorem sub_q1b : ∃ p' c i qc w q d mb, [SubobjectStep.element 1, .member 3 1] = p' ++ [.member c i] ∧
+    Sub OQ2 16 p' 8 (.mk (.composite c) qc w) q ∧ OQ2.comps[c]? = some d ∧
+    d.members[i]? = some mb ∧ mb.bitField = some bfQ :=
+  sub_of_bfSubobject_root bfSubobject_q1b
 
 /-- An element of a flexible array member is a subobject when it fits in
 the block: `f.a[1]` of a 12-byte `struct F` is at offset 8. -/

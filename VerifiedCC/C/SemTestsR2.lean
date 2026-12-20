@@ -171,7 +171,7 @@ def LPA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- `a + 3` is outside `a` (C11 6.5.6p8), so the initialiser is undefined
 (6.6p9), in any memory in which `a` (block 0) is its 8-byte object,
 although the flattened address `a + 4` is within it. -/
-theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) :
+theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) :
     ¬ InitExprsOK LPA m := by
   intro h
   have hd : LPA.objDefs ⟨none, "p"⟩ = [(0, gPA)] := rfl
@@ -355,7 +355,7 @@ def unitH : Program where
 def LH : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitH] }
 
 /-- `h`, exported, shared at 64. -/
-def hMem : Mem := mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true)
+def hMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true)
 
 /-- A foreign caller with the prototype `int h(void);` may call the K&R
 definition: it is a target of the environment's calls. -/
@@ -394,7 +394,7 @@ def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- The environment's `a` cannot be one byte long: any definition of it
 holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
 theorem extern_array_size :
-    ¬ InitBlock LAI ⟨none, "a"⟩ { blk0 1 4 (.object true) .env none true with ty := LAI.declTy 0 gAI.type } := by
+    ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 1 4 (.object true) .env none true) := by
   intro h
   have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
   cases h with
@@ -408,7 +408,7 @@ theorem extern_array_size :
 /-- The control: four bytes, one `int`, with the declaration's type, is
 an environment block of `a` (so `extern_array_size` fails on the size). -/
 theorem extern_array_size_four :
-    InitBlock LAI ⟨none, "a"⟩ { blk0 4 gAI.align (objKind gAI.type) .env none true with ty := LAI.declTy 0 gAI.type } := by
+    InitBlock LAI ⟨none, "a"⟩ (blk0 (LAI.declTy 0 gAI.type) 4 gAI.align (objKind gAI.type) .env none true) := by
   have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
   refine .objEnv (u := 0) (g := gAI) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ ?_ rfl ?_ rfl rfl
     (by decide) ?_ ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩

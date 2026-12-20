@@ -65,7 +65,7 @@ variable (log : List Event)
 /-- An object holding the bytes `bs` at `addr`, owned by `owner`, shared
 or not. -/
 def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner := .unit) : Block :=
-  { blk0 bs.length 1 (.object true) owner (some addr) shared with contents := fun i => .int (bs.getD i 0) }
+  { blk0 (fxBytes bs.length) bs.length 1 (.object true) owner (some addr) shared with contents := fun i => .int (bs.getD i 0) }
 
 
 /-- A two-block memory. -/
@@ -154,8 +154,8 @@ theorem view_hides_private :
 /-- **Indeterminate bytes are masked**: a shared object whose bytes are
 indeterminate has no byte in the view, though its block is there. -/
 theorem view_masks_undef :
-    (∀ a v, ¬ (mem1 (blk0 4 4 (.object true) .unit (some 0x40) true .undef)).sharedView.byte a v) ∧
-      (mem1 (blk0 4 4 (.object true) .unit (some 0x40) true .undef)).sharedView.blocks ⟨0x40, 4, .object true .unit⟩ := by
+    (∀ a v, ¬ (mem1 (blk0 fxInt 4 4 (.object true) .unit (some 0x40) true .undef)).sharedView.byte a v) ∧
+      (mem1 (blk0 fxInt 4 4 (.object true) .unit (some 0x40) true .undef)).sharedView.blocks ⟨0x40, 4, .object true .unit⟩ := by
   refine ⟨fun a v h => ?_, 0, rfl⟩
   obtain ⟨b, blk, base, ⟨hb, -⟩, hv⟩ := h
   obtain ⟨-, rfl⟩ := mem1_blocks hb
@@ -205,7 +205,7 @@ theorem view_rename : (mem2 privBlk strBlk).sharedView = memS.sharedView := by
 variadic argument slot (of unit 0, an `int`, at cursor position 8, its
 overflow area at offset 4 of block 0). -/
 def vaMem (sh : Bool) : Mem :=
-  { mem1 (blk0 16 8 (.object true) .unit (some 0x1000) sh) with
+  { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) sh) with
     vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 0, 4) else none }
 
 /-- **The `va_list` records of a shared block are in the view, by
@@ -217,13 +217,13 @@ theorem view_va_slot :
   refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
   rintro a s ⟨b, B, -, -, -, -, -, -, hb, -⟩
   obtain ⟨blk, -, hb', -, hsh, -⟩ := shBlock?_eq hb
-  obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 16 8 (.object true) .unit (some 0x1000) false) hb'
+  obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 .untyped 16 8 (.object true) .unit (some 0x1000) false) hb'
   exact absurd hsh (by decide)
 
 /-- A `va_list` save area at `0x1000` (shared, block 0) whose slot's
 overflow area is block 1, revealed at `0x2000` but private. -/
 def vaMem2 : Mem :=
-  { mem2 (blk0 16 8 (.object true) .unit (some 0x1000) true) (blk0 16 8 (.object true) .unit (some 0x2000) false) with
+  { mem2 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) (blk0 .untyped 16 8 (.object true) .unit (some 0x2000) false) with
     vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 1, 4) else none }
 
 /-- **A private overflow area's address is not in the view**: the shared
@@ -246,7 +246,7 @@ theorem view_va_private_overflow :
 
 /-- `x`, private, revealed at `0x5000`; block 1, shared at `0x6000`. -/
 abbrev fragMem : Mem :=
-  mem2 (blk0 8 8 (.object true) .unit (some 0x5000) false) (blk0 8 8 (.object true) .unit (some 0x6000) true)
+  mem2 (blk0 fxLong 8 8 (.object true) .unit (some 0x5000) false) (blk0 fxLong 8 8 (.object true) .unit (some 0x6000) true)
 
 /-- **A pointer fragment does not disclose a private object's address**
 (round 2 of the review): a fragment of `&x` in an argument's bytes (a
@@ -261,7 +261,7 @@ theorem view_frag_private_addr :
 /-- A slot record and a live `va_list` mark at offset 16 of the 16-byte
 shared object at `0x1000`, one past its end. -/
 def vaMemOut : Mem :=
-  { mem1 (blk0 16 8 (.object true) .unit (some 0x1000) true) with
+  { mem1 (blk0 .untyped 16 8 (.object true) .unit (some 0x1000) true) with
     vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 0, 4) else none,
     vaLive := fun b o => b = 0 ∧ o = 16 }
 
@@ -439,7 +439,7 @@ exposes the pointer's fragments as it converts the structure
 shares it; `ExtPreOK` checks `pre` after both (`argFrags`). -/
 
 /-- `x`: a private, unexposed object with no address yet. -/
-def aggX : Block := blk0 8 8 (.object true) .unit none false
+def aggX : Block := blk0 fxLong 8 8 (.object true) .unit none false
 abbrev aggMem : Mem := mem1 aggX
 /-- The structure argument: a pointer fragment of `x`. -/
 def aggArgs : List Val := [.agg [.frag (.blk 0 0) 0]]
@@ -623,7 +623,7 @@ def unitG : Program where
 def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
 
 /-- `g`'s block. -/
-def gBlk : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
+def gBlk : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true
 
 /-- An `int` object at `0x3000` the environment allocated. -/
 def objBlk : Block := bytesBlk [7, 0, 0, 0] 0x3000 true .envHeap

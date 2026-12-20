@@ -61,9 +61,18 @@ def dblSig : Sig := { params := [], ret := some (.flt .f64) }
 
 def ret0 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 0⟩)
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 /-- A one-block function returning `int`, with one 8-byte slot. -/
 def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [],
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -108,7 +117,7 @@ second block whose parameter of type `t` the entry block's terminator
 `term` passes `x` (loaded into temporary 0) to. -/
 def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := 4, volatile := [] }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := 4, volatile := [], type := slotTy size }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }

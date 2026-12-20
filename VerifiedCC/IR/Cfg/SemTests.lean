@@ -72,9 +72,16 @@ def temps2 (a b : Val) : Temps := (Temps.init.set ⟨_, x0⟩ a).set ⟨_, x1⟩
 def intSig : Sig := { params := [], ret := some .cint }
 def voidSig : Sig := { params := [], ret := none }
 
-/-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
+/-- `int` and `char[n]`, the slots' declared types. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+def charsQ (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
+/-- A function with slots 0 and 1 (an `int` each), slot 2 (a `char[2 ^ 64]`)
+and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
-  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, [], false, .mk .void {} none⟩, ⟨1, 4, 4, true, [], false, .mk .void {} none⟩, ⟨2, 2 ^ 64, 1, true, [], false, .mk .void {} none⟩], params := [], entry := 0, blocks }
+  { name := ⟨"f", false⟩, sig,
+    slots := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 2 ^ 64, 1, true, [], false, charsQ (2 ^ 64)⟩],
+    params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
 
@@ -119,8 +126,8 @@ theorem edge_simultaneous (E : EnvSpec) (m : Mem) :
 
 /-! ### Slots -/
 
-/-- The memory with one 4-byte object, block 0. -/
-def mem1 : Mem := (Mem.empty.alloc 4 4 (({} : ObjTables).declTy 0 (.mk .void {} none)) [] (.object true) .unit false).1
+/-- The memory with one `int` object, block 0. -/
+def mem1 : Mem := (Mem.empty.alloc 4 4 (({} : ObjTables).declTy 0 intQ) [] (.object true) .unit false).1
 
 theorem mem1_consistent : Mem.Consistent mem1 (fun _ => 16) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mem1, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -187,10 +194,15 @@ theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
     ToAbiRet m (some .cint) .void m (some (.mk 32 x)) :=
   ⟨.retInternal rfl (by simp [Val.Indet]), .missing (t := .cint) rfl⟩
 
+/-- Block 0 of `mem1`, as `Mem.alloc` makes it (`mem1_blocks_0`). -/
+def obj0 : C.Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
+
+theorem mem1_blocks_0 : mem1.blocks 0 = some obj0 := rfl
+
 /-- Block 0 of `mem1`, revealed at 16 and exposed. -/
-def blkE : C.Block :=
-  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 16, exposed := true, born := 0,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+def blkE : C.Block := { obj0 with addr := some 16, exposed := true }
 
 def exposedObj : Mem := mem1.update 0 blkE
 

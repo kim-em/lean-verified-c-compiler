@@ -96,28 +96,29 @@ namespace VerifiedCC.C.SemTestsLostFrag
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 
-/-- A live object of `n` bytes and alignment `al` holding `bytes`. -/
-def objN (n al : Nat) (bytes : Nat → AByte) : Block :=
+/-- A live object of declared type `ty`, `n` bytes and alignment `al`,
+holding `bytes`. -/
+def objN (ty : DeclTy) (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [], owner := .unit, ty := .untyped }
+    died := none, kind := .object true, volatile := [], owner := .unit, ty }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
-def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
+def pBlk : Block := objN (fixTy (fxPtr (fxQ .int))) 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
 
 /-- `saved`: an `unsigned char` (one zero-valued byte, a fixture simplification:
 the example leaves it uninitialised, but the trace writes it before any
 read). -/
-def savedBlk : Block := objN 1 1 fun _ => .int 0
+def savedBlk : Block := objN (fixTy (fxQ .uchar)) 1 1 fun _ => .int 0
 
 /-- `local`: an `int`, placed at `0x1234`, not yet exposed (four
 zero-valued bytes, a fixture simplification: its value is never read). -/
-def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
+def localBlk0 : Block := { objN fxInt 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
 /-- `local` once the `q[0]` read of `before = q[0]` has exposed it. -/
 def localBlk : Block := { localBlk0 with exposed := true }
 
 /-- `q`: an `unsigned char *` holding the eight fragments of `&p`. -/
-def qBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
+def qBlk : Block := objN (fixTy (fxPtr (fxQ .uchar))) 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
 
 /-- The memory before the `q[0]` read of `before = q[0]`. -/
 def lfMem0 : Mem :=
@@ -459,7 +460,7 @@ value; C17 keeps the copied character. -/
 /-- `saved` after the copy, placed, exposed and shared, as `Mem.Share`
 leaves it when `&saved` is passed out. -/
 def savedShared : Block :=
-  { objN 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+  { objN (fixTy (fxQ .uchar)) 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
     addr := some 0x1010, exposed := true, shared := true }
 
 /-- `lfDead` with `saved` shared. -/
@@ -636,7 +637,7 @@ dead, the load of `u` decodes a dead fragment among integer bytes
 exit: this pins the load, and `lost_frag_copy` the copy. -/
 
 /-- `u` after the copy: `p`'s fragment 0, then three zero bytes. -/
-def uBlk : Block := objN 4 4 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
+def uBlk : Block := objN (fixTy (fxQ .uint)) 4 4 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
 
 /-- The memory after the inner block's exit, with `u` as block 1. -/
 def wideDead : Mem := lfDead.update 1 uBlk
@@ -733,7 +734,7 @@ byte of `local`'s address, below 2^56), the representation of 0
 installed after the scope exit: this pins the load, not the copy. -/
 
 /-- `flag` after the copy: `p`'s fragment 7. -/
-def flagBlk : Block := objN 1 1 fun _ => .frag (.blk 2 0) 7
+def flagBlk : Block := objN (fixTy (fxQ .bool)) 1 1 fun _ => .frag (.blk 2 0) 7
 
 /-- The memory after the inner block's exit, with `flag` as block 1. -/
 def boolDead : Mem := lfDead.update 1 flagBlk
@@ -878,7 +879,7 @@ theorem float_dead :
   | _ => first | contradiction | simp_all
 
 /-- `d` after the copy: `p`'s fragment 0, then seven zero bytes. -/
-def dBlk : Block := objN 8 8 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
+def dBlk : Block := objN (fixTy (.mk (.float .double) {} none)) 8 8 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
 
 /-- The memory after the inner block's exit, with `d` as block 1. -/
 def dblDead : Mem := lfDead.update 1 dBlk

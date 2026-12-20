@@ -356,13 +356,22 @@ def dupParam : Func := fn 0
 after it, live at the join with `x`, which one arm assigns. -/
 def fx : Temp (.flt .f64) := ⟨2⟩
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def mixed : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8 .plain), .op (.set x (c 1))] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
        (1, blk [] [.op (.set x (c 2))] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
@@ -407,13 +416,13 @@ def floatTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 1)),
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain), .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 def intTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load x (.slot 0) 4 .plain)] (go 1)),
        (1, blk [] [.op (.load x (.slot 0) 4 .plain), .op (.store (.slot 0) (.temp x) 4)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 #guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
 
@@ -439,7 +448,7 @@ def floatArm : Func :=
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
 
 /-- The definition sites of `t` in `f`. -/
 def siteCount (f : Func) (t : ATemp) : Nat := ((Ssa.defSites f).filter (·.1 == t)).length

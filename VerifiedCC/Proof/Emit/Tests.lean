@@ -53,10 +53,19 @@ def twice : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := [.alu .add .b32 (v 1) (v 0) (.reg (v 0))], term := .ret (some (.b32, v 1)) })]
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def sumto : Mx.Func where
   name := { name := "sumto" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 4, align := 4, volatile := [] }]
+  slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [

@@ -44,10 +44,18 @@ def rv (t : QualType) : Ast.Expr := .mk (.intConst 0) t .rvalue default
 /-- The little-endian bytes of the `int` `v`. -/
 def intBytes (v : Nat) : Nat → AByte := fun i => if i < 4 then .int ((BitVec.ofNat 32 v).extractLsb' (8 * i) 8) else .undef
 
+/-- The declared type of a four-byte object of kind `k`: `int`, `const int`
+for a read-only one. -/
+def intOf : BlockKind → DeclTy
+  | .object w => SemTests.fixTy (SemTests.fxQ .int { const := !w })
+  | _ => .untyped
+
+/-- A four-byte object at `addr`, of declared type `ty` (by default the
+`int` of its kind). -/
 def blkAt (addr : Nat) (contents : Nat → AByte) (shared : Bool := false) (alive : Bool := true)
-    (kind : BlockKind := .object true) : Block :=
+    (kind : BlockKind := .object true) (ty : DeclTy := intOf kind) : Block :=
   { size := 4, align := 4, contents, alive, addr := some addr, exposed := shared, born := 0,
-    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [], ty := .untyped }
+    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [], ty }
 
 /-- `x` (block 0), `y` (block 1), `g` (block 2, shared). `x` may be dead
 or read-only for the undefined cases. -/
@@ -1709,7 +1717,7 @@ theorem share_mem {info : AsmInfo} {roots : List Val} {m m' : Mem} (h : asmMemor
 both are private. -/
 
 def kmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) with
+  { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) (ty := SemTests.fixTy (SemTests.fxPtr SemTests.intTy)) with
         size := 8, align := 8 }
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

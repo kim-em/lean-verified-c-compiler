@@ -309,10 +309,12 @@ blocks (`AllocLocals`: `volRanges` of the declared type;
 `allocLocals_volatile`). -/
 def memP : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
-      else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
-      else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
-      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0))
+      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes (ty := SemTests.fixTy intT))
+      else if b = 1 then
+        some { SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy vintT) with volatile := volRanges T #[] 4 vintT }
+      else if b = 2 then
+        some { SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy intT) with volatile := volRanges T #[] 4 intT }
+      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxPtr intT)))
       else none,
     next := 5, clock := 5, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -323,11 +325,11 @@ def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
 def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
 
 /-- After `p = (int *)&v`. -/
-def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxPtr intT))) 0
   (ptrBytes (.blk 1 0)))
 
 /-- After `q = &d` too. -/
-def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
+def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxPtr intT))) 0
   (ptrBytes (.blk 2 0)))
 
 theorem noConflict_nil2 : NoConflict [[], []] := by

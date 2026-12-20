@@ -81,9 +81,9 @@ def LFP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- The foreign `p` (block 1; unused by the unit, so the environment's
 own storage) holds the eight fragments of a pointer to `f` (block 0). -/
 def pBlk : Block :=
-  { blk0 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
+  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
 
-def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
+def fBlk : Block := blk0 .untyped 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -108,7 +108,7 @@ theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m
   | _ :: ws => .other (fun _ _ h => by cases h) (revealFrags_ints m ws)
 
 /-- `f` exposed at 4096, as after its address escaped. -/
-def fExp : Mem := mem1 (blk0 1 1 (.function (some 0) "f") .unit (some 4096) true)
+def fExp : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 4096) true)
 
 /-- The environment wrote the integer bytes of `f`'s address into memory
 (`EnvOp.write` writes integers): read through a function pointer type,
@@ -528,8 +528,8 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- Unit 0's `f` at 64, unit 1's at 128, both escaped. -/
 def mS : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
@@ -565,7 +565,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
 
 /-- An unrevealed object of the units, of 4 bytes: the compiled program
 has it at 16, but the semantics has not revealed its address. -/
-def unrevUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit none false)
+def unrevUnitObj : Mem := mem1 (blk0 fxInt 4 4 (.object true) .unit none false)
 
 /-- An environment whose image's area is the units' object at 16 and a
 stack `[4096, 8192)`. -/

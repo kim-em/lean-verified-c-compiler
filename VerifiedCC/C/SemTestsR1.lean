@@ -318,7 +318,7 @@ def unitF : Program where
 def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitF] }
 
 /-- The environment's `f`, at 16. -/
-def fMem : Mem := mem1 (blk0 1 1 (.function none "f") .env (some 16) true)
+def fMem : Mem := mem1 (blk0 .untyped 1 1 (.function none "f") .env (some 16) true)
 
 /-- The call's type is not compatible with the declared one (C11
 6.5.2.2p9): no call, internal or external, is made. -/
@@ -373,7 +373,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
 def fnQT : QualType := .mk (.function (.mk intTy [] false true)) {} none
 
 /-- A function `g` of the units, exposed at 4096. -/
-def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) true)
+def fnMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 4096) true)
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
@@ -433,7 +433,7 @@ byte of the array (C11 6.2.6.1p4, 6.3.2.3p7, 6.5.6p8, 7.24.1p1;
 docs/C-SEMANTICS.md, *Pointer operations*): `(unsigned char *)&a[0] + 5`
 is defined. -/
 theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0) 5 (.blk 0 5) :=
-  .blk (blk := blk0 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
+  .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
 
 /-! ### Alignment at pointer conversions -/
 
@@ -463,7 +463,7 @@ admits since #755 PR 2 (C-SEMANTICS `c17-129`): `buf`'s block has
 recorded alignment 1 and no revealed address, so a permitted placement
 puts it at an odd address, and the conversion has no step, where C17
 defines it in the placements that align `buf` (6.3.2.3p7). -/
-def charArrObj : Mem := mem1 (blk0 8 1 (.object true) .unit none false)
+def charArrObj : Mem := mem1 (blk0 (fxBytes 8) 8 1 (.object true) .unit none false)
 
 def ucharQT : QualType := .mk (.int .uchar) {} none
 
@@ -539,8 +539,8 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 /-- A dead `int` object (block 0) and the function `add` of unit 1
 (block 2). -/
 def dangMem : Mem :=
-  { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
-      else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
+  { blocks := fun b => if b = 0 then some { blk0 fxInt 4 4 (.object true) .unit none false with alive := false, died := some 1 }
+      else if b = 2 then some (blk0 .untyped 1 1 (.function (some 1) "add") .unit none false) else none,
     next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
@@ -990,7 +990,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
     · rw [(commit_blocks m p true).1] at hb'; exact h.1 b' blk' hb'
 
 /-- The function `add` of unit 1, as block 2. -/
-def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
+def addFn : Block := blk0 .untyped 1 1 (.function (some 1) "add") .unit none false
 
 def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

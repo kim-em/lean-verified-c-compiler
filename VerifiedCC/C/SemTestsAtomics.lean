@@ -97,21 +97,21 @@ def lv (t : QualType) : Ast.Expr := .mk (.var (.local "x")) t .lvalue default
 def vE : Ast.Expr := ex (.intConst 0)
 
 /-- An `int` object of four bytes holding `v`, writable unless `w` is
-false. -/
+false (then a `const int`). -/
 def cell (v : Int) (w : Bool := true) : Block :=
-  { blk0 4 4 (.object w) .unit none false with
+  { blk0 (fixTy (fxQ .int { const := !w })) 4 4 (.object w) .unit none false with
     contents := fun i => if i < 4 then .int ((bytesOfInt 4 v).getD i 0) else .undef }
 
 /-- An `int` object holding an indeterminate value. -/
-def indetCell : Block := blk0 4 4 (.object true) .unit none false .undef
+def indetCell : Block := blk0 fxInt 4 4 (.object true) .unit none false .undef
 
 /-- A pointer object holding a pointer to block 3 at offset `o`. -/
 def ptrCell (o : Nat) : Block :=
-  { blk0 8 8 (.object true) .unit none false with
+  { blk0 (fixTy (fxPtr intTy)) 8 8 (.object true) .unit none false with
     contents := fun i => if i < 8 then .frag (.blk 3 o) i else .undef }
 
 /-- Block 3: an array of four `int`. -/
-def arrBlk : Block := blk0 16 4 (.object true) .unit none false
+def arrBlk : Block := blk0 (fxInts 4) 16 4 (.object true) .unit none false
 
 /-- Block 0 the atomic object `x`, holding `x`; block 1 an `int e`
 holding `e`; block 2 a pointer to `&a[o]`; block 3 the array `a`; block
@@ -121,7 +121,7 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) : Mem :=
       if b = 0 then some (b0.getD (cell x)) else if b = 1 then some (cell e)
       else if b = 2 then some (ptrCell o) else if b = 3 then some arrBlk
       else if b = 4 then some (cell 5 false)
-      else if b = 5 then some { blk0 8 8 (.object true) .unit none false with
+      else if b = 5 then some { blk0 (fixTy (fxPtr intTy)) 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .int 0 else .undef }
       else none,
     next := 6, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -836,7 +836,7 @@ theorem cas_ptr_same :
 
 /-- A pointer object of block `b` at offset `o`. -/
 def ptrCellTo (b : BlockId) (o : Nat) : Block :=
-  { blk0 8 8 (.object true) .unit none false with
+  { blk0 (fixTy (fxPtr intTy)) 8 8 (.object true) .unit none false with
     contents := fun i => if i < 8 then .frag (.blk b o) i else .undef }
 
 theorem wholePtr_cellTo (b : BlockId) (o : Nat) :
@@ -850,7 +850,7 @@ def pMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (ptrCellTo 3 16) else if b = 1 then some (ptrCellTo 4 0)
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
-      else if b = 4 then some (blk0 4 4 (.object true) .unit (some 0x110) true)
+      else if b = 4 then some (blk0 fxInt 4 4 (.object true) .unit (some 0x110) true)
       else none,
     next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -900,7 +900,7 @@ theorem cas_writeback_provenance :
 address stored through an integer, designating no exposed object); block
 1 `int *e = a`; block 3 the array `a`, exposed at 0x100. -/
 def iX : Block :=
-  { blk0 8 8 (.object true) .unit none false with
+  { blk0 (fixTy aPtrTy) 8 8 (.object true) .unit none false with
     contents := fun i => if i < 8 then .int ((bytesOfInt 8 0x200).getD i 0) else .undef }
 
 def iMem : Mem :=
@@ -1059,8 +1059,8 @@ none, 6.2.6.1p5), so it fails and copies the byte 0 into `e`
 (`casChunk`). -/
 def bMem : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blk0 1 1 (.object true) .unit none false (.int 0))
-      else if b = 1 then some (blk0 1 1 (.object true) .unit none false (.int 2))
+      if b = 0 then some (blk0 (fixTy (.mk (.atomic (.int .bool) 1 1) {} none)) 1 1 (.object true) .unit none false (.int 0))
+      else if b = 1 then some (blk0 (fixTy (fxQ .bool)) 1 1 (.object true) .unit none false (.int 2))
       else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -2183,7 +2183,7 @@ def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) gMainBody
 
-def gFn : Block := blk0 1 1 (.function (some 0) "g") .unit none false
+def gFn : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit none false
 
 def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -2225,7 +2225,7 @@ def unitLd : Program :=
 
 def LLd : Linked := { target := Target.x86_64_linux_ldbl64, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitLd] }
 
-def mLd : Mem := { mG with blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none }
+def mLd : Mem := { mG with blocks := fun b => if b = 2 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit none false) else none }
 
 theorem mLd_small : Small mLd := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -2301,7 +2301,7 @@ environment's violation; an `int` argument the environment did not pass
 violation (`EnvViolation`); a 64-bit argument does not have the shape
 (`CallInShape`, of the non-atomic type), so passing it is impossible,
 not even a violation. -/
-def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
+def gShared : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true
 
 def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

@@ -646,7 +646,7 @@ theorem enum_compat_cast_bytes : VolTouch XE (some uintOfE) (blk 8) 0 4 :=
 
 /-- `x` (block 0, at 16) with its four bytes volatile. -/
 def vxMem : Mem :=
-  { blocks := fun b => if b = 0 then some { SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) with volatile := [(0, 4)] }
+  { blocks := fun b => if b = 0 then some { SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) (ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true })) with volatile := [(0, 4)] }
       else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -866,7 +866,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   | exprAggUB hp => cases hp
 
 /-- `vxMem` with an unplaced 8-byte, 2-aligned buffer as block 1. -/
-def bufBlk : Block := SemTests.blk0 8 2 (.object true) .unit none false
+def bufBlk : Block := SemTests.blk0 (SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .short) 4)) 8 2 (.object true) .unit none false
 def ovpMem : Mem :=
   { blocks := fun b => if b = 0 then vxMem.blocks 0 else if b = 1 then some bufBlk else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1162,9 +1162,17 @@ theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] 4 (.mk (.composite 0
 
 /-! ### `va_list` -/
 
-/-- `ap` (block 0) with its 24 bytes volatile. -/
+/-- `volatile va_list`: `volatile struct __va_list_tag[1]`. -/
+def vapTy : DeclTy :=
+  .declared
+    { target := T, unit := 0, comps := #[SemTestsVarargs.vaTagComp], enums := #[],
+      type := .mk (.array (.mk (.composite 0) { volatile := true } none) (.fixed 1)) {} none }
+
+/-- `volatile va_list ap` (block 0), its 24 bytes volatile. -/
 def vapMem : Mem :=
-  { blocks := fun b => if b = 0 then some { SemTestsVarargs.blkOf 24 8 16 with volatile := [(0, 24)] } else none,
+  { blocks := fun b => if b = 0 then
+        some { SemTestsVarargs.blkOf vapTy 24 8 16 with volatile := [(0, 24)] }
+      else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`va_start(*(va_list *)&ap, n)` for `volatile va_list ap`** writes

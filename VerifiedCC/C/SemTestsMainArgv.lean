@@ -391,7 +391,7 @@ theorem mFill_consistent (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
 /-- The startup memory of `SemTestsR2.LPA` (`int a[2]; int *p = a + 3;`,
 whose initialiser is undefined, 6.5.6p8, 6.6p9), and the same with the
 arguments placed (none: only `argv`, block 1, at `0x2000`). -/
-def mPA : Mem := mem1 (blk0 8 4 (.object true) .unit none false)
+def mPA : Mem := mem1 (blk0 (fxInts 2) 8 4 (.object true) .unit none false)
 def mPZ : Mem := (mPA.allocArg 8 8 (argvBytes []) 0x2000).1
 
 theorem mPZ_grid : Grid mPZ := by

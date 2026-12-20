@@ -458,9 +458,9 @@ def gB1 : Ast.Expr :=
     (.mk (.intConst 1) intTy .rvalue default) 1 false) pc .rvalue default) true) charTy
 
 theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 unionObj (.int 3) := by
-  refine .mk (blk := Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+  refine .mk (blk := Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
     ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
-  have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+  have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 SemTestsStructs.uDecl 4 4 (.object true) .unit none false .undef) 0
       ((bytesOfInt 4 0x01020304).map .int)) 1 (Chunk.int 1 true).size = [.int 3] := by decide
   have hv : (Val.int 3) = .int (intOfBytes true [3]) := by decide
   rw [hb, hv]
@@ -902,10 +902,21 @@ theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .ad
 The memories of `SemTestsEvalOrder`'s tests of the evaluation orders of
 `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. -/
 
+/-- `union u { unsigned i; unsigned char b[4]; char c; }`, entry 0 of
+its table, and the declared type of `g`. -/
+def guComp : Composite :=
+  { tag := some "u", isUnion := true,
+    members := #[{ name := some "i", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "b", type := .mk (.array (.mk (.int .uchar) {} none) (.fixed 4)) {} none, offset := 0, align := 1 },
+      { name := some "c", type := .mk (.int .char) {} none, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def guTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[guComp], enums := #[], type := .mk (.composite 0) {} none }
+
 /-- `union u g;` holding `n` in `g.i`. -/
 def uBlk (n : Int) : Block :=
-  Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 n).map .int)
-def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 4 4 (.object true) .unit none false .undef)).update 0 (uBlk n)
+  Mem.setBytes (SemTests.blk0 guTy 4 4 (.object true) .unit none false .undef) 0 ((bytesOfInt 4 n).map .int)
+def uMem (n : Int) : Mem := (SemTests.mem1 (SemTests.blk0 guTy 4 4 (.object true) .unit none false .undef)).update 0 (uBlk n)
 
 theorem uMem_low_byte (n : Int) (k : Int) (hb : Mem.getBytes (uBlk n) 0 (Chunk.int 1 true).size = [.int (BitVec.ofInt 8 k)])
     (hk : intOfBytes true [BitVec.ofInt 8 k] = k) :

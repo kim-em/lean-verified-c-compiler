@@ -186,7 +186,7 @@ theorem fn_admits {L : Linked} {n : String} {d : FunctionDecl} {body : FunctionB
   exact ⟨_, _, _, .nil⟩
 
 theorem hMem_block {b : BlockId} {blk : Block} (h : hMem.blocks b = some blk) :
-    b = 0 ∧ blk = blk0 1 1 (.function (some 0) "h") .unit (some 64) true := by
+    b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true := by
   by_cases hb : b = 0 <;> simp_all [hMem, mem1]
 
 /-- `hMem`'s one block is shared. -/
@@ -649,7 +649,7 @@ quantification over arbitrary waiting configurations, and invariants
 other than the baseline. -/
 
 /-- `h`'s block, shared at 64. -/
-def hBlk : Block := blk0 1 1 (.function (some 0) "h") .unit (some 64) true
+def hBlk : Block := blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true
 
 /-- `h`'s block and a second block `b₁`. -/
 def hMem2 (b₁ : Block) : Mem :=
@@ -781,7 +781,7 @@ theorem h_runs_from {m m₁ m₃ ops} (log : List Event) (ht : CallInTarget LH m
 
 /-- A private block the environment can reach (exposed) but that has no
 placement: it is as large as the address space. -/
-def hugeBlk : Block := { blk0 Mem.addrBound 1 (.object true) .unit none false with exposed := true }
+def hugeBlk : Block := { blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object true) .unit none false with exposed := true }
 
 /-- No return of `h` from `hMem2 hugeBlk` can share the huge block. -/
 theorem no_expose_huge {m₃} (h : Mem.ExposeClosure [.int 7] (hMem2 hugeBlk) m₃) : False := by
@@ -886,10 +886,10 @@ theorem envPlace_needs_label : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []
   rintro ⟨stk, m, ev, ops, -, hl, -⟩
   cases hl
 
-/-- A shared integer byte 0, at the fragment's address in `mFr`. -/
+/-- A shared `char` 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some (Mem.addrBound - 8),
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := .untyped }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := fxChar }
 
 /-- `mFr` with `intSh` as block 3, overlapping the fragment (a memory no
 placement makes consistent, which `EnvPlaceStep` is stated for). -/
@@ -971,7 +971,7 @@ theorem envPlace_needs_no_outcome :
   exact hn mFrI_read_outcome
 
 /-- A private block at 128, exposed: the environment can reach it. -/
-def privBlk : Block := { blk0 1 1 (.object true) .unit (some 128) false with exposed := true }
+def privBlk : Block := { blk0 fxChar 1 1 (.object true) .unit (some 128) false with exposed := true }
 
 /-- An invariant of the user's: block 1 is private. -/
 def PrivOne (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.shared = false
@@ -1015,7 +1015,7 @@ theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 priv
     fun t r sn c stk' m' h hi hc => hK.ret t r sn c stk' m' h hi hc ▸ hp⟩
 
 /-- A shared byte at 128, holding 0. -/
-def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true
+def flagBlk : Block := blk0 fxChar 1 1 (.object true) .unit (some 128) true
 
 /-- An invariant of the user's: the shared byte at 128 is 1 (the byte
 `flagSpec.pre` asks to be 0 before the operations). -/
@@ -1129,11 +1129,11 @@ def LUc : Linked := { SemTestsEnumAbi.LE with units := [{ SemTestsEnumAbi.unitE 
 
 /-- A private block as large as the address space, unplaced: no
 placement of a memory holding it exists (`Mem.Consistent`). -/
-def unplacedBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
+def unplacedBlk : Block := blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object true) .unit none false
 
 /-- `cb`'s block at 64 and the unplaced block 1. -/
 def ucMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cb") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "cb") .unit (some 64) true)
       else if b = 1 then some unplacedBlk else none,
     next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -1266,7 +1266,7 @@ def pUMem : Mem :=
   { fnMem "p" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
 
 theorem pUMem_block {b : BlockId} {blk : Block} (h : pUMem.blocks b = some blk) :
-    b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true := fnMem_block h
+    b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true := fnMem_block h
 
 /-- `pUMem` is well formed: the comparison holds of the placement that
 puts block 1 at 65. -/
@@ -1583,16 +1583,16 @@ def LHG : Linked := { LH with units := [{ unitH with functions := #[hF, gF] }] }
 /-- `g`'s block at 64, and `h`'s at 80. -/
 def hgMem : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
+      if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
     next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
 call in at 64 may start either. -/
 def hgMem64 : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
+      if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
     next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call in at 64 in `hgMem64` may start `h`. -/
@@ -1664,7 +1664,7 @@ open SemTestsCallInVis in
 to `f` in fragments), with `h` shared at 64 too (block 2). -/
 def fhMem (f : Block) : Mem :=
   { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk
-      else if b = 2 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
+      else if b = 2 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
     next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open SemTestsCallInVis in
@@ -1708,11 +1708,17 @@ def hS : FunctionDecl := { hF with linkage := .internal }
 /-- Two units, each with the static `h`: the same declaration and body. -/
 def LS2 : Linked := { LH with units := [{ unitH with functions := #[hS] }, { unitH with functions := #[hS] }] }
 
+/-- The declared type of a one-byte block of kind `k`: a `char` object, or
+none for a function. -/
+def byteTy : BlockKind → DeclTy
+  | .object _ => fxChar
+  | _ => .untyped
+
 /-- Blocks of kinds `k₀` and `k₁`, both shared at 64 (an arbitrary memory). -/
 def at64 (k₀ k₁ : BlockKind) : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blk0 1 1 k₀ .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 k₁ .unit (some 64) true) else none,
+      if b = 0 then some (blk0 (byteTy k₀) 1 1 k₀ .unit (some 64) true)
+      else if b = 1 then some (blk0 (byteTy k₁) 1 1 k₁ .unit (some 64) true) else none,
     next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`SymAddr` tells units apart**: unit 0's static `h` has one
@@ -1849,11 +1855,11 @@ unrevealed (`oBlk`), a read of the buffer's first byte (68) reveals it
 at 68 or at 324, whose low byte is 68 too. -/
 
 /-- A live byte with no address yet, neither exposed nor shared. -/
-def oBlk : Block := blk0 1 1 (.object true) .unit none false
+def oBlk : Block := blk0 fxChar 1 1 (.object true) .unit none false
 def oBuf : Block :=
   { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0) (j / 2) else .int 0 }
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
     next := 3, clock := 1, retMasks := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 /-- After the read revealed `o` at `a`, exposed and shared it. -/
@@ -1864,7 +1870,7 @@ def oPl (a : Nat) : BlockId → Nat := fun b => if b = 0 then 64 else if b = 1 t
 
 /-- The blocks of `oMemOf`. -/
 theorem oMem_block {o : Block} {cs e} {b : BlockId} {blk : Block} (h : (oMemOf o cs e).blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨ (b = 1 ∧ blk = oBuf) ∨ (b = 2 ∧ blk = o) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true) ∨ (b = 1 ∧ blk = oBuf) ∨ (b = 2 ∧ blk = o) := by
   by_cases h0 : b = 0
   · subst h0; simp [oMemOf] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1
@@ -2138,14 +2144,14 @@ def LPK : Linked := { LH with units := [{ unitH with functions := #[pF, kF] }] }
 placed together) both shared at 64, and a recorded comparison putting
 block 2, the next block, at 65 (an arbitrary memory). -/
 def pkMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "k") .unit (some 64) true)
-      else if b = 1 then some (blk0 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
     next := 2, clock := 1, retMasks := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "k") .unit (some 64) true) ∨
-      (b = 1 ∧ blk = blk0 0 1 (.function (some 0) "p") .unit (some 64) true) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 .untyped 0 1 (.function (some 0) "p") .unit (some 64) true) := by
   by_cases h0 : b = 0
   · subst h0; simp [pkMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1
@@ -2474,7 +2480,7 @@ def LY : Linked := { LH with units := [{ unitH with functions := #[yF] }] }
 
 /-- `y`'s block at 64 and the exposed private block 1. -/
 def yMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "y") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "y") .unit (some 64) true)
       else if b = 1 then some privBlk else none,
     next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -2482,7 +2488,7 @@ def yMem : Mem :=
 def yShared : Mem := yMem.update 1 { privBlk with exposed := true, shared := true }
 
 theorem yMem_block {b : BlockId} {blk : Block} (h : yMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "y") .unit (some 64) true) ∨ (b = 1 ∧ blk = privBlk) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "y") .unit (some 64) true) ∨ (b = 1 ∧ blk = privBlk) := by
   by_cases h0 : b = 0
   · subst h0; simp [yMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1

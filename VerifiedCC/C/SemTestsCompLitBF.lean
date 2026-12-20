@@ -412,8 +412,9 @@ theorem lit_bf_int_wraps :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide)⟩
 
-/-- A 2-byte block: room for `a`'s byte, not for its 4-byte unit. -/
-def memSmall : Mem := SemTests.mem1 (SemTests.blk0 2 4 (.object true) .unit none false)
+/-- A 2-byte block of the literal: room for `a`'s byte, not for its
+4-byte unit. -/
+def memSmall : Mem := SemTests.mem1 (SemTests.blk0 (SemTestsCompLit.LV.declTy 0 bfsTy) 2 4 (.object true) .unit none false)
 
 theorem noBFInit_small (b : BlockId) : ¬ BFInit memSmall b 0 bfA := by
   rintro ⟨blk, hb, -, -, hle⟩

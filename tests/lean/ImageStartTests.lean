@@ -262,7 +262,8 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
 /-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := .declared { target := .x86_64_linux, unit := 0, comps := unitAB.composites, enums := unitAB.enums, type := intTy } }
 
 /-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
 has these two only, no block for `main`: it is a placement fixture, not

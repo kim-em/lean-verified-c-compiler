@@ -253,11 +253,16 @@ theorem lc_fconv_same_exact (m : Mem) :
 
 /-! ### Instructions -/
 
+/-- `int`, `const int`. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+def cintQ : LeanCFrontend.Ast.QualType := .mk (.int .int) { const := true } none
+
 /-- A live, unrevealed 16-byte object (an `int[4]`), block 0, aligned to
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -278,11 +283,11 @@ theorem lc_ptrAdd_scaled :
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
 
-/-- Block 0 of 16 bytes and block 1 of 4 just after it, and temporary 1
+/-- Block 0 of 16 bytes and block 1 of 4 (an `int`) just after it, and temporary 1
 holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
-  { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
+  { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4, ty := ({} : ObjTables).declTy 0 intQ } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
@@ -754,7 +759,8 @@ theorem lc_store_load :
   · decide
 
 /-- A read-only (`const`) `int[4]`, block 0. -/
-def arrRO : Block := { arr with kind := .object false }
+def arrRO : Block :=
+  { arr with kind := .object false, ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
 
 def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -806,7 +812,7 @@ theorem lc_init_not_slot :
 object) is allocated as a read-only object, as the C semantics'
 `localKind` allocates it. -/
 theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, false, [], false, .mk .void {} none⟩] (fun _ => .untyped) (fun _ => none) memArr [0] σ' m' bs) :
+    (h : AllocSlots [⟨0, 4, 4, false, [], false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
     ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
   cases h with
   | cons hd _ h =>
@@ -874,7 +880,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false, .mk .void {} none⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false, intQ⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,
@@ -939,10 +945,10 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
 
 /-! ### Pointer-to-integer conversion -/
 
-/-- A live 4-byte object, block 0, aligned to 4, at `addr` if revealed. -/
+/-- A live `int`, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 

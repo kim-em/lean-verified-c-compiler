@@ -34,15 +34,20 @@ Mutants: `rf-validaddr-placement`, `rf-validaddr-placement-env`,
 `rf-envalloc-keepsbound`, `rf-envalloc-bounded`, `rf-argsmem-keepsbound`
 (docs/design/MUTATIONS.md). -/
 
+/-- The declared type of the blocks below: `char[size]`, storage of
+`size` bytes. -/
+def bytesTy (size : Nat) : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.array (.mk (.int .char) {} none) (.fixed size)) {} none }
+
 /-- A revealed block at `a`, of `size` bytes. -/
 def rblk (a size : Nat) : Block :=
   { size, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
 
 /-- A live unrevealed block. -/
 def ublk (size align : Nat) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
 
 def memOf (bs : List Block) : Mem :=
   { blocks := fun b => bs[b]?, next := bs.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none,

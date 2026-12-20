@@ -1064,12 +1064,21 @@ def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
 #guard (Frame.ofFunc leafFn (spillAll leafFn) true).rspOff 16 = 0
 #guard (Frame.ofFunc leafFn (spillAll leafFn)).size = 16
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 -- The canary's displacement from `rsp` at the signed 32-bit boundary
 -- (layout only; P2b1 addresses it): with a 16-aligned slot of
 -- `2 ^ 31 - 16` bytes it is `2 ^ 31 - 16`, which fits, and with one of
 -- `2 ^ 31` bytes it is `2 ^ 31`, which does not.
 def hugeFn (n : Nat) : Mx.Func :=
-  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [] }] }
+  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [], type := slotTy n }] }
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true)
   = some (2 ^ 31 - 16)
 #guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true)
