@@ -1069,6 +1069,11 @@ done
 # -fno-pie -no-pie consumer gets equal ones (its absolute reference makes
 # ld give inc a canonical PLT entry, a nonzero st_value in .dynsym).
 printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
+# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's
+# tenth review): `F p = 0; grab(&p); return p(41) != inc(41);` in a
+# checked PIE goes `wrong` in the model (the library's own body address
+# has no block; inc's is at the PLT entry). Not run here: the GOT model,
+# #859, gives the call its target and takes this as a regression.
 printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
 if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
    && gcc -fno-pie -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
@@ -1752,6 +1757,16 @@ elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/t
    && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
   pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
 else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
+# ... and its fixed-address diagnostic is not preempted by the non-PIE
+# refusal of an imported function's address (`CheckImage.dynamicNonPie`
+# excludes DF_1_PIE; fn-ptr F3a's tenth review): a static initialiser
+# naming putchar.
+printf 'int putchar(int);\nstatic int (*g)(int) = putchar;\nint main(void) { return g(10) != 10; }\n' > "$out/fakepie/m2.c"
+if "$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; then
+  fail "code model: a -pie link at a fixed address with an imported function's address must be refused"
+elif grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
+  pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
 #     A link -fvcc-require-image-check refuses is refused with nothing
 #     written, and -fsyntax-only, which links nothing, is no refused link
 #     (#187's seventeenth and eighteenth reviews).

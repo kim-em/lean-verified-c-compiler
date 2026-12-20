@@ -1370,7 +1370,7 @@ function no kept lean-cc unit of the link defines with external linkage
 (`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
 `-no-pie`.
 
-`Typed`'s `isPtr` and `qIsPtr` are object pointers only; `isFnPtrE` and
+`Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is
 unchanged: a call through a pointer finds the function's block
 (`CallStep` needs the pointer's provenance to be that function block's:

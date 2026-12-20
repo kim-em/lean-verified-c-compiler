@@ -324,9 +324,13 @@ if [ "$real_slice" -eq 1 ]; then
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
+  # The cause checked too: the F3b refusal of dt_apply's parameter.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
-  then pass "the real slice check rejects the opt-in function pointers where dt_apply is called (medium seed 3)"
+  py "$here/gen_slice.py" --seed 3 --size medium --features +fnptr > "$out/fnptr3.c"
+  "$root/.lake/build/bin/lean-cc" -fsyntax-only "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
+  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
+     && grep -q "dt_apply.*function-pointer parameters and results are outside the slice until fn-ptr F3b \[slice.type\]" "$out/fnptr3.err"
+  then pass "the real slice check rejects the opt-in function pointers where dt_apply is called, for its function-pointer parameter (medium seed 3)"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
   # ... and admits them as locals, called indirectly, dt_apply uncalled
   # (fn-ptr F3a; medium seed 81, docs/TESTING.md): the source checked to

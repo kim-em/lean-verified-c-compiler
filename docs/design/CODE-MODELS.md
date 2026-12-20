@@ -1560,10 +1560,11 @@ exception or keeps the old interception rule alive.
   the compiler is to refuse forming the address of any function with
   external linkage, in its own unit or another (fn-ptr F3a, #752,
   `Driver.FnAddr`). That covers the implicit conversion of a function
-  designator to a pointer (C17 6.3.2.1p4: `return f;`, an initialiser
-  `= f`; explicit `&f` is refused by the slice until F3b), but not a
-  direct call `f()`. Tests cover each implicit form separately from an
-  allowed direct call. The address of a `static`
+  designator to a pointer (C17 6.3.2.1p4: an initialiser `= f`, an
+  assignment `g = f`; `return f;` from a function returning a function
+  pointer, and explicit `&f`, the slice refuses until F3b), but not a
+  direct call `f()`. Tests cover the initialiser, in a body and in static
+  data, separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends
   on the code model, and Theorem 1's totality (`TotalStatement`) gives
@@ -1584,7 +1585,8 @@ exception or keeps the old interception rule alive.
   a direct call and a `static` function's address are accepted, and an
   explicit `-fPIE -pie` build and a default build (the PIE default the
   harness's fake GCC gives) of `int (*f)(int) = inc;` are linked and
-  run. `&f` and `return f;` the slice refuses whatever the code model
+  run. `&f` and `return f;` (from a function returning a function
+  pointer) the slice refuses whatever the code model
   until fn-ptr F3b, which adds function-pointer parameters and results;
   the default-PIE test of a real callback, `&f` passed to an `int
   apply(int (*g)(int), int x)` of the same program (the coordinator, on

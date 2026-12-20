@@ -1431,7 +1431,8 @@ def calleeFp : Ast.Expr :=
     pos0
 
 /-- A call through a function pointer (fn-ptr F3a) is through its
-pointee's type (`Typed.fnPtrTo`), not another, and `Typed`'s object
+pointee's type (`Typed.fnPtrTo`), not another (of another arity, or
+variadic; `typed_fnptr_callee_types`: of the same arity), and `Typed`'s object
 pointer predicates exclude it (`isPtr`, `qIsPtr`) where `isFnPtrE`
 admits it. -/
 theorem typed_fnptr_callee :
@@ -1440,6 +1441,14 @@ theorem typed_fnptr_callee :
       Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFp,
       Frontend.Typed.isPtr calleeFp, Frontend.Typed.qIsPtr fnPtrTyI, Frontend.Typed.isFnPtrE calleeFp) =
       (true, false, false, false, false, true) := by
+  decide +kernel
+
+/-- Nor through a function type of the same arity with another parameter
+or result type (`int (long)`, `long (int)`). -/
+theorem typed_fnptr_callee_types :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [.mk (.int .long) {} none] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.int .long) {} none) [intTy] false true) calleeFp) =
+      (false, false) := by
   decide +kernel
 
 /-- A function pointer to `int (int, ..., int)` with `n` parameters, as a

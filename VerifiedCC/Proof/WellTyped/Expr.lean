@@ -66,8 +66,9 @@ theorem fnCmp_eq {loc : SrcPos} {op : CmpOp} {a : Expr} (h : (Slice.checkFnCmp l
   rw [hq] at h
   cases op <;> first | (left; decide) | (right; decide) | simp [reject_ne] at h
 
-/-- A pointer type of a slice type is a pointer to a function exactly when
-its pointee is a function type. -/
+/-- A type whose slice type is a pointer to a function (`Ty.fn`) is a
+pointer to a function type (the converse needs the slice's signature and
+qualifier conditions). -/
 theorem fnPtr_shape {q : QualType} {r : Ty} {ps : Slice.TyList} (h : Slice.QualType.slice? q = some (.ptr (.fn r ps))) :
     ∃ f qs w, q.ty = .pointer (.mk (.function f) qs w) := by
   have h' := Lower.isFnPtr_slice h
