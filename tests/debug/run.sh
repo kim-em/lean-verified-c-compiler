@@ -261,8 +261,12 @@ print("\n".join(sorted(out)))' "$@"
 dwname() {
   local t l; t=$(LC_ALL=C readelf --debug-dump=info "$1" 2>/dev/null) || return 1
   l=$(LC_ALL=C readelf --debug-dump=line "$1" 2>/dev/null) || return 1
-  awk -F': ' '/DW_AT_name/ && !n { print $NF; n = 1 } /DW_AT_comp_dir/ && !c { print $NF; c = 1 }' <<< "$t"
-  awk '/The Directory Table/ { d = 1; next } d && /^  0\t/ { sub(/.*: /, ""); print; exit }' <<< "$l"
+  # Each value is what follows readelf's field and form prefix (up to the
+  # first ': ' after the attribute name, or after "offset: N): " in
+  # the directory table), kept whole even if it holds ': ' itself.
+  awk '/DW_AT_name/ && !n { sub(/^[^:]*: (\(indirect [a-z ]*string, offset: (0x)?[0-9a-f]+\): )?/, ""); print; n = 1 }
+       /DW_AT_comp_dir/ && !c { sub(/^[^:]*: (\(indirect [a-z ]*string, offset: (0x)?[0-9a-f]+\): )?/, ""); print; c = 1 }' <<< "$t"
+  awk '/The Directory Table/ { d = 1; next } d && /^  0\t/ { sub(/^  0\t(\(indirect [a-z ]*string, offset: (0x)?[0-9a-f]+\): )?/, ""); print; exit }' <<< "$l"
 }
 phys=$(pwd -P)
 [ -e /vcc-mapped ] && fail "maps: /vcc-mapped exists on this host (the destination must not)"
@@ -299,6 +303,16 @@ for c in "o|$phys/rootA=/A|$phys/rootA/sub=/B" "r|$phys/rootA/sub=/B|$phys/rootA
     pass "maps: '$m1' then '$m2' give gcc's name, directory and line directory 0 ($(tr '\n' ' ' <<< "$ln"))"
   else fail "maps: '$m1' then '$m2': gcc '${gn-}', lean-cc '${ln-}' $(head -1 mp.err)"; fi
 done
+# A map to a directory ending in '/': GNU as 2.41 keeps the compilation
+# directory's spelling and drops the slash from line directory 0, for
+# gcc's object as for lean-cc's, which agree in all three.
+rm -f rootA/gt.o rootA/lt.o
+if (cd rootA && gcc -g -c -fdebug-prefix-map="$phys/rootA"=/vcc-mapped/ sub/calls.c -o gt.o \
+      && "$cc" -g -fdebug-prefix-map="$phys/rootA"=/vcc-mapped/ -c sub/calls.c -o lt.o) 2> mp.err \
+   && gn=$(dwname rootA/gt.o) && ln=$(dwname rootA/lt.o) && [ "$gn" = "$ln" ] \
+   && [ "$ln" = "$(printf 'sub/calls.c\n/vcc-mapped/\n/vcc-mapped')" ]; then
+  pass "maps: a map to '/vcc-mapped/' gives gcc's name, directory /vcc-mapped/ and line directory 0 /vcc-mapped"
+else fail "maps: the map to '/vcc-mapped/': gcc '${gn-}', lean-cc '${ln-}' $(head -1 mp.err)"; fi
 # The directory through another spelling of it: from a symbolic link, and
 # with PWD=$phys/. (which as would write as given): the physical directory
 # is mapped.
@@ -355,8 +369,9 @@ if "$cc" -g0 -fdebug-prefix-map="$out"=/vcc-mapped -c calls.c -o pm.o 2> mp.err 
   pass "maps: at -g0 a map is accepted and there is no debug section"
 else fail "maps: -g0 with a map: $(head -1 mp.err)"; fi
 # -S, then the documented assembler invocation (docs/DRIVER.md, *Line
-# tables*), gives -c's debug sections; under DWARF 5 the .s ends with the
-# .file 0 line, which the replay of its unit record gives again.
+# tables*), gives -c's debug sections; under DWARF 5 the .s begins with
+# the .file 0 line (then the printed program, then the note), which the
+# replay of its unit record gives again.
 for dv in 5 4; do
   rm -f rootA/S$dv.o rootA/C$dv.o
   if (cd rootA && "$cc" -g -gdwarf-$dv -fdebug-prefix-map="$phys/rootA"=/vcc-mapped -S sub/calls.c -o S$dv.s \
@@ -534,8 +549,9 @@ else fail "entry points: -fsyntax-only -g -gcolumn-info: $(head -1 ep.err)"; fi
 #     again by --check-image.
 # retag IN.s OUT.s WORD: IN.s's unit note with its debug field (field 12)
 # WORD, its compilation directory and maps made consistent with it (none
-# at level 0, a directory above it), the rest as it was (the hash too: it
-# is of the text before the note).
+# at level 0, above it the working directory, field 3, or / for the
+# sentinel), the rest as it was (the hash too: it is of the printed
+# program, between a DWARF 5 .file 0 line and the note).
 retag() {
   python3 -I - "$1" "$2" "$3" <<'PY'
 import re, sys
@@ -554,7 +570,7 @@ if not fs[12]:
     fs[13] = b""
     fs[17 + n:-1] = [b"0"]
 elif not fs[13]:
-    fs[13] = b"/retagged"
+    fs[13] = fs[3]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)

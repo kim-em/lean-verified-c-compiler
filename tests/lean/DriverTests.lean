@@ -3176,6 +3176,20 @@ theorem unit_records : True := by
   -- spelling): it round-trips.
   run_tac (expectEq (UnitRecord.decode { dbgRecord with compDir := "", debugMaps := [("/w", "")] }.encode).toOption
     (some { dbgRecord with compDir := "", debugMaps := [("/w", "")] }))
+  -- A directory no compile gives is refused: other than the working
+  -- directory under the maps, or, under the `/` sentinel with no maps,
+  -- empty or relative; the sentinel with a map takes any (mapped) spelling.
+  run_tac (expectEq (["", "relative", "/v", "/w/"].map fun d => match UnitRecord.decode { sampleRecord with debugLevel := 2, dwarfVersion := 5, compDir := d }.encode with
+    | .error e => e | .ok _ => "")
+    (List.replicate 4 "a unit record whose compilation directory is not its working directory under its debug prefix maps"))
+  run_tac (expectEq (match UnitRecord.decode { dbgRecord with compDir := "/w" }.encode with
+    | .error e => e | .ok _ => "") "a unit record whose compilation directory is not its working directory under its debug prefix maps")
+  run_tac (expectEq (["", "relative"].map fun d => match UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d }.encode with
+    | .error e => e | .ok _ => "")
+    (List.replicate 2 "a unit record with no debug prefix map whose compilation directory is not absolute"))
+  run_tac (expectEq ([("/v", []), ("", [("/b", "")]), ("rel", [("/b", "rel")])].map fun (d, m) =>
+    (UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d, debugMaps := m }.encode).toOption.isSome)
+    [true, true, true])
   -- The previous format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with
@@ -4372,7 +4386,7 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : V
 -- line rows agree, and the pair is one `debugOf` reads back (level 0 at
 -- version 0, or level 1 or 2 at 2 to 5); level 2 at DWARF 4 is written.
 def withDbg (s : Driver.AstRecord.Source) (l v : Nat) (lines : Bool) : Driver.AstRecord.Source :=
-  { s with note := { s.note with debugLevel := l, dwarfVersion := v },
+  { s with note := { s.note with debugLevel := l, dwarfVersion := v, compDir := if l == 0 then "" else s.note.cwd },
            codegen := { s.codegen with debugLevel := l, dwarfVersion := if v == 0 then none else some v },
            opts := { s.opts with debugLines := lines } }
 #guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 4 true)) with | some (.ok _) => true | _ => false)
@@ -4388,7 +4402,7 @@ def withDbg (s : Driver.AstRecord.Source) (l v : Nat) (lines : Bool) : Driver.As
 -- options' agree, and the record names them.
 def withMaps (s : Driver.AstRecord.Source) (note settings opts : List (String × String)) : Driver.AstRecord.Source :=
   let s := withDbg s 2 5 true
-  { s with note := { s.note with debugMaps := note, compDir := "/src" },
+  { s with note := { s.note with debugMaps := note, compDir := "/src", cwd := "/w" },
            codegen := { s.codegen with prefixMaps := (settings.map fun (a, b) => s!"-fdebug-prefix-map={a}={b}").toArray },
            opts := { s.opts with debugPrefixMap := opts } }
 #guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withMaps s [("/w", "/src")] [("/w", "/src")] [("/w", "/src")])) with
@@ -4396,6 +4410,9 @@ def withMaps (s : Driver.AstRecord.Source) (note settings opts : List (String ×
 #guard [([], [("/w", "/src")], [("/w", "/src")]), ([("/w", "/src")], [("/w", "/src")], []), ([("/w", "/src")], [("/w", "/x")], [("/w", "/src")])].all
   fun (n, c, o) => match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withMaps s n c o)) with
     | some (.error e) => e == "the unit's debug prefix maps are not the ones of its code-generation settings" | _ => false
+-- Above level 0, a directory no compile gives (`UnitRecord.compDirProblem`).
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { withDbg s 2 4 true with note := { (withDbg s 2 4 true).note with compDir := "relative" } }) with
+  | some (.error e) => e == "the unit record is refused: a unit record whose compilation directory is not its working directory under its debug prefix maps" | _ => false)
 -- At level 0 the note has no compilation directory (`UnitRecord.decode`
 -- requires it), so the writer refuses one.
 #guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with compDir := "/src" } }) with

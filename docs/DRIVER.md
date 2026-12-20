@@ -1486,14 +1486,24 @@ the driver also puts `.file 0 "<mapped directory>" "<unit name>"` before
 the printed program, which sets the line table's directory 0 and the
 compilation unit's name (`CUnit.file0Asm`): before it, because with
 `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
-their directory entries. The unit name is GCC's:
-the source path as given (`<stdin>` for `-`), whatever `#line` makes the
+their directory entries. GNU `as` 2.41 drops one trailing `/` from
+the directory in the line table's directory 0 and keeps it in
+`DW_AT_comp_dir` (a map to `/logical/` gives `/logical` and
+`/logical/`), for GCC's `.file 0` as for this one (tests/debug/run.sh).
+As with GCC 11.5's output, GNU `addr2line` 2.41 attributes a DWARF 5
+line program's first rows, before any change of file, to file entry 0
+(the unit) rather than to file 1. That matters when a unit's first
+function comes from a header; `readelf` and `llvm-symbolizer` read
+file 1. The unit name is GCC's:
+the source path as given, whatever `#line` makes the
 presumed names, under the maps, or the placeholder when the mapped name
 is one the file table cannot hold (`CUnit.debugUnitName`). There is no
 `.file 0` under DWARF 4 and older, where `as` 2.41 would make the tables
 version 5, nor for a unit without a file table; under DWARF 4 and older
 `as` names the compilation unit after the file table's first name, which
-for a unit whose first function comes from a header is the header's.
+for a unit whose first function comes from a header is the header's
+(accepted as documented; a change of the trusted file table's order is
+#988).
 That line is outside the printed program and so outside the note's
 assembly hash: it is a function of the
 record (the DWARF version, the compilation directory, the source path
@@ -1508,7 +1518,10 @@ still starts with the working directory (`Build.compDirRefusal?`,
 recorded in the unit note and in the AST record, and the replay compiles
 with the maps. The maps cover the debug sections' paths only: one source
 compiled under a map of its root from two roots gets debug sections
-whose paths name neither root, and, for a unit without internal-linkage
+whose paths name neither root, provided the maps give the compilation
+directory and every source spelling that differs between the two
+invocations (a source named through each root's own symbolic link, say)
+the same name, and that name excludes the roots; and, for a unit without internal-linkage
 functions whose code does not depend on the root (as through
 `__FILE__`, which the maps leave as it is), byte-identical sections; a `static` function's symbol is
 named after the unit's tag, which is derived from the physical source

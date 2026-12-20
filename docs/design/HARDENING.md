@@ -1687,7 +1687,9 @@ sketched:
   presumed name, so `#line 1 ""` before any code leaves it the path (the
   placeholder rule above applies to the rows); under DWARF 4 and older
   there is no `.file 0`, and `as` names the unit after the file table's
-  first name (a header's, when the first function comes from one). The
+  first name (a header's, when the first function comes from one;
+  accepted as documented, coordinator ruling 20 Dec; the trusted file
+  table order change is #988). The
   maps cover the debug sections' paths only: a `static` function's
   symbol is named after the unit's tag, which is derived from the
   physical source path, and `as` copies the symbol's name into the debug

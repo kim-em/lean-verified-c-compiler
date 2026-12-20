@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import VerifiedCC.Target.PrefixMap
 import Std.Data.HashSet
 import Std.Data.HashMap
 
@@ -143,8 +144,11 @@ structure Record where
   (`CUnit.debugCompDir`: the physical working directory under the maps),
   at a debug level above 0, where a map can make it empty; empty at
   level 0. Outside the printed assembly: the assembler's rule
-  (`Build.debugAsmArgs`) and, under DWARF 5, the `.file 0` line after the
-  note (`CUnit.file0Asm`), which the replay regenerates from it. -/
+  (`Build.debugAsmArgs`) and, under DWARF 5, the `.file 0` line before
+  the printed program (`CUnit.file0Asm`; the output is that line, the
+  printed program, which alone is hashed, then the note), which the
+  replay regenerates from it. Above level 0 it is checked against the
+  working directory (`compDirProblem`). -/
   compDir : String := ""
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
@@ -289,6 +293,22 @@ def pairsOf : List String → List (String × String)
   | a :: b :: rest => (a, b) :: pairsOf rest
   | _ => []
 
+/-- Why a record's compilation directory is not one a compile gives, if
+it is not (`CUnit.recordOf`): above level 0 it is the physical working
+directory under the maps (`CUnit.debugCompDir`). The record's `cwd` is
+that directory unless it is the `/` sentinel of an absolute source
+(which a compile in `/` also writes), so the directory is then compared
+with its mapped value; with the sentinel and no maps it is still an
+absolute directory. At level 0 there is none, which `decode` checks. -/
+def compDirProblem (debugLevel : Nat) (cwd : String) (maps : List (String × String)) (compDir : String) :
+    Option String :=
+  if debugLevel == 0 then none
+  else if cwd != "/" && compDir != VerifiedCC.Target.mapName maps cwd then
+    some "a unit record whose compilation directory is not its working directory under its debug prefix maps"
+  else if cwd == "/" && maps.isEmpty && !compDir.startsWith "/" then
+    some "a unit record with no debug prefix map whose compilation directory is not absolute"
+  else none
+
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
   let fs := s.splitOn "\x00"
@@ -353,6 +373,7 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
+    if let some e := compDirProblem debugLevel cwd debugMaps compDir then throw e
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
            stackClash := scp == stackClashWord, debugLevel, dwarfVersion, debugMaps, compDir, cppArgs := args, cpath,
            cIncludePath }

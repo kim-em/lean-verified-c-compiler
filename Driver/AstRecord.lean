@@ -246,6 +246,10 @@ def toJson (s : Source) : Except String Json := do
   -- requires (`UnitRecord.decode`).
   unless s.note.debugLevel != 0 || (s.note.compDir.isEmpty && s.note.debugMaps.isEmpty) do
     throw "the unit record has a compilation directory or debug prefix maps at debug level 0"
+  -- Above it, the directory a compile gives, as the note's decode
+  -- requires (`UnitRecord.compDirProblem`).
+  if let some e := UnitRecord.compDirProblem s.note.debugLevel s.note.cwd s.note.debugMaps s.note.compDir then
+    throw s!"the unit record is refused: {e}"
   -- And a pair `debugOf` reads back: level 0 with version 0, or level 1
   -- or 2 with a version from 2 to 5.
   unless (s.note.debugLevel == 0 && s.note.dwarfVersion == 0) ||

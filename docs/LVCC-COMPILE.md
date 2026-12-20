@@ -117,7 +117,9 @@ lean-cc runs `as` with `PWD` set to the physical directory itself and,
 when a rule renames it, with the rule `--debug-prefix-map=<physical
 directory>=<mapped directory>`, so another spelling of the same
 directory gives the same object, and maps that cover the
-directories keep the directories out of the debug sections' paths (the
+directories and every source spelling that differs between two builds,
+to names that exclude them, keep the directories out of the debug
+sections' paths (the
 sections still differ by directory for a unit with a `static` function,
 whose symbol is named after the unit's tag, which is derived from the
 physical source path; and the unit record note still names the directory
