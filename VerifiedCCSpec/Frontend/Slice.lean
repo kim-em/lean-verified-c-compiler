@@ -227,8 +227,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   their offsets (an automatic initialisation through an array of arrays
   is refused for every element type, `rowsOnPath`), but no expression
   reaches one element (that takes a pointer to a floating type); a
-  structure assignment copies them whole whatever the flag (`copyTyOk`,
-  since #949). `check`, the intake of the
+  structure assignment the slice admits copies a fixed, nonempty array
+  member of `float` or `double` whole, whatever the flag (`copyTyOk`,
+  since #949; not of `long double`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 

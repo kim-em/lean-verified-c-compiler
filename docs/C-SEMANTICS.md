@@ -706,8 +706,9 @@ one and the one through a union, stay admitted until #574 lands
 conversion at `float` or `double` of an object any of whose bytes is
 indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
 arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
-automatic object never initialised whose address is not taken, where
-the read itself is undefined: `float f; return f >= 0.0f;`), C17 gives
+automatic object that could have been declared `register`, C17's
+condition as `c17-2` gives it, whose read itself is undefined: `float
+f; return f >= 0.0f;`), C17 gives
 the value an unspecified value (every bit pattern of these formats is a
 value on this target, 6.2.6.1p5). With `struct F { float f; } in;
 unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,

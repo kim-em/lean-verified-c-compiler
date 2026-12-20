@@ -50,9 +50,13 @@ int main(void) {
   q = (unsigned char *)&v;
   q[20] = 0x01; q[21] = 0x00; q[22] = 0xc0; q[23] = 0x7f;
   g[0] = v;
-  for (i = 1; i < 4; i++) g[i] = g[i - 1];
+  for (i = 1; i < 4; i++) { g[i] = g[i - 1]; g[i - 1].p.x = (float)i; }
+  /* each element was copied from the one before it, then changed */
+  putchar(g[0].p.x == 1.0f && g[1].p.x == 2.0f && g[2].p.x == 3.0f && g[3].p.x == 1.5f ? 'b' : '?');
   copy(&w, &g[3]);
   putchar(same((unsigned char *)&w, (unsigned char *)&v, (int)sizeof v) ? 'b' : '?');
+  q = (unsigned char *)&w;
+  putchar(q[20] == 0x01 && q[21] == 0x00 && q[22] == 0xc0 && q[23] == 0x7f ? 'b' : '?');
   putchar(same((unsigned char *)&w, (unsigned char *)&zv, 12) ? 'c' : '?');
   putchar(w.p.x == 1.5f ? 'd' : '?');
   putchar(w.p.y == 0.0f && 1.0f / w.p.y < 0.0f ? 'e' : '?');
