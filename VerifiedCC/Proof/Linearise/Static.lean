@@ -74,7 +74,7 @@ structure StmtOK (B : Lc.Stmt) (F : Cfg.Func) (env : List Ctl) (s : Lc.Stmt) : P
 /-- The code `kt` implements the continuation `k`. -/
 inductive KI (B : Lc.Stmt) (F : Cfg.Func) (σ : Slots) : List Ctl → Lc.Cont → Tail → Prop
   /-- The end of the function body (the parameters' scope). -/
-  | top {bs} : (F.params.map (·.1)).map σ = bs.map some → KI B F σ [] (.scope bs .stop) ([], .ret none)
+  | top {bs} : (F.params.map (·.1)).map σ = bs.map some → KI B F σ [] (.scope bs .stop) ([], .ret none [])
   | seq {env s k kt st} : KI B F σ env k kt → StmtOK B F env s → Built F (go s env kt st).2 →
       KI B F σ env (.seq s k) (go s env kt st).1
   | block {env k kt l} : KI B F σ env k kt → Runs F l kt → KI B F σ (.target l :: env) (.block k) ([], goto l)

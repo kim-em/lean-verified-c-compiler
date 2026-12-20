@@ -244,7 +244,7 @@ def rwEdge (N : Nat) (phi : Label → List ATemp) (σ : Env) (e : Edge) : Edge :
 def rwTerm (N : Nat) (phi : Label → List ATemp) (σ : Env) : Term → Term
   | .jump e => .jump (rwEdge N phi σ e)
   | .branch c t f => .branch (renE (uRen N σ) c) (rwEdge N phi σ t) (rwEdge N phi σ f)
-  | .ret v => .ret (v.map (renA (uRen N σ)))
+  | .ret v first => .ret (v.map (renA (uRen N σ))) first
   | .trap => .trap
 
 /-! ### Certificates -/

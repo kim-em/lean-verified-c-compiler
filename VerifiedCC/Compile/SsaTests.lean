@@ -498,4 +498,32 @@ def paramTys (g : Cfg.Unit) : List Sty :=
   | .error _ => false
 
 
+/-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
+
+The passes that rebuild a return keep its `first` list exactly, in
+order: constant folding (`Opt.mapTerm`, here with an expression that
+folds) and SSA renaming (`Ssa.rwTerm`, with a renamed operand). The
+x86-64 shape check (`ShapeExtra.check`, run by `checkLinearised`)
+refuses a one-block unit whose return has a nonempty `first`, and takes
+the same unit with `first = []`. -/
+
+def firstOf : Term → List SlotId
+  | .ret _ first => first
+  | _ => []
+
+#guard firstOf (Opt.mapTerm Opt.foldE (.ret (some ⟨.cint, .bin .add (c 1) (c 2)⟩) [0, 1])) == [0, 1]
+#guard match Opt.mapTerm Opt.foldE (.ret (some ⟨.cint, .bin .add (c 1) (c 2)⟩) [0, 1]) with
+  | .ret (some ⟨_, .const _⟩) _ => true
+  | _ => false
+#guard firstOf (Ssa.rwTerm 1 (fun _ => []) ((∅ : Ssa.Env).insert ax 5) (.ret (some ⟨.cint, tx⟩) [0, 1])) == [0, 1]
+#guard match Ssa.rwTerm 1 (fun _ => []) ((∅ : Ssa.Env).insert ax 5) (.ret (some ⟨.cint, tx⟩) [0, 1]) with
+  | .ret (some ⟨_, .temp t⟩) _ => t.idx != x.idx
+  | _ => false
+
+def retFirst (first : List SlotId) : Func :=
+  fn 0 [(0, blk [] [] (.ret (some ⟨.cint, c 7⟩) first))]
+
+#guard Backend.X64.Select.ShapeExtra.check (unitOf (retFirst []))
+#guard !Backend.X64.Select.ShapeExtra.check (unitOf (retFirst [0]))
+
 end VerifiedCC.Compile.SsaTests

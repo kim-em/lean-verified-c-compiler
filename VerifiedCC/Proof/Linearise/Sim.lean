@@ -351,7 +351,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     have hlf := check_of_funcIn hok h7
     obtain ⟨hl, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h11; cases h11
-    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
+    have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (stk := .internal dst body term (cact a k.scopes) :: stk)
       (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf
       ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h10) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
@@ -408,7 +408,7 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     (hX : ∀ v, Cfg.retVal instrSem (us.map linearise) (cact a live) r = some v → RetOK us E X lg a stk' m live v)
     (hXn : Cfg.retVal instrSem (us.map linearise) (cact a live) r = none → SilentBad (Lc.lts us E) (X, lg))
     (hs : StackR stk stk') {l c}
-    (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (.ret r) (cact a live) stk m) l c) :
+    (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (.ret r []) (cact a live) stk m) l c) :
     Goal us E i X lg l c := by
   cases h with
   | retInternal hv hni =>
