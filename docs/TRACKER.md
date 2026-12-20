@@ -835,8 +835,8 @@ otherwise unlinked, and it says so), and says
 no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
 39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
-discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
-#0040ff". The Theorem row of the program's own page
+discs take 134217727 moves", for rgb, "Alpha 0 blend gives pure
+#0040ff", and for ptrdiff, "9 first occurs at index 5". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads (or, for a classic that
@@ -877,7 +877,7 @@ or its correctness theorems import depends on it
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
   `-DFIB_MAX=38`), or none, for a classic of one source of this
-  repository that is no workload (rgb); the module records the SHA-256 of the source and of
+  repository that is no workload (rgb, ptrdiff); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -894,7 +894,9 @@ or its correctness theorems import depends on it
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
   number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
   `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
-  0, is the second colour exactly), or, where the
+  0, is the second colour exactly; for ptrdiff, `Common.Piece '\n' 9
+  "9 5"`: line 9 is `9 5`, the index of 9's first occurrence in the
+  table, which `find`'s pointer scan returns as a pointer difference), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
