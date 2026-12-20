@@ -219,8 +219,9 @@ theorem permitted_det {op : IEEEFloat.C.BinOp} {a b r : BitVec 64}
       IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary64) b) = false)
     (hz : op.zeroTie (f := IEEEFloat.Format.binary64) a b = false)
     (hx : IEEEFloat.Bits.isNaN (f := IEEEFloat.Format.binary64) (IEEEFloat.C.BinOp.ref IEEEFloat.Format.binary64 op a b) = false) :
-    X86Float.C.Double.BinPermitted op a b r ↔ r = IEEEFloat.C.BinOp.ref IEEEFloat.Format.binary64 op a b := by
-  simp only [X86Float.C.Double.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy, hs, hz,
+    X86Float.C.Double.BinPermitted op (.ofBits a) (.ofBits b) (.ofBits r) ↔ r = IEEEFloat.C.BinOp.ref IEEEFloat.Format.binary64 op a b := by
+  simp only [X86Float.C.Double.BinPermitted, IEEEFloat.F64.toBits_ofBits, IEEEFloat.C.BinOp.Permitted,
+    IEEEFloat.C.BinOp.PermittedBy, hs, hz,
     Bool.false_eq_true, ↓reduceIte, IEEEFloat.C.QuietRel, hx, forall_const]
   constructor
   · exact fun h => h.1
@@ -381,7 +382,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
     cases ha with
     | f32 hop hp =>
       simp only [fltBinOp, Option.some.injEq] at hop; subst hop
-      simp only [X86Float.C.Single.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
+      simp only [X86Float.C.Single.BinPermitted, IEEEFloat.F32.toBits_ofBits, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
         IEEEFloat.C.QuietRel] at hp
       have hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) two24 ||
           IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) one32) = false := by decide +kernel
@@ -405,7 +406,7 @@ theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m :
     have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
     subst this; cases hx
   refine .farith (f₁ := []) (f₂ := []) e hnc (.f32 rfl ?_)
-  simp only [X86Float.C.Single.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
+  simp only [X86Float.C.Single.BinPermitted, IEEEFloat.F32.toBits_ofBits, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
     IEEEFloat.C.QuietRel]
   have hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) two24 ||
       IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) one32) = false := by decide +kernel
@@ -432,7 +433,7 @@ theorem farith_float_mul (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : M
     have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
     subst this; cases hx
   refine .farith (f₁ := []) (f₂ := []) e hnc (.f32 rfl ?_)
-  simp only [X86Float.C.Single.BinPermitted, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
+  simp only [X86Float.C.Single.BinPermitted, IEEEFloat.F32.toBits_ofBits, IEEEFloat.C.BinOp.Permitted, IEEEFloat.C.BinOp.PermittedBy,
     IEEEFloat.C.QuietRel]
   have hs : (IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) onePt5 ||
       IEEEFloat.Bits.isSNaN (f := IEEEFloat.Format.binary32) two32) = false := by decide +kernel
@@ -911,7 +912,7 @@ which `cons` would store, a `float` object cannot hold. -/
 theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (x : BitVec 64)
     (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double)
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
-    ∃ r al m₁, X86Float.C.Double.ToFloatPermitted x r ∧
+    ∃ r al m₁, X86Float.C.Double.ToFloatPermitted (.ofBits x) (IEEEFloat.F32.ofBits r) ∧
       (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).1.Initialise (.flt .f32) al
         (.blk (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0) (.f32 r)
         (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0 m₁ := by
