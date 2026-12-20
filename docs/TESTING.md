@@ -136,7 +136,7 @@ the frontend's warnings and notes, if any, then exactly one
 refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
 harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
-text in `Driver/Frontend.lean` (`harness.subset_reason`). The driver
+text in `Driver/Frontend.lean` or `Driver/FnAddr.lean` (`harness.subset_reason`). The driver
 does not print them as diagnostics. One comes before elaboration, and
 may follow a preprocessing error (an `#error` after the include, say),
 which then decides as the diagnostic rule below says:
@@ -147,11 +147,16 @@ which then decides as the diagnostic rule below says:
 The others are refusals of units that lean-c-frontend accepted
 (`frontendSlice`):
 - an overflowing constant, or an overflow check that could not be
-  completed, located at the input's path;
+  completed, or an explicit hidden visibility on a C library name
+  (`[driver.hidden-library]`, which `-c` also prints for a name hidden
+  otherwise), located at the input's path;
 - a folded `%`, or a static initialiser's token that
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
   to `_Bool`, an identifier it does not admit, or any identifier or
-  `__builtin_offsetof` in a unit with a scope hazard), located
+  `__builtin_offsetof` in a unit with a scope hazard), or the address of
+  a function with external linkage in a PIC compile, or of one the unit
+  only declares in a non-PIE compile (`Driver.FnAddr`,
+  `[driver.fn-addr-pic]`, `[driver.fn-addr-nopie]`), located
   at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any

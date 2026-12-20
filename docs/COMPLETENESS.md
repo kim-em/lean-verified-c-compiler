@@ -311,8 +311,9 @@ refusal, not one of the compiler Theorem 1 covers, which accepts the
 unit under every code model. The fix needs the GOT slice (`pic`),
 which reaches exports through the GOT, and with it a decision on symbol
 identity: under D1 (CODE-MODELS §10) a locally bound call and a
-preemptible GOT lookup could select different definitions, which
-6.5.9p6's function identity forbids.
+preemptible GOT lookup could select different definitions, where the
+source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
+one function, and two pointers to it compare equal (6.5.9p6).
 
 **Refused: the address of a declared function in a non-PIE build**
 (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
@@ -340,7 +341,10 @@ The compile cannot tell a declared function another unit defines from a
 shared library's, so a `-fno-pie` unit taking the address of a function
 another unit defines is refused too; compiled `-fPIE`, it links
 `-no-pie` and is checked. The fix takes the address through the GOT, as
-GCC does (`movq inc@GOTPCREL(%rip)`), which needs the GOT slice (`pic`).
+GCC does in a PIE or PIC compile (`movq inc@GOTPCREL(%rip)` under
+`-fPIE`; under `-fno-pie` GCC instead writes the absolute `movl $inc`,
+and the link makes the executable's PLT entry the canonical address,
+which fa-grab's gcc control relies on), which needs the GOT slice (`pic`).
 
 **Failing at the link or the image check: the address of a shared
 library's function in a PIE** (fn-ptr F3a; docs/design/CODE-MODELS.md

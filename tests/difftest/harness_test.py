@@ -743,8 +743,35 @@ def run(d):
         t("object_problem: lean-cc's object for a unit that only declares (no symbol table) defines nothing",
           decl_st == 0 and difftest.global_defs(decl_o) == ({}, None) and difftest.object_problem(decl_o, {}) is None
           and b"SYMTAB" not in harness.run(["readelf", "-S", "-W", decl_o], timeout=60)[1])
+        # The driver's refusals of a function's address by code model
+        # (Driver/FnAddr.lean), and the frontend's of a hidden library
+        # name, are refusals on both paths: the slice check's
+        # -fsyntax-only and the corpus's -c.
+        fa_src = {"fa-pic.c": ("int f(int x) { return x; }\nint (*p)(int) = f;\nint main(void) { return p(0); }\n",
+                               ["-fPIC"], "[driver.fn-addr-pic]"),
+                  "fa-nopie.c": ("int f(int);\nint (*p)(int) = f;\nint main(void) { return 0; }\n",
+                                 ["-fno-pie"], "[driver.fn-addr-nopie]"),
+                  "fe-hidden.c": ('int puts(const char *) __attribute__((visibility("hidden")));\n'
+                                  'int main(void) { return puts("x"); }\n', [], "[driver.hidden-library]")}
+        fa_ok = True
+        for n_, (text_, fl_, code_) in fa_src.items():
+            src_ = os.path.join(d, n_)
+            with open(src_, "w") as f:
+                f.write(text_)
+            v_, m_ = harness.slice_check([lcc] + fl_, src_)
+            st_, _, err_ = harness.run([lcc] + fl_ + ["-c", src_, "-o", src_ + ".o"], timeout=300)
+            fa_ok = (fa_ok and v_ == "out" and code_ in m_
+                     and difftest.compile_refusal(st_, err_.decode(errors="replace"), src_))
+            # With a ": " in FILE (a #line name), the located refusal fails closed.
+            if code_ != "[driver.hidden-library]":
+                line_ = next(l for l in err_.decode(errors="replace").split("\n") if code_ in l)
+                fa_ok = fa_ok and not harness.subset_reason(line_.replace(src_ + ":", src_ + ": x:", 1), src_)
+        t("slice check and corpus: the function-address and frontend hidden-library refusals are refusals, "
+          "and a located one whose FILE holds ': ' is not", fa_ok)
     else:
         t("object_problem: lean-cc's object for a unit that only declares (skipped: no built lean-cc)", True)
+        t("slice check and corpus: the function-address and frontend hidden-library refusals (skipped: no built "
+          "lean-cc)", True)
     # A damaged table in an output (good_o, which defines f and g, its last
     # entry damaged): a partial last entry, a nameless global, a global
     # turned local past sh_info, and a bad section index. readelf exits 0

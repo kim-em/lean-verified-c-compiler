@@ -9,8 +9,9 @@
    pointer that designates a function (6.3.2.3p3), two null pointers
    compare equal (6.3.2.3p4), and so do pointers to the same function
    (6.5.9p6). A call through a pointer passes all six register
-   arguments, and one passes nine, three on the stack (#776; each
-   distinct, so a lost or swapped one shows), calls a
+   arguments, one passes nine, three on the stack (#776; each
+   distinct, so a lost or swapped one shows), and one the most an
+   indirect call may pass, 22, calls a
    void function, passes and returns an object pointer, and a pointer
    copied whole by __builtin_memcpy calls the same function. */
 int putchar(int c);
@@ -34,6 +35,15 @@ static long nine(long a, long b, long c, long d, long e, long f, long g, long h,
   return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i - 10 * (g - h) * i;
 }
 static long (*ninep)(long, long, long, long, long, long, long, long, long) = nine;
+
+/* The most INTEGER arguments an indirect call may pass (22: Typed's
+   maxCallArgs), 16 on the stack; the last three are weighted apart, so a
+   lost, swapped or corrupted last stack slot shows. */
+static long many(long a1, long a2, long a3, long a4, long a5, long a6, long a7, long a8, long a9, long a10, long a11, long a12, long a13, long a14, long a15, long a16, long a17, long a18, long a19, long a20, long a21, long a22) {
+  return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17
+         + a18 + a19 + 10 * a20 + 100 * a21 + 1000 * a22;
+}
+static long (*manyp)(long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long) = many;
 
 static int twice(int x) { return 2 * x; }
 static int neg(int x) { return -x; }
@@ -79,6 +89,7 @@ int main(void) {
   if (local[1] || local[0](6, 7) != 42 || local[0] != ops[2]) return 7;
   if (sixp(1, 2, 3, 4, 5, 6) != 654321) return 8;
   if (ninep(1, 10, 100, 1000, 10000, 100000, 7, 30, 500) != 774110) return 14;
+  if (manyp(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22) != 24490) return 15;
   putchar('q');
   putchar('\n');
   return 0;

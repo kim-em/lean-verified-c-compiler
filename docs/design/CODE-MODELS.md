@@ -149,8 +149,11 @@ values, so units take such addresses, and four cases arise:
   definition in another compiler's object does not count). The address
   of a function a kept lean-cc unit of the link defines is unaffected:
   the executable's definition is canonical;
-* modelling it as GCC does, through a GOT slot holding the function's
-  own address, lifts both (#859), and belongs with the GOT slice that
+* modelling it as GCC's PIE and PIC code does (`-fPIE`: `movq
+  f@GOTPCREL(%rip)`), through a GOT slot holding the function's
+  own address, lifts both (#859); GCC's `-fno-pie` code instead writes
+  the absolute `movl $f` and relies on the link's canonical PLT entry
+  (fa-grab's gcc control), and belongs with the GOT slice that
   follows the first PIC slice (section 10). There, every preemptible
   symbol needs the GOT: `LinkModel.got`, a resolver for `@GOTPCREL`,
   `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls intercepted at
