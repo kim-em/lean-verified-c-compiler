@@ -10634,7 +10634,9 @@ of one unit into one zero-initialised definition (6.9.2p2). Two units
 that each have a tentative (or any) definition of the same symbol do not
 link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
 too), so they have no semantics, unless the definitions are common
-symbols.
+symbols, or all but one of them are weak ones resolution drops
+(*Linkage attributes and inline definitions*): the rule is on the
+definitions that survive resolution.
 
 **Common symbols** (C17 J.5.11, an extension; GCC's `-fcommon` and
 `common` attribute). A common symbol is a tentative definition the
@@ -10673,8 +10675,10 @@ assembler name GNU ld's script assigns, such as `_edata`
 with `.weak`). The semantics without attributes (`openInit`,
 `closedInit`, with `Linked.WF` alone) does not check the units'
 assembler text or the environment's storage for a common symbol: it
-takes them as premises. The attribute-aware semantics checks them
-(above). On the main theorems' path, the compiled code carries no
+takes them as premises. The attribute-aware semantics (`openInitA`,
+`closedInitA`) checks what it can see: it refuses the units' assembler
+templates (`asmPlain`) and the storage the supplied `LinkEnv` reports
+(`envStrong`); that the `LinkEnv` is the link's is its premise. On the main theorems' path, the compiled code carries no
 assembler template of the units (the intake refuses every `asm` in the
 bodies it compiles, and it compiles no other C name's inline definition
 in `sharedFunctions`, *Names sharing a symbol*), and the linked-image
@@ -10684,7 +10688,10 @@ the AST's (`GlobalVar.align`), the ones the compiler is to emit for its
 common symbols: GCC emits some with a stronger alignment than the AST
 records (`.comm c,32,32` for `char c[32]`, recorded with 16), which
 this model does not describe (an object GCC compiles is the
-environment's, not a unit). Tests:
+environment's, not a unit). That is not less defined than C17: `char
+c[32]` is guaranteed only the alignment of `char`, 1 (6.2.8), so a
+conversion relying on more (to a pointer to a 32-aligned type) is
+undefined in C17 too (6.3.2.3p7). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
@@ -10794,10 +10801,11 @@ inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
 the attributes and inline-only definitions (`Linked.WF`). It merges the
 common definitions of a name (`GlobalVar.common`, `Linked.objDefs`,
-*Common symbols*), but only after resolution, which keeps them common
-and checks the link (units with one are not `Linked.plain`); the
-semantics without attributes takes their assembler text and the
-environment's storage for them as premises; the intake rejects them.
+*Common symbols*) in both semantics: the one without attributes takes
+their assembler text and the environment's storage for them as
+premises, and the attribute-aware one (`openInitA`, `closedInitA`)
+also requires resolution, which keeps them common and checks the link
+(units with one are not `Linked.plain`); the intake rejects them.
 Units that have the attributes get their meaning from **symbol
 resolution** (`Linked.Resolves LE L L'`), which does what the static
 linker does and maps them to units without attributes. Those units then
@@ -12745,7 +12753,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Thread-local storage](#c17-70) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
 | [Inline assembly](#c17-71) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
 | [String literals](#c17-72) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
-| [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition (the `common` attribute) of one object, of compatible types, meeting `Linked.WF.commons` and `sameSize`: they are one zero-filled object, where the link meets its other premises |
+| [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition (`GlobalVar.common`: the `common` attribute, or `-fcommon` elaboration) of one object, of compatible types, meeting `Linked.WF.commons` and `sameSize`: they are one zero-filled object, where the link meets its other premises |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |

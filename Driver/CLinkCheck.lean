@@ -725,6 +725,48 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
+/-- `C.Linked.WF.commons` on the symbol `s`, decided. A declaration is
+not compared with itself (its index in `objDecls`), so a lone common
+object computes no volatile ranges (`volRanges` of a large array of
+structures with a volatile member has a range per element). -/
+def commonsOKB (L : Linked) (s : Sym) : Bool :=
+  let ds := (L.objDecls s).zipIdx
+  ds.all fun (d, i) => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
+    match objSize L.target (L.comps d.1) d.2.type.ty with
+    | some n => ds.all fun (d', j) => !d'.2.common || (decide (d'.2.align = d.2.align) &&
+        (i == j || decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type)))
+    | none => false)
+
+theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
+    ∀ d ∈ L.objDecls s, d.2.common = true →
+      d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
+          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
+  intro d hd hc
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
+  simp only [commonsOKB, List.all_eq_true] at h
+  have h1 := h (d, i) (List.mem_zipIdx_iff_getElem?.2 hi)
+  simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq,
+    Option.isNone_iff_eq_none] at h1
+  obtain ⟨⟨hs, hin⟩, ha⟩ := h1
+  refine ⟨hs, hin, ?_⟩
+  revert ha
+  cases hn : objSize L.target (L.comps d.1) d.2.type.ty with
+  | none => intro ha; cases ha
+  | some n =>
+    intro ha
+    simp only [List.all_eq_true] at ha
+    refine ⟨n, rfl, fun d' hd' hc' => ?_⟩
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hd'
+    have h2 := ha (d', j) (List.mem_zipIdx_iff_getElem?.2 hj)
+    simp only [hc', Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
+      beq_iff_eq] at h2
+    obtain ⟨hal, hv⟩ := h2
+    refine ⟨hal, ?_⟩
+    rcases hv with rfl | hv
+    · rw [hi] at hj; cases hj; rfl
+    · exact hv
+
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
@@ -755,11 +797,7 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L) &&
-  (L.objDecls s).all (fun d => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
-    match objSize L.target (L.comps d.1) d.2.type.ty with
-    | some n => (L.objDecls s).all fun d' => !d'.2.common || (decide (d'.2.align = d.2.align) &&
-        decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type))
-    | none => false))
+  commonsOKB L s
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
 refusal of thread-local objects, checked (soundly). -/
@@ -910,22 +948,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     have := hz d hd d' hd'
     rw [hn, hn'] at this
     simpa using this
-  · have := h15 d hd
-    simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none,
-      List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
-    obtain ⟨⟨hs, hi⟩, ha⟩ := this
-    refine ⟨hs, hi, ?_⟩
-    revert ha
-    cases hn : objSize L.target (L.comps d.1) d.2.type.ty with
-    | none => intro ha; cases ha
-    | some n =>
-      intro ha
-      simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true,
-        decide_eq_true_eq] at ha
-      refine ⟨n, rfl, fun d' hd' hc' => ?_⟩
-      rcases ha d' hd' with h | h
-      · rw [hc'] at h; cases h
-      · exact h
+  · exact commonsOKB_sound h15 d hd hc
 
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
