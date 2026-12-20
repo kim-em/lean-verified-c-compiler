@@ -632,7 +632,9 @@ def ifaceOfC (srcs : List (String × LeanCFrontend.Ast.Program)) : Target.Open.I
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the
 check asks of its placement), its symbols, its writable objects
-(`Object.component`'s data) and its hidden symbols (`visProblems`). -/
+(`Object.component`'s data), its hidden symbols (`visProblems`) and its
+table of volatile accesses (`Obj.vols`, which the check carries into the
+placed component unchecked). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
@@ -640,6 +642,7 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   writable := o.writable
   hidden := o.asm.symbols.filterMap fun s =>
     if s.binding != .local && s.visibility == .hidden then some s.name else none
+  vols := o.vols
 
 /-- Does a unit among `us` have code or data that the linked-image check
 compares with the image (a piece with a directive of nonzero size)? A

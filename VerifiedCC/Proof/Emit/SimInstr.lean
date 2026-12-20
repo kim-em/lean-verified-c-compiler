@@ -293,7 +293,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     {l : IR.Label} {b : Mx.Block} {k : Nat} {un : Mx.Unit} {fi : Nat}
     (hu : E.P[a.unit]? = some un) (hf : un.funcs[fi]? = some a.fn) (hfi : fidx E a = fi)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is)
-    (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl)
+    (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl) (hv : i.isVol = false)
     (hne : ∃ c i', (sized ((ectxOf E a.unit fi a.fn).instr i))[0]? = some c ∧ c.directive = .instr i')
     {Q : MachineData → Prop}
     (hw : SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit fi l k))
@@ -303,13 +303,14 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   subst hfi
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hpl1 := hpl.append.1
   have hrun1 := hrun.append.1
   have hk : b.body[k]? = some i := getElem?_of_drop hdrop
   have hend : E.pl.body a.unit (fidx E a) l k + (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)).length =
       E.pl.body a.unit (fidx E a) l (k + 1) := by
-    rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length]
+    rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length,
+      instrAt_of hv]
     simp [ectxOf]; omega
   refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
   obtain ⟨s', hs', hm⟩ := hQ t.data hq
@@ -664,14 +665,15 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hdst' : dst ∈ a.fn.vregs := vregs_of_block hb hib hdst
   -- the spans of the code
+  have hv : i.isVol = false := isVol_of_exec hexec
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧ c.directive = .instr i' := by
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
-  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
     (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
   refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
   exact match_after_dst hP.valid hhp hdf hmem hb hdrop hterm hbody hin hdst' he
@@ -1185,14 +1187,14 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     rw [div_code, List.append_assoc, List.append_assoc, List.append_assoc]
     exact List.append_ne_nil_of_left_ne_nil (ldV_ne_nil _ _ _) _
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ rfl, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)))[0]? = some c ∧
       c.directive = .instr i' := by
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
-  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
   exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
 
