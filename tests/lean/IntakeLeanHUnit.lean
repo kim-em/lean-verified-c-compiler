@@ -8,14 +8,17 @@ import TrackerTheorems.Embed
 # The lean.h unit (generated; do not edit)
 
 Written by `scripts/intake-lean-h.py`, for the kernel intake test
-(`IntakeLeanHTests`, issue #933). `program` is the elaborated unit, before
-the intake, of `tests/intake/lean-h/src/fnv1a.c` in the pinned environment
-of `tests/intake/lean-h/lean.json` (`vcc-frozen-fixture`), and
-`systemFiles` its system files (`Driver.FrozenIntake.systemFiles` of the
-pinned record). It depends on the source, the toolchain's `<lean/lean.h>`
-and the host's headers:
+(`IntakeLeanHTests`, issue #933), and checked by the intake area of
+`tests/run.sh`. `program` is the elaborated unit, before the intake, of
+`tests/intake/lean-h/src/fnv1a.c` in the pinned environment of
+`tests/intake/lean-h/lean.json` (`vcc-frozen-fixture`), and `systemFiles` its system files
+(`Driver.FrozenIntake.systemFiles` of the pinned record). It depends on
+these inputs, and on the bytes of these system headers (the SHA-256 of
+those the pinned record read):
 
 Source: eef1cb766f7ceb378e552a8b34498940915dfd15b5396b96456ee1f50825ccfb  tests/intake/lean-h/src/fnv1a.c
+Manifest: 6383d2dc791c635b7abd9c7fe811a26a1bd069c0cb495ddc5f1974332d324a40  tests/intake/lean-h/lean.json
+Frontend: cd0ea7c50ae810d1d628fed0591df9a5288b8e44
 Toolchain: leanprover/lean4:v4.38.0-rc1
 System headers: 59
     bde8d423099e3bba501018bdde141cf2edea549ba528733d43dc534694181935  clang/__float_float.h
@@ -35,10 +38,10 @@ System headers: 59
     48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3  clang/stdbool.h
     b3e62a046ddf28d09eedebe6eb9461cb7060e47cad2c69964b222c4eea10347e  clang/stddef.h
     5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3  clang/stdint.h
-    (the frontend at its pinned revision)                             frontend/float.h
-    (the frontend at its pinned revision)                             frontend/limits.h
-    (the frontend at its pinned revision)                             frontend/math.h
-    (the frontend at its pinned revision)                             frontend/stddef.h
+    (a header of the frontend, pinned by its revision)                frontend/float.h
+    (a header of the frontend, pinned by its revision)                frontend/limits.h
+    (a header of the frontend, pinned by its revision)                frontend/math.h
+    (a header of the frontend, pinned by its revision)                frontend/stddef.h
     e1abf0687bccdf7496ec031aa6a958aff29c8e7141ff32b62e90934fbe929873  lean/lean/config.h
     2bb87584084a860720c0ee06976fbe1b669ab959e1c27cf8202a7f3e2f12ebd5  lean/lean/lean.h
     cb0ea5563aad14b2e367f69bcd50220c08dc193b561763e66eb474bcc7f48c2b  lean/lean/mimalloc.h

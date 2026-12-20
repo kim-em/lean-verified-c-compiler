@@ -4267,7 +4267,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
     p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
-  let used (s : String) : Bool := defs.refs.toList.contains s
+  -- The references' list once, not one conversion per lookup.
+  let refs := defs.refs.toList
+  let used (s : String) : Bool := refs.contains s
   let decls : Result :=
     p.globals.toList.foldl (fun acc g =>
       if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
@@ -4578,10 +4580,11 @@ def prune (sys : String → Bool) (p : Program) : Program :=
 `sys`: the unit to compile (`prune`), and why it is outside the first
 slice (`check` of that same unit). The loops of `prune` and `check` over
 the unit's top-level arrays run over their lists (`Array.toList`), so
-that the kernel reduces the intake in linear time: it has no array
+that the kernel walks each array's elements once: it has no array
 primitives, and reads an array's element `i` by walking `i` cells of its
-list, so a fold or filter over the array itself is quadratic there
-(issue #933: a unit that includes `<lean/lean.h>`). -/
+list, so a fold or filter over the array itself takes time quadratic in
+its length there, before the work done for each element (issue #933: a
+unit that includes `<lean/lean.h>`). -/
 def intake (sys : String → Bool) (p : Program) : Program × Array Rejection :=
   let q := prune sys p
   (q, check q)

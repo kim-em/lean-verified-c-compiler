@@ -29,7 +29,8 @@ of the three, for tests that build a record the compile refuses to
 write (a C23 manifest's).
 
 `vcc-frozen-fixture --system-files MANIFEST RECORD` prints the system
-files of the pinned record `RECORD` under `MANIFEST`, one per line
+files of the pinned record `RECORD` under `MANIFEST` (refused unless the
+record names that manifest), one per line
 (`Driver.FrozenIntake.systemFiles`, the classification the frozen
 intake prunes by), for scripts/intake-lean-h.py.
 -/
@@ -46,6 +47,8 @@ def main (args : List String) : IO UInt32 := do
     let r ← match Pinned.Record.parse (← IO.FS.readFile record) with
       | .ok r => pure r
       | .error e => IO.eprintln s!"{record}: {e}"; return 1
+    unless r.manifest == m.digest do
+      IO.eprintln s!"{record}: the pinned record names the manifest {r.manifest}, not {manifest} ({m.digest})"; return 1
     for f in Driver.FrozenIntake.systemFiles m r do IO.println f
     return 0
   let [manifest, file, out] := args

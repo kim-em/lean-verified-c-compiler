@@ -18,8 +18,11 @@ cells, and `intake_ok` took 90 to 104 s and 21 GB in the kernel; it now
 takes about 2 s and 1.2 GB. The kernel's heartbeat limit makes a return
 to the quadratic loops a failure here (a deterministic timeout), not
 only a slow build: `intake_ok` needs at most 5000 of `maxHeartbeats`'s
-units now and `intake_keeps` at most 3500, and over the arrays both
-exceed 10000, the limit.
+units now and `intake_keeps` at most 3500, and with all of `Arr`'s loops
+over the arrays both exceed 10000, the limit. That is measured for the
+loops together: the unit has no file-scope `asm` statement, no other name
+of a symbol and two pragmas, so those loops alone going back to the
+arrays would not show here.
 -/
 
 namespace IntakeLeanHTests
@@ -44,7 +47,9 @@ theorem intake_keeps : program.functions.size = 1531 ∧ unit.functions.size = 8
 
 `Slice.intake` before issue #933 ran its loops over the arrays
 themselves. These are those definitions, and the theorems that they are
-`Slice`'s: the change is one of the kernel's cost only. -/
+`Slice`'s: the results are the same, and what changed is the cost of
+reducing them in the kernel (compiled code converts each array to its
+list once per loop). -/
 
 namespace Arr
 

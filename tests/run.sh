@@ -3903,7 +3903,8 @@ fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
 for t in flags tooltables probes ast-record frozen-ast image-ast; do
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
-    # Not a default target (lakefile.toml): built here once, for these tests only.
+    # Not a default target (lakefile.toml): built here once, for these tests
+    # (the intake area builds it too, for scripts/intake-lean-h.py).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
@@ -5406,10 +5407,15 @@ done
 # not those the module lists; a changed source fails on every host.
 if (cd "$root" && lake build vcc-frozen-fixture > "$out/intake-lean-h-build.log" 2>&1) \
     && [ -x "$root/.lake/build/bin/vcc-frozen-fixture" ]; then
+  # Its output is exactly one result line, consistent with its status.
   python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
-  if [ "$r" -eq 0 ] && grep -q '^PASS' "$out/intake-lean-h.log"; then pass "intake: $(grep -m1 '^PASS' "$out/intake-lean-h.log" | cut -c6-)"
-  elif [ "$r" -eq 0 ] && grep -q '^SKIP' "$out/intake-lean-h.log"; then grep -m1 '^SKIP' "$out/intake-lean-h.log"
-  else fail "intake: scripts/intake-lean-h.py --check (exit $r): $(tail -3 "$out/intake-lean-h.log")"; fi
+  ilh=$(cat "$out/intake-lean-h.log")
+  case "$r:$ilh" in
+    *$'\n'*) fail "intake: scripts/intake-lean-h.py --check (exit $r) printed more than one line: $(tail -3 "$out/intake-lean-h.log")" ;;
+    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh#PASS }" ;;
+    "0:SKIP intake-lean-h: "?*) echo "$ilh" ;;
+    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): $ilh" ;;
+  esac
 else fail "intake: lake build vcc-frozen-fixture failed: $(tail -3 "$out/intake-lean-h-build.log")"; fi
 fi # intake
 
