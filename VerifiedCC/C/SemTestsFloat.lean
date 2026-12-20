@@ -541,6 +541,13 @@ theorem convert_nan :
   · cases h with
     | f64f32 hp => exact absurd hp (by decide +kernel)
 
+/-- A signalling NaN changing format may give any result, a number
+included (F.2.1, the C view's reading; `c17-159`): `(float)sNaN` may be
+`1.0f`, and `(double)sNaNf` may be `1.0`. -/
+theorem convert_snan :
+    FltConv .f64 .f32 (.f64 snan64) (.f32 oneF) ∧ FltConv .f32 .f64 (.f32 0x7F800001) (.f64 one64) :=
+  ⟨.f64f32 (by decide +kernel), .f32f64 (by decide +kernel)⟩
+
 /-! ### Representation (6.2.6.1) -/
 
 /-- A NaN's bits survive a store and a load: the bytes are the

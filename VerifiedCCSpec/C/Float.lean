@@ -36,8 +36,8 @@ Overflow, division by zero and the invalid operations have the IEEE 754
 results (C11 F.3, adopted as the dialect's own rules: the dialect does
 not claim Annex F, docs/PROFILE.md), so none of them is undefined. A
 conversion to an integer type other than `_Bool` whose value is out of
-range, a NaN or an infinity, is undefined (C11 6.3.1.4p1, and 4p2 for
-NaNs and infinities, which 6.3.1.4p1 does not define): `fltToInt` is
+range, a NaN or an infinity, is undefined (C11 6.3.1.4p1: a NaN or an
+infinity has no integral part that can be represented): `fltToInt` is
 `none` there. Conversion to `_Bool` compares with zero instead (6.3.1.2,
 `Conv.toBool`): a NaN or an infinity is `1`.
 -/
@@ -195,8 +195,8 @@ def intToFlt (T : Target) (k : IntKind) : FFmt → Int → Val
 
 /-- A floating value converted to the integer type `k` (C11 6.3.1.4p1):
 the value truncated toward zero, if that is in the type's range; `none`
-(undefined) otherwise, and for a NaN or an infinity (C11 4p2: 6.3.1.4p1
-defines the conversion of finite values only). Ordinary C, not Annex F's
+(undefined) otherwise, and for a NaN or an infinity (C11 6.3.1.4p1:
+neither has an integral part that can be represented). Ordinary C, not Annex F's
 unspecified value (F.4; docs/PROFILE.md, *Out-of-range float→integer
 conversion*). The range is the type's: `(unsigned)-0.5` is `0`, defined
 (6.3.1.4p1's footnote: the range of portable values is `(-1,

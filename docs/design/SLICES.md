@@ -1230,11 +1230,15 @@ trailing arguments' types (the frontend has already promoted them,
 `defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
 semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
-the seventh argument on, to the stack (psABI 3.2.3: the emitted code
+the seventh INTEGER argument on (and the ninth SSE one, which the slice
+never passes), to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
 before the call); the emitted code sets `%al` before every call to its
-number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
-shipped C intake, floats off, is always 0.
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
+the shipped C intake admits floating named parameters of a variadic
+call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
+(`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
+checks the psABI's bound, from 1 to 8, at the callee.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
@@ -1243,12 +1247,11 @@ shipped C intake, floats off, is always 0.
   class since floats S2b2b: six INTEGER ones go in registers and the
   rest on the stack, in the 128-byte outgoing argument area, which is
   the target's argument window, ABI-MATCH.md 4, so at most 16 there;
-  with the internal floats flag a floating named parameter takes a
-  vector register and counts against the eight SSE ones; with the
-  shipped flag off there is none), and a trailing argument whose type is not
-  an integer or pointer type of the slice (`slice.type`; a `double`
-  argument is refused even with floats on, since it would go in a
-  vector register). `Typed.callArity` states the count, which the
+  a floating named parameter takes a vector register and counts
+  against the eight SSE ones, the shipped intake admitting them since
+  #692's S3b), and a trailing argument whose type is not an integer or
+  pointer type of the slice (`slice.type`; a `double` trailing argument
+  is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
   definitions, the used declarations and the calls' function types, at
   22 INTEGER and eight SSE ones, so a call through a variadic prototype
@@ -1257,8 +1260,8 @@ shipped C intake, floats off, is always 0.
   callee refused by the link's arity gate, `LinkError.arity`, six fixed
   INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
   `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
-  so seven fixed SSE parameters fit both, though the flags-off C intake
-  refuses them).
+  so seven fixed SSE parameters fit both, and the C intake admits them
+  since #692's S3b).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).

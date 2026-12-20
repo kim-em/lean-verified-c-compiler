@@ -43,7 +43,7 @@ read-only data are not, and the machine faults there), a division by zero or a s
 overflows (where the hardware faults), a conversion of a floating value
 to an integer type other than `_Bool` whose truncated value is out of
 the type's range, or
-of a NaN or an infinity (`ftoi`: undefined in C, C17 6.3.1.4p1 and 4p2,
+of a NaN or an infinity (`ftoi`: undefined in C, C17 6.3.1.4p1,
 so the flat source has no value there and reaches undefined behaviour,
 keeping the trace up to it), and a call
 whose argument widths are not the callee's. Every other instruction is
@@ -503,7 +503,7 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       pure (a.regs.set dst (fput v), m)
   | .ftoi f w s dst x => do
       -- Truncated value out of the type's range, a NaN or an infinity:
-      -- undefined in C (C17 6.3.1.4p1, 4p2), so the flat source has no
+      -- undefined in C (C17 6.3.1.4p1), so the flat source has no
       -- value there and reaches undefined behaviour too.
       let r ← Res.ofOption (fltToIntS w s f (fltVal f (fget f (a.regs x))))
       pure (a.regs.setW w dst (BitVec.ofInt w.n r), m)

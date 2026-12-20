@@ -150,8 +150,8 @@ theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP 
     ∃ G d, (middles os lcs)[u]? = some G ∧ d ∈ G.decls ∧ Cfg.symOfRef u d.name = C.symOf u f.symbol f.linkage := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed.usedDeclsOk P = true := ht.usedDecls
-  have hft : Frontend.Typed.sliceSig f.type = true := by
+  have hok : Frontend.Typed.usedDeclsOk P true = true := ht.usedDecls
+  have hft : Frontend.Typed.sliceSig f.type true = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
