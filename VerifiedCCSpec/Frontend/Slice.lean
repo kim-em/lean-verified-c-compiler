@@ -83,7 +83,8 @@ docs/design/SLICES.md).
   through an array of arrays, also inside a structure member, so no row
   of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator of more than one
   element whose value has side effects or reads an object, by the
-  frontend's syntactic test (an unevaluated operand counts), which it
+  frontend's syntactic test (over the operands its traversal keeps: both
+  arms of a conditional, not a fixed-size `sizeof` operand), which it
   holds in a `__range.N` temporary, nor one whose replicated
   value computes with floating values or converts between a pointer and
   an integer, with no temporary:
@@ -1616,9 +1617,11 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 /-! ### GNU range designators without a temporary
 
 A GNU range designator (`[lo ... hi] = x`) whose value the frontend
-finds free of side effects and object reads, by a syntactic test (an
-lvalue conversion in an unevaluated operand counts: `[0 ... 1] = 1 ? 7
-: n` gets a temporary, though it reads nothing, C17 6.5.15p4), gets no `__range.N` temporary, and neither
+finds free of side effects and object reads, by a syntactic test over
+the operands its traversal keeps (both arms of a conditional: `[0 ... 1]
+= 1 ? 7 : n` gets a temporary, though it reads nothing, C17 6.5.15p4;
+not a fixed-size `sizeof` operand or an unselected `_Generic`
+association: `sizeof(n + 1)` gets none), gets no `__range.N` temporary, and neither
 does a range of one element (`lo = hi`); the frontend holds the value
 of any other range in one (`checkLocal`), since lean-c-frontend's
 decision 56 (lean-c-frontend#318) for a value that reads an object. For
@@ -1647,11 +1650,15 @@ does not compute with floating values (`Expr.floatValued`: each
 evaluation of `0.0 / 0.0` may give its own NaN). -/
 
 
-/-- A value of an initialiser that reads nothing (`Expr.readsNothing`).
-The pinned frontend evaluates every value of a local's initialiser at its
-own step, in place (lean-c-frontend's decision 56, lean-c-frontend#318:
-no value is hoisted into a temporary before the object's stores), so the
-value is the one written. -/
+/-- The expression on an initialisation step reads nothing
+(`Expr.readsNothing`). The pinned frontend evaluates every value of a
+local's initialiser at its own step, in place (lean-c-frontend's decision
+56, lean-c-frontend#318: no value is hoisted into a temporary before the
+object's stores), so an ordinary self-reference needs no special case for
+a hoist. The step's expression need not be the one written in C: a GNU
+range's `__range.N` temporary gives its first surviving store an
+assignment to the temporary and the later ones a read of it
+(`replicatedAt?` counts both). -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
 /-- A value that computes with floating values: of a real or complex
@@ -1850,8 +1857,10 @@ def Expr.mentionsLocal (x : String) (e : Expr) : Bool :=
   Expr.anyNode (fun | .var (.local y) => y == x | _ => false) e
 
 /-- The subobject of the local `x` that `e` designates by a constant
-path (`x`, a member of one, or an element at a literal index of an array
-one, `a[k]`), as an initialisation step's path. -/
+path (`x`, a member of one, or an element of an array one at a
+nonnegative index that elaborates directly to an integer constant node,
+`a[k]`: a literal, an enumeration constant or a `_Generic` selecting
+one), as an initialisation step's path. -/
 def Expr.selfPath? (x : String) : Expr → Option (List SubobjectStep)
   | .mk (.var (.local y)) _ _ _ => if y == x then some [] else none
   | .mk (.member e c i) _ _ _ => (Expr.selfPath? x e).map (· ++ [.member c i])
@@ -1897,8 +1906,9 @@ def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
 
 /-- The position of a value of `x`'s initialiser that may read a
 subobject of `x` that no earlier store wrote. The semantics fills an
-automatic object with a structure or union in it, when no step
-initialises the whole object, with zeros before its first step (`Step.initAgg`; an array of
+automatic object with a structure or union in it, unless a single
+store at the empty path initialises the whole object (a zero step at the
+empty path, as for GNU `{}`, is prefilled too, to the same zeros), with zeros before its first step (`Step.initAgg`; an array of
 scalars gets no prefill, `Step.initS`, below;
 docs/C-SEMANTICS.md `c17-11`), and the lowering does too, so such a read
 sees 0 where C17 gives the subobject an indeterminate value before its
@@ -1959,7 +1969,7 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
           Expr.mentionsLocal x l
         | _ => false) v then
       some (v.loc, "an initialiser has a write, found syntactically and possibly never evaluated, to the object it initialises, or to an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
-    else some (v.loc, "an initialiser uses the object it initialises other than only by reading, or only by simply assigning, with a constant index or member path, subobjects earlier initialisers stored (or, for an assignment, one a later initialiser stores a nonzero constant into): it may read a subobject before its store, which has no value C17 fixes, it reads and writes the object in one value, or it uses the object in a form the slice does not look into (its address passed on or compared, a call, pointer arithmetic, an index that is not a literal)")
+    else some (v.loc, "an initialiser uses the object it initialises other than only by reading, or only by simply assigning, with a constant index or member path, subobjects earlier initialisers stored (or, for an assignment, one a later initialiser stores a nonzero constant into): it may read a subobject before its store, which has no value C17 fixes, it reads and writes the object in one value, or it uses the object in a form the slice does not look into (its address passed on or compared, a call, pointer arithmetic, an index that does not elaborate to an integer constant)")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
 /-- The position of the first value of `x`'s initialiser that names `x`
@@ -2007,13 +2017,14 @@ object (`Expr.initPure`) and either
   the conversion is evaluated among the other values matters, even in
   layout order),
 * `x` has a structure or union in it and such a value mentions `x`
-  (`compSelfUseAt?`), unless one step initialises the whole object,
-* a value mentions `x` other than to read, or simply assign, by a
+  (`compSelfUseAt?`), unless a single store at the empty path
+  initialises the whole object,
+* a value that may read or modify an object itself mentions `x` other than to read, or simply assign, by a
   constant path, a subobject an earlier step stored, or after a value
   that writes `x` or names it reading nothing (`selfReadAt?`, which also
   allows the assignment of a path a later nonzero constant stores;
   `{[1] = a[0]}` and `{[0] = 1, [2] = (a[1] = 9, 2)}` are refused here),
-  unless one step initialises the whole object,
+  unless a single store at the empty path initialises the whole object,
 * the stores' values, taken in layout order (`layoutStores`), are out of
   their order in the list (`layoutDescentAt?`), or
 * a value that may read or modify an object (conservatively: a read
