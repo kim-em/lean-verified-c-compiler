@@ -51,9 +51,13 @@ labelled statements are their `Lc` labels, `0`, ..., `n - 1`
 `n`; the entry block is always a fresh block, so it is no jump's
 target.
 
-An `exit` with fewer enclosing constructs than it names, which `Lc.Ok`
-rules out, becomes `ret none`, so the output is well formed for every
-input (`Linearise.ok`).
+An `exit` with fewer enclosing constructs than it names becomes
+`ret none`. The output is well formed (`Cfg.Ok`) for every input that
+is `Lc.Ok` (`Linearise.ok`, whose premise the pipeline checks after
+lowering, `checkLowered`): the function is total, but a function `Lc.Ok`
+refuses can give ill-formed output: a function whose entire body is
+`.goto 1 []` has only its entry block, `0`, and its jump's edge is to a
+block that does not exist.
 
 Owner: lane B.
 -/

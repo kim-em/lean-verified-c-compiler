@@ -143,7 +143,7 @@ def FL : FlatLayout :=
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
-def L := lts [incMxU] FL (.below FL)
+def L := lts [incMxU] FL (.windows FL)
 
 def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
 
@@ -161,7 +161,7 @@ theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.st
 
 /-- The selected `inc` returns 42 for 41. -/
 theorem inc_select_runs : ∃ m', Star L (init FL mem0)
-    [.callIn 0x1000 [.mk 32 41] [] 0 0, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [.mk 32 41] [] 0x100 0x400, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
   have hb : incMx.block 1 = some ⟨[], [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
@@ -269,16 +269,16 @@ def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
     frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
 
-def Lu := lts [undefU] FLu (.below FLu)
+def Lu := lts [undefU] FLu (.windows FLu)
 
 /-- The environment calls in with 7 in the temporary's register. -/
 def ρ7 : Regs := fun x => if x = tempReg (ti 0) then 7 else 0
 
 /-- The selected function returns 0, not the 7 its register held. -/
 theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
-    [.callIn 0x1000 [] [] 0 0, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [] [] 0x100 0x400, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
   have hb : undefMx.block 1 = some ⟨[], [.mov .b32 (tempReg (ti 0)) (.imm 0)], .jmp ⟨0, []⟩⟩ := rfl
-  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0 0)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
+  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
     (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb

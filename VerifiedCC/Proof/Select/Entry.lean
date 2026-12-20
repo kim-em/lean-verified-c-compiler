@@ -257,14 +257,14 @@ theorem length_mxBytesOf (w : Bits) (v : BitVec 64) : (Mx.bytesOf w v).length = 
 /-- A store of an argument into its parameter slot does what
 `bindParams`'s write does: the slot lies in the frame, outside every
 reserved byte, and the frame's bytes writable (`hro`). -/
-theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
     {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) (hfl : fl.WF fn)
-    (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, R x = true → a.reserved x = true ∨ a.base ≤ x)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true) :
     ∀ (ps : List (SlotId × Sty)) (k : Nat) {m m' : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
       ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) a.regs →
       Cfg.bindParams (Cfg.slotAddrAt fl a.base) m ps vs = some m' →
-      execs P FL (fun x => a.reserved x || stkR x) a m
+      execs P FL R a m
         ((ps.zipIdx k).map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))) =
         .ok (a.regs, m')
   | [], _, m, m', vs, _, _, hb => by
@@ -306,21 +306,21 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
           rw [hfr, ho]
           simp only [Bool.and_eq_true, decide_eq_true_eq]
           omega
-        have hR : touches (fun x => a.reserved x || stkR x) (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length
+        have hR : touches R (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length
             = false := by
           rw [hlen]
           refine touches_false fun i hi => ?_
-          simp only [Act.reserved, hin_slot i hi, Bool.not_true, Bool.and_false, Bool.false_or]
           rw [Bool.eq_false_iff]
           intro h'
-          have := hstk _ h'
-          omega
+          rcases hstk _ h' with h' | h'
+          · simp [Act.reserved, hin_slot i hi] at h'
+          · omega
         have hW : touches (fun x => !writable P FL a.heap x) (a.base - o)
             (Mx.bytesOf (width t') (a.regs (paramReg k))).length = false := by
           rw [hlen]
           refine touches_false fun i hi => ?_
           rw [hro _ (by omega) (by omega)]; rfl
-        have hst : Mx.storeBytes (fun x => a.reserved x || stkR x) (fun x => !writable P FL a.heap x) m (a.base - o)
+        have hst : Mx.storeBytes R (fun x => !writable P FL a.heap x) m (a.base - o)
             (Mx.bytesOf (width t') (a.regs (paramReg k))) = .ok m₁ := by
           unfold Mx.storeBytes
           rw [hR, hW, hbytes]
@@ -335,16 +335,17 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
 /-- The entry block's code: the registers of the temporaries live at the
 entry zero, the
 arguments in their parameter slots, as `bindParams` stores them. -/
-theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
     {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt fn) (hfr : a.frame = fl)
-    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base)
+    (hstk : ∀ x, R x = true → a.reserved x = true ∨ a.base ≤ x)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true)
     (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :
-    ∃ ρ', execs P FL (fun x => a.reserved x || stkR x) a m (entryBlock fn).body = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (entryBlock fn).body = .ok (ρ', m') ∧
       RegsOn (entryTemps fn) (ofFTemps FTemps.zero) ρ' := by
-  obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := fun x => a.reserved x || stkR x) (m := m) fn a
+  obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := R) (m := m) fn a
   refine ⟨ρz, ?_, hon⟩
   simp only [entryBlock]
   rw [execs_append hz]
