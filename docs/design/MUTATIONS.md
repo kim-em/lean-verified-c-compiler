@@ -1879,9 +1879,10 @@ the units only declare has an alignment every declaration's divides
 
 `Typed.check` asks a type of positive size only of the objects a unit
 defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
-them): an unused declaration gets no startup block and is not lowered, so
-`long double unused;` (`double unused;` before the floats slice gave
-`double` a size) or `int unused[];` declared and never used does not stop
+them): an unused declaration is not lowered, and gets no startup block
+when no other verified unit contributes its symbol, so
+`extern long double unused;` (`extern double unused;` before the floats slice gave
+`double` a size) or `extern int unused[];` declared and never used does not stop
 compilation (`tests/intake/accept/unused-ldouble.c`,
 `unused-incomplete.c`, compiled by `Compile.PipelineTests`).
 

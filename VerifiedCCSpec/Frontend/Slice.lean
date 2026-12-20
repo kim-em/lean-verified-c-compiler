@@ -4250,20 +4250,24 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
-/-- **No incomplete entry with members**: the frontend gives an
-incomplete structure or union (C17 6.7.2.1p8: declared, not defined)
-no members, so a table entry that is incomplete but lists members is a
-malformed table, which no C program elaborates to, and is refused,
-every entry whether or not the unit uses it. Such an entry's members
-would otherwise reach the semantics through an unused declaration of
-its type (`C.CompMatch` compares the members of complete entries only):
-its block's volatile bytes (`C.volRanges`, `InitBlock.objEnv`) would be
-the members'. -/
+/-- **No incomplete entry with members**: in the table the frontend saves
+after elaboration, an entry left incomplete (a structure or union
+declared and never defined, C17 6.7.2.3p8) has no members (a defined
+one's members are installed with `complete := true`), so an entry that
+is incomplete but lists members is a malformed table, which no C
+program elaborates to, and is refused, every entry of the table whether
+or not the unit uses it. Its members would otherwise reach the
+semantics: when this unit declares an object of its type and leaves it
+unused, another unit uses a compatible complete declaration of it, and
+the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
+members of complete entries only), its block's volatile bytes
+(`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
+those the malformed members contribute. The first such entry is
+reported, with no source position (a table entry has none). -/
 def checkIncomplete (p : Program) : Result :=
   match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
   | some d =>
-    reject "slice.type" { file := "", line := 0, col := 0 }
-      s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)"
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)" }] }
   | none => ok
 
 /-- **The structure and union checks** of a unit (`checkComps` in

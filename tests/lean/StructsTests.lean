@@ -1423,10 +1423,21 @@ def withMember (p : Ast.Program) : Ast.Program :=
       if d.complete then d else
         { d with members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] } }
 
+/-- The table with an unreferenced, tagless, incomplete union appended,
+which lists an ordinary `int` member. -/
+def withTagless (p : Ast.Program) : Ast.Program :=
+  match p.composites.toList.find? (!·.complete) with
+  | some d => { p with composites := p.composites.push { d with tag := none, isUnion := true, members := #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }] } }
+  | none => p
+
 theorem incomplete_with_members : True := by
   run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))
   run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.id)) (some ["slice.type"])
-  run_tac expectEq (incompleteProg.map fun p => ((Slice.check (withMember p)).toList.map (·.message)).any (·.startsWith "the structure or union table has an incomplete entry 's' that lists members")) (some true)
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry 's' that lists members, which no C program elaborates to (a malformed table entry)"])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.loc)) (some [none])
+  -- every entry of the table: an unreferenced, tagless, incomplete union
+  -- after a valid entry, with an ordinary `int` member
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withTagless p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry that lists members, which no C program elaborates to (a malformed table entry)"])
   trivial
 
 end VerifiedCC.StructsTests
