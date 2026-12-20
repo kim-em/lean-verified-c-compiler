@@ -45,7 +45,8 @@ it does not prove are left as goals, after the main one.
   on a side condition, the check that a side condition is false (which
   leaves the goal as it was), and the closing of a branch. Each is
   tried on the context as it is, then on its *normal form*
-  (`CExec.normalize`), in which, in the goal and in every hypothesis:
+  (`CExec.normalize`), in which, in the goal and in every hypothesis
+  nothing else depends on:
   - a value (`condVal`, `cvalOf`, `pureVal`, `valOf`) in a memory `m'`
     is the value in `m`, for every hypothesis `Observed m m'` with `m'`
     not `m` (`Observed.condVal_eq` and the like), repeatedly. So the
@@ -56,20 +57,36 @@ it does not prove are left as goals, after the main one.
     context is taken back along one of them, and none is taken when
     the observations form a cycle;
   - a condition value is the pure value when the two agree on the
-    expression (`condPure`, decided on the expression's nodes:
-    `condVal_eq_pureVal`, `cvalOf_eq_valOf`), and a pure value is `none`
-    (`valOf` 0) when they do not (`pureVal_eq_none_of_condPure`), so a
-    fact stated with either evaluator serves the rules of both.
+    expression (`condPure`: `condVal_eq_pureVal`, `cvalOf_eq_valOf`),
+    and a pure value is `none` (`valOf` 0) when they do not
+    (`pureVal_eq_none_of_condPure`), so a fact stated with either
+    evaluator serves the rules of both.
 
-  A branch is closed when its hypothesis (`valOf … ≠ 0` and the like) is
-  refuted in either form of the context: by `contradiction` (an earlier
-  branch's hypothesis), by an equation of the context giving `pureVal`,
-  `valOf`, `condVal` or `cvalOf` of an expression, either way round (a
-  `condVal` one also as `cvalOf`, `cvalOf_eq`), or by evaluating the
-  hypothesis (`while (0)`, `if (1 || p++)`: `pureVal` and `condVal`
-  unfolded on the expression's constructors). Only `False` is proved
-  from the context: the branch's own goal is never closed by a
-  hypothesis.
+  In each form, the three checks also *evaluate* (`CExec.evalPrep`):
+  the side condition, or the branch hypothesis, is simplified with
+  `condVal`, `pureVal`, `cvalOf` and `valOf` unfolded on the expression's
+  constructors and with the context's value equations (`pureVal … = …`,
+  `valOf … = …`, `condVal … = …`, `cvalOf … = …`, either way round; a
+  `condVal` one also as `cvalOf`) rewritten first, at every
+  subexpression. So a value the context gives for an operand serves in
+  a larger condition: `c ≠ 0` decides `c || p++`, `c && p++` (whose
+  side condition is then false) and `!c`. A side condition is also
+  discharged as a whole (`c_disch`: `assumption`, `rfl`, `decide`, `simp
+  [*]`), and decided false by `decide` or by reducing it. A branch is
+  closed when its hypothesis (`valOf … ≠ 0` and the like) is refuted: by
+  `contradiction` (an earlier branch's hypothesis), by reducing it (`if
+  (2 * 3 || n)`), or by evaluation. Only `False` is proved from the
+  context: the branch's own goal is never closed by a hypothesis.
+
+  The scope is exact: hypotheses are recognised by their syntactic head
+  (`Observed …`, an equation one side of which is `condVal`, `pureVal`,
+  `cvalOf` or `valOf` applied, and, for `c_disch`, any hypothesis
+  matching the goal, `….isSome` ones included), with no unfolding of
+  the caller's definitions, abbreviations or `let` values; and
+  `condPure` is decided by `decide` on the expression, so it needs the
+  nodes down to the decision to be closed terms, as in the frontend's
+  frozen programs (an AST built from a local parameter is taken as
+  neither).
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
@@ -143,6 +160,100 @@ def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId))
     modifyThe Core.State fun s => { s with messages := msgs }
     return none
 
+/-- `e` with every subterm of an AST type (`Expr`, `ExprNode`, `QualType`,
+`CType`) unfolded to its constructors, so that `simp` can run `pureVal`
+on it. -/
+def astCtors (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun t => do
+    let ty ← whnfR (← inferType t)
+    let astTy := ty.isConstOf ``LeanCFrontend.Ast.Expr || ty.isConstOf ``LeanCFrontend.Ast.ExprNode ||
+      ty.isConstOf ``LeanCFrontend.Ast.QualType || ty.isConstOf ``LeanCFrontend.Ast.CType
+    if astTy then
+      let fn := t.getAppFn
+      if let .const n _ := fn then
+        if (← getEnv).isConstructor n then return .continue
+      let t' ← whnfD t
+      if t' != t then return .visit t'
+    return .continue)
+
+/-- Whether `e` is a value the evaluators give: `condVal`, `pureVal`,
+`cvalOf` or `valOf` of something. -/
+def isValApp (e : Expr) : Bool :=
+  e.isAppOf ``VerifiedCC.Logic.pureVal || e.isAppOf ``VerifiedCC.Logic.valOf ||
+    e.isAppOf ``VerifiedCC.Logic.condVal || e.isAppOf ``VerifiedCC.Logic.cvalOf
+
+/-- **The evaluation of `g`'s context** (module documentation): `g` with
+the AST subterms of its target (if `target`), of `h` and of each value
+equation of the context (`isValApp` on one side) unfolded to
+constructors (`astCtors`, alike in all, so they still match), and the
+simp set that evaluates with them: each value equation, either way
+round, as a rewrite tried before unfolding (a `condVal` one also as
+`cvalOf`, `cvalOf_eq`), then `condVal`, `pureVal`, `cvalOf` and `valOf`
+unfolded, `condVal_eq_pureVal` where `condPure` is decided. So an
+operand's value given by the context serves inside a larger condition. -/
+def evalPrep (g : MVarId) (h : Option FVarId) (target : Bool) :
+    TacticM (MVarId × Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
+  let eqs ← g.withContext do
+    let mut eqs := #[]
+    for d in ← getLCtx do
+      if d.isImplementationDetail || some d.fvarId == h then continue
+      if let some (_, l, r) := (← instantiateMVars d.type).eq? then
+        if isValApp l || isValApp r then eqs := eqs.push d.fvarId
+    pure eqs
+  let mut g := g
+  for f in eqs ++ h.toArray do
+    g ← g.withContext do g.replaceLocalDeclDefEq f (← astCtors (← instantiateMVars (← f.getType)))
+  if target then
+    g ← g.withContext do g.replaceTargetDefEq (← astCtors (← instantiateMVars (← g.getType)))
+  let ls ← g.withContext do
+    let mut ls : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    for f in eqs do
+      let some (_, l, r) := (← instantiateMVars (← f.getType)).eq? | continue
+      let pf ← if isValApp l then pure (mkFVar f) else mkEqSymm (mkFVar f)
+      ls := ls.push (← `(Lean.Parser.Tactic.simpLemma| ↓ $(← Term.exprToSyntax pf):term))
+      if l.isAppOf ``VerifiedCC.Logic.condVal || r.isAppOf ``VerifiedCC.Logic.condVal then
+        if let some pc ← try some <$> mkAppM ``VerifiedCC.Logic.cvalOf_eq #[pf] catch _ => pure none then
+          ls := ls.push (← `(Lean.Parser.Tactic.simpLemma| ↓ $(← Term.exprToSyntax pc):term))
+    pure ls
+  let base ← [``VerifiedCC.Logic.condVal, ``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.cvalOf,
+      ``VerifiedCC.Logic.valOf, ``VerifiedCC.Logic.condVal_eq_pureVal, ``VerifiedCC.Logic.condPure,
+      ``LeanCFrontend.Ast.Expr.ty, ``Option.getD_some, ``Option.getD_none, ``Option.map_some,
+      ``Option.map_none, ``Option.isSome_some, ``Option.isSome_none, ``ne_eq, ``not_true_eq_false,
+      ``Bool.and_true, ``Bool.true_and, ``Bool.and_self].mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+  let red ← [``Int.reduceEq, ``Int.reduceNe].mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+  let ite ← `(Lean.Parser.Tactic.simpLemma| ↓ reduceIte)
+  return (g, ls ++ base.toArray ++ red.toArray ++ #[ite])
+
+/-- `False` from `h` by evaluation (`evalPrep`). Nothing is kept if not. -/
+def evalRefutes (g : MVarId) (h : FVarId) : TacticM Bool := do
+  let saved ← saveState
+  try
+    let (g, lemmas) ← evalPrep g (some h) false
+    let hid := mkIdent (← g.withContext h.getUserName)
+    if let some [] ← tryTac g (← `(tactic|
+        (simp (config := { decide := true }) only [$lemmas,*] at $hid:ident;
+          first | done | contradiction | omega))) then
+      return true
+    saved.restore
+    return false
+  catch _ =>
+    saved.restore
+    return false
+
+/-- The goal `g` by evaluation (`evalPrep`). Nothing is kept if not. -/
+def evalCloses (g : MVarId) : TacticM Bool := do
+  let saved ← saveState
+  try
+    let (g, lemmas) ← evalPrep g none true
+    if let some [] ← tryTac g (← `(tactic| (simp (config := { decide := true }) only [$lemmas,*]; done))) then
+      return true
+    saved.restore
+    return false
+  catch _ =>
+    saved.restore
+    return false
+
 /-- The rewrites the context's observations give: for each `Observed m
 m'` (`m'` not `m` itself), a condition's and a pure expression's value
 in `m'` are those in `m` (`Observed.condVal_eq` and the like). -/
@@ -186,11 +297,16 @@ def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   let msgs := (← getThe Core.State).messages
   let errs₀ := (msgs.toList.filter (·.severity == .error)).length
   let attempt (g : MVarId) : TacticM Bool := do
-    try
-      let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic cfg.disch)))
-      let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
-      pure (gs.isEmpty && errs == errs₀)
-    catch _ => pure false
+    let saved ← saveState
+    let ok ← try
+        let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic cfg.disch)))
+        let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
+        pure (gs.isEmpty && errs == errs₀)
+      catch _ => pure false
+    if ok then return true
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    evalCloses g
   let saved ← saveState
   if ← attempt g then return []
   saved.restore
@@ -561,68 +677,16 @@ def isBackEdge (g : MVarId) (s : Expr) : MetaM Bool := do
   return (← same rs[0]! st) && (← same rs[1]! k) && (← same rs[2]! (argN sargs 2)) &&
     (← same rs[3]! (argN sargs 3))
 
-/-- `e` with every subterm of an AST type (`Expr`, `ExprNode`, `QualType`,
-`CType`) unfolded to its constructors, so that `simp` can run `pureVal`
-on it. -/
-def astCtors (e : Expr) : MetaM Expr :=
-  Meta.transform e (pre := fun t => do
-    let ty ← whnfR (← inferType t)
-    let astTy := ty.isConstOf ``LeanCFrontend.Ast.Expr || ty.isConstOf ``LeanCFrontend.Ast.ExprNode ||
-      ty.isConstOf ``LeanCFrontend.Ast.QualType || ty.isConstOf ``LeanCFrontend.Ast.CType
-    if astTy then
-      let fn := t.getAppFn
-      if let .const n _ := fn then
-        if (← getEnv).isConstructor n then return .continue
-      let t' ← whnfD t
-      if t' != t then return .visit t'
-    return .continue)
-
 /-- `False` from the branch hypothesis `h`, the condition's value, decided
 the other way by the context of `g` (a goal `False`). -/
 def refuteIn (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   -- Decided by an earlier branch's hypothesis.
   if let some [] ← tryTac g (← `(tactic| contradiction)) then return true
-  let hid₀ := mkIdent (← h.getUserName)
-  -- Decided by a hypothesis giving a value, either way round:
-  -- `pureVal … = some v`, `valOf … = v`, `condVal … = some v` (with
-  -- `cvalOf … = v`, `cvalOf_eq`) or `cvalOf … = v`.
-  let mut eqs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
-  for d in ← getLCtx do
-    if d.isImplementationDetail || d.fvarId == h then continue
-    let ty ← instantiateMVars d.type
-    if let some (_, l, r) := ty.eq? then
-      let isVal (e : Expr) := e.isAppOf ``VerifiedCC.Logic.pureVal || e.isAppOf ``VerifiedCC.Logic.valOf ||
-        e.isAppOf ``VerifiedCC.Logic.condVal || e.isAppOf ``VerifiedCC.Logic.cvalOf
-      let isCond (e : Expr) := e.isAppOf ``VerifiedCC.Logic.condVal
-      let some pf ← (if isVal l then pure (some (mkFVar d.fvarId))
-          else if isVal r then some <$> mkEqSymm (mkFVar d.fvarId) else pure none) | continue
-      eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pf):term))
-      if isCond l || isCond r then
-        if let some pc ← try some <$> mkAppM ``VerifiedCC.Logic.cvalOf_eq #[pf] catch _ => pure none then
-          eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pc):term))
-  unless eqs.isEmpty do
-    let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
-      `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
-    let lemmas := eqs ++ base.toArray
-    if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [$lemmas,*] at $hid₀:ident; first | done | contradiction | omega))) then
-      return true
-  let saved ← saveState
-  try
-    let t ← astCtors (← instantiateMVars (← h.getType))
-    let g ← g.replaceLocalDeclDefEq h t
-    let hid := mkIdent (← g.withContext h.getUserName)
-    if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [VerifiedCC.Logic.valOf, VerifiedCC.Logic.pureVal,
-          VerifiedCC.Logic.cvalOf, VerifiedCC.Logic.condVal, LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
-          Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident;
-          first | done | contradiction | omega))) then
-      return true
-    saved.restore
-    return false
-  catch _ =>
-    saved.restore
-    return false
+  -- Decided by reducing the hypothesis (`if (2 * 3 || n)`).
+  let hid := mkIdent (← h.getUserName)
+  if let some [] ← tryTac g (← `(tactic| exact absurd $hid (of_decide_eq_true rfl))) then return true
+  -- Decided by evaluation with the context's values (`evalPrep`).
+  evalRefutes g h
 
 /-- Close a branch whose hypothesis `h`, the condition's value, is decided
 the other way (`refuteIn`), in the context as it is or in its normal form
@@ -657,6 +721,10 @@ def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
     if let some [] ← tryTac ng.mvarId! (← `(tactic| first | decide | exact of_decide_eq_true rfl |
         (simp (config := { decide := true }) [*]; done))) then
       return true
+    -- By evaluation with the context's values (`evalPrep`).
+    let ng ← mkFreshExprMVar (mkNot p)
+    let (hp, ng') ← ng.mvarId!.intro `hp
+    if ← evalRefutes ng' hp then return true
   -- With witnesses still unknown: `simp` with the context takes `P` to
   -- `False` whatever they are. Nothing is kept.
   let saved ← saveState
