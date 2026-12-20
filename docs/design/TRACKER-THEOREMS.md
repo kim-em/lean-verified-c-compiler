@@ -37,8 +37,9 @@ That layer is built in three PRs. P1 has landed (#910, with rgb):
   integer-parameter frames (`Logic/Frame.lean`); calls as operands
   (`Logic/CallArg.lean`, `CallCond.lean`). A function designator's
   decay was already covered (`Logic/FnDecay.lean`);
-- **P2,** pointer comparison and subtraction and reads of pointer
-  variables, with ptrdiff (branch `tracker-group-a-ptrdiff`, under
+- **P2,** pointer equality and inequality (`==`, `!=` within a live
+  block; `Cond.lean`'s `condVal` gives `none` for the ordered
+  comparisons) and subtraction and reads of pointer variables, with ptrdiff (branch `tracker-group-a-ptrdiff`, under
   review). It also supplies short-circuit `&&` and `||`
   (`VerifiedCCLogic/Cond.lean`), `CallN.ArgVals` over `List Val`, and an
   internal call with pointer arguments and a pointer result
@@ -1458,7 +1459,9 @@ types and the units' memory. They hold when:
   `"abc"` prints `bc` (7.21.6.1p8–9, 7.1.4p1, 6.2.5p15). The latitude of 7.16.1.1p2 is for `va_arg`, not for
   `printf`'s conversions, so `printf("%u", (int)7)` fails;
 - the rendering at those types is at most `INT_MAX` bytes;
-- for a non-zero length, the call accesses no volatile object, judged as
+- for a non-zero length, the call accesses no volatile object that the
+  source semantics represents (a foreign or `EnvOp.alloc` block records
+  no volatile ranges; docs/C-SEMANTICS.md, c17-60), judged as
   the builtin judges it (`volCopy`): by the object the argument
   designates where the semantics records it, so that copying an ordinary
   union member is accepted though a volatile sibling occupies the same
@@ -2043,7 +2046,10 @@ operations.
 
   so a specification with `post := True`, or `pre := False`, cannot give
   the conclusion;
-- `SymsAt`, which gives `SymAddr` at the call;
+- `SymAddr` at the call, from a lemma combining `WorldFits`, the
+  startup's function-block facts, `SymsAt`, and their preservation
+  through the descriptor's allocations and writes over every
+  `EnvOps E.imageArea` outcome (`SymsAt` alone does not imply it);
 - `CallAdmits` at every admitted entry. It does not show that decoding
   succeeds, only that a successful decoding binds the parameters, which
   excludes `Step.callInUB`. That the descriptor's arguments decode is
@@ -2402,7 +2408,7 @@ composes with the `stdout` restriction.
 | fizzbuzz | line 14 = `FizzBuzz` | fputs with `stdout` (4.2, 4.5), `Reach.loop` |
 | wc | line 0 = `4 17 90` (17 words) | getchar with the world's stdin (4.6), printf `%ld` |
 | collatz | line 7 = `    27  111` | printf, locals in a loop body, `LIMIT` set to 100 (10.3) |
-| strrev | line 0 = `olleh` | argv (6), strlen, puts; `st.top` at the entry `%rsp`, with its test and gdb check (6) |
+| strrev | line 0 = `olleh` | argv (6), strlen, puts, ordered pointer comparison `s < e` (12, PR 11); `st.top` at the entry `%rsp`, with its test and gdb check (6) |
 | listsort | line 10 = `20000 81771241 y`, and `Exits 0` | malloc and free (4.7), pointer arguments (7), `Exits` (9) |
 | bcon-md5 | line 1 = `900150983cd24fb0d6963f7d28e17f72` | several units (7), memset (padding path, not taken on these inputs) |
 | bcon-sha1 | line 1 = `a9993e364706816aba3e25717850c26c9cd0d89d` | several units, memset (padding path, not taken on these inputs) |
@@ -2576,8 +2582,12 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
 11. **TRUSTED: `hostedTopArgv`**, then **strrev**, which also needs
     `strlen` and `puts` (PRs 3, 4 and 8) and PR 7's eventful calls with
     write-through arguments (`reverse(argv[i])` writes through its
-    argument and calls `strlen`). The strrev PR first lands section 6's
-    TRUST.md §3 sentence, the Lean test and the gdb check.
+    argument and calls `strlen`), and the ordered comparison of two
+    pointers into the same array (`while (s < e)`, C17 6.5.8p5), which
+    P2's condition evaluator leaves undecided: the strrev PR adds that
+    rule, tested on the true case and the loop-ending false case. The
+    strrev PR first lands section 6's TRUST.md §3 sentence, the Lean test
+    and the gdb check.
 
 After PR 2 lands, PRs 3, 6, 7, 8, 10 and 11 can be reviewed in parallel.
 Each program PR waits for the contracts and tools it uses.
