@@ -23,8 +23,12 @@ by.
   read-only ones included (`cellValAt`), the integer read of a member
   `e.i` or `p->i` (`cellValAt` at the member's location), or the
   difference `p - q` of two pure pointer expressions (`ptrDiffVal`);
-  `none` if `e` is of no such form or an operation in it is undefined
-  (`intArith`).
+  `none` if `e` is of no such form, if an operation in it is undefined
+  (`intArith`), or if a premise of these proof helpers fails though the
+  model's load is defined: a read of bytes that are not integer bytes
+  already present (`cellValAt`), such as a character read of an
+  indeterminate byte, which `Mem.LoadChar.pick` supplies and records
+  (C17 6.3.2.1p2, 6.2.6.1p4-5).
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
   `ptrCellAt`, `readPtr`) or of an object or `void` pointer member

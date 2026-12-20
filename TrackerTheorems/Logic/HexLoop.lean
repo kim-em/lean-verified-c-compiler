@@ -338,8 +338,10 @@ the calls of `full = pre ++ hexText (hexShifts n) v ++ rest` in progress
 allowed (`P`), every state waiting in a call of `putchar` allowed (`W`),
 the loop makes the calls for the rest of the digits, and the
 continuation `hk` goes on from `Inv n` once every call has returned;
-the environment may instead idle in a call (a state allowed by `W`) or
-break its contract, and then `hk` is never reached. -/
+a call may first idle any finite number of steps and then return, after
+which the loop goes on (`Reach.wait`); `hk` is not reached when the
+environment instead idles in a call for ever (each state waiting there
+allowed by `W`) or breaks its contract. -/
 theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u)
     {x iv : String} {bv bi : BlockId} (hx : HexVars L a x iv bv bi) {n v : Nat} (hn : n ≤ 8)
     (Inv : Nat → Mem → Prop) (hinv : ∀ j M, Inv j M → HexFacts L E u bc bh bv bi n v j M)

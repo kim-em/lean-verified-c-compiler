@@ -60,7 +60,9 @@ only.
   pointer, whose chunk is `.fnPtr`) through such an lvalue (`AssignLv`).
 * `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
   array of them whose first scalar is a non-bit-field integer other than
-  `_Bool` (`intTy`, an `.int` access chunk), which leaves its bytes
+  `_Bool` (`intTy`, an `.int` access chunk) and whose remaining steps
+  are ordinary zero steps (`ZeroStepOK`: no bit-field zero step,
+  `initZeroBF`, so not `struct S { int n; unsigned f : 3; } s = {0};`), which leaves its bytes
   zero, padding included by the model's prefill (`Step.initAgg`)
   (`InitAgg`).
 * `Rules`: the statement rules `c_exec` applies.
