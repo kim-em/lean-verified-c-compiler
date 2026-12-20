@@ -43,7 +43,7 @@ theorem refBlock_next (h : L.resolve u "next.0" = some bn) : refBlock (rCtx L u 
 theorem declVol_reseed : declVol (rCtx L u b) (.local "reseed") = false := by rfl
 theorem declVol_seed : declVol (rCtx L u b) (.local "seed") = false := by rfl
 theorem declVol_next (h : L.units[u]? = some program) : declVol (rCtx L u b) (.global "next.0" none) = false := by
-  simp only [declVol, Act.unit]
+  simp only [declVol]
   show (match L.units[u]? with
     | some P => (P.globals.toList.find? (·.symbol == "next.0")).any (·.type.quals.volatile)
     | none => true) = false
