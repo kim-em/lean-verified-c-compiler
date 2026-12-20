@@ -308,11 +308,15 @@ compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
 and so is the `.file 0` line the driver puts before the printed program
 under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
 directory, the source path and the maps) and of the compiled unit, which
-the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
-the debug sections' presence, which follows from the recorded level and
-whether the unit has code, is not yet checked; D1b3b-ii adds both
-checks, at the checked link and at `--check-image`
-(docs/design/HARDENING.md, D1b3b-ii).
+the replay regenerates. Two things are read back from the debug
+sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
+the DWARF version, and whether the sections are present, which follows
+from the recorded level and whether the unit has code. The checked link
+reads them in its C inputs, and `--check-image` reads them in the image.
+Each compilation unit is matched to a C unit by its name and directory.
+Only its root entry is read: the version in its header and in its line
+program's header. The rest of the sections is unread. Compressed
+sections are refused, not read (#990). This reader is trusted.
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.

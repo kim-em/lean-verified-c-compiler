@@ -29,6 +29,13 @@
 #   change the replayed assembly shows: the level and the version within
 #   one setting do not change it), and a debug word that is not one
 #   refused at the decode;
+# * the debug-section read-back (D1b3b-ii): each C input's compilation
+#   unit and DWARF version against its record at the checked link (an
+#   object, an ld -r object, an archive member) and the image's at
+#   --check-image; refused: -S output assembled at another version or
+#   with none given, a -g0 unit's .s assembled with --gdwarf-5, stripped
+#   and compressed inputs, a compressed image; a --strip-debug link
+#   reported as delivering none;
 # * glibc's backtrace() through -g frames (tests/unwind/chain.c);
 # * gdb: a breakpoint by line and a backtrace naming file and line
 #   through compiled frames, at -O0 (gcc -g's frames and lines) and -O1.
@@ -619,6 +626,96 @@ if "$cc" -g -gdwarf-4 -c calls.c -o rc-g.o 2> rc.err && "$cc" -g0 -c main.c -o r
     else fail "records: the g3:4 record: $(head -2 rc.err)"; fi
   else fail "records: the g3:4 rewrite: $(head -2 rc.err)"; fi
 else fail "records: the compiles: $(head -2 rc.err)"; fi
+
+# --- The debug-section read-back (D1b3b-ii; docs/design/HARDENING.md,
+#     D1b3b): the DWARF version is an assembler option outside the unit
+#     record's hash, so the checked link reads each C input's debug
+#     sections and --check-image the image's, against the records. Each
+#     refusal's object is one the replay alone accepts (its assembly is
+#     the driver's; only its assembly differs).
+rb=readback; rm -rf "$rb"; mkdir -p "$rb"
+cp calls.c main.c "$rb/"
+printf 'int dd = 3;\n' > "$rb/d.c"
+# rbref WHAT ERRFILE TEXT CMD...: CMD fails, names TEXT in ERRFILE, and
+# leaves no rb-app.
+rbref() {
+  local what=$1 err=$2 text=$3; shift 3
+  rm -f rb-app
+  if "$@" 2> "$err"; then fail "readback: $what: accepted"
+  elif grep -qF -- "$text" "$err" && [ ! -e rb-app ]; then pass "readback: $what: refused ($text)"
+  else fail "readback: $what: refused otherwise: $(head -2 "$err")"; fi
+}
+(
+cd "$rb" || exit 1
+"$cc" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && "$cc" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \
+  && "$cc" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && "$cc" -g0 -S calls.c -o c0.s 2>> rb.err \
+  && as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \
+  && as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \
+  && objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \
+  && ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \
+  && rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \
+  || { echo "SETUP $(head -2 rb.err)"; exit 1; }
+# The controls: the driver's own object, the -S output assembled as
+# docs/DRIVER.md documents (--gdwarf-4), an ld -r of them, an archive
+# member, a data-only unit (no file table, so no compilation unit) and
+# a unit under a map ending in '/' (GNU as keeps DW_AT_comp_dir's
+# spelling, as with GCC) link checked, run and pass --check-image.
+for c in "c4.o m4.o|own" "c4as.o m4.o|-S then as --gdwarf-4" "r4.o|ld -r" "m4.o lg.a|archive member" \
+         "d.c c4.o m4.o -g|data-only -g unit" "-g -fdebug-prefix-map=$(pwd -P)=/rbmap/ calls.c main.c|a map to a directory ending in '/'"; do
+  IFS='|' read -r args what <<< "$c"
+  rm -f rb-app
+  # shellcheck disable=SC2086
+  if "$cc" -fvcc-require-image-check $args -o rb-app 2> rb.err && ./rb-app && "$cc" --check-image=rb-app 2>> rb.err \
+     && ! grep -q "debug information" rb.err; then echo "PASS readback: $what: links checked, runs and passes --check-image"
+  else echo "FAIL readback: $what: $(head -2 rb.err)"; fi
+done
+) > rb.out 2>&1
+while IFS= read -r l; do
+  case $l in
+    "PASS "*) pass "${l#PASS }" ;;
+    "FAIL "*) fail "${l#FAIL }" ;;
+    *) fail "readback: setup: $l" ;;
+  esac
+done < rb.out
+cd "$rb" || exit 1
+v4msg="records DWARF version 4, but its compilation unit in"
+rbref "the -S output assembled with --gdwarf-3, at the checked link" rb.err "$v4msg c4v3.o is version 3" \
+  "$cc" -fvcc-require-image-check c4v3.o m4.o -o rb-app
+rbref "the -S output assembled with no --gdwarf (as picks the version)" rb.err "$v4msg c4n.o" \
+  "$cc" -fvcc-require-image-check c4n.o m4.o -o rb-app
+rbref "the --gdwarf-3 object in an ld -r object" rb.err "$v4msg r3.o is version 3" \
+  "$cc" -fvcc-require-image-check r3.o -o rb-app
+rbref "the --gdwarf-3 object as an archive member" rb.err "$v4msg l3.a(c4v3.o) is version 3" \
+  "$cc" -fvcc-require-image-check m4.o l3.a -o rb-app
+rbref "the -g0 -S output assembled with --gdwarf-5 (a compilation unit the record has none of)" rb.err \
+  "has a compilation unit that is not its lean-cc unit's" "$cc" -fvcc-require-image-check c0v5.o m4.o -o rb-app
+rbref "the -g object with its debug sections stripped" rb.err "has no debug sections" \
+  "$cc" -fvcc-require-image-check c4s.o m4.o -o rb-app
+rbref "the -g object with compressed debug sections" rb.err "its debug sections are compressed" \
+  "$cc" -fvcc-require-image-check c4z.o m4.o -o rb-app
+# --check-image of an image linked otherwise: the --gdwarf-3 unit's.
+rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
+rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 is version 3" "$cc" --check-image=rb-v3
+# A link that strips the debug sections (allowed): checked in its inputs
+# and reported as delivering none; --check-image reports no debug
+# information and gives no verdict.
+rm -f rb-st
+if "$cc" -fvcc-require-image-check -Wl,--strip-debug c4.o m4.o -o rb-st 2> rb.err && ./rb-st \
+   && grep -qF "the image carries no debug information" rb.err \
+   && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no debug information" rb.err; then
+  pass "readback: a link under -Wl,--strip-debug links checked with a note, and --check-image reports no debug information"
+else fail "readback: -Wl,--strip-debug: $(head -2 rb.err)"; fi
+# A link that compresses them (allowed, inputs uncompressed): the link
+# passes; --check-image refuses with the compressed verdict, in each zlib
+# encoding.
+for z in zlib-gnu zlib-gabi; do
+  rm -f rb-z
+  if "$cc" -fvcc-require-image-check -Wl,--compress-debug-sections=$z c4.o m4.o -o rb-z 2> rb.err && ./rb-z; then
+    rbref "--check-image of a link under --compress-debug-sections=$z" rb.err "its debug sections are compressed" \
+      "$cc" --check-image=rb-z
+  else fail "readback: the link under --compress-debug-sections=$z: $(head -2 rb.err)"; fi
+done
+cd ..
 
 # --- glibc's backtrace() through -g frames: h g f top main, each
 #     return address in the function the symbol table says.

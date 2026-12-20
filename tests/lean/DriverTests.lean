@@ -10,6 +10,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.DebugRead
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 import VerifiedCCSpec.C.LinkAttrs
@@ -5070,3 +5071,47 @@ open Driver.DepFile in
     "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
   some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
     "-Xpreprocessor", "-MM", "-M"]
+
+-- The debug-section read-back's verdict (D1b3b-ii, `DebugRead.verdict`):
+-- a unit expecting DWARF 5 against compilation units of each kind.
+section DebugVerdict
+open Driver.DebugRead
+private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5 }
+private def cuA (v lv : Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := some lv }
+private def cuX : CU := { version := 5, name := some "x.s", compDir := some "/w", lineVersion := some 5 }
+private def dbgOf (us : List CU) : Debug := { present := true, compressed := false, units := us }
+private def okV (r : Except String (Option String)) : Bool := match r with | .ok none => true | _ => false
+private def noteV (r : Except String (Option String)) : Bool := match r with | .ok (some _) => true | _ => false
+private def errV (r : Except String (Option String)) : Bool := match r with | .error _ => true | _ => false
+-- Its own compilation unit passes, as an object and in an image; another
+-- unit's is refused in an object (one record: its sections are exactly
+-- the unit's) and allowed in an image.
+#guard okV (verdict "o" (dbgOf [cuA 5 5]) [eA] true) && okV (verdict "i" (dbgOf [cuA 5 5]) [eA] false)
+#guard errV (verdict "o" (dbgOf [cuA 5 5, cuX]) [eA] true) && okV (verdict "i" (dbgOf [cuA 5 5, cuX]) [eA] false)
+-- The version in the unit header and in the line program's header.
+#guard errV (verdict "i" (dbgOf [cuA 4 4]) [eA] false) && errV (verdict "i" (dbgOf [cuA 5 4]) [eA] false) &&
+  errV (verdict "i" (dbgOf [cuA 5 5, cuA 3 3]) [eA] false)
+-- No compilation unit of the name and directory, or one in another directory.
+#guard errV (verdict "i" (dbgOf [cuX]) [eA] false) &&
+  errV (verdict "i" (dbgOf [{ cuA 5 5 with compDir := some "/v" }]) [eA] false)
+-- A unit expecting none (level 0, or no code) with one of its name.
+#guard errV (verdict "i" (dbgOf [cuA 5 5]) [{ eA with present := false }] false) &&
+  okV (verdict "i" (dbgOf [cuX]) [{ eA with present := false }] false)
+-- Two units of one name and directory with other settings: ambiguous.
+#guard errV (verdict "i" (dbgOf [cuA 5 5]) [eA, { eA with what := "b", version := 4 }] false) &&
+  errV (verdict "i" (dbgOf [cuA 5 5]) [eA, { eA with what := "b", present := false }] false) &&
+  okV (verdict "i" (dbgOf [cuA 5 5]) [eA, { eA with what := "b" }] false)
+-- No debug sections: refused for an object expecting them, a note for an
+-- image, nothing when none is expected.
+#guard errV (verdict "o" { present := false, compressed := false, units := [] } [eA] true) &&
+  noteV (verdict "i" { present := false, compressed := false, units := [] } [eA] false) &&
+  okV (verdict "o" { present := false, compressed := false, units := [] } [{ eA with present := false }] true)
+-- Compressed sections: refused for an object, or a unit expecting them;
+-- an image of level-0 units only gets no verdict.
+#guard errV (verdict "i" { present := true, compressed := true, units := [] } [eA] false) &&
+  errV (verdict "o" { present := true, compressed := true, units := [] } [{ eA with present := false }] true) &&
+  okV (verdict "i" { present := true, compressed := true, units := [] } [{ eA with present := false }] false)
+-- The LEB128 reader: 624485 is e5 8e 26.
+#guard match uleb ⟨#[0xe5, 0x8e, 0x26]⟩ 0 with | .ok (624485, 3) => true | _ => false
+#guard match uleb ⟨#[0x80]⟩ 0 with | .error _ => true | _ => false
+end DebugVerdict

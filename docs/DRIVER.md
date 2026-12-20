@@ -1459,8 +1459,54 @@ that replays a separately compiled unit from its note does so with them
 in-memory compilation, and `--check-image --c-unit` compiles without
 `-g`, which it does not take; the replayed assembly differs only between
 level 0 and a level above it; the AST record's check compares the
-level and version with the note's). The DWARF version is not read back from
-the object yet (HARDENING, D1b3b-ii).
+level and version with the note's).
+
+**The debug-section read-back** (D1b3b-ii; `Driver/DebugRead.lean`).
+The DWARF version is an assembler option, so it lies outside the printed
+assembly and outside the record's hash. Each C unit's debug sections are
+therefore read back from the bytes and compared with its record.
+
+Where the comparison runs:
+- The checked link reads each C input that has unit records: an
+  object, an `ld -r` object or an archive member. It reads the input's
+  own bytes.
+- `--check-image` reads the image.
+
+What is read: only each compilation unit's root entry in `.debug_info`,
+that is, its `DW_AT_name`, its `DW_AT_comp_dir`, and the line program
+that `DW_AT_stmt_list` names. String and section offsets are relocated
+in a relocatable object.
+
+How units are matched: a compilation unit belongs to a C unit when it
+has the C unit's pair (unit name, compilation directory). The unit name
+under DWARF 5 is `.file 0`'s (`CUnit.debugUnitName`). Under DWARF 4 and
+older it is the file table's first name. The compilation directory is
+`Record.compDir`, as given: GNU `as` 2.41 keeps a trailing `/` in
+`DW_AT_comp_dir` and drops it from the line table's directory 0, as it
+does for GCC's output.
+
+The verdicts:
+- A unit at a debug level above 0 that has code needs a compilation
+  unit of its pair. That unit's header version and its line program's
+  header version must both be the recorded one.
+- A unit at level 0, or one without code, must have no compilation
+  unit of its pair.
+- In an input with one unit record, every compilation unit must be
+  that unit's. This catches a level-0 unit's `-S` output assembled with
+  `--gdwarf-5`, which gets a compilation unit named after the `.s`.
+  - In an image, other compilation units are allowed, so that case is
+    only refused at the link.
+- Two units with one pair and different settings are refused as
+  ambiguous.
+- An input that should have debug sections and has none is refused.
+- An image without them gets the note "no debug information" and no
+  version verdict. So does the output of a link under
+  `-Wl,--strip-debug`, which is checked in its inputs.
+- Compressed debug sections (`SHF_COMPRESSED`, or a `.zdebug_` name)
+  get their own refusal, "its debug sections are compressed". They are
+  not decompressed (docs/COMPLETENESS.md, #990). A checked link under
+  `-Wl,--compress-debug-sections` still passes, because its inputs are
+  uncompressed, but `--check-image` of its output is refused.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

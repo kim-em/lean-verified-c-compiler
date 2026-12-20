@@ -780,7 +780,7 @@ metadata that assumption does not cover.
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b-i (prefix maps, the compilation directory) implemented; D1b3b-ii (the read-back) and D1b4 (statement positions) not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b-i (prefix maps, the compilation directory) implemented; D1b3b-ii (the read-back, `Driver.DebugRead`; compressed sections refused, #990) implemented; D1b4 (statement positions) not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
@@ -1479,7 +1479,7 @@ sketched:
   `-fdebug-prefix-map=` at a debug level above 0 was refused for C code
   generation (a name the compiler could not yet map would have reached
   the output unmapped; `-ffile-prefix-map=` is refused for C already,
-  R3); until D1b3b-ii the DWARF version is not read back.
+  R3); until D1b3b-ii the DWARF version was not read back.
 - **D1b3a. TRUSTED: levels, versions and modifiers, records and
   replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
@@ -1643,10 +1643,13 @@ sketched:
   `--compress-debug-sections` allows, are recognised in its two zlib
   encodings (the 2.41 manual also lists zstd, which the installed
   linker rejects, lacking zstd support): `zlib-gnu` renames `.debug_line` to
-  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`; both are decompressed
-  before the version is read; any other compression gets its own
-  "unsupported compressed debug information" verdict, distinct from
-  stripped output. On this path the host `as` writes its own
+  `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`. Compressed
+  sections are refused for now (coordinator ruling Q8 (c), 20 Dec),
+  with their own "compressed debug information" verdict, distinct from
+  stripped output, rather than decompressed: a trusted inflate would
+  enlarge the trusted base before anything needs it, and the refusal is
+  only a completeness limit (docs/COMPLETENESS.md; the inflate is
+  #990). On this path the host `as` writes its own
   assembler-language compilation unit; D2e1 replaces it.
   Tests (D1b3b): an absolute source compiled under `-g` from directory A
   with absolute include paths, then linked and checked (separate link

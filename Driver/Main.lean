@@ -10,6 +10,7 @@ import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
 import Driver.Frozen
+import Driver.DebugRead
 
 /-!
 # `lean-cc`, the compiler driver
@@ -1093,6 +1094,31 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                                         debugLines := (CUnit.replayDriverOptions d).codegen.debugLines,
                                         debugPrefixMap := (CUnit.replayDriverOptions d).codegen.debugPrefixMap }
         let us := here ++ replayed.toList
+        -- The debug-section read-back (D1b3b): each included input with
+        -- source units' records, read from its own bytes (an archive's
+        -- member's, `UnitRecord.ownerBytes`), against those records
+        -- (`DebugRead.verdict`; exactly its units' for an input with one
+        -- record), and the output: a link that removed the debug
+        -- sections (`-Wl,--strip-debug`) is reported as delivering none.
+        let expects : Std.HashMap String DebugRead.Expect := us.foldl (fun m u =>
+          match UnitRecord.decode u.record with
+          | .ok d => m.insert u.record (DebugRead.expectOf d u.obj.asm.files)
+          | .error _ => m) {}
+        for (n, rs) in ownerRecs do
+          let es := rs.filterMap (expects.get? ·)
+          if es.isEmpty then continue
+          let some bytes ← UnitRecord.ownerBytes n
+            | die s!"lean-cc: {out}: the link included {n}, which has lean-cc unit records, but its bytes cannot be read again for the debug-section check"
+          match DebugRead.read bytes >>= (DebugRead.verdict n · es (rs.length == 1)) with
+          | .error e => die (if e.startsWith "lean-cc: " then e else s!"lean-cc: {n}: its debug sections cannot be read: {e}")
+          | .ok _ => pure ()
+        let allExp := expects.toList.map (·.2)
+        if allExp.any (·.present) then
+          match DebugRead.read (← IO.FS.readBinFile path) with
+          | .ok d =>
+            if !d.present then
+              IO.eprintln s!"lean-cc: {out}: note: the image carries no debug information (the link removed it); its units' debug sections were checked in the link's inputs"
+          | .error e => die s!"lean-cc: {out}: its debug sections cannot be read: {e}"
         -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
         -- PIE or non-PIC unit's code may bind its calls to preemptible
         -- symbols or need text relocations.

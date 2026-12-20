@@ -607,6 +607,20 @@ and the largest type tree in any of their ASTs has 9 nodes. Lifting the
 bound needs a comparison linear in the shared types (a memoised
 structural comparison of `Ast.Program`).
 
+**Refused: compressed debug sections in the debug-section read-back**
+(#990; M11 D1b3b-ii, coordinator ruling Q8 (c), 20 Dec). The checked
+link reads the debug sections of its C inputs back, and `--check-image`
+reads the image's. Both compare each C unit's compilation unit and DWARF
+version with its record (`Driver.DebugRead`). Neither decompresses. A
+debug section with `SHF_COMPRESSED` set (`zlib-gabi`), or one named
+`.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
+compressed". That verdict is given for a C input of the checked link,
+and for an image holding a unit compiled at a debug level above 0. A
+link under `-Wl,--compress-debug-sections` still passes, because its
+inputs are uncompressed. `--check-image` of its output is refused. The
+limit is in completeness only. Lifting it needs a trusted inflate
+(#990).
+
 ## Refusals kept for agreement with GCC
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
