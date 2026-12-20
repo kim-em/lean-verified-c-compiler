@@ -1,0 +1,1100 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic.Rules
+
+/-!
+# Conditions: pointer equality and the logical operators
+
+A condition is what a `while`, `for` or `if` tests: a pure integer
+expression (`pureVal`), or one built from such expressions and from
+pointer comparisons with `!`, `&&` and `||`. Its value is `condVal`.
+
+`p == q` and `p != q` (`Red.ptrEq`) are covered for two pointers into
+one live block (`Mem.PtrEq.sameBlock`): the outcome is the comparison of
+the offsets. The rule records it as a placement constraint
+(`Mem.observe`), so evaluating a condition may change the memory, but
+only so: the memory it ends in is `Observed` from the one it started in.
+An observed memory has the same blocks with the same contents
+(`Observed.cellsEq`), so the same evaluator results
+(`Observed.condVal_eq` and the like), and the same consistent
+placements (`Observed.consistent_iff`): every constraint it adds holds
+in every placement. Only its list of constraints differs, which what
+reads it (an environment's view of the memory) can see.
+
+`a && b` and `a || b` evaluate `a`, then `b` only if `a` does not decide
+(`Red.logAndL`, `Red.logOrL`, the `seqd` continuation and `Red.logR`).
+
+`CE X m e r` says that `r` is the condition `e` partly evaluated; its
+pure parts are `PE`. Every step of such a state is silent and keeps the
+invariant in the observed memory (`step_CE`), and there is one, so a
+condition evaluates silently to its value (`exec_cond`). The statement
+rules `exec_whileC`, `exec_iteC`, `exec_forC` and `exec_retC` use it.
+-/
+
+namespace VerifiedCC.Logic
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
+
+/-! ### Observed memories -/
+
+/-- A constraint that records the comparison of two pointers into one
+live block of `m`, as `Red.ptrEq` does for them: it holds in every
+placement. -/
+def SameBlockCon (m : Mem) (c : PlaceCon) : Prop :=
+  ∃ b o₁ o₂, m.isAlive b ∧ c = ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
+
+/-- `m'` is `m` with more constraints recorded by comparisons of
+pointers into one live block. -/
+def Observed (m m' : Mem) : Prop :=
+  ∃ cs : List PlaceCon, m' = { m with constraints := cs ++ m.constraints } ∧ ∀ c ∈ cs, SameBlockCon m c
+
+namespace Observed
+
+theorem refl (m : Mem) : Observed m m := ⟨[], by simp, by simp⟩
+
+theorem blocks {m m' : Mem} (h : Observed m m') : m'.blocks = m.blocks := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Observed m₁ m₂) (h₂ : Observed m₂ m₃) : Observed m₁ m₃ := by
+  obtain ⟨cs₁, rfl, hc₁⟩ := h₁
+  obtain ⟨cs₂, rfl, hc₂⟩ := h₂
+  refine ⟨cs₂ ++ cs₁, by simp, ?_⟩
+  intro c hc
+  rcases List.mem_append.mp hc with hc | hc
+  · exact hc₂ c hc
+  · exact hc₁ c hc
+
+theorem next {m m' : Mem} (h : Observed m m') : m'.next = m.next := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem clock {m m' : Mem} (h : Observed m m') : m'.clock = m.clock := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem ambChoice {m m' : Mem} (h : Observed m m') : m'.ambChoice = m.ambChoice := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem ambRep {m m' : Mem} (h : Observed m m') : m'.ambRep = m.ambRep := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem ambNext {m m' : Mem} (h : Observed m m') : m'.ambNext = m.ambNext := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem extDefs {m m' : Mem} (h : Observed m m') : m'.extDefs = m.extDefs := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+/-- Everything but the constraints is as it was. -/
+theorem rest {m m' : Mem} (h : Observed m m') : { m' with constraints := m.constraints } = m := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+/-- The constraints added, each of pointers into one live block. -/
+theorem constraints {m m' : Mem} (h : Observed m m') :
+    ∃ cs, m'.constraints = cs ++ m.constraints ∧ ∀ c ∈ cs, SameBlockCon m c := by
+  obtain ⟨cs, rfl, hc⟩ := h; exact ⟨cs, rfl, hc⟩
+
+theorem cellsEq {m m' : Mem} (h : Observed m m') : CellsEq m' m := by
+  intro b; simp [shapeOf, h.blocks]
+
+theorem pureVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) : pureVal X m' e = pureVal X m e :=
+  pureVal_cellsEq h.cellsEq e
+
+theorem ptrVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) : ptrVal X m' e = ptrVal X m e :=
+  ptrVal_cellsEq h.cellsEq e
+
+theorem isAlive_iff {m m' : Mem} (h : Observed m m') (b : BlockId) : m'.isAlive b ↔ m.isAlive b := by
+  simp [Mem.isAlive, h.blocks]
+
+/-- The comparison `Red.ptrEq` makes of two pointers into one live block. -/
+theorem observe {m : Mem} {b : BlockId} (hb : m.isAlive b) (o₁ o₂ : Nat) :
+    Observed m (m.observe (.blk b o₁) (.blk b o₂) (o₁ == o₂)) :=
+  ⟨[⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩], rfl, by simpa using ⟨b, o₁, o₂, hb, rfl⟩⟩
+
+/-- **An observation holds in every placement.** -/
+theorem sameBlockCon_holds {m : Mem} {c : PlaceCon} (h : SameBlockCon m c) (pl : BlockId → Nat) :
+    decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
+  obtain ⟨b, o₁, o₂, -, rfl⟩ := h
+  by_cases ho : o₁ = o₂ <;> simp [Mem.locOf, ho]
+
+/-- **An observed memory has the placements its origin has.** -/
+theorem consistent_iff {m m' : Mem} (h : Observed m m') (pl : BlockId → Nat) :
+    Mem.Consistent m' pl ↔ Mem.Consistent m pl := by
+  obtain ⟨cs, rfl, hc⟩ := h
+  simp only [Mem.Consistent, List.mem_append]
+  constructor
+  · rintro ⟨h₁, h₂, h₃⟩; exact ⟨h₁, h₂, fun c hc' => h₃ c (.inr hc')⟩
+  · rintro ⟨h₁, h₂, h₃⟩
+    refine ⟨h₁, h₂, fun c hc' => ?_⟩
+    rcases hc' with hc' | hc'
+    · exact sameBlockCon_holds (hc c hc') pl
+    · exact h₃ c hc'
+
+theorem placement_iff {m m' : Mem} (h : Observed m m') (pl : BlockId → Nat) :
+    Mem.Placement m' pl ↔ Mem.Placement m pl := by
+  have hb : ∀ pl, Mem.Bounded m' pl ↔ Mem.Bounded m pl := fun pl => by simp [Mem.Bounded, h.blocks]
+  simp only [Mem.Placement, h.consistent_iff, hb]
+
+end Observed
+
+/-! ### The value of a condition -/
+
+/-- **The value of a condition**: a pointer comparison `==` or `!=` of
+two pointers into one live block, `!`, `&&` and `||` of conditions, or
+a pure integer expression (`pureVal`). The value of `&&` and `||` is 0
+or 1, and the second operand is not looked at when the first decides. -/
+def condVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
+  | .mk (.cmp o .pointer a b _) _ _ _ =>
+    if o = .eq ∨ o = .ne then
+      match ptrVal X m a, ptrVal X m b with
+      | some (.blk b₁ o₁), some (.blk b₂ o₂) =>
+        if b₁ = b₂ ∧ m.aliveB b₁ = true then some (if (o₁ == o₂) = (o == .eq) then 1 else 0) else none
+      | _, _ => none
+    else none
+  | .mk (.logNot a) _ _ _ => (condVal X m a).map fun x => if x = 0 then 1 else 0
+  | .mk (.logAnd a b) _ _ _ =>
+    match condVal X m a with
+    | some x => if x = 0 then some 0 else (condVal X m b).map fun y => if y = 0 then 0 else 1
+    | none => none
+  | .mk (.logOr a b) _ _ _ =>
+    match condVal X m a with
+    | some x => if x = 0 then (condVal X m b).map fun y => if y = 0 then 0 else 1 else some 1
+    | none => none
+  | e => pureVal X m e
+
+theorem aliveB_iff {m : Mem} {b : BlockId} : m.aliveB b = true ↔ m.isAlive b := by
+  unfold Mem.aliveB Mem.isAlive
+  cases h : m.blocks b <;> simp
+
+theorem aliveB_cellsEq {m₁ m : Mem} (h : CellsEq m₁ m) (b : BlockId) : m₁.aliveB b = m.aliveB b := by
+  rcases shapeOf_eq (h b) with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, -, -, ha, -⟩ <;> simp [Mem.aliveB, *]
+
+theorem condVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.Expr) :
+    condVal X m₁ e = condVal X m e := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case12 e h₁ h₂ h₃ h₄ =>
+    rw [condVal.eq_5 X m₁ e h₁ h₂ h₃ h₄, condVal.eq_5 X m e h₁ h₂ h₃ h₄]
+    exact pureVal_cellsEq h e
+  | _ => simp_all [condVal, ptrVal_cellsEq h, aliveB_cellsEq h]
+
+/-- An observation keeps every condition's value (`c_exec`'s normal form
+rewrites with it, `CExec.observedLemmas`). -/
+theorem Observed.condVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) :
+    condVal X m' e = condVal X m e :=
+  condVal_cellsEq h.cellsEq e
+
+theorem condVal_of_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal X m e = some v) :
+    condVal X m e = some v := by
+  induction e using condVal.induct (X := X) (m := m) generalizing v with
+  | case5 a ty cat loc ih =>
+    obtain ⟨-, x, hx, rfl⟩ := pureVal_logNot_inv h
+    simp [condVal, ih hx]
+  | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄]; exact h
+  | _ => simp [pureVal, cmpIsInt] at h
+
+/-- **Whether `e`'s condition value is its pure value**
+(`condVal_eq_pureVal`): `e` is no pointer comparison, `&&` or `||`, nor
+`!` of one or of an operand `intTy` refuses. Otherwise its pure value is
+`none` (`pureVal_eq_none_of_condPure`). A function of `e`'s nodes down
+to its first that is not `!`, which `c_exec` tries to decide (`decide`). -/
+def condPure : Ast.Expr → Bool
+  | .mk (.cmp _ .pointer _ _ _) _ _ _ => false
+  | .mk (.logNot a) _ _ _ => intTy a.ty && condPure a
+  | .mk (.logAnd _ _) _ _ _ => false
+  | .mk (.logOr _ _) _ _ _ => false
+  | _ => true
+
+theorem condVal_eq_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} (h : condPure e = true) :
+    condVal X m e = pureVal X m e := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case5 a ty cat loc ih =>
+    simp only [condPure, Bool.and_eq_true] at h
+    simp [condVal, pureVal, h.1, ih h.2]
+  | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄]
+  | _ => simp [condPure] at h
+
+theorem pureVal_eq_none_of_condPure {X : Ctx} {m : Mem} {e : Ast.Expr} (h : condPure e = false) :
+    pureVal X m e = none := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case5 a ty cat loc ih =>
+    simp only [condPure, Bool.and_eq_false_iff] at h
+    rcases h with h | h <;> simp [pureVal, h, ih]
+  | case12 e h₁ h₂ h₃ h₄ =>
+    exfalso
+    obtain ⟨node, ty, cat, loc⟩ := e
+    cases node <;> simp [condPure] at h
+    all_goals first
+      | exact h₂ _ _ _ _ rfl | exact h₃ _ _ _ _ _ rfl | exact h₄ _ _ _ _ _ rfl
+      | (rename_i k _ _ fe; cases k <;> simp [condPure] at h; exact h₁ _ _ _ fe _ _ _ rfl)
+  | _ => simp [pureVal, cmpIsInt]
+
+theorem condVal_ptrVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} {p : Ptr} (h : condVal X m e = some v)
+    (hp : ptrVal X m e = some p) : False := by
+  induction e using condVal.induct (X := X) (m := m) generalizing v with
+  | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄] at h; exact pureVal_ptrVal h hp
+  | _ => simp [ptrVal] at hp
+
+/-- `==` or `!=` of two pointers into one live block. -/
+theorem condVal_ptrEq_inv {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat}
+    {loc : SrcPos} {v : Int} (h : condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc) = some v) :
+    (o = .eq ∨ o = .ne) ∧ ∃ bk o₁ o₂, ptrVal X m a = some (.blk bk o₁) ∧ ptrVal X m b = some (.blk bk o₂) ∧
+      m.isAlive bk ∧ v = if (o₁ == o₂) = (o == .eq) then 1 else 0 := by
+  simp only [condVal] at h
+  split at h
+  · rename_i ho
+    split at h
+    · rename_i b₁ o₁ b₂ o₂ ha hb
+      split at h
+      · rename_i hc
+        obtain ⟨rfl, hl⟩ := hc
+        cases h
+        exact ⟨ho, b₁, o₁, o₂, ha, hb, aliveB_iff.mp hl, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem condVal_logNot_inv {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {v : Int} (h : condVal X m (.mk (.logNot a) ty cat loc) = some v) :
+    ∃ x, condVal X m a = some x ∧ v = if x = 0 then 1 else 0 := by
+  simp only [condVal, Option.map_eq_some_iff] at h
+  obtain ⟨x, hx, rfl⟩ := h
+  exact ⟨x, hx, rfl⟩
+
+theorem condVal_logAnd_inv {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {v : Int} (h : condVal X m (.mk (.logAnd a b) ty cat loc) = some v) :
+    ∃ x, condVal X m a = some x ∧ (x = 0 → v = 0) ∧ (x ≠ 0 → ∃ y, condVal X m b = some y ∧ v = if y = 0 then 0 else 1) := by
+  simp only [condVal] at h
+  split at h
+  · rename_i x hx
+    refine ⟨x, hx, fun h0 => by simpa [h0] using h.symm, fun h0 => ?_⟩
+    simp only [h0, ↓reduceIte, Option.map_eq_some_iff] at h
+    obtain ⟨y, hy, rfl⟩ := h
+    exact ⟨y, hy, rfl⟩
+  · cases h
+
+theorem condVal_logOr_inv {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {v : Int} (h : condVal X m (.mk (.logOr a b) ty cat loc) = some v) :
+    ∃ x, condVal X m a = some x ∧ (x ≠ 0 → v = 1) ∧ (x = 0 → ∃ y, condVal X m b = some y ∧ v = if y = 0 then 0 else 1) := by
+  simp only [condVal] at h
+  split at h
+  · rename_i x hx
+    refine ⟨x, hx, fun h0 => by simpa [h0] using h.symm, fun h0 => ?_⟩
+    simp only [h0, ↓reduceIte, Option.map_eq_some_iff] at h
+    obtain ⟨y, hy, rfl⟩ := h
+    exact ⟨y, hy, rfl⟩
+  · cases h
+
+/-! ### Partly evaluated conditions -/
+
+/-- **`r` is the condition `e` partly evaluated**: a pure expression
+partly evaluated (`PE`), a pointer comparison whose operands are, or `!`,
+`&&` and `||` of conditions; for `&&` and `||`, also with the first
+operand done and not deciding (`seqd`), the second running. -/
+inductive CE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
+  | pure {e r} : (pureVal X m e).isSome → PE X m e r → CE X m e r
+  | src {e} : (condVal X m e).isSome → CE X m e (.src e)
+  | val {e v fp} : condVal X m e = some v → Reads fp → CE X m e (.val (.int v) fp)
+  | ptrEq {o a b fe ty cat loc ka kb} : (condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc)).isSome →
+      PE X m a ka → PE X m b kb →
+      CE X m (.mk (.cmp o .pointer a b fe) ty cat loc) (.op (.cmp o .pointer a b fe) ty [ka, kb])
+  | logNot {a ty cat loc ka} : (condVal X m (.mk (.logNot a) ty cat loc)).isSome → CE X m a ka →
+      CE X m (.mk (.logNot a) ty cat loc) (.op (.logNot a) ty [ka])
+  | logAnd {a b ty cat loc ka} : (condVal X m (.mk (.logAnd a b) ty cat loc)).isSome → CE X m a ka →
+      CE X m (.mk (.logAnd a b) ty cat loc) (.op (.logAnd a b) ty [ka])
+  | logOr {a b ty cat loc ka} : (condVal X m (.mk (.logOr a b) ty cat loc)).isSome → CE X m a ka →
+      CE X m (.mk (.logOr a b) ty cat loc) (.op (.logOr a b) ty [ka])
+  /-- `a && b` with `a` done and not 0: `b` runs. -/
+  | andR {a b ty cat loc fp kb} {x : Int} : (condVal X m (.mk (.logAnd a b) ty cat loc)).isSome →
+      condVal X m a = some x → x ≠ 0 → Reads fp → CE X m b kb →
+      CE X m (.mk (.logAnd a b) ty cat loc) (.seqd (.logAnd a b) ty fp kb)
+  /-- `a || b` with `a` done and 0: `b` runs. -/
+  | orR {a b ty cat loc fp kb} : (condVal X m (.mk (.logOr a b) ty cat loc)).isSome →
+      condVal X m a = some 0 → Reads fp → CE X m b kb →
+      CE X m (.mk (.logOr a b) ty cat loc) (.seqd (.logOr a b) ty fp kb)
+
+theorem CE.isSome {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : (condVal X m e).isSome := by
+  cases h with
+  | pure hv => obtain ⟨v, hv⟩ := isSome_iff.mp hv; simp [condVal_of_pureVal hv]
+  | val hv => simp [hv]
+  | _ => assumption
+
+/-- A condition stays one in a memory with the same cells. -/
+theorem CE.cellsEq {X : Ctx} {m' m : Mem} (hc : CellsEq m' m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
+    CE X m' e r := by
+  have hv := condVal_cellsEq (X := X) hc
+  induction h with
+  | pure hp he => exact .pure (by rw [pureVal_cellsEq hc]; exact hp) (he.liveAlike hc.liveAlike)
+  | src hs => exact .src (by rw [hv]; exact hs)
+  | val hs hf => exact .val (by rw [hv]; exact hs) hf
+  | ptrEq hs ha hb => exact .ptrEq (by rw [hv]; exact hs) (ha.liveAlike hc.liveAlike) (hb.liveAlike hc.liveAlike)
+  | logNot hs _ ih => exact .logNot (by rw [hv]; exact hs) ih
+  | logAnd hs _ ih => exact .logAnd (by rw [hv]; exact hs) ih
+  | logOr hs _ ih => exact .logOr (by rw [hv]; exact hs) ih
+  | andR hs hx h0 hf _ ih => exact .andR (by rw [hv]; exact hs) (by rw [hv]; exact hx) h0 hf ih
+  | orR hs hx hf _ ih => exact .orR (by rw [hv]; exact hs) (by rw [hv]; exact hx) hf ih
+
+theorem CE.observed {X : Ctx} {m m' : Mem} (ho : Observed m m') {e : Ast.Expr} {r : RExpr} (h : CE X m e r) :
+    CE X m' e r := h.cellsEq ho.cellsEq
+
+/-! ### The work left in a condition -/
+
+/-- The work left in a condition not yet started. -/
+def cw : Ast.Expr → Nat
+  | .mk (.logAnd a b) _ _ _ => cw a + cw b + 3
+  | .mk (.logOr a b) _ _ _ => cw a + cw b + 3
+  | .mk (.logNot a) _ _ _ => cw a + 2
+  | e => ew e
+
+mutual
+/-- The work left in a partly evaluated condition: `W`, with the work
+of the second operand of `&&` and `||` counted before it starts. -/
+def Wc : RExpr → Nat
+  | .src e => cw e
+  | .op (.logAnd _ b) _ kids => Wcl kids + cw b + 2
+  | .op (.logOr _ b) _ kids => Wcl kids + cw b + 2
+  | .op _ _ kids => Wcl kids + 1
+  | .seqd _ _ _ e => Wc e + 1
+  | .pend _ e => Wc e + 1
+  | _ => 0
+
+def Wcl : List RExpr → Nat
+  | [] => 0
+  | k :: ks => Wc k + Wcl ks
+end
+
+theorem cw_eq_ew {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : cw e = ew e := by
+  induction e using cw.induct with
+  | case3 a ty cat loc ih =>
+    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩
+    · obtain ⟨v, hv⟩ := isSome_iff.mp hv
+      obtain ⟨-, x, hx, -⟩ := pureVal_logNot_inv hv
+      simp [cw, ew, ih (.inl (by simp [hx]))]
+    · cases h
+    · simp [ptrVal] at hv
+    · cases h
+  | case4 e h₁ h₂ h₃ => rw [cw.eq_4 e h₁ h₂ h₃]
+  | _ =>
+    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩
+    · simp [pureVal] at hv
+    · cases h
+    · simp [ptrVal] at hv
+    · cases h
+
+theorem PE.wc {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : Wc r = W r := by
+  induction h with
+  | src hg => simp [Wc, W, cw_eq_ew hg]
+  | val | loc | ptr | dloc => simp [Wc, W]
+  | arith _ _ _ iha ihb => simp [Wc, Wcl, W, Wl, iha, ihb]
+  | cmp _ _ _ iha ihb => simp [Wc, Wcl, W, Wl, iha, ihb]
+  | ptrAdd _ _ _ iha ihb => simp [Wc, Wcl, W, Wl, iha, ihb]
+  | _ => simp [Wc, Wcl, W, Wl, *]
+
+theorem Wcl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : Wc k' < Wc k) :
+    Wcl (kids.set i k') < Wcl kids := by
+  induction kids generalizing i with
+  | nil => simp at hk
+  | cons x xs ih =>
+    cases i with
+    | zero => simp at hk; subst hk; simp [Wcl]; omega
+    | succ i => simp at hk; have := ih hk; simp [Wcl]; omega
+
+/-- A step at a position decreases the work of the whole. -/
+theorem plug_Wc {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') (h : Wc x < Wc r₀) : Wc r' < Wc r := by
+  induction hp with
+  | here => exact h
+  | @kid n _ _ _ _ _ _ _ hk _ ih =>
+    have := Wcl_set hk (ih h)
+    cases n <;> simp only [Wc] <;> omega
+  | seqd _ ih => simp only [Wc]; have := ih h; omega
+  | pend _ ih => simp only [Wc]; have := ih h; omega
+
+/-! ### Shapes -/
+
+/-- A condition with a value is a pure expression or one of the forms
+`condVal` looks into. -/
+theorem condVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : condVal X m e = some v) :
+    pureVal X m e = some v ∨ (∃ o a b fe ty cat loc, e = .mk (.cmp o .pointer a b fe) ty cat loc) ∨
+      (∃ a ty cat loc, e = .mk (.logNot a) ty cat loc) ∨ (∃ a b ty cat loc, e = .mk (.logAnd a b) ty cat loc) ∨
+      ∃ a b ty cat loc, e = .mk (.logOr a b) ty cat loc := by
+  induction e using condVal.induct (X := X) (m := m) generalizing v with
+  | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄] at h; exact .inl h
+  | case5 => exact .inr (.inr (.inl ⟨_, _, _, _, rfl⟩))
+  | case6 | case7 | case8 => exact .inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl⟩)))
+  | case9 | case10 | case11 => exact .inr (.inr (.inr (.inr ⟨_, _, _, _, _, rfl⟩)))
+  | _ => exact .inr (.inl ⟨_, _, _, _, _, _, _, rfl⟩)
+
+theorem reads_settle {fp : Footprint} (h : Reads fp) : Reads fp.settle := by
+  intro t ht
+  simp only [Footprint.settle, List.mem_map] at ht
+  obtain ⟨t', ht', rfl⟩ := ht
+  exact h t' ht'
+
+theorem CE.not_pend {X : Ctx} {m : Mem} {e : Ast.Expr} {st : PendStore} {r : RExpr} (h : CE X m e (.pend st r)) :
+    False := by
+  cases h with
+  | pure _ hp => exact hp.not_pend
+
+theorem CE.not_pend' {X : Ctx} {m : Mem} {e : Ast.Expr} {k r : RExpr} {i : Nat} {st : PendStore} (h : CE X m e k)
+    (hi : [k][i]? = some (.pend st r)) : False := by
+  have := getElem_singleton_pend hi; subst this; exact h.not_pend
+
+/-- A done condition is its value. -/
+theorem CE.done_val {X : Ctx} {m : Mem} {e : Ast.Expr} {k : RExpr} (h : CE X m e k) (hd : k.done.isSome) :
+    ∃ v fp, condVal X m e = some v ∧ Reads fp ∧ k = .val (.int v) fp := by
+  cases h with
+  | pure hv hp =>
+    obtain ⟨v, fp, hv', hf, rfl⟩ := hp.done_val hd hv
+    exact ⟨v, fp, condVal_of_pureVal hv', hf, rfl⟩
+  | val hv hf => exact ⟨_, _, hv, hf, rfl⟩
+  | _ => simp [RExpr.done] at hd
+
+theorem CE.val_inv {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Val} {fp : Footprint} (h : CE X m e (.val v fp)) :
+    ∃ x, v = .int x ∧ condVal X m e = some x ∧ Reads fp := by
+  obtain ⟨x, fp', hx, hf, he⟩ := h.done_val (by simp [RExpr.done])
+  cases he
+  exact ⟨x, rfl, hx, hf⟩
+
+/-- **A position of a partly evaluated condition** is a partly evaluated
+pure subexpression, or a condition; putting one back gives a partly
+evaluated condition, for a condition also in an observed memory. -/
+theorem plug_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') :
+    ∀ {e}, CE X m e r → ∃ e₀, (PE X m e₀ r₀ ∧ (PE X m e₀ x → CE X m e r')) ∨
+      (CE X m e₀ r₀ ∧ ∀ m', Observed m m' → CE X m' e₀ x → CE X m' e r') := by
+  induction hp with
+  | here => intro e he; exact ⟨e, .inr ⟨he, fun _ _ hx => hx⟩⟩
+  | @kid n ty kids i k r₀ x k' hk hp' ih =>
+    intro e he
+    cases he with
+    | pure hv hpe =>
+      obtain ⟨e₀, h1, h2⟩ := plug_PE (.kid hk hp') hpe
+      exact ⟨e₀, .inl ⟨h1, fun hx => .pure hv (h2 hx)⟩⟩
+    | ptrEq hs ha hb =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, h1, h2⟩ := plug_PE hp' ha
+        exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.ptrEq hs (h2 hx) hb⟩⟩
+      | 1, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, h1, h2⟩ := plug_PE hp' hb
+        exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.ptrEq hs ha (h2 hx)⟩⟩
+    | logNot hs hk₀ =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
+        · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logNot hs (h2 hx)⟩⟩
+        · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
+          simpa using CE.logNot (by rw [condVal_cellsEq ho.cellsEq]; exact hs) (h2 m' ho hx)
+    | logAnd hs hk₀ =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
+        · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logAnd hs (h2 hx)⟩⟩
+        · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
+          simpa using CE.logAnd (by rw [condVal_cellsEq ho.cellsEq]; exact hs) (h2 m' ho hx)
+    | logOr hs hk₀ =>
+      match i, hk with
+      | 0, hk =>
+        simp at hk; subst hk
+        obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
+        · exact ⟨e₀, .inl ⟨h1, fun hx => by simpa using CE.logOr hs (h2 hx)⟩⟩
+        · refine ⟨e₀, .inr ⟨h1, fun m' ho hx => ?_⟩⟩
+          simpa using CE.logOr (by rw [condVal_cellsEq ho.cellsEq]; exact hs) (h2 m' ho hx)
+  | @seqd n ty fp k r₀ x k' hp' ih =>
+    intro e he
+    cases he with
+    | pure hv hpe =>
+      obtain ⟨e₀, h1, h2⟩ := plug_PE (.seqd hp') hpe
+      exact ⟨e₀, .inl ⟨h1, fun hx => .pure hv (h2 hx)⟩⟩
+    | andR hs hx h0 hf hk₀ =>
+      obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
+      · exact ⟨e₀, .inl ⟨h1, fun hx' => .andR hs hx h0 hf (h2 hx')⟩⟩
+      · refine ⟨e₀, .inr ⟨h1, fun m' ho hx' => ?_⟩⟩
+        have hc := condVal_cellsEq (X := X) ho.cellsEq
+        exact .andR (by rw [hc]; exact hs) (by rw [hc]; exact hx) h0 hf (h2 m' ho hx')
+    | orR hs hx hf hk₀ =>
+      obtain ⟨e₀, ⟨h1, h2⟩ | ⟨h1, h2⟩⟩ := ih hk₀
+      · exact ⟨e₀, .inl ⟨h1, fun hx' => .orR hs hx hf (h2 hx')⟩⟩
+      · refine ⟨e₀, .inr ⟨h1, fun m' ho hx' => ?_⟩⟩
+        have hc := condVal_cellsEq (X := X) ho.cellsEq
+        exact .orR (by rw [hc]; exact hs) (by rw [hc]; exact hx) hf (h2 m' ho hx')
+  | pend hp' =>
+    intro e he
+    cases he with
+    | pure hv hpe =>
+      obtain ⟨e₀, h1, h2⟩ := plug_PE (.pend hp') hpe
+      exact ⟨e₀, .inl ⟨h1, fun hx => .pure hv (h2 hx)⟩⟩
+
+theorem plugRet_CE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r₀ x r') :
+    ∀ {e}, CE X m e r → ∃ e₀, PE X m e₀ r₀ ∨ CE X m e₀ r₀ := by
+  induction hp with
+  | here => intro e he; exact ⟨e, .inr he⟩
+  | @kid n ty kids i k r₀ x k' hk hp' ih =>
+    intro e he
+    cases he with
+    | pure hv hpe => obtain ⟨e₀, h⟩ := plugRet_PE (.kid hk hp') hpe; exact ⟨e₀, .inl h⟩
+    | ptrEq hs ha hb =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; obtain ⟨e₀, h⟩ := plugRet_PE hp' ha; exact ⟨e₀, .inl h⟩
+      | 1, hk => simp at hk; subst hk; obtain ⟨e₀, h⟩ := plugRet_PE hp' hb; exact ⟨e₀, .inl h⟩
+    | logNot _ hk₀ => match i, hk with | 0, hk => simp at hk; subst hk; exact ih hk₀
+    | logAnd _ hk₀ => match i, hk with | 0, hk => simp at hk; subst hk; exact ih hk₀
+    | logOr _ hk₀ => match i, hk with | 0, hk => simp at hk; subst hk; exact ih hk₀
+  | seqd hp' ih =>
+    intro e he
+    cases he with
+    | pure hv hpe => obtain ⟨e₀, h⟩ := plugRet_PE (.seqd hp') hpe; exact ⟨e₀, .inl h⟩
+    | andR _ _ _ _ hk₀ => exact ih hk₀
+    | orR _ _ _ hk₀ => exact ih hk₀
+  | pend hp' =>
+    intro e he
+    cases he with
+    | pure hv hpe => obtain ⟨e₀, h⟩ := plugRet_PE (.pend hp') hpe; exact ⟨e₀, .inl h⟩
+
+/-! ### Steps of the redexes -/
+
+theorem ptrEq_sameBlock_inv {m : Mem} {b : BlockId} {o₁ o₂ : Nat} {r : Bool}
+    (h : m.PtrEq (.blk b o₁) (.blk b o₂) r) : r = (o₁ == o₂) := by
+  cases h with
+  | sameBlock => rfl
+  | known _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
+  | unknownNe _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
+  | unknownMay _ _ hn => exact absurd ⟨rfl, rfl⟩ (hn b o₁ o₂)
+
+/-- The step of a condition not yet started. -/
+theorem red_srcC {X : Ctx} {m : Mem} {e : Ast.Expr} (hs : (condVal X m e).isSome) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.src e) m r' m') : Observed m m' ∧ CE X m' e r' ∧ Wc r' < Wc (.src e) := by
+  by_cases hp : (pureVal X m e).isSome
+  · obtain ⟨rfl, hx, hw⟩ := red_src (.inl hp) hr
+    refine ⟨.refl _, .pure hp hx, ?_⟩
+    rw [hx.wc]; simpa [Wc, cw_eq_ew (.inl hp)] using hw
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  rcases condVal_cases hv with hv' | ⟨o, a, b, fe, ty, cat, loc, rfl⟩ | ⟨a, ty, cat, loc, rfl⟩ |
+    ⟨a, b, ty, cat, loc, rfl⟩ | ⟨a, b, ty, cat, loc, rfl⟩
+  · simp [hv'] at hp
+  · obtain ⟨-, bk, o₁, o₂, ha, hb, -⟩ := condVal_ptrEq_inv hv
+    cases hr with
+    | unfold hk =>
+      simp only [kidsOf, Option.some.injEq] at hk; subst hk
+      refine ⟨.refl _, .ptrEq hs (.src (good_of_ptrVal ha)) (.src (good_of_ptrVal hb)), ?_⟩
+      simp [Wc, Wcl, cw, ew, cw_eq_ew (good_of_ptrVal ha), cw_eq_ew (good_of_ptrVal hb)]
+    | _ => simp_all [vmKids]
+  · obtain ⟨x, hx, -⟩ := condVal_logNot_inv hv
+    cases hr with
+    | unfold hk =>
+      simp only [kidsOf, Option.some.injEq] at hk; subst hk
+      exact ⟨.refl _, .logNot hs (.src (by simp [hx])), by simp [Wc, Wcl, cw]⟩
+    | _ => simp_all [vmKids]
+  · obtain ⟨x, hx, -⟩ := condVal_logAnd_inv hv
+    cases hr with
+    | unfold hk =>
+      simp only [kidsOf, Option.some.injEq] at hk; subst hk
+      exact ⟨.refl _, .logAnd hs (.src (by simp [hx])), by simp [Wc, Wcl, cw]⟩
+    | _ => simp_all [vmKids]
+  · obtain ⟨x, hx, -⟩ := condVal_logOr_inv hv
+    cases hr with
+    | unfold hk =>
+      simp only [kidsOf, Option.some.injEq] at hk; subst hk
+      exact ⟨.refl _, .logOr hs (.src (by simp [hx])), by simp [Wc, Wcl, cw]⟩
+    | _ => simp_all [vmKids]
+
+/-- The step of a pointer comparison: `Red.ptrEq`, which observes. -/
+theorem red_ptrEqC {X : Ctx} {m : Mem} {o : CmpOp} {a b : Ast.Expr} {fe : Bool} {ty : QualType} {cat : ValueCat}
+    {loc : SrcPos} {ka kb : RExpr} (hs : (condVal X m (.mk (.cmp o .pointer a b fe) ty cat loc)).isSome)
+    (ha : PE X m a ka) (hb : PE X m b kb) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.cmp o .pointer a b fe) ty [ka, kb]) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.cmp o .pointer a b fe) ty cat loc) r' ∧
+      Wc r' < Wc (.op (.cmp o .pointer a b fe) ty [ka, kb]) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨ho, bk, o₁, o₂, hpa, hpb, hal, rfl⟩ := condVal_ptrEq_inv hv
+  cases hr
+  case ptrEq hpq =>
+    obtain ⟨hpa', hfa⟩ := ha.ptr_inv
+    obtain ⟨hpb', hfb⟩ := hb.ptr_inv
+    rw [hpa] at hpa'; cases hpa'
+    rw [hpb] at hpb'; cases hpb'
+    have hr₀ := ptrEq_sameBlock_inv (by simpa [Mem.norm] using hpq)
+    subst hr₀
+    have ho' : Observed m (m.observe (m.norm (.blk bk o₁)) (m.norm (.blk bk o₂)) (o₁ == o₂)) :=
+      Observed.observe hal o₁ o₂
+    exact ⟨ho', .val ((condVal_cellsEq ho'.cellsEq _).trans hv) (reads_append hfa hfb), by simp [Wc, Wcl]⟩
+  case ptrRel => rcases ho with rfl | rfl <;> simp_all
+  case cmpNullptr =>
+    cases ha with
+    | val hv' => exact (pureVal_ptrVal hv' hpa).elim
+    | ptr hp' => rw [hpa] at hp'; cases hp'; simp_all [NullVal]
+  case pendLift => exact (getElem_pair_pend ha hb ‹_›).elim
+  all_goals simp_all [cmpIsInt, cmpFltOf, cmpCplxOf, storeLhs, compoundLhs, vmStride, Ast.Expr.ty]
+
+theorem red_logNotC {X : Ctx} {m : Mem} {a : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka : RExpr}
+    (hs : (condVal X m (.mk (.logNot a) ty cat loc)).isSome) (hk : CE X m a ka) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.logNot a) ty [ka]) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.logNot a) ty cat loc) r' ∧ Wc r' < Wc (.op (.logNot a) ty [ka]) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨x, hx, rfl⟩ := condVal_logNot_inv hv
+  cases hr
+  case logNot ht =>
+    obtain ⟨x', rfl, hx', hf⟩ := hk.val_inv
+    rw [hx] at hx'; cases hx'
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    refine ⟨.refl _, .val (by rw [hv]; by_cases h0 : x = 0 <;> simp [h0]) hf, by simp [Wc]⟩
+  case pendLift => exact (hk.not_pend' ‹_›).elim
+  all_goals simp_all [storeLhs, Ast.Expr.ty]
+
+theorem red_logAndC {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka : RExpr}
+    (hs : (condVal X m (.mk (.logAnd a b) ty cat loc)).isSome) (hk : CE X m a ka) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.logAnd a b) ty [ka]) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.logAnd a b) ty cat loc) r' ∧ Wc r' < Wc (.op (.logAnd a b) ty [ka]) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨x, hx, h0, h1⟩ := condVal_logAnd_inv hv
+  cases hr
+  case logAndL ht =>
+    obtain ⟨x', rfl, hx', hf⟩ := hk.val_inv
+    rw [hx] at hx'; cases hx'
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    by_cases hx0 : x = 0
+    · subst hx0
+      exact ⟨.refl _, .val (by rw [hv, h0 rfl]) (reads_settle hf), by simp [Wc, Wcl]⟩
+    · obtain ⟨y, hy, -⟩ := h1 hx0
+      simp only [hx0, bne_iff_ne, ne_eq, not_false_eq_true, ↓reduceIte]
+      exact ⟨.refl _, .andR hs hx hx0 (reads_settle hf) (.src (by simp [hy])), by simp [Wc, Wcl]⟩
+  all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+
+theorem red_logOrC {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {ka : RExpr}
+    (hs : (condVal X m (.mk (.logOr a b) ty cat loc)).isSome) (hk : CE X m a ka) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.op (.logOr a b) ty [ka]) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.logOr a b) ty cat loc) r' ∧ Wc r' < Wc (.op (.logOr a b) ty [ka]) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨x, hx, h0, h1⟩ := condVal_logOr_inv hv
+  cases hr
+  case logOrL ht =>
+    obtain ⟨x', rfl, hx', hf⟩ := hk.val_inv
+    rw [hx] at hx'; cases hx'
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    by_cases hx0 : x = 0
+    · subst hx0
+      obtain ⟨y, hy, -⟩ := h1 rfl
+      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨.refl _, .orR hs hx (reads_settle hf) (.src (by simp [hy])), by simp [Wc, Wcl]⟩
+    · simp only [hx0, bne_iff_ne, ne_eq, not_false_eq_true, ↓reduceIte]
+      exact ⟨.refl _, .val (by rw [hv, h0 hx0]) (reads_settle hf), by simp [Wc, Wcl]⟩
+  all_goals simp_all [storeLhs, liftThrough, Ast.Expr.ty]
+
+theorem red_andRC {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {fp : Footprint} {kb : RExpr} {x : Int} (hs : (condVal X m (.mk (.logAnd a b) ty cat loc)).isSome)
+    (hx : condVal X m a = some x) (hx0 : x ≠ 0) (hf : Reads fp) (hk : CE X m b kb) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.seqd (.logAnd a b) ty fp kb) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.logAnd a b) ty cat loc) r' ∧ Wc r' < Wc (.seqd (.logAnd a b) ty fp kb) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨x', hx', -, h1⟩ := condVal_logAnd_inv hv
+  rw [hx] at hx'; cases hx'
+  obtain ⟨y, hy, rfl⟩ := h1 hx0
+  cases hr
+  case logR ht =>
+    obtain ⟨y', rfl, hy', hf'⟩ := hk.val_inv
+    rw [hy] at hy'; cases hy'
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    refine ⟨.refl _, .val (by rw [hv]; by_cases h0 : y = 0 <;> simp [h0]) (reads_append hf hf'), by simp [Wc]⟩
+  case pendLiftSeqd => exact hk.not_pend.elim
+  all_goals simp_all
+
+theorem red_orRC {X : Ctx} {m : Mem} {a b : Ast.Expr} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    {fp : Footprint} {kb : RExpr} (hs : (condVal X m (.mk (.logOr a b) ty cat loc)).isSome)
+    (hx : condVal X m a = some 0) (hf : Reads fp) (hk : CE X m b kb) {r' : RExpr} {m' : Mem}
+    (hr : Red X (.seqd (.logOr a b) ty fp kb) m r' m') :
+    Observed m m' ∧ CE X m' (.mk (.logOr a b) ty cat loc) r' ∧ Wc r' < Wc (.seqd (.logOr a b) ty fp kb) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp hs
+  obtain ⟨x', hx', -, h1⟩ := condVal_logOr_inv hv
+  rw [hx] at hx'; cases hx'
+  obtain ⟨y, hy, rfl⟩ := h1 rfl
+  cases hr
+  case logR ht =>
+    obtain ⟨y', rfl, hy', hf'⟩ := hk.val_inv
+    rw [hy] at hy'; cases hy'
+    simp only [truth, Option.some.injEq] at ht; subst ht
+    refine ⟨.refl _, .val (by rw [hv]; by_cases h0 : y = 0 <;> simp [h0]) (reads_append hf hf'), by simp [Wc]⟩
+  case pendLiftSeqd => exact hk.not_pend.elim
+  all_goals simp_all
+
+/-- **The steps of a partly evaluated condition**: each ends in an
+observed memory, keeps the invariant and decreases the work. -/
+theorem red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) {r' : RExpr} {m' : Mem}
+    (hr : Red X r m r' m') : Observed m m' ∧ CE X m' e r' ∧ Wc r' < Wc r := by
+  cases h with
+  | pure hv hpe =>
+    obtain ⟨rfl, hx, hw⟩ := red_PE hpe hr
+    exact ⟨.refl _, .pure hv hx, by rw [hx.wc, hpe.wc]; exact hw⟩
+  | src hs => exact red_srcC hs hr
+  | val => cases hr
+  | ptrEq hs ha hb => exact red_ptrEqC hs ha hb hr
+  | logNot hs hk => exact red_logNotC hs hk hr
+  | logAnd hs hk => exact red_logAndC hs hk hr
+  | logOr hs hk => exact red_logOrC hs hk hr
+  | andR hs hx hx0 hf hk => exact red_andRC hs hx hx0 hf hk hr
+  | orR hs hx hf hk => exact red_orRC hs hx hf hk hr
+
+/-- A step at a position of a partly evaluated condition. -/
+theorem plug_red_CE {X : Ctx} {m m' : Mem} {e : Ast.Expr} {r r₀ x r' : RExpr} (h : CE X m e r)
+    (hp : Plug r r₀ x r') (hr : Red X r₀ m x m') : Observed m m' ∧ CE X m' e r' ∧ Wc r' < Wc r := by
+  obtain ⟨e₀, ⟨he₀, back⟩ | ⟨he₀, back⟩⟩ := plug_CE hp h
+  · obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hr
+    exact ⟨.refl _, back hx, plug_Wc hp (by rw [hx.wc, he₀.wc]; exact hw)⟩
+  · obtain ⟨ho, hx, hw⟩ := red_CE he₀ hr
+    exact ⟨ho, back _ ho hx, plug_Wc hp hw⟩
+
+/-! ### Progress -/
+
+/-- **A redex of the slice in a partly evaluated condition has a step**,
+also in a memory with the same cells. -/
+theorem progress_CE {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.Expr} {r : RExpr} (h : CE X m e r)
+    (hs : RedInSlice X.L.target r) : ∃ r' m', Red X r m₁ r' m' := by
+  cases h with
+  | pure _ hp => exact progress_slice hce hp hs
+  | src => simp [RedInSlice] at hs
+  | val => simp [RedInSlice] at hs
+  | ptrEq hv ha hb =>
+    obtain ⟨v, hv⟩ := isSome_iff.mp hv
+    obtain ⟨ho, bk, o₁, o₂, hpa, hpb, hal, -⟩ := condVal_ptrEq_inv hv
+    obtain ⟨pa, fa, hpa', hfa, rfl⟩ := ha.done_ptr (hs.1 _ (by simp)) (by simp [hpa])
+    obtain ⟨pb, fb, hpb', hfb, rfl⟩ := hb.done_ptr (hs.1 _ (by simp)) (by simp [hpb])
+    rw [hpa] at hpa'; cases hpa'
+    rw [hpb] at hpb'; cases hpb'
+    have hal₁ : m₁.isAlive bk := aliveB_iff.mp (by rw [aliveB_cellsEq hce]; exact aliveB_iff.mpr hal)
+    exact ⟨_, _, .ptrEq ho (noConflict_reads (by simp [hfa, hfb])) (Mem.PtrEq.sameBlock hal₁)⟩
+  | logNot _ hk =>
+    obtain ⟨x, fp, -, -, rfl⟩ := hk.done_val (hs.1 _ (by simp))
+    exact ⟨_, _, .logNot (t := x != 0) rfl⟩
+  | logAnd _ hk =>
+    obtain ⟨x, fp, -, -, rfl⟩ := hk.done_val (hs.1 _ (by simp))
+    exact ⟨_, _, .logAndL (t := x != 0) rfl⟩
+  | logOr _ hk =>
+    obtain ⟨x, fp, -, -, rfl⟩ := hk.done_val (hs.1 _ (by simp))
+    exact ⟨_, _, .logOrL (t := x != 0) rfl⟩
+  | andR _ _ _ _ hk =>
+    obtain ⟨y, fp, -, -, rfl⟩ := hk.done_val hs
+    exact ⟨_, _, .logR (t := y != 0) (.inl ⟨_, _, rfl⟩) rfl⟩
+  | orR _ _ _ hk =>
+    obtain ⟨y, fp, -, -, rfl⟩ := hk.done_val hs
+    exact ⟨_, _, .logR (t := y != 0) (.inr ⟨_, _, rfl⟩) rfl⟩
+
+/-- **A partly evaluated condition that is not done has a redex with a
+step.** -/
+theorem exists_red_CE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) (hd : r.done = none) :
+    ∃ r₀ x r' m', Plug r r₀ x r' ∧ Red X r₀ m x m' := by
+  induction h with
+  | pure _ hp =>
+    obtain ⟨r₀, x, r', hpl, -, hr⟩ := exists_red hp hd
+    exact ⟨r₀, x, r', m, hpl, hr⟩
+  | @src e hs =>
+    by_cases hp : (pureVal X m e).isSome
+    · obtain ⟨r', hr⟩ := src_red (.inl hp)
+      exact ⟨_, _, _, _, .here, hr⟩
+    obtain ⟨v, hv⟩ := isSome_iff.mp hs
+    rcases condVal_cases hv with hv' | ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, _, rfl⟩ |
+      ⟨_, _, _, _, _, rfl⟩
+    · simp [hv'] at hp
+    all_goals exact ⟨_, _, _, _, .here, .unfold rfl⟩
+  | val => simp [RExpr.done] at hd
+  | @ptrEq o a b fe ty cat loc ka kb hv ha hb =>
+    cases hda : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', hpl, -, hr⟩ := exists_red ha hda
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
+    | some fa =>
+      cases hdb : kb.done with
+      | none =>
+        obtain ⟨r₀, x, r', hpl, -, hr⟩ := exists_red hb hdb
+        exact ⟨r₀, x, _, _, .kid (i := 1) rfl hpl, hr⟩
+      | some fb =>
+        obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.ptrEq hv ha hb)
+          ⟨by intro k hk; simp at hk; rcases hk with rfl | rfl <;> simp [hda, hdb], .inr (.inl rfl)⟩
+        exact ⟨_, _, _, _, .here, hr⟩
+  | @logNot a ty cat loc ka hv hk ih =>
+    cases hdk : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
+    | some fp =>
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logNot hv hk)
+        ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
+      exact ⟨_, _, _, _, .here, hr⟩
+  | @logAnd a b ty cat loc ka hv hk ih =>
+    cases hdk : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
+    | some fp =>
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logAnd hv hk)
+        ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
+      exact ⟨_, _, _, _, .here, hr⟩
+  | @logOr a b ty cat loc ka hv hk ih =>
+    cases hdk : ka.done with
+    | none =>
+      obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, _, .kid (i := 0) rfl hpl, hr⟩
+    | some fp =>
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.logOr hv hk)
+        ⟨by intro k hk; simp at hk; subst hk; simp [hdk], by simp [NodeInSlice]⟩
+      exact ⟨_, _, _, _, .here, hr⟩
+  | andR hv hx hx0 hf hk ih =>
+    cases hdk : RExpr.done _ with
+    | none =>
+      obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, _, .seqd hpl, hr⟩
+    | some fp =>
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.andR hv hx hx0 hf hk) (by simp [RedInSlice, hdk])
+      exact ⟨_, _, _, _, .here, hr⟩
+  | orR hv hx hf hk ih =>
+    cases hdk : RExpr.done _ with
+    | none =>
+      obtain ⟨r₀, x, r', m', hpl, hr⟩ := ih hdk
+      exact ⟨r₀, x, _, _, .seqd hpl, hr⟩
+    | some fp =>
+      obtain ⟨r', m', hr⟩ := progress_CE (cellsEq_refl m) (.orR hv hx hf hk) (by simp [RedInSlice, hdk])
+      exact ⟨_, _, _, _, .here, hr⟩
+
+/-! ### No conflicts, no undefined behaviour -/
+
+theorem CE.reads {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : Reads r.touched := by
+  induction h with
+  | pure _ hp => exact hp.reads
+  | src => exact reads_nil
+  | val _ hf => exact hf
+  | ptrEq _ ha hb => simpa [RExpr.touched, touchedList] using reads_append ha.reads hb.reads
+  | logNot _ _ ih => simpa [RExpr.touched, touchedList] using ih
+  | logAnd _ _ ih => simpa [RExpr.touched, touchedList] using ih
+  | logOr _ _ ih => simpa [RExpr.touched, touchedList] using ih
+  | andR _ _ _ hf _ ih => simpa [RExpr.touched] using reads_append hf ih
+  | orR _ _ hf _ ih => simpa [RExpr.touched] using reads_append hf ih
+
+theorem CE.kids_reads {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (h : CE X m e (.op n ty kids)) : ∀ k ∈ kids, Reads k.touched := by
+  cases h with
+  | pure _ hp => exact hp.kids_reads
+  | ptrEq _ ha hb =>
+    intro k h; simp at h; rcases h with rfl | rfl
+    · exact ha.reads
+    · exact hb.reads
+  | logNot _ hk => intro k h; simp at h; subst h; exact hk.reads
+  | logAnd _ hk => intro k h; simp at h; subst h; exact hk.reads
+  | logOr _ hk => intro k h; simp at h; subst h; exact hk.reads
+
+theorem CE.not_exprConflict {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : ¬ ExprConflict r := by
+  rintro ⟨n, ty, kids, r', e', hp, hc⟩
+  obtain ⟨i, j, ki, kj, -, hi, hj, hcf⟩ := hc.of_unseq
+  obtain ⟨e₀, ⟨he₀, -⟩ | ⟨he₀, -⟩⟩ := plug_CE hp h
+  · exact conflict_reads (he₀.kids_reads _ (List.mem_of_getElem? hi)) (he₀.kids_reads _ (List.mem_of_getElem? hj)) hcf
+  · exact conflict_reads (he₀.kids_reads _ (List.mem_of_getElem? hi)) (he₀.kids_reads _ (List.mem_of_getElem? hj)) hcf
+
+theorem CE.not_redUB {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE X m e r) : ¬ RedUB X r m := by
+  have hpr : ∀ m₁, CellsEq m₁ m → RedInSlice X.L.target r → ∃ r' m', Red X r m₁ r' m' :=
+    fun m₁ hc hs => progress_CE hc h hs
+  intro hu
+  cases h with
+  | pure _ hp => exact hp.not_redUB hu
+  | _ =>
+    cases hu
+    all_goals first
+      | exact ‹¬ ∃ _ _, _› (hpr _ (cellsEq_revealMore ‹_›) ‹_›)
+      | (cases ‹BFRedex _ _›; done)
+      | simp_all [RedReadsChar, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs]
+
+theorem CE.inert {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r) :
+    Inert L a m r := by
+  have hub := h.not_redUB
+  have hsl := progress_CE (cellsEq_refl m) h
+  cases h with
+  | pure _ hp => exact hp.inert
+  | _ =>
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hub, hsl⟩
+    all_goals first
+      | rfl
+      | (intro _ _ _ _ _ _ he; cases he; done)
+      | (intro _ _ _ _ _ _ he; cases he; simp [condVal, pureVal] at *; done)
+      | (intro _ _ _ _ hv; cases hv; done)
+      | (intro _ _ _ _ _ hv; cases hv; done)
+      | (intro _ _ _ _ _ _ hv; cases hv; done)
+      | (intro _ _ hv; cases hv; done)
+      | (intro _ _ _ he; cases he; simp [AggNodeIn]; done)
+      | (intro _ _ _ he; cases he; done)
+      | simp [VolRedex, AtomicRedex, AtomicNodeIn, VolRMWRedex]
+
+/-- Every redex position of a partly evaluated condition is inert. -/
+theorem CE.inert_at {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r)
+    {r₀ x r' : RExpr} (hp : Plug r r₀ x r') : Inert L a m r₀ := by
+  obtain ⟨e₀, ⟨he₀, -⟩ | ⟨he₀, -⟩⟩ := plug_CE hp h
+  · exact he₀.inert
+  · exact he₀.inert
+
+theorem CE.inert_ret {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : CE ⟨L, a⟩ m e r)
+    {r₀ x r' : RExpr} (hp : PlugRet r r₀ x r') : Inert L a m r₀ := by
+  obtain ⟨e₀, he₀ | he₀⟩ := plugRet_CE hp h
+  · exact he₀.inert
+  · exact he₀.inert
+
+/-! ### Evaluating a condition -/
+
+/-- **The steps of a partly evaluated condition**: silent, ending in an
+observed memory, with a partly evaluated condition of less work. -/
+theorem step_CE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r : RExpr} {c : ExprCont}
+    {k : Cont} {a : Act} {stk : List Frame} {m : Mem} (h : CE ⟨L, a⟩ m e r) (hd : r.done = none)
+    (hc : NotAsm c) {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    l = none ∧ ∃ r' m', s = .expr r' c k a stk m' ∧ Observed m m' ∧ CE ⟨L, a⟩ m' e r' ∧ Wc r' < Wc r := by
+  obtain ⟨rfl, r₀, x, r', m', hp, hr, rfl⟩ :=
+    step_inert (fun _ _ _ hp => h.inert_at hp) (fun _ _ _ hp => h.inert_ret hp) h.not_exprConflict hd hc hs
+  obtain ⟨ho, hx, hw⟩ := plug_red_CE h hp hr
+  exact ⟨rfl, r', m', rfl, ho, hx, hw⟩
+
+/-- **A partly evaluated condition has a step.** -/
+theorem step_CE_exists {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r : RExpr} {c : ExprCont}
+    {k : Cont} {a : Act} {stk : List Frame} {m : Mem} (h : CE ⟨L, a⟩ m e r) (hd : r.done = none) :
+    ∃ s, Step L E log (.expr r c k a stk m) none s := by
+  obtain ⟨r₀, x, r', m', hp, hr⟩ := exists_red_CE h hd
+  refine ⟨.expr r' c k a stk m', .exprStep (e' := r') h.not_exprConflict ?_ hr⟩
+  unfold PlugRed; simp only [(h.inert_at hp).notBuiltin, Bool.false_eq_true, ↓reduceIte]; exact hp
+
+/-- The value a condition evaluates to, in the observed memory it ends
+in. -/
+def CondOut (L : Linked) (a : Act) (m : Mem) (e : Ast.Expr) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (s : State) : Prop :=
+  ∃ m' v fp, Observed m m' ∧ condVal ⟨L, a⟩ m e = some v ∧ Reads fp ∧ s = .expr (.val (.int v) fp) c k a stk m'
+
+/-- **A condition evaluates silently to its value** (`condVal`), in an
+observed memory. -/
+theorem exec_CE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {c : ExprCont}
+    {k : Cont} {a : Act} {stk : List Frame} {m : Mem} (hc : NotAsm c) :
+    ∀ r m', Observed m m' → CE ⟨L, a⟩ m' e r → Exec L E log (CondOut L a m e c k stk) (.expr r c k a stk m') := by
+  intro r
+  induction hw : Wc r using Nat.strongRecOn generalizing r with
+  | ind n ih =>
+    intro m' ho h
+    cases hd : r.done with
+    | some fp =>
+      obtain ⟨v, fp', hv, hf, rfl⟩ := h.done_val (by simp [hd])
+      exact .done ⟨m', v, fp', ho, by rw [← condVal_cellsEq ho.cellsEq]; exact hv, hf, rfl⟩
+    | none =>
+      refine .step (step_CE_exists h hd) (fun l s hs => (step_CE h hd hc hs).1) ?_
+      intro s hs
+      obtain ⟨-, r', m'', rfl, ho', h', hw'⟩ := step_CE h hd hc hs
+      exact ih _ (hw ▸ hw') r' rfl m'' (ho.trans ho') h'
+
+/-- From the source condition. -/
+theorem exec_cond {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {c : ExprCont}
+    {k : Cont} {a : Act} {stk : List Frame} {m : Mem} (hc : NotAsm c) (hv : (condVal ⟨L, a⟩ m e).isSome) :
+    Exec L E log (CondOut L a m e c k stk) (.expr (.src e) c k a stk m) :=
+  exec_CE hc _ m (.refl m) (.src hv)
+
+/-! ### Statement rules -/
+
+section Rules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop}
+
+/-- **A `while` loop's test** of a condition, split on its value; the
+loop goes on in an observed memory. -/
+theorem exec_whileC {c : Ast.Expr} {body k a stk m} {x : Int} (hv : condVal ⟨L, a⟩ m c = some x)
+    (ht : ∀ m', Observed m m' → x ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) a stk m'))
+    (hf : ∀ m', Observed m m' → x = 0 → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while c body) k a stk m) := by
+  refine only_whileS.exec <| (exec_cond notAsm_whileCond (by simp [hv])).bind ?_
+  rintro _ ⟨m', v, fp, ho, hv', -, rfl⟩
+  rw [hv] at hv'; cases hv'
+  refine only_whileV.exec ?_
+  by_cases hx : x = 0
+  · simpa [hx] using hf m' ho hx
+  · simpa [hx] using ht m' ho hx
+
+/-- **An `if` statement** on a condition, split on its value. -/
+theorem exec_iteC {c : Ast.Expr} {t e : Stmt} {k a stk m} {x : Int} (hv : condVal ⟨L, a⟩ m c = some x)
+    (ht : ∀ m', Observed m m' → x ≠ 0 → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → x = 0 → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite c t e) k a stk m) := by
+  refine Exec.det .iteS (by intro l s hs; cases hs <;> simp_all) ?_
+  refine (exec_cond notAsm_ite (by simp [hv])).bind ?_
+  rintro _ ⟨m', v, fp, ho, hv', -, rfl⟩
+  rw [hv] at hv'; cases hv'
+  refine only_iteV.exec ?_
+  by_cases hx : x = 0
+  · simpa [hx] using hf m' ho hx
+  · simpa [hx] using ht m' ho hx
+
+/-- **A `for` loop's test** of a condition, split on its value. -/
+theorem exec_forC {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m} {x : Int}
+    (hv : condVal ⟨L, a⟩ m c = some x)
+    (ht : ∀ m', Observed m m' → x ≠ 0 → Exec L E log Q (.stmt body (.loopFor (some c) st body i k) a stk m'))
+    (hf : ∀ m', Observed m m' → x = 0 → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.for (some c) st body i) k a stk m) := by
+  refine only_forS.exec <| (exec_cond notAsm_forCond (by simp [hv])).bind ?_
+  rintro _ ⟨m', v, fp, ho, hv', -, rfl⟩
+  rw [hv] at hv'; cases hv'
+  refine only_forV.exec ?_
+  by_cases hx : x = 0
+  · simpa [hx] using hf m' ho hx
+  · simpa [hx] using ht m' ho hx
+
+/-- **`return e`** of a condition. -/
+theorem exec_retC {e : Ast.Expr} {k a stk m} {x : Int} (hv : condVal ⟨L, a⟩ m e = some x)
+    (h : ∀ m', Observed m m' → Exec L E log Q (.ret (.int x) k a stk m')) :
+    Exec L E log Q (.stmt (.ret (some e)) k a stk m) := by
+  refine only_retSome.exec <| (exec_cond notAsm_ret (by simp [hv])).bind ?_
+  rintro _ ⟨m', v, fp, ho, hv', -, rfl⟩
+  rw [hv] at hv'; cases hv'
+  exact only_retV.exec (h m' ho)
+
+/-! The forms `c_exec` applies, with the value written `cvalOf`. -/
+
+/-- `condVal` as `c_exec` writes it. -/
+abbrev cvalOf (L : Linked) (a : Act) (m : Mem) (e : Ast.Expr) : Int := (condVal ⟨L, a⟩ m e).getD 0
+
+theorem condVal_cvalOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : (condVal ⟨L, a⟩ m e).isSome) :
+    condVal ⟨L, a⟩ m e = some (cvalOf L a m e) := by
+  obtain ⟨v, hv⟩ := isSome_iff.mp h; simp [cvalOf, hv]
+
+theorem cvalOf_eq {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {v : Int} (h : condVal ⟨L, a⟩ m e = some v) :
+    cvalOf L a m e = v := by simp [cvalOf, h]
+
+theorem cvalOf_eq_valOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : condPure e = true) :
+    cvalOf L a m e = valOf L a m e := by
+  simp [cvalOf, valOf, condVal_eq_pureVal h]
+
+theorem valOf_eq_zero_of_condPure {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : condPure e = false) :
+    valOf L a m e = 0 := by
+  simp [valOf, pureVal_eq_none_of_condPure h]
+
+theorem Observed.cvalOf_eq {m m' : Mem} (h : Observed m m') (L : Linked) (a : Act) (e : Ast.Expr) :
+    cvalOf L a m' e = cvalOf L a m e := by
+  simp [cvalOf, h.condVal_eq]
+
+theorem Observed.valOf_eq {m m' : Mem} (h : Observed m m') (L : Linked) (a : Act) (e : Ast.Expr) :
+    valOf L a m' e = valOf L a m e := by
+  simp [valOf, h.pureVal_eq]
+
+theorem exec_whileC_auto {c : Ast.Expr} {body k a stk m} (hv : (condVal ⟨L, a⟩ m c).isSome)
+    (ht : ∀ m', Observed m m' → cvalOf L a m c ≠ 0 → Exec L E log Q (.stmt body (.loopWhile c body k) a stk m'))
+    (hf : ∀ m', Observed m m' → cvalOf L a m c = 0 → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while c body) k a stk m) :=
+  exec_whileC (condVal_cvalOf hv) ht hf
+
+theorem exec_iteC_auto {c : Ast.Expr} {t e : Stmt} {k a stk m} (hv : (condVal ⟨L, a⟩ m c).isSome)
+    (ht : ∀ m', Observed m m' → cvalOf L a m c ≠ 0 → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → cvalOf L a m c = 0 → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite c t e) k a stk m) :=
+  exec_iteC (condVal_cvalOf hv) ht hf
+
+theorem exec_forC_auto {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
+    (hv : (condVal ⟨L, a⟩ m c).isSome)
+    (ht : ∀ m', Observed m m' → cvalOf L a m c ≠ 0 →
+      Exec L E log Q (.stmt body (.loopFor (some c) st body i k) a stk m'))
+    (hf : ∀ m', Observed m m' → cvalOf L a m c = 0 → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.for (some c) st body i) k a stk m) :=
+  exec_forC (condVal_cvalOf hv) ht hf
+
+theorem exec_retC_auto {e : Ast.Expr} {k a stk m} (hv : (condVal ⟨L, a⟩ m e).isSome)
+    (h : ∀ m', Observed m m' → Exec L E log Q (.ret (.int (cvalOf L a m e)) k a stk m')) :
+    Exec L E log Q (.stmt (.ret (some e)) k a stk m) :=
+  exec_retC (condVal_cvalOf hv) h
+
+end Rules
+
+end VerifiedCC.Logic
