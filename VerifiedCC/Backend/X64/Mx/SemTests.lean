@@ -45,19 +45,26 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   caller's reserved bytes);
 * ordinary accesses to volatile bytes (`ordReserved`, `FlatLayout.vols`):
   `exec`'s, a branch's memory operand and a `vstore`'s memory source may
-  not touch one, each wrong case defined with no volatile range and with
-  no step but the silent one to `.wrong` (`*_only_wrong`):
-  `ord_load8_low_wrong` (a load widened into the range),
-  `ord_load4_high_wrong`, `ord_store4_high_wrong`,
-  `ord_alu_mem_high_wrong`, `ord_store4_cross_lo_wrong` (a store crossing
-  `lo`), `br_mem_high_only_wrong` (`br_mem_high_ok_novol`),
-  `vstore_src_vol_wrong`; the accesses outside it are defined:
-  `ord_load4_low_ok` (`ord_load4_low_step`, by `Step.exec`),
-  `ord_store4_low_ok`, `ord_hi_byte_ok` (the byte at `hi`); a volatile
-  access to it steps, labelled: `vload4_high_ok`, `vstore4_high_ok`,
-  `vload4_high_step`, `vstore4_high_step`, `vstore_dst_vol_step` (only
-  the destination volatile); and the environment may write it while it
-  has control, which a resumed volatile load reads
+  not touch one; each wrong case is defined with no volatile range and
+  has the silent step to `.wrong` and no other (`OnlyWrong`):
+  `ord_load8_low_only_wrong` (a load widened into the range),
+  `ord_high_wrong` (every instruction with a memory operand),
+  `ord_load1_lo_only_wrong` (a byte at `lo`), `ord_load4_high_only_wrong`,
+  `ord_store4_high_only_wrong`, `ord_alu_mem_high_only_wrong`,
+  `ord_store_src_high_only_wrong`, `ord_movx_high_only_wrong`,
+  `ord_shift_high_only_wrong`, `ord_setcc_high_only_wrong`,
+  `ord_store4_cross_lo_only_wrong` (a store crossing `lo`),
+  `ord_second_range_only_wrong` (a second range), `br_mem_high_only_wrong`
+  (with no range the branch takes either edge: `br_mem_true_ok_novol`,
+  `br_mem_false_ok_novol`), `vstore_src_vol_only_wrong`; the accesses
+  outside it are defined: `ord_load4_low_ok`, `ord_load4_low_step` (by
+  `Step.exec`), `ord_store4_low_ok`, `ord_hi_byte_ok` (the byte at
+  `hi`), `ord_second_range`, `ord_gap_step` (between two ranges); a
+  volatile access to it has its labelled step and no other (`OnlyStep`):
+  `vload4_high_ok`, `vstore4_high_ok`, `vload4_high_only_step`,
+  `vstore4_high_only_step`, `vstore_dst_vol_only_step` (only the
+  destination volatile); and the environment may write and read it while
+  it has control, which a resumed volatile load sees
   (`env_write_then_vload`);
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
@@ -986,14 +993,18 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat)
 /-! ### Ordinary accesses to volatile bytes (`ordReserved`)
 
 The writable `v` (8 bytes at `0x2000`) and, just past it, the writable
-`u` (4 bytes at `0x2008`), under two layouts: `FLV`, whose volatile
+`u` (4 bytes at `0x2008`), under three layouts: `FLV`, whose volatile
 ranges (`FlatLayout.vols`) make `v`'s upper half `[0x2004, 0x2008)`
-volatile, and `FLV0`, the same with none. An ordinary access (`exec`
-under `ordReserved`, as `Step.exec` runs it; a branch's memory operand,
-`Step.br`; a `vstore`'s memory source, `Step.vol`) may not touch a
-volatile byte; a volatile access (`vexec`'s own access, under
+volatile; `FLV2`, which also makes `u`'s upper half `[0x200A, 0x200C)`
+volatile (a second, disjoint range, with the mapped gap
+`[0x2008, 0x200A)` between them); and `FLV0`, the same with none. An
+ordinary access (`exec` under `ordReserved`, as `Step.exec` runs it; a
+branch's memory operand, `Step.br`; a `vstore`'s memory source,
+`Step.vol`) may not touch a volatile byte; a volatile access (a `vload`'s
+read, a `vstore`'s write of its destination: `vexec`'s own access, under
 `accReserved`) may. Each wrong ordinary access below is defined under
-`FLV0`, and is shown to have no step but the silent one to `.wrong`. -/
+`FLV0`, and has the silent step to `.wrong` and no other (`OnlyWrong`);
+each volatile one has its labelled step and no other (`OnlyStep`). -/
 
 def vG : Lc.Global := { name := { name := "v" }, size := 8, align := 8, readOnly := false, init := some #[] }
 def uG : Lc.Global := { name := { name := "u" }, size := 4, align := 4, readOnly := false, init := some #[] }
@@ -1003,6 +1014,8 @@ def UV : Unit := { target := "x86_64-linux", globals := [vG, uG], decls := [], f
 def FLV0 : FlatLayout := { FL with symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "v"⟩ then some 0x2000 else if s = ⟨none, "u"⟩ then some 0x2008 else none }
 
 def FLV : FlatLayout := { FLV0 with vols := [(0x2004, 0x2008)] }
+
+def FLV2 : FlatLayout := { FLV0 with vols := [(0x2004, 0x2008), (0x200A, 0x200C)] }
 
 /-- `mem0` (`v`'s bytes `0x10, ..., 0x17`), with `u`'s bytes mapped, `0x55`. -/
 def memVol : FMem := fun x => if 0x2008 ≤ x ∧ x < 0x200C then some 0x55 else mem0 x
@@ -1019,12 +1032,22 @@ def isOk {α : Type} : Res α → Bool
 
 def LV := lts [UV] FLV (.windows FLV)
 def LV0 := lts [UV] FLV0 (.windows FLV0)
+def LV2 := lts [UV] FLV2 (.windows FLV2)
 
 /-- `act0` about to run the one instruction `i`. -/
 def stV (i : Instr) : State := .run (act0 (regs2 0 0)) [i] (.ret none) [] memVol
 
 def vAt (d : Int) : Addr := { base := .sym { name := "v" }, disp := d }
-def uAt : Addr := { base := .sym { name := "u" } }
+def uAt (d : Int) : Addr := { base := .sym { name := "u" }, disp := d }
+
+/-- `s` steps silently to `.wrong`, and has no other step. -/
+def OnlyWrong (L : LTS State C.Event) (s : State) : Prop :=
+  L.step s none .wrong ∧ ∀ l s', L.step s l s' → l = none ∧ s' = .wrong
+
+/-- `s` has a step labelled `l`, not to `.wrong`, and every step of `s`
+is that one. -/
+def OnlyStep (L : LTS State C.Event) (s : State) (l : Option C.Event) : Prop :=
+  ∃ s', L.step s l s' ∧ s' ≠ .wrong ∧ ∀ l' s'', L.step s l' s'' → l' = l ∧ s'' = s'
 
 /-- The 4-byte load of `v`'s lower half, outside the volatile range, is
 defined (it reads `0x10, ..., 0x13`), and `Step.exec` runs it ... -/
@@ -1035,114 +1058,153 @@ theorem ord_load4_low_step : ∃ s, LV.step (stV (.mov .b32 (r 1) (.mem (vAt 0))
   ⟨_, Step.exec rfl, nofun⟩
 
 /-- ... but the same load widened to 8 bytes reaches the volatile upper
-half: its only step is silent, to `.wrong`; with no volatile range it is
-defined. -/
+half; with no volatile range it is defined. -/
 theorem ord_load8_low_wrong :
     isWrong (ordRun FLV (.mov .b64 (r 1) (.mem (vAt 0)))) = true ∧
       isOk (ordRun FLV0 (.mov .b64 (r 1) (.mem (vAt 0)))) = true := by decide
-theorem ord_load8_low_only_wrong :
-    ∀ l s, LV.step (stV (.mov .b64 (r 1) (.mem (vAt 0)))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
-theorem ord_load8_low_step_wrong : LV.step (stV (.mov .b64 (r 1) (.mem (vAt 0)))) none .wrong :=
-  Step.execWrong (eq_wrong_of_isWrong (by decide))
+theorem ord_load8_low_only_wrong : OnlyWrong LV (stV (.mov .b64 (r 1) (.mem (vAt 0)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 
-/-- An ordinary load or store of the upper half, and an operand read of
-it (an ALU instruction's memory source), have only the silent step to
-`.wrong`; with no volatile range they are defined. -/
-theorem ord_load4_high_wrong :
-    isWrong (ordRun FLV (.mov .b32 (r 1) (.mem (vAt 4)))) = true ∧
-      isOk (ordRun FLV0 (.mov .b32 (r 1) (.mem (vAt 4)))) = true := by decide
-theorem ord_store4_high_wrong :
-    isWrong (ordRun FLV (.store .b32 (vAt 4) (.imm 7))) = true ∧ isOk (ordRun FLV0 (.store .b32 (vAt 4) (.imm 7))) = true := by
-  decide
-theorem ord_alu_mem_high_wrong :
-    isWrong (ordRun FLV (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) = true ∧
-      isOk (ordRun FLV0 (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) = true := by decide
-theorem ord_load4_high_only_wrong :
-    ∀ l s, LV.step (stV (.mov .b32 (r 1) (.mem (vAt 4)))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
-theorem ord_store4_high_only_wrong :
-    ∀ l s, LV.step (stV (.store .b32 (vAt 4) (.imm 7))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
-theorem ord_alu_mem_high_only_wrong :
-    ∀ l s, LV.step (stV (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
+/-- Every ordinary access to the upper half goes wrong, and is defined
+with no volatile range: a one-byte load at `lo` itself, a 4-byte load
+and store, and a memory operand of every instruction that takes one (an
+ALU operation's, a store's source, an extension's, a shift count's, a
+comparison's). -/
+def highInstrs : List Instr :=
+  [.mov .b8 (r 1) (.mem (vAt 4)), .mov .b32 (r 1) (.mem (vAt 4)), .store .b32 (vAt 4) (.imm 7),
+    .alu .add .b32 (r 1) (r 0) (.mem (vAt 4)), .store .b32 (uAt 0) (.mem (vAt 4)),
+    .movx .zero .b16 (r 1) (.mem (vAt 4)), .movx .sign .b8 (r 1) (.mem (vAt 4)),
+    .shift .shl .b32 (r 1) (r 0) (.mem (vAt 4)), .setcc .b32 .e (r 1) (r 0) (.mem (vAt 4))]
+
+theorem ord_high_wrong :
+    highInstrs.all (fun i => isWrong (ordRun FLV i) && isOk (ordRun FLV0 i)) = true := by decide
+
+theorem ord_load1_lo_only_wrong : OnlyWrong LV (stV (.mov .b8 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_load4_high_only_wrong : OnlyWrong LV (stV (.mov .b32 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_store4_high_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 4) (.imm 7))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_alu_mem_high_only_wrong : OnlyWrong LV (stV (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_store_src_high_only_wrong : OnlyWrong LV (stV (.store .b32 (uAt 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_movx_high_only_wrong : OnlyWrong LV (stV (.movx .zero .b16 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_shift_high_only_wrong : OnlyWrong LV (stV (.shift .shl .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_setcc_high_only_wrong : OnlyWrong LV (stV (.setcc .b32 .e (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 
 /-- The range's boundaries: a store from below `lo` that crosses it
-(`[0x2002, 0x2006)`) has only the silent step to `.wrong` (defined with
-no volatile range), while the byte at `hi` (`u`'s first, `0x2008`) is
-not volatile: an ordinary load and store of it are defined. The ordinary
-store of the lower half is defined too. -/
+(`[0x2002, 0x2006)`) goes wrong (defined with no volatile range), while
+the byte at `hi` (`u`'s first, `0x2008`) is not volatile: an ordinary
+load and store of it are defined. The ordinary store of the lower half
+is defined too. -/
 theorem ord_store4_cross_lo_wrong :
     isWrong (ordRun FLV (.store .b32 (vAt 2) (.imm 7))) = true ∧ isOk (ordRun FLV0 (.store .b32 (vAt 2) (.imm 7))) = true := by
   decide
-theorem ord_store4_cross_lo_only_wrong :
-    ∀ l s, LV.step (stV (.store .b32 (vAt 2) (.imm 7))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
+theorem ord_store4_cross_lo_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 2) (.imm 7))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_hi_byte_ok :
-    (match ordRun FLV (.mov .b8 (r 1) (.mem uAt)) with | .ok (ρ, _) => some (ρ (r 1)) | _ => none) = some 0x55 ∧
-      isOk (ordRun FLV (.store .b8 uAt (.imm 7))) = true := by decide
+    (match ordRun FLV (.mov .b8 (r 1) (.mem (uAt 0))) with | .ok (ρ, _) => some (ρ (r 1)) | _ => none) = some 0x55 ∧
+      isOk (ordRun FLV (.store .b8 (uAt 0) (.imm 7))) = true := by decide
 theorem ord_store4_low_ok : isOk (ordRun FLV (.store .b32 (vAt 0) (.imm 7))) = true := by decide
 
-/-- A branch's memory operand is an ordinary read: comparing with `v`'s
-upper half has only the silent step to `.wrong` (`Step.brWrong`), while
-with no volatile range it takes its edge (`Step.br`; `0x17161514` is not
-`0`, so the false edge, to `inc`'s block 0). -/
-def brV : State :=
-  .run (act0 (regs2 0 0)) [] (.br .b32 .e (r 0) (.mem (vAt 4)) ⟨1, []⟩ ⟨0, []⟩) [] memVol
+/-- A second, disjoint range is checked too: under `FLV2` a one-byte load
+of `u`'s byte `0x200A` goes wrong (defined under `FLV`, which lacks the
+range), while one in the gap, `0x2009`, is defined. -/
+theorem ord_second_range :
+    isWrong (ordRun FLV2 (.mov .b8 (r 1) (.mem (uAt 2)))) = true ∧ isOk (ordRun FLV (.mov .b8 (r 1) (.mem (uAt 2)))) = true ∧
+      isOk (ordRun FLV2 (.mov .b8 (r 1) (.mem (uAt 1)))) = true := by decide
+theorem ord_second_range_only_wrong : OnlyWrong LV2 (stV (.mov .b8 (r 1) (.mem (uAt 2)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_gap_step : ∃ s, LV2.step (stV (.mov .b8 (r 1) (.mem (uAt 1)))) none s ∧ s ≠ .wrong :=
+  ⟨_, Step.exec rfl, nofun⟩
 
-theorem br_mem_high_only_wrong : ∀ l s, LV.step brV l s → l = none ∧ s = .wrong := by
-  intro l s h
+/-- A branch's memory operand is an ordinary read. `brF`'s block 0
+branches on `r 0 = [v + 4]`, to block 1 (a trap) if equal, else to block
+2 (a return). Comparing with `v`'s upper half goes wrong
+(`Step.brWrong`), while with no volatile range it takes either edge
+(`Step.br`): the true one when `r 0` holds `0x17161514`, the false one
+when it holds `0`. -/
+def brF : Func :=
+  { name := { name := "brf" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .br .b32 .e (r 0) (.mem (vAt 4)) ⟨1, []⟩ ⟨2, []⟩ }),
+      (1, { params := [], body := [], term := .trap }), (2, { params := [], body := [], term := .ret none })] }
+
+def brAct (x : BitVec 64) : Act := { act0 (regs2 x 0) with fn := brF }
+
+def brV (x : BitVec 64) : State := .run (brAct x) [] (.br .b32 .e (r 0) (.mem (vAt 4)) ⟨1, []⟩ ⟨2, []⟩) [] memVol
+
+theorem br_mem_high_only_wrong : OnlyWrong LV (brV 0) := by
+  refine ⟨Step.brWrong rfl, fun l s h => ?_⟩
   cases h with
   | br h _ => cases h
   | brWrong => exact ⟨rfl, rfl⟩
-theorem br_mem_high_step_wrong : LV.step brV none .wrong := Step.brWrong rfl
-theorem br_mem_high_ok_novol :
-    LV0.step brV none (.run (act0 (regs2 0 0)) incB.body incB.term [] memVol) := Step.br rfl rfl
+/-- The terminator of a running state. -/
+def termOf : State → Option Term
+  | .run _ _ t _ _ => some t
+  | _ => none
+
+theorem br_mem_true_ok_novol : ∃ s, LV0.step (brV 0x17161514) none s ∧ termOf s = some .trap :=
+  ⟨_, Step.br rfl rfl, rfl⟩
+theorem br_mem_false_ok_novol : ∃ s, LV0.step (brV 0) none s ∧ termOf s = some (.ret none) :=
+  ⟨_, Step.br rfl rfl, rfl⟩
 
 /-- The volatile load and store of the upper half are defined, with
-their events, and `Step.vol` labels their steps with them. -/
+their events, and their only step is `Step.vol`'s, labelled with it. -/
 theorem vload4_high_ok :
     volOf (volRun FLV (.vload .b32 (r 1) (vAt 4))) (r 1) 0x2004 =
       some ((false, 0x2004, 32, 0x17161514), 0x17161514, some 0x14, some 0x15) := by decide
 theorem vstore4_high_ok :
     volOf (volRun FLV (.vstore .b32 (vAt 4) (.imm 7))) (r 1) 0x2004 = some ((true, 0x2004, 32, 7), 0, some 7, some 0) := by
   decide
-theorem vload4_high_step : ∃ s, LV.step (stV (.vload .b32 (r 1) (vAt 4))) (some (.vol false 0x2004 (.mk 32 0x17161514))) s :=
-  ⟨_, Step.vol rfl⟩
-theorem vstore4_high_step : ∃ s, LV.step (stV (.vstore .b32 (vAt 4) (.imm 7))) (some (.vol true 0x2004 (.mk 32 7))) s :=
-  ⟨_, Step.vol rfl⟩
+theorem vload4_high_only_step : OnlyStep LV (stV (.vload .b32 (r 1) (vAt 4))) (some (.vol false 0x2004 (.mk 32 0x17161514))) :=
+  ⟨_, Step.vol rfl, nofun, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+theorem vstore4_high_only_step : OnlyStep LV (stV (.vstore .b32 (vAt 4) (.imm 7))) (some (.vol true 0x2004 (.mk 32 7))) :=
+  ⟨_, Step.vol rfl, nofun, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
 
 /-- A volatile store's memory source is an ordinary read: a store to `u`
-from `[0x2002, 0x2006)`, crossing into the volatile range, has only the
-silent step to `.wrong` (defined with no volatile range) ... -/
+from `[0x2002, 0x2006)`, crossing into the volatile range, goes wrong
+(defined with no volatile range) ... -/
 theorem vstore_src_vol_wrong :
-    isWrong (volRun FLV (.vstore .b32 uAt (.mem (vAt 2)))) = true ∧ isOk (volRun FLV0 (.vstore .b32 uAt (.mem (vAt 2)))) = true := by
+    isWrong (volRun FLV (.vstore .b32 (uAt 0) (.mem (vAt 2)))) = true ∧
+      isOk (volRun FLV0 (.vstore .b32 (uAt 0) (.mem (vAt 2)))) = true := by
   decide
-theorem vstore_src_vol_only_wrong :
-    ∀ l s, LV.step (stV (.vstore .b32 uAt (.mem (vAt 2)))) l s → l = none ∧ s = .wrong := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
+theorem vstore_src_vol_only_wrong : OnlyWrong LV (stV (.vstore .b32 (uAt 0) (.mem (vAt 2)))) :=
+  ⟨Step.volWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 
 /-- ... while a store to the volatile upper half from the lower half
-steps, labelled with its write. -/
-theorem vstore_dst_vol_step :
-    ∃ s, LV.step (stV (.vstore .b32 (vAt 4) (.mem (vAt 0)))) (some (.vol true 0x2004 (.mk 32 0x13121110))) s :=
-  ⟨_, Step.vol rfl⟩
+steps, labelled with its write, and only so. -/
+theorem vstore_dst_vol_only_step :
+    OnlyStep LV (stV (.vstore .b32 (vAt 4) (.mem (vAt 0)))) (some (.vol true 0x2004 (.mk 32 0x13121110))) :=
+  ⟨_, Step.vol rfl, nofun, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
 
-/-- The environment may write a volatile byte while it has control: a
-return from an external call whose operations write `0xAB` to `0x2004`,
-then the resumed volatile load of that byte, which reads it. -/
+/-- The environment may write and read a volatile byte while it has
+control: a return from an external call whose operations write `0xAB`
+to `0x2004` and then read it back (accepted: the environment's
+operations are not the units' accesses, and `FlatLayout.vols` does not
+restrict them), then the resumed volatile load of that byte, which reads
+`0xAB`, and has no other step. -/
 def pendV : State := .wait [.pending (actP (regs2 0 0)) none [.vload .b8 (r 1) (vAt 4)] (.ret none)] memVol 0x368 []
 
 theorem env_write_then_vload :
-    ∃ s s', LV.step pendV (some (.extRet none [.write 0x2004 0xAB])) s ∧
-      LV.step s (some (.vol false 0x2004 (.mk 8 0xAB))) s' :=
-  ⟨_, _, Step.extRet rfl ⟨_, _, scr, .write (by decide) (by decide) rfl .nil, scr⟩ rfl, Step.vol rfl⟩
+    ∃ s, LV.step pendV (some (.extRet none [.write 0x2004 0xAB, .read 0x2004 0xAB])) s ∧
+      OnlyStep LV s (some (.vol false 0x2004 (.mk 8 0xAB))) :=
+  ⟨_, Step.extRet rfl ⟨_, _, scr, .write (by decide) (by decide) rfl (.read (by decide) rfl .nil), scr⟩ rfl,
+    _, Step.vol rfl, nofun, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
 
 end VerifiedCC.Backend.X64.Mx.SemTests

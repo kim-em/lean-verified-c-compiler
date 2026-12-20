@@ -61,18 +61,25 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
 * an ordinary access may not touch a volatile byte of the layout
-  (`FlatLayout.vols`), each wrong case defined with no volatile range
-  (`*_ok_novol`) and with no step but the silent one to `.wrong`
-  (`*_only_wrong`): `ord_load8_low_wrong` (a load widened into the
-  range), `ord_load4_high_wrong`, `ord_store4_high_wrong`,
+  (`FlatLayout.vols`); each wrong case is defined with no volatile range
+  (`*_ok_novol`) and has the silent step to `.wrong` and no other
+  (`OnlyWrong`): `ord_load8_low_only_wrong` (a load widened into the
+  range), `ord_load1_lo_only_wrong` (a byte at `lo`),
+  `ord_load4_high_only_wrong`, `ord_store4_high_only_wrong`,
   `ord_store4_cross_lo_only_wrong` (a store crossing `lo`),
-  `copy_src_vol_only_wrong`, `copy_dst_vol_only_wrong` (a copy's source
-  or destination alone in the range); the accesses outside it step:
-  `ord_load4_low_ok`, `ord_store4_low_ok`, `ord_hi_byte_ok` (the byte at
-  `hi`), `copy_low_ok`, `copy0_vol_ok` (a copy of no bytes, its operands
-  in the range); a volatile access to it steps: `vload4_high_ok`,
-  `vstore4_high_ok`; and the environment may write it while it has
-  control, which a resumed volatile load reads (`env_write_then_vload`);
+  `ord_second_range_only_wrong` (a second range), `copy_src_vol_only_wrong`,
+  `copy_dst_vol_only_wrong`, `copy8_src_vol_only_wrong`,
+  `copy8_dst_vol_only_wrong` (a copy's source or destination alone in the
+  range, in its tail and in its 8-byte loop), `init_vol` (an `init`, at
+  the instruction); the accesses outside it step: `ord_load4_low_ok`,
+  `ord_store4_low_ok`, `ord_hi_byte_ok` (the byte at `hi`),
+  `ord_second_range_ok_first_only`, `ord_gap_ok` (between two ranges),
+  `copy_low_ok`, `copy8_nonvol_ok`, `copy0_vol_ok` (a copy of no bytes,
+  its operands in the range); a volatile access to it has its labelled
+  step and no other (`OnlyStep`): `vload4_high_only_step`,
+  `vstore4_high_only_step`; and the environment may write and read it
+  while it has control, which a resumed volatile load sees
+  (`env_write_then_vload`);
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
 * milestone 9's dynamic allocations and a return with a nonempty `first`
@@ -826,58 +833,72 @@ theorem vload_not_instr : (wAct 0x9013 []).instr FLW (fun _ => false) (fun _ => 
 
 /-! ### Ordinary accesses to volatile bytes (volatile part (c), `ordReserved`)
 
-The writable `v` (8 bytes at `0x9030`) and, just past it, the writable
-`u` (4 bytes at `0x9038`), under two layouts: `FLV`, whose volatile
+The writable `v` (8 bytes at `0x9030`), just past it the writable `u`
+(4 bytes at `0x9038`), and the writable `z` and `y8` (8 bytes each, at
+`0x9040` and `0x9048`), under three layouts: `FLV`, whose volatile
 ranges `FlatLayout.vols` make `v`'s upper half `[0x9034, 0x9038)`
-volatile, and `FLV0`, the same with none. An ordinary access
-(`FAct.instr`, `ordReserved`) may not touch a volatile byte; a volatile
-one (`FAct.vinstr`, `accReserved`) may. Each wrong ordinary access below
-is defined under `FLV0`, and is shown to have no step but the silent one
-to `.wrong` (`*_only_wrong`). -/
+volatile; `FLV2`, which also makes `u`'s upper half `[0x903A, 0x903C)`
+volatile (a second, disjoint range, with the mapped gap
+`[0x9038, 0x903A)` between them); and `FLV0`, the same with none. An
+ordinary access (`FAct.instr`, `ordReserved`) may not touch a volatile
+byte; a volatile one (`FAct.vinstr`, `accReserved`) may. Each wrong
+ordinary access below is defined under `FLV0`, and has the silent step
+to `.wrong` and no other (`OnlyWrong`); each volatile one has its
+labelled step and no other (`OnlyStep`). -/
 
 def vGlobal : Lc.Global := { name := ⟨"v", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
 def uGlobal : Lc.Global := { name := ⟨"u", false⟩, size := 4, align := 4, readOnly := false, init := some #[] }
+def zGlobal : Lc.Global := { name := ⟨"z", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
+def y8Global : Lc.Global := { name := ⟨"y8", false⟩, size := 8, align := 8, readOnly := false, init := some #[] }
 
-def unitV : Cfg.Unit := { unitW with globals := [vGlobal, uGlobal] }
+def unitV : Cfg.Unit := { unitW with globals := [vGlobal, uGlobal, zGlobal, y8Global] }
 
-def FLV0 : FlatLayout := { FLW with symAddr := fun s => if s = ⟨none, "v"⟩ then some 0x9030 else if s = ⟨none, "u"⟩ then some 0x9038 else if s = gSym then some 0x1010 else none }
+def FLV0 : FlatLayout := { FLW with symAddr := fun s => if s = ⟨none, "v"⟩ then some 0x9030 else if s = ⟨none, "u"⟩ then some 0x9038 else if s = ⟨none, "z"⟩ then some 0x9040 else if s = ⟨none, "y8"⟩ then some 0x9048 else if s = gSym then some 0x1010 else none }
 
 def FLV : FlatLayout := { FLV0 with vols := [(0x9034, 0x9038)] }
+
+def FLV2 : FlatLayout := { FLV0 with vols := [(0x9034, 0x9038), (0x903A, 0x903C)] }
 
 def load1It : Inst := .op (.load (t := .int .b8 false) ⟨2⟩ (Expr.temp ⟨1⟩) 1 .plain)
 def load4It : Inst := .op (.load (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 4 .plain)
 def load8It : Inst := .op (.load (t := .int .b64 false) ⟨2⟩ (Expr.temp ⟨1⟩) 8 .plain)
 def store4It : Inst := .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)
 
-/-- Under `FL`, the state `s` has no step but the silent one to `.wrong`. -/
-def OnlyWrong (FL : FlatLayout) (s : FState) : Prop := ∀ l s', (flatLTS [unitV] FL).step s l s' → l = none ∧ s' = .wrong
+/-- Under `FL`, `s` steps silently to `.wrong`, and has no other step. -/
+def OnlyWrong (FL : FlatLayout) (s : FState) : Prop :=
+  (flatLTS [unitV] FL).step s none .wrong ∧ ∀ l s', (flatLTS [unitV] FL).step s l s' → l = none ∧ s' = .wrong
+
+/-- Under `FL`, `s` has a step labelled `l`, not to `.wrong`, and every
+step of `s` is that one. -/
+def OnlyStep (FL : FlatLayout) (s : FState) (l : Option C.Event) : Prop :=
+  ∃ s', (flatLTS [unitV] FL).step s l s' ∧ s' ≠ .wrong ∧ ∀ l' s'', (flatLTS [unitV] FL).step s l' s'' → l' = l ∧ s'' = s'
 
 /-- The 4-byte load of `v`'s lower half, outside the volatile range,
 steps ... -/
 theorem ord_load4_low_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW load4It 0x9030) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 /-- ... but the same load widened to 8 bytes reaches the volatile upper
-half and is undefined, though defined with no volatile range. -/
-theorem ord_load8_low_wrong : (flatLTS [unitV] FLV).step (vstW load8It 0x9030) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
-theorem ord_load8_low_only_wrong : OnlyWrong FLV (vstW load8It 0x9030) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
+half and goes wrong, though defined with no volatile range. -/
+theorem ord_load8_low_only_wrong : OnlyWrong FLV (vstW load8It 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
 theorem ord_load8_low_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW load8It 0x9030) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 
-/-- An ordinary load or store of the upper half itself is undefined ... -/
-theorem ord_load4_high_wrong : (flatLTS [unitV] FLV).step (vstW load4It 0x9034) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
-theorem ord_store4_high_wrong : (flatLTS [unitV] FLV).step (vstW store4It 0x9034) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
-theorem ord_load4_high_only_wrong : OnlyWrong FLV (vstW load4It 0x9034) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
-theorem ord_store4_high_only_wrong : OnlyWrong FLV (vstW store4It 0x9034) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
-/-- ... though both are defined with no volatile range ... -/
+/-- An ordinary load or store of the upper half goes wrong, a one-byte
+load at `lo` itself included ... -/
+theorem ord_load1_lo_only_wrong : OnlyWrong FLV (vstW load1It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem ord_load4_high_only_wrong : OnlyWrong FLV (vstW load4It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem ord_store4_high_only_wrong : OnlyWrong FLV (vstW store4It 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+/-- ... though each is defined with no volatile range ... -/
+theorem ord_load1_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW load1It 0x9034) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
 theorem ord_load4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW load4It 0x9034) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 theorem ord_store4_high_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW store4It 0x9034) none s ∧ s ≠ .wrong :=
@@ -887,58 +908,103 @@ theorem ord_store4_low_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW store4It 0x9
   ⟨_, .instr rfl, nofun⟩
 
 /-- The range's boundaries: a store from below `lo` that crosses it
-(`[0x9032, 0x9036)`) is undefined (defined with no volatile range),
-while the byte at `hi` (`u`'s first, `0x9038`) is not volatile: an
-ordinary load and store of it step. -/
-theorem ord_store4_cross_lo_only_wrong : OnlyWrong FLV (vstW store4It 0x9032) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
+(`[0x9032, 0x9036)`) goes wrong (defined with no volatile range), while
+the byte at `hi` (`u`'s first, `0x9038`) is not volatile: an ordinary
+load and store of it step. -/
+theorem ord_store4_cross_lo_only_wrong : OnlyWrong FLV (vstW store4It 0x9032) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
 theorem ord_store4_cross_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vstW store4It 0x9032) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 theorem ord_hi_byte_ok : (∃ s, (flatLTS [unitV] FLV).step (vstW load1It 0x9038) none s ∧ s ≠ .wrong) ∧
     ∃ s, (flatLTS [unitV] FLV).step (vstW storeIt 0x9038) none s ∧ s ≠ .wrong :=
   ⟨⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩⟩
 
-/-- A copy's source and destination are both ordinary accesses: a 4-byte
-copy into `u` from the volatile upper half, and one from `u` into it,
-are each undefined (defined with no volatile range) ... -/
+/-- A second, disjoint range is checked too: under `FLV2` a one-byte load
+of `u`'s byte `0x903A` goes wrong (it steps under `FLV`, which lacks the
+range), while one in the gap, `0x9039`, steps. -/
+theorem ord_second_range_only_wrong : OnlyWrong FLV2 (vstW load1It 0x903A) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem ord_second_range_ok_first_only : ∃ s, (flatLTS [unitV] FLV).step (vstW load1It 0x903A) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+theorem ord_gap_ok : ∃ s, (flatLTS [unitV] FLV2).step (vstW load1It 0x9039) none s ∧ s ≠ .wrong :=
+  ⟨_, .instr rfl, nofun⟩
+
+/-- A copy's source and destination are both ordinary accesses, in its
+byte-at-a-time tail (4 bytes) and in its 8-byte loop (8 bytes): a copy
+from the volatile range into a nonvolatile object, and one from a
+nonvolatile object into it, each go wrong (defined with no volatile
+range) ... -/
 def copyFromIt : Inst := .op (.copy (Expr.sym ⟨"u", false⟩) (Expr.temp ⟨1⟩) 4)
 def copyToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"u", false⟩) 4)
+def copy8FromIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.temp ⟨1⟩) 8)
+def copy8ToIt : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.sym ⟨"z", false⟩) 8)
 def copy0It : Inst := .op (.copy (Expr.temp ⟨1⟩) (Expr.temp ⟨1⟩) 0)
 
-theorem copy_src_vol_only_wrong : OnlyWrong FLV (vstW copyFromIt 0x9034) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
-theorem copy_dst_vol_only_wrong : OnlyWrong FLV (vstW copyToIt 0x9034) := by
-  intro l s h
-  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)
+theorem copy_src_vol_only_wrong : OnlyWrong FLV (vstW copyFromIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem copy_dst_vol_only_wrong : OnlyWrong FLV (vstW copyToIt 0x9034) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem copy8_src_vol_only_wrong : OnlyWrong FLV (vstW copy8FromIt 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
+theorem copy8_dst_vol_only_wrong : OnlyWrong FLV (vstW copy8ToIt 0x9030) :=
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h) | (rename_i h _; cases h)⟩
 theorem copy_vol_ok_novol : (∃ s, (flatLTS [unitV] FLV0).step (vstW copyFromIt 0x9034) none s ∧ s ≠ .wrong) ∧
-    ∃ s, (flatLTS [unitV] FLV0).step (vstW copyToIt 0x9034) none s ∧ s ≠ .wrong :=
-  ⟨⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩⟩
-/-- ... while a copy of the lower half steps, and so does a copy of no
-bytes whose operands point into the volatile range (it accesses none). -/
+    (∃ s, (flatLTS [unitV] FLV0).step (vstW copyToIt 0x9034) none s ∧ s ≠ .wrong) ∧
+    (∃ s, (flatLTS [unitV] FLV0).step (vstW copy8FromIt 0x9030) none s ∧ s ≠ .wrong) ∧
+    ∃ s, (flatLTS [unitV] FLV0).step (vstW copy8ToIt 0x9030) none s ∧ s ≠ .wrong :=
+  ⟨⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩⟩
+/-- ... while the same copies between nonvolatile objects step (the lower
+half for 4 bytes, `y8` for 8), and so does a copy of no bytes whose
+operands point into the volatile range (it accesses none). -/
 theorem copy_low_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW copyFromIt 0x9030) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
+theorem copy8_nonvol_ok : (∃ s, (flatLTS [unitV] FLV).step (vstW copy8FromIt 0x9048) none s ∧ s ≠ .wrong) ∧
+    ∃ s, (flatLTS [unitV] FLV).step (vstW copy8ToIt 0x9048) none s ∧ s ≠ .wrong :=
+  ⟨⟨_, .instr rfl, nofun⟩, ⟨_, .instr rfl, nofun⟩⟩
 theorem copy0_vol_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW copy0It 0x9034) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 
-/-- The volatile load and store of the upper half step, with their events. -/
-theorem vload4_high_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW vload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0))) s :=
-  ⟨_, .vol rfl rfl⟩
-theorem vstore4_high_ok : ∃ s, (flatLTS [unitV] FLV).step (vstW vstore4It 0x9034)
-      (some (.vol true 0x9034 (.mk 32 0x12345678))) s ∧ memAt s 0x9034 = some 0x78 :=
-  ⟨_, .vol rfl rfl, rfl⟩
+/-- `.init` is checked as a store (`FAct.instr`; the block rule defines
+it only on a slot, so this is the instruction alone): a 4-byte `init` of
+the volatile upper half is undefined under `FLV`, and defined under
+`FLV0`; one of the lower half is defined under `FLV`. -/
+def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
+  ((wAct x []).instr FL (ordReserved FL (wAct x []) []) (fun y => !writableB [unitV] FL [] y) m3
+    (.init (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)).isSome
 
-/-- The environment may write a volatile byte while it has control: a
-return from an external call of `g` whose operations write `0xAB` to
-`0x9034`, then the resumed volatile load of that byte, which reads it. -/
+theorem init_vol : initAt FLV 0x9034 = false ∧ initAt FLV0 0x9034 = true ∧ initAt FLV 0x9030 = true := by decide
+
+/-- The volatile load and store of the upper half step, with their
+events, and only so. -/
+theorem vload4_high_only_step : OnlyStep FLV (vstW vload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0))) :=
+  ⟨_, .vol rfl rfl, nofun, fun l s h => by
+    cases h <;> first | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done)⟩
+theorem vstore4_high_only_step : OnlyStep FLV (vstW vstore4It 0x9034) (some (.vol true 0x9034 (.mk 32 0x12345678))) :=
+  ⟨_, .vol rfl rfl, nofun, fun l s h => by
+    cases h <;> first | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done)⟩
+
+/-- The environment may write and read a volatile byte while it has
+control: a return from an external call of `g` whose operations write
+`0xAB` to `0x9034` and then read it back (accepted: the environment's
+operations are not the units' accesses, and `FlatLayout.vols` does not
+restrict them), then the resumed volatile load of that byte, which reads
+`0xAB`, and has no other step. -/
 def pendVol : FState :=
   .wait [.pending (wAct 0x9034 []) none none "e" [vloadIt] (.ret none)] m3 (wAct 0x9034 []).sp []
 
-theorem env_write_then_vload : ∃ s s', (flatLTS [unitV] FLV).step pendVol (some (.extRet none [.write 0x9034 0xAB])) s ∧
-    (flatLTS [unitV] FLV).step s (some (.vol false 0x9034 (.mk 8 0xAB))) s' :=
-  ⟨_, _, .extRet ⟨_, _, scribble_refl _ _ _, .write (by decide) (by decide) rfl .nil, scribble_refl _ _ _⟩ rfl rfl,
-    .vol rfl rfl⟩
+theorem env_write_then_vload :
+    ∃ s, (flatLTS [unitV] FLV).step pendVol (some (.extRet none [.write 0x9034 0xAB, .read 0x9034 0xAB])) s ∧
+      OnlyStep FLV s (some (.vol false 0x9034 (.mk 8 0xAB))) :=
+  ⟨_, .extRet ⟨_, _, scribble_refl _ _ _, .write (by decide) (by decide) rfl (.read (by decide) rfl .nil),
+      scribble_refl _ _ _⟩ rfl rfl,
+    _, .vol rfl rfl, nofun, fun l s h => by
+      cases h <;> first | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done)⟩
 
 /-- Pointer subtraction `p - q` with `p` at `0x100` and `q` null, in
 elements of 4 bytes, is `0x40`: the distance from `q` to `p` (C11
