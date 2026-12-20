@@ -134,9 +134,9 @@ variable (X : Ctx) (lhs : Ast.Expr)
 /-- **The assignment `x = g(e₁, …, eₙ)` as it is evaluated**, the first
 memory index `M` the current memory before the assignment's store (it
 moves on across the call, to the one the call returns: its `next` no
-smaller, equal for a call that allocates nothing, such as one of a
-function of no parameters and no locals, and any blocks the call
-allocated dead, `Keeps.next_le`), the last the memory of the
+smaller, `Keeps.next_le`, and equal only when no block is allocated in
+the whole execution of the call, the calls it makes included; any blocks
+it allocated are dead at its return), the last the memory of the
 runtime expression: the source; the node with its
 operands partly evaluated (`PE`, `CallV`, `g` returning `v`); the
 pending store of `v`; or the value `v`, stored. -/
