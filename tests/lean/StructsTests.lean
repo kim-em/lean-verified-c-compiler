@@ -658,6 +658,12 @@ def gcVol : GlobalVar := { C.SemTestsCommon.gc with type := .mk (.int .int) { vo
 
 def gcVol16 : GlobalVar := { gcVol with align := 16 }
 
+/-- A lone common definition with a volatile part is accepted: it is
+compared with nothing (#979's limit is of two or more). -/
+theorem link_common_vol_alone :
+    Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[]]) = true := by
+  decide +kernel
+
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2

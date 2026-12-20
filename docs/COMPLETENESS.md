@@ -295,15 +295,16 @@ compiles; no internal error occurs across the test suite.
 **Refused by the link check: common definitions with a volatile part**
 (#979, `Driver.CLinkCheck.volPartB`). The link check decides
 `C.Linked.WF.commons` for each pair of common definitions of a name,
-which includes equal volatile bytes (`volRanges`). It computes them, once
-per definition, to compare each with the first, only when no definition
-has a volatile part at any depth (a walk of the composites the type
+which includes equal volatile bytes (`volRanges`). For a symbol with two
+or more common definitions, it computes them, once per definition, to
+compare each with the first, only when no definition has a volatile part at any depth (a walk of the composites the type
 holds, each once), where they are empty and no range is built per array
 element, and otherwise refuses the link, with a
 diagnostic naming #979 (`link_commons_vol`, `link_commons_big` in
 `tests/lean/StructsTests.lean`). This is a limit of the check, not of
 the semantics: the check's `true` answer is the one proved, and the
-links it refuses, such as two common `volatile int c;`, may satisfy
+links it refuses, such as two common `volatile int c;` (one alone is
+accepted: it is compared with nothing), may satisfy
 `WF.commons`. The intake refuses common symbols today
 (`Slice.checkGlobal`), and `Frontend.Bounds.checkGlobal` refuses a
 global whose type is volatile. #979 records the exact comparison that
