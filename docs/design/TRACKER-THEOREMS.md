@@ -375,7 +375,12 @@ satisfies `C.EnvViolation` does this, together with an unsolicited
 assembly response: while a library call is pending, an `.asmStep []`
 with no pending assembly block takes `Step.asmBad` to `.envWrong`
 (`C.AsmViolation`), which `TrackerTheorems/Logic/Putchar.lean` already
-handles separately, and the proposed waiting lemmas keep that case. A
+handles separately, and the proposed waiting lemmas keep that case. That
+case is a source step only: no `AbiMatch` constructor matches an
+`.asmStep`, so no machine run is cut off there, and it never witnesses
+the corollary's `envBad` arm (`HasPrefixBy` through the breaching
+event). In the machine corollary's proof it is a source behaviour no
+machine behaviour is matched with, nothing more. A
 response with no source step at all is not a violation: one of the wrong
 ABI shape (`RetShape`; a call-in's shape, checked as rule 1 of section
 4.1 says), one whose read disagrees with memory before any violating
@@ -461,9 +466,10 @@ fact. Two repairs are implementable:
   change. The sample facts then need a case for the
   new behaviour, which today's `Says`, `Leaves` and `Exits` map to
   `False`: its prefix guarantee, as for `.envBad` (what was written
-  before it is a prefix of a text with the fact; `Leaves` holds if the
-  call returned before it; `Exits` holds), and the same case in
-  `Outcome`.
+  before it is a prefix of a text with the fact; for `Leaves`, as for
+  its `envBad` clause in section 8.2, a stop before the call returns is
+  admitted, and a stop after the return keeps `Q` at that return;
+  `Exits` holds), and the same case in `Outcome`.
 
 Section 13, Q5 asks which. Exposure also happens inside a unit, at a
 pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
@@ -677,7 +683,10 @@ relative to one of three logical roots: the record's root, the
 repository, or the generation directory, written `generated/` as
 collect.py spells it (`Program.generate` creates the directory under the
 collection's scratch directory, which changes each run). Source paths,
-dependency paths and AST locations all use them, so a relocated
+dependency paths and AST locations all use them, except system headers,
+which are recorded by their host path (`/usr/include/stdio.h`), the
+eligibility check's reference (below); the relocation fixture includes
+one. So a relocated
 `$BENCH_CACHE` or scratch directory gives the same module. That holds for
 the AST's locations, not for a program's own use of its path: a string
 initialised by `__FILE__` (C17 6.10.8.1) keeps the path the preprocessor
@@ -719,7 +728,7 @@ rows: the tracker collection job's, whose headers generate the modules.
   import, changes any affected row's generation or proof inputs (a
   driver such as `scripts/tracker/packages/crypto/md5-driver.c`, a
   row-specific header, a generator input, a package pin, its
-  `tests/MANIFEST` record; tested with a driver-only change), or changes
+  `tests/MANIFEST` record, `TrackerTheorems/Generated.toml` itself; tested with a driver-only and a manifest-only diff through the selector), or changes
   an input every such proof depends on
   (theorem-proofs.py, theorem-ast.py, `scripts/audit.sh`, the lakefile's
   targets, `lean-toolchain`, the lean-cc frontend), runs a gate in that
@@ -831,11 +840,14 @@ build is bracketed by its own dependency list: gcc's (`-MD`) for the gcc
 reference build, which may read a header under `#ifdef __OPTIMIZE__`
 that lean-cc never reads, clang's for the clang build (`#ifdef
 __clang__`), and lean-cc's for its own. A change to a file in any of the
-three lists during its build drops the row's theorem; the tests include
+three lists during its build, seen as a differing digest at a sampling
+point, drops the row's theorem; the tests include
 one for each. lean-cc's list
 stays the authority for the theorem's AST. On any
 disagreement it records none, so an input changed between invocations
-and restored afterwards attaches no theorem. The tests include a
+and restored afterwards attaches no theorem when a probe sampled the
+changed value (the fixture holds it through a named probe); a change
+made and undone wholly between two probes is not seen. The tests include a
 changed-between-runs case for each, and extra and missing inputs through
 `theorem_of`. A result without these records shows no theorem.
 
@@ -863,17 +875,34 @@ The rules every contract follows:
      is sound.
    - An `allowed` that rules out a response glibc can give turns that
      real run into `envBad`, where the theorem says nothing. The verdict
-     follows `C.EnvViolation`'s two arms, used throughout this note
-     ("rule 1's order"). A return of the wrong shape (`RetShape`) has no
-     source step. Otherwise the response is a breach exactly when:
-     - its operations are bad in the memory before them (`EnvBadOps`: a
-       bad operation before any read that disagrees with memory), a call
-       in's shape (`CallInShape`) being judged in that memory; or
-     - they complete (`EnvOps`, giving `m₁`) and, judged in `m₁`, the
-       contract refuses the response, or a return's value is no value of
-       its type, or it breaches (`RetBreach`; for a call in, a bad
-       target, arguments that are no values, or `EnvMeets`), a call in's
-       shape again judged in `m₁`, whose reads may share the target.
+     follows `C.EnvViolation`'s two arms, event by event, used
+     throughout this note ("rule 1's order"). Write `m` for the memory
+     before the response's operations and `m₁` for the one after them.
+     - `extRet`, `envStep`, `exit`, `abort`: a return of the wrong shape
+       (`RetShape`) has no source step. Otherwise it is a breach when its
+       operations are bad in `m` (`EnvBadOps`: a bad operation before any
+       read that disagrees with memory), or when they complete
+       (`EnvOps`) and one of these holds: no external call is pending
+       (an unsolicited `extRet` or `envStep`, a breach even when the top
+       contract would accept it); the contract refuses the response,
+       judged in `m` (`ContractOK` sees the memory before the response,
+       so a return allowed when a shared byte is 0, whose operations
+       write 1 there, is accepted); the return's value is no value of
+       its type in `m₁`; or `RetBreach` in `m₁`.
+     - `callIn`: a breach when its shape (`CallInShape`) holds in `m`
+       and its operations are bad in `m`; or when they complete, its
+       shape holds in `m₁` (whose reads may share the target), and in
+       `m₁` the contract refuses it, the target is bad, the arguments
+       are no values, or `EnvMeets`.
+     - `callInUncovered`: a breach when a callable definition outside the
+       ABI relation's domain is at the target in `m` and the operations
+       are bad, or when they complete and one is at the target in `m₁`
+       (reads can make it callable). A bad write naming a covered
+       function is no breach.
+
+     The tests include a contract whose verdict differs between `m` and
+     `m₁`, an `.envStep []` with no pending call under an accepting top
+     contract, and `callInUncovered` in both directions.
 
      Anything else has no source step through `envBad`: a read that
      disagrees with memory before any bad operation, or a read whose
@@ -1501,7 +1530,9 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   compliant one, so the breach case is a test of `Says (.envBad …)`, which
   takes `written` of the prefix before the breach: a partial `printf`
   `envStep`, then a breaching one whose byte is incompatible with the
-  featured text, which must still satisfy the fact.
+  featured text, which must still satisfy the fact. The test asserts
+  the exact `written` (the good `h` kept), so dropping the whole pending
+  call is caught.
 - The environment may idle in any contracted call (`strlen`, `malloc`,
   `memcpy`, …), not only in an output call. So `Says` admits a trace that
   ends with any call of `W.libc`, and takes the world as a parameter.
@@ -1615,9 +1646,15 @@ argument strings and the `argv` array on the initial stack, above
   area is a loader question.
 - #645's per-call stack ownership (docs/design/CODE-MODELS.md §10) does
   not settle it: its C2b drops the stack from the *library* footprint,
-  not from an executable's. The completion condition for strrev is the
-  argument area outside the executable's footprint: either a loader
-  boundary that puts `st.top` below the argument area, or a change to the
+  not from an executable's. Moving the argument area out of the
+  footprint makes its allocations legal, but a live argument block in
+  the entry's `[lo, inWitness)` still breaches the entry check, and one
+  in `[lo, outWitness)` a library return's (`RetBreach`). So the
+  completion condition for strrev is a loader layout or footprint
+  change that establishes all three for the real run: the argument area
+  outside the executable's footprint, and disjoint from the entry's
+  interval and from every nested return's. Either a loader boundary
+  that puts `st.top` below the argument area, or a change to the
   executable footprint, whose statement text goes to Kim's review.
 
 The strrev PR checks this first. It then either states the C theorem
@@ -1805,7 +1842,12 @@ calls. So `Inv` is:
 - `EnvClosed`, which the bridge needs;
 - the link's function blocks and bindings that the body's calls reach,
   present as `C.InitMem` makes them;
-- the private objects' initial values;
+- the private objects (`masks`, `mins`, `shiftc`, `shifte`) as live
+  blocks at their static symbols, with their declared extent and
+  alignment (`InitBlock.objUnit`), and their initial values; an
+  arbitrary waiting memory could otherwise give `masks` the right
+  contents and too small a block for `masks[3]`, which `E2 82 AC`
+  selects (C17 6.2.4p3, 6.5.6p8). These are preserved through yields;
 - for each library function the body calls, its external definition
   (`m.extDefs f`) absent or exactly the record the call would make: the
   triple `(home, type, knr)` of its contract, which is what
@@ -1887,9 +1929,12 @@ the writes of each buffer's initial bytes. It also binds the arguments:
 buffer argument `bases[i] + off` and each scalar its value at its width.
 `CImplementsFrom` quantifies over every caller, a callback through
 `Contract.any` included, and one with the right operations could
-otherwise pass the output buffer in the input's place. The tests include
-correct operations with swapped pointer arguments, and with an altered
-scalar. The proof gets the memory
+otherwise pass the output buffer in the input's place. `.alloc a n`
+carries no alignment, so `spec.pre` reuses `callTop`'s entry predicate,
+each base a multiple of its buffer's alignment included (C17 6.3.2.3p7,
+6.5.3.2p4). The tests include correct operations with swapped pointer
+arguments, with an altered scalar, and with an odd base for an aligned
+buffer. The proof gets the memory
 predicate after them by replaying `EnvOps`, for every outcome of the
 operations.
 
@@ -2103,7 +2148,15 @@ describe it, and that PR records the source it uses.
 - **A waiting lemma** (`Logic/<F>.lean`, as `Logic/Putchar.lean` is): the
   steps of the environment at a pending call, under the contract. It
   idles, breaks the contract, makes an `envStep`, or returns as allowed.
-  The lemma discharges the placement obligation of the reads.
+  The lemma discharges the placement obligation of the reads, using
+  `EnvClosed` at the yield for `Mem.ReadOK`'s `ExposeClosure []` (an
+  integer byte needs no placement itself, but another shared block can
+  point to an unshared object), preserved by the earlier operations of
+  the response. A compliant return still steps to `.wrong` when a
+  linked declaration of F is `_Noreturn` (`Step.extRetNoreturnUB`, C17
+  6.7.4p8), which a compatible type does not rule out, so each lemma
+  takes the absence of such a declaration as a per-symbol premise, as
+  `Logic/Putchar.lean`'s `hnr` does, discharged for each linked row.
 - **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is). From
   a state about to call F with the precondition stated in P1–P3's memory
   predicates, it gives a `Reach` step to the continuation. The rule
@@ -2237,7 +2290,7 @@ separator (hanoi's published fact uses a space).
 | fizzbuzz | line 14 = `FizzBuzz` | fputs with `stdout` (4.2, 4.5), `Reach.loop` |
 | wc | line 0 = `4 17 90` (17 words) | getchar with the world's stdin (4.6), printf `%ld` |
 | collatz-100 | line 7 = `    27  111` | printf, locals in a loop body, the `collatz-100` row (10.3) |
-| strrev | line 0 = `olleh` | argv (6), strlen, puts; the corollary depends on the argument area being outside the executable's footprint (6) |
+| strrev | line 0 = `olleh` | argv (6), strlen, puts; the corollary depends on the argument area being outside the executable's footprint and the entry and return intervals (6) |
 | listsort | line 10 = `20000 81771241 y`, and `Exits 0` | malloc and free (4.7), pointer arguments (7), `Exits` (9) |
 | bcon-md5 | line 1 = `900150983cd24fb0d6963f7d28e17f72` | several units (7), memset (padding path, not taken on these inputs) |
 | bcon-sha1 | line 1 = `a9993e364706816aba3e25717850c26c9cd0d89d` | several units, memset (padding path, not taken on these inputs) |
@@ -2396,8 +2449,9 @@ part of a sample theorem's statement, and are not trusted spec.
 
 **`Correctness.lean` statement text: none of these PRs changes it.** One
 dependency is flagged. Strrev's machine-code corollary covers the real
-run only once the argument area is outside the executable's footprint:
-a loader boundary below the argument area, or a change to the executable
+run only once the argument area is outside the executable's footprint
+and disjoint from the entry's and the nested returns' intervals (section
+6): a loader boundary below the argument area, or a change to the executable
 footprint. #645's C2b changes only the library footprint. An executable
 footprint change's statement text goes to Kim's review (section 6, Q3). Section 3.5's semantics-change
 alternative would be a second, if Q5 chose it. Each row's `summary`, the
