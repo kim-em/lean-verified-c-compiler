@@ -279,7 +279,7 @@ theorem wpA_mstore {w : Width} {a : BitVec 64} {old : List (BitVec 8)} {v : w.ty
 check's continuation. -/
 theorem wpA_exec {m : DataMem} {span : Std.Rco Int64} {ok : Unit → Effects} (hp : I.canExec span)
     (h : WpA I m Av F Q (ok ())) : WpA I m Av F Q (.require_exec_access span ok) :=
-  ⟨by simp only [WpF]; exact ⟨hp, h.1⟩, by simp only [AccA]; exact h.2⟩
+  ⟨by simp only [WpF]; exact ⟨hp, h.1⟩, by simp only [AccA]; exact fun _ => h.2⟩
 
 end Granted
 
