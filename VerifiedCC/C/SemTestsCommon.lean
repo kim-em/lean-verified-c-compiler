@@ -29,9 +29,11 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   (`common_env_refused`), a common symbol with a non-empty assembler template
   (`common_asm_refused`, `common_shared_asm_refused`,
   `common_goto_asm_refused`), one with a name GNU ld assigns
-  (`common_ld_name_refused`), and a weak common symbol
+  (`common_ld_name_refused`, and by `Linked.WF` itself,
+  `common_wf_ld_name_refused`), and a weak common symbol
   (`common_weak_refused`) or one with a weak alternate name
-  (`common_weak_shared_refused`);
+  (`common_weak_shared_refused`, and by `Linked.WF` itself,
+  `common_wf_weak_alt_refused`);
 * a common definition prevails over a weak one, whose initialiser
   resolution discards (`common_drops_weak`).
 
@@ -156,7 +158,7 @@ theorem common_one_def_order :
 (`Linked.WF.commons`; GCC's linker would take the largest). -/
 theorem common_align_refused : ¬ (LOf [unitOf #[gc16] #[], unitOf #[gc] #[]]).WF := fun h => by
   have hd : (LOf [unitOf #[gc16] #[], unitOf #[gc] #[]]).objDecls ⟨none, "c"⟩ = [(0, gc16), (1, gc)] := rfl
-  obtain ⟨-, -, n, -, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gc16) (by rw [hd]; simp) rfl
+  obtain ⟨-, -, -, -, n, -, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gc16) (by rw [hd]; simp) rfl
   exact absurd (hal (1, gc) (by rw [hd]; simp) rfl).1 (by decide)
 
 /-- **Refused**: a common definition and a strong one of the same name, in
@@ -180,6 +182,34 @@ def gcInit : GlobalVar := { gc with init := some { flat := #[.zeros 4], typed :=
 theorem common_init_refused : ¬ (LOf [unitOf #[gcInit] #[]]).WF := fun h => by
   have hd : (LOf [unitOf #[gcInit] #[]]).objDecls ⟨none, "c"⟩ = [(0, gcInit)] := rfl
   have := (h.commons ⟨none, "c"⟩ (by decide) (0, gcInit) (by rw [hd]; simp) rfl).2.1
+  exact absurd this (by decide)
+
+/-- A common `c` named `_edata` (`int c __asm__("_edata")
+__attribute__((common));`). -/
+def gcEdata : GlobalVar := { gc with symbol := "_edata" }
+
+/-- **Refused**: a common definition with a symbol GNU ld's script
+assigns (`Linked.WF.commons`, `ldAssigned`): ld may give `_edata` the
+address of another object, which the semantics would place apart. -/
+theorem common_wf_ld_name_refused : ¬ (LOf [unitOf #[gcEdata] #[], unitOf #[gcEdata] #[]]).WF := fun h => by
+  have hd : (LOf [unitOf #[gcEdata] #[], unitOf #[gcEdata] #[]]).objDecls ⟨none, "_edata"⟩ =
+      [(0, gcEdata), (1, gcEdata)] := rfl
+  have := (h.commons ⟨none, "_edata"⟩ (by decide) (0, gcEdata) (by rw [hd]; simp) rfl).2.2.1
+  exact absurd this (by decide)
+
+/-- A unit with a common `c` and a weak alternate name `wc` of it
+(`sharedGlobals`). -/
+def weakAltUnit : Program :=
+  { unitOf #[gc] #[] with
+    sharedGlobals := #[{ gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } }] }
+
+/-- **Refused**: a common definition with a weak alternate name in its
+unit (`Linked.WF.commons`): GCC may emit `.weak c` beside `.comm c`,
+which GNU as refuses (`frontend_common_weak_shared`). -/
+theorem common_wf_weak_alt_refused : ¬ (LOf [weakAltUnit, unitOf #[gc] #[]]).WF := fun h => by
+  have hd : (LOf [weakAltUnit, unitOf #[gc] #[]]).objDecls ⟨none, "c"⟩ = [(0, gc), (1, gc)] := rfl
+  have := (h.commons ⟨none, "c"⟩ (by decide) (0, gc) (by rw [hd]; simp) rfl).2.2.2.1 weakAltUnit rfl
+    { gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } } (by simp [weakAltUnit]) rfl
   exact absurd this (by decide)
 
 /-- `int c __attribute__((weak)) = 7;` -/
@@ -321,7 +351,7 @@ so the kept definition would decide whether an access of byte 10 is a
 volatile one. -/
 theorem common_vol_refused : ¬ LFam.WF := fun h => by
   have hd : LFam.objDecls ⟨none, "c"⟩ = [(0, gF), (1, gF)] := rfl
-  obtain ⟨-, -, n, hn, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gF) (by rw [hd]; simp) rfl
+  obtain ⟨-, -, -, -, n, hn, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gF) (by rw [hd]; simp) rfl
   have h16 : objSize LFam.target (LFam.comps 0) gF.type.ty = some 16 := by decide
   rw [h16] at hn; cases hn
   exact absurd (hal (1, gF) (by rw [hd]; simp) rfl).2 (by decide)

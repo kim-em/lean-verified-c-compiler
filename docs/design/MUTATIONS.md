@@ -3564,6 +3564,8 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `c-common-align` | C/Program | Linked.WF.commons: the common definitions of a name may have different alignments | C/SemTestsCommon `common_align_refused` | not measured |
 | `c-common-vol` | C/Program | Linked.WF.commons: the common definitions of a name may give it different volatile bytes | C/SemTestsCommon `common_vol_refused` | not measured |
 | `c-common-init` | C/Program | Linked.WF.commons: a common definition may have an initialiser | C/SemTestsCommon `common_init_refused` | not measured |
+| `c-common-ld-name` | C/Program | Linked.WF.commons: a common definition may have a symbol GNU ld's script assigns | C/SemTestsCommon `common_wf_ld_name_refused` | not measured |
+| `c-common-weak-alt` | C/Program | Linked.WF.commons: a common definition may have a weak alternate name in its unit | C/SemTestsCommon `common_wf_weak_alt_refused` | not measured |
 | `la-common-weak` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may be weak | C/SemTestsCommon `common_weak_refused` | not measured |
 | `la-common-weak-shared` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may have a weak alternate name | C/SemTestsCommon `common_weak_shared_refused` | not measured |
 | `la-asm-goto` | C/LinkAttrs | asmTemplates: the target of a computed goto is not scanned | C/SemTestsCommon `common_goto_asm_refused` | not measured |
@@ -3663,9 +3665,9 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-pack-len` | C/LinkAttrs | nodePacks: __builtin_va_arg_pack_len() is not a use of the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-pack-variadic` | C/LinkAttrs | inlineUsable: every variadic inline-only definition counts as using the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-dot-syms` | C/LinkAttrs | symSpellOK: a symbol may begin with '.' | C/SemTestsLinkAttrs `sym_spell_cases` | not measured |
-| `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
+| `la-ld-assign` | C/Program | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
 | `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
-| `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
+| `la-ld-dynamic` | C/Program | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
 | `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-digit-syms` | C/LinkAttrs | symStart: a symbol may begin with a digit | C/SemTestsLinkAttrs `digit_sym_refused` | not measured |
 | `la-ld-eh-frame` | C/LinkAttrs | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |

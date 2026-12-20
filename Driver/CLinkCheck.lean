@@ -782,6 +782,20 @@ def commonsBaseB (L : Linked) (s : Sym) : Bool :=
 def commonsVolB (L : Linked) (s : Sym) : Bool :=
   (commonDecls L s).any fun (d, u) => volPartB u d.2.type
 
+/-- No weak alternate name of `d`'s symbol in its unit (`sharedGlobals`). -/
+def sharedWeakFreeB (L : Linked) (d : Nat × GlobalVar) : Bool :=
+  match L.units[d.1]? with
+  | some P => P.sharedGlobals.toList.all fun g => g.symbol != d.2.symbol || !g.attrs.weak
+  | none => true
+
+theorem sharedWeakFreeB_sound {L : Linked} {d : Nat × GlobalVar} (h : sharedWeakFreeB L d = true) :
+    ∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false := by
+  intro P hP g hg hs
+  unfold sharedWeakFreeB at h
+  rw [Option.mem_def.1 hP] at h
+  have := List.all_eq_true.1 h g hg
+  simpa [hs] using this
+
 /-- `C.Linked.WF.commons` on the symbol `s`, decided: each common
 definition is compared with the first (`commonDecls`), whose size and
 volatile ranges are computed once, which gives the pairs. A lone common
@@ -791,7 +805,8 @@ with one, the link is refused, a limit of this check
 (docs/COMPLETENESS.md, #979). -/
 def commonsOKB (L : Linked) (s : Sym) : Bool :=
   let cs := commonDecls L s
-  cs.all (fun (d, _) => decide (d.2.status = .tentative) && d.2.init.isNone) &&
+  cs.all (fun (d, _) => decide (d.2.status = .tentative) && d.2.init.isNone &&
+    !ldAssigned.contains d.2.symbol && sharedWeakFreeB L d) &&
   match cs with
   | [] => true
   | (d0, u0) :: rest =>
@@ -815,7 +830,9 @@ theorem comps_of_mem_commonDecls {L : Linked} {s : Sym} {p : (Nat × GlobalVar) 
 
 theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     ∀ d ∈ L.objDecls s, d.2.common = true →
-      d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+      d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+        (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
           volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
   intro d hd hc
@@ -824,8 +841,9 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
   obtain ⟨h0, h1⟩ := h
   have hm := mem_commonDecls hd hc
   have hsd := h0 _ hm
-  simp only [decide_eq_true_eq, Option.isNone_iff_eq_none] at hsd
-  refine ⟨hsd.1, hsd.2, ?_⟩
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none, Bool.not_eq_eq_eq_not,
+    Bool.not_true] at hsd
+  refine ⟨hsd.1.1.1, hsd.1.1.2, hsd.1.2, sharedWeakFreeB_sound hsd.2, ?_⟩
   have hu : ∀ p ∈ commonDecls L s, p.2 = L.comps p.1.1 := fun p hp => comps_of_mem_commonDecls hp
   have hall : ∀ d' ∈ L.objDecls s, d'.2.common = true → (d', L.comps d'.1) ∈ commonDecls L s :=
     fun d' hd' hc' => mem_commonDecls hd' hc'
@@ -1032,7 +1050,9 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
     (∀ d ∈ L.objDecls s, d.2.common = true →
-      d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+      d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+        (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
           volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
   simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -1239,6 +1259,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       else if symOKPre true KC L s && !commonsOKB L s then
         if !((L.objDecls s).all (·.2.threadLocal) || (L.objDecls s).all (!·.2.threadLocal)) then
           s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+        else if (commonDecls L s).any (fun (d, _) => ldAssigned.contains d.2.symbol) then
+          s!"the common symbol '{s.name}' is one GNU ld's script assigns, which may give it the address of another object (a model restriction: C.Linked.WF.commons)"
+        else if (commonDecls L s).any (fun (d, _) => !sharedWeakFreeB L d) then
+          s!"the common symbol '{s.name}' has a weak alternate name in its unit, with which GCC may emit both .comm and .weak, which GNU as refuses (a model restriction: C.Linked.WF.commons)"
         else if !commonsBaseB L s then
           s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
         else if commonsVolB L s then

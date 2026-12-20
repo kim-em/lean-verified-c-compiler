@@ -680,6 +680,15 @@ def atomicComps : Array Composite :=
 #guard (((Driver.CLinkCheck.problem
     (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
 
+-- The link check refuses a common symbol GNU ld's script assigns, and one
+-- with a weak alternate name in its unit, saying which.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[],
+      C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[]])).getD "").splitOn "script assigns").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsCommon.weakAltUnit, C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]])).getD "").splitOn
+    "weak alternate name").length == 2
+
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2

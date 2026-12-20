@@ -1175,26 +1175,6 @@ assembler name `x.0` is taken, where GCC gives both the one symbol
 def symLinkOK (l : Linkage) (s : String) : Bool :=
   symSpellOK s && (l == .none || !s.toList.contains '.')
 
-/-- The symbols GNU ld makes whatever the object files define: those its
-default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
-`_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
-linked executable, all of which it gives its own value over any
-definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
-with `--eh-frame-hdr`, replacing a weak definition and rejecting a
-strong one as a multiple definition. The
-semantics takes the link to be GCC 11's default x86-64 one here, a
-dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
-for which GCC passes `--eh-frame-hdr` (**model restriction**: a
-`-static` link has neither `_DYNAMIC` nor, with GCC 11, the header, and
-a PIE link's script does not provide `__rela_iplt_start`, so each may
-leave a weak reference undefined; the queued driver follow-up, lean-cc
-refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
-attributed unit or checking them likewise, and a host GCC that defaults
-to PIE, enforces the profile; with M6 making PIE a supported code
-model, that follow-up may model a PIE profile instead of refusing it). -/
-def ldAssigned : List String :=
-  ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
-
 /-- The symbols GNU ld defines when a reference leaves them undefined:
 the default script's `PROVIDE` and `PROVIDE_HIDDEN` symbols, and
 `__ehdr_start`. -/

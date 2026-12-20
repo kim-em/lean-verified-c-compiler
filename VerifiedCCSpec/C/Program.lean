@@ -454,6 +454,26 @@ def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
   | some P => (usedSyms P).contains n
   | none => false
 
+/-- The symbols GNU ld makes whatever the object files define: those its
+default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
+`_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
+linked executable, all of which it gives its own value over any
+definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
+with `--eh-frame-hdr`, replacing a weak definition and rejecting a
+strong one as a multiple definition. The
+semantics takes the link to be GCC 11's default x86-64 one here, a
+dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
+for which GCC passes `--eh-frame-hdr` (**model restriction**: a
+`-static` link has neither `_DYNAMIC` nor, with GCC 11, the header, and
+a PIE link's script does not provide `__rela_iplt_start`, so each may
+leave a weak reference undefined; the queued driver follow-up, lean-cc
+refusing `-static`, `-static-pie`, `-pie` and `-nostdlib` links with an
+attributed unit or checking them likewise, and a host GCC that defaults
+to PIE, enforces the profile; with M6 making PIE a supported code
+model, that follow-up may model a PIE profile instead of refusing it). -/
+def ldAssigned : List String :=
+  ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -617,9 +637,17 @@ structure Linked.WF (L : Linked) : Prop where
   member and an array of one element (6.7.2.1p18), or a volatile member
   of an enumerated type and one of its compatible integer type
   (6.7.2.2p4), through `volRanges`'s approximation of the former (it
-  takes the bytes up to the next member, `compRanges`; issue #956). -/
+  takes the bytes up to the next member, `compRanges`; issue #956). Nor
+  has a common definition a symbol GNU ld's script assigns
+  (`ldAssigned`: ld would place `_edata` where another object may be),
+  or a weak alternate name in its unit (`Program.sharedGlobals`: GCC
+  would emit `.weak c` beside `.comm c`, which GNU as refuses), as
+  `ResolveOK.ldAssign` and `ResolveOK.commonWeak` refuse on the
+  resolution's side. -/
   commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
-    d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+    d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
+    (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
+    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
       ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
         volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type
 

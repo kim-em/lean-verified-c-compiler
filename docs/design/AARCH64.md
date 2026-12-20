@@ -372,8 +372,8 @@ construct must be refused on AArch64:
   NaN's bits (`C.FltConv` and the floating-point profile,
   docs/PROFILE.md; C17 6.5.4p5 for the cast, and 6.5.4p6 for the
   conversion of an operand with extra range and precision), with a bit-identity control.
-- **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
-  `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
+- **The linker-script rules** (`C/Program.lean`: `ldAssigned`;
+  `C/LinkAttrs.lean`: `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
   script. The pinned AArch64 default script also assigns
   `__bss_start__`, `__bss_end__`, `_bss_end__` and `__end__`
   unconditionally, none of them in the x86-64 `ldAssigned` list (S4

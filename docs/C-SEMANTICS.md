@@ -10732,7 +10732,10 @@ GCC's default `-fno-common` rejects two ordinary ones. GCC still makes
 an external tentative definition with the `common` attribute common
 under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
 lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
-`section` attribute, for instance), and GNU ld then lets an ordinary
+`section` attribute, for instance) and it has no placement attribute the
+frontend discards (`noinit`, `persistent`, `retain`, with which GCC
+emits an ordinary definition; the driver refuses them: *Refusals kept
+for agreement with GCC*), and GNU ld then lets an ordinary
 definition of another unit prevail over it; the model refuses that pair
 (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
@@ -10762,7 +10765,10 @@ storage by the environment (all **model restrictions**).
 The semantics without attributes (`openInit`, `closedInit`, with
 `Linked.WF`) takes the units' assembler text and the environment's
 storage for a common symbol as premises; the attribute-aware semantics
-checks the templates it sees and the storage its `LinkEnv` reports. On
+checks the templates it sees and the storage its `LinkEnv` reports.
+Both refuse a common symbol GNU ld's script assigns and one with a weak
+alternate name in its unit (`Linked.WF.commons`, `ldAssigned`;
+`common_wf_ld_name_refused`, `common_wf_weak_alt_refused`). On
 the main theorems' path, the compiled code carries no assembler template
 of the units (the intake refuses every `asm` in the bodies it compiles,
 and compiles no `sharedFunctions` body, *Names sharing a symbol*),
