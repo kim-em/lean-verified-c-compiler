@@ -17,9 +17,11 @@ relation rebuilds read none of those bytes. A stack buffer the
 environment announces there that the source still records is a live
 allocation: `MemAgree` keeps its bytes equal while the program runs
 (`Mx.accReserved`), and `WaitAgree` while the environment has control
-(outside `E.O.free`, which leaves out the live allocations); one the
-source forgot (`Bridge.Flat.heapDrop`) is reserved again, and neither
-asks anything of it:
+(outside `E.O.free`, which leaves out the live allocations). One the
+source forgot (`Bridge.Flat.heapDrop`) is reserved again while the
+program runs, where `MemAgree` asks nothing of its bytes; at a later
+call out it is in the window again, the environment's free stack, where
+`WaitAgree` asks only that the mapping agree:
 
 * they are the activation's reserved bytes (`reserved_of_window`);
 * the homes, the save slots and the return address of the frame lie
