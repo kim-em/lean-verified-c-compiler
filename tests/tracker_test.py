@@ -4473,8 +4473,10 @@ try:
     # joined to the located refusal after it (Claude stand-in for Codex
     # round 2 on PR #848).
     check("join_refusals: a #line name ending as a driver.bool-init refusal does is joined",
-          len(collect.join_refusals(["lean-cc: first", "part as another integer object's) [driver.bool-init]",
-                                     "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])) == 1)
+          collect.join_refusals(["lean-cc: first", "part as another integer object's) [driver.bool-init]",
+                                 "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
+          == ["lean-cc: first\npart as another integer object's) [driver.bool-init]\n"
+              "lean-cc: other.c:1:2: this token of the initialiser x as another integer object's) [driver.bool-init]"])
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])

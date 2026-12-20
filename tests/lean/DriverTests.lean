@@ -1756,6 +1756,20 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "typedef enum E { K = sizeof(_Bool) } T;\nstruct { int T; } s = { .T = 7 };") (some [(2, 26)])
   run_tac expectEq (boolInitCols "int f(void) { _Bool b = 0; return b; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { return sizeof(({ _Bool dummy = 0; typedef int T; static struct { int T; } s = { .T = 7 }; (void)s; 0; })); }") (some [])
+  -- Codex round 5 on PR #848: an integer array member is an integer
+  -- member, so an overridden element beside it, or in an enclosing
+  -- structure, is scanned; a function's parameters or an `if` condition
+  -- end before the next declaration, as does a parenthesised function
+  -- declarator after a tag; a compound literal's list inside an
+  -- enumerator's value is in the specifiers, either keyword order.
+  run_tac expectEq (boolInitCols "static int missing; struct { int a[1]; } s = { .a[0] = 0 && &missing, .a[0] = 1 };") (some [(1, 62)])
+  run_tac expectEq (boolInitCols "static int missing; struct { char c[4]; int x; } s = { \"ab\", .x = 0 && &missing, .x = 1 };") (some [(1, 73)])
+  run_tac expectEq (boolInitCols "static int missing; struct I { int a[1]; }; struct { struct I i; int x; } s = { .x = 0 && &missing, .x = 1 };") (some [(1, 92)])
+  run_tac expectEq (boolInitCols "int f(int a[sizeof(_Bool)]) { return a[0]; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { if (sizeof(_Bool)) {} typedef int T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [])
+  run_tac expectEq (boolInitCols "struct S { int n; };\nstruct S (f)(void) { _Static_assert(sizeof(_Bool), \"\"); struct S v = {0}; return v; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof (int){(_Bool)0} } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof (int){(_Bool)0} } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
@@ -1776,12 +1790,13 @@ theorem bool_init_comp : True := by
   -- The earliest failing token in source order, across designated elements and the keyword check.
   run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {.y=0 && &a, .x=(int)((char *)0+5)};") (some [(1, 48)])
   run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {0 && &a, (_Bool)(a+100)};") (some [(1, 45)])
-  -- Overflow in a pointer's integer operand; an elided fourth subobject.
+  -- Overflow in a pointer's integer operand (its refusal position: the
+  -- fold itself is not asserted here); an elided fourth subobject.
   run_tac expectEq (boolInitCols "struct {int x;} s = {(int)(void *)(2147483647 + 1)};") (some [(1, 34)])
   run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
-  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers.
+  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions only: the fold is not asserted).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[3]) };") (some [(1, 89)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
