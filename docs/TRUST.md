@@ -179,7 +179,8 @@ C source, one trusts:
   `emitText` returns assembles to `Object.asm`'s code and data) and its
   encoder's sizes: `Object.Models` makes the model the theorems see
   (`Object.sections`, `Object.defs`) the program's, item by item (CFI
-  directives aside: they have no model directive), with
+  directives and `.loc` line entries aside: they have no model
+  directive), with
   each instruction's size the encoder's near form (`dirSize?`), so what is
   trusted is that the printer and the host assembler encode each Kraken
   directive of `Object.asm` as that directive, in that size;
@@ -333,8 +334,8 @@ is gone: *Totality's link conjunct*, below):
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive has its model directive, in
-    order: a Kraken directive is itself, in
+  - each item other than a CFI directive or a `.loc` line entry has its
+    model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -345,7 +346,15 @@ is gone: *Totality's link conjunct*, below):
     call frame information into `.eh_frame`, a section the model does
     not describe: the execution and link models do not interpret the
     unwind rows, though `Object.checked` still asks that the asm
-    library's checker accept them). A branch whose encoding depends on the
+    library's checker accept them). Likewise a `.loc` line entry
+    (`.loc file line column`) has no model directive and moves no offset:
+    it sets the source position of the instructions that follow, and any
+    line row GNU `as` writes for it goes into `.debug_line` (a `.loc`
+    with no instruction after it in its section gives none), which the
+    model does not describe, and the file table it numbers into
+    (`Program.files`, the `.file` entries) is a field of the program,
+    not an item, so not in the model either. The line rows themselves
+    are unverified metadata. A branch whose encoding depends on the
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer
@@ -1419,7 +1428,8 @@ assumes of the other code in the process:
   the callee's `rsp + 8` at its entry. The closed machine's return from `main`
   (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
   of its `exit` call free. The source does not know the stack: its call
-  steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
+  steps admit any witness (a call in's, since #645's PR C2a, only one
+  that no live announcement meets, below; `C.CallStep.external`, `C.Step.callIn`,
   `callInVol` and `callInUB`, `C.EnvViolation`, and `C.CStep.mainRet`),
   and the refinement fixes it to the machine's, as it fixes other
   compiler-chosen addresses. No contract sees it: every rule that
@@ -1429,13 +1439,27 @@ assumes of the other code in the process:
   `C.ContractOK`). `CImplementsFrom` quantifies over the entry's
   witness. Nor does a function specification: `CallEntry.log` and the
   invocation's trace that `CallSpec`'s `post`, `ends` and `trap` receive
-  (`C.invView`) are erased too (#789). Apart from `Abi.AbiMatch`, no source step or
-  memory-ownership check reads the witness yet: the environment's area is still the
-  fixed `EnvSpec.imageArea`, the footprint still reserves the whole
-  stack, and the caller-side premises, which read `lo` to tell a stack
-  buffer from one elsewhere, that a breach is the
-  environment's violation (`envBad`, docs/design/CODE-MODELS.md,
-  section 10) are #645's PR C. `Event.callInUncovered` carries no
+  (`C.invView`) are erased too (#789). Since #645's PR C2a the source reads
+  the witnesses too: the environment's area is `EnvSpec.imageArea` and
+  the stack the calls in progress hold (`C.activeCalls`,
+  `C.EnvSpec.area`), and a call in after whose operations a live
+  announcement meets its `[lo, top)` (`C.Mem.EnvMeets`), or a call out's
+  return after whose operations one meets `[lo, sp)`, from the
+  innermost call's `lo` to the call out's witness `sp`, when the
+  innermost call `C.activeCalls` records (one entered by a call in, not
+  the closed startup call of `main`) waits on that call out
+  (`C.RetBreach`),
+  is the environment's violation (`envBad`, `C.EnvViolation`: for a
+  response of an admissible shape, `C.CallInShape` and `C.RetShape`,
+  whose operations have an outcome; docs/design/CODE-MODELS.md,
+  section 10). An announcement below `lo`, a heap buffer say, may stay
+  live, and a response's own `.free` ends an announcement before the
+  check. So in a source
+  execution of its own, say under `EnvSpec.any`, a different witness can
+  change whether a response is a violation; the contracts still see the
+  erased events. The linked footprint still reserves the whole stack,
+  so on the executions the ABI relation matches these rules refuse
+  nothing more; a `lib` footprint without the stack is #645's PR C2b. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.
@@ -1869,6 +1893,29 @@ assumes of the other code in the process:
   model reads no shared library's headers (`libc.so.6`'s own RELRO is
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
+- **The environment announces no qualified object** (#645 PR C2; ruling
+  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
+  range belongs to an object or subobject whose effective type (C17
+  6.5p6) is `const`- or `volatile`-qualified (C17 6.7.3). For example,
+  a caller's `volatile int x` on the stack, passed to an export as
+  `(int *)&x`, is not announced.
+  This is a premise on the concrete environment, not a source-level
+  `envBad` case: `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
+  makes the same writable, unqualified block for `int x`, `const int x`
+  and `volatile int x` at the same address, so no event tells them
+  apart, and an access that C17 6.7.3p7 leaves undefined (a store with
+  the `const` cast away, or a read of `x` above through a non-volatile
+  lvalue) would pass unseen. Carrying the qualifiers in the
+  announcement is the later alternative (docs/design/CODE-MODELS.md,
+  section 10, which records this ruling as superseding the `envBad`
+  reading of #645's Q2 for qualifiers). How it was checked of a
+  concrete environment: the gcc host of the stack-buffer run fixtures
+  (#645 PR D, #806; tests/run.sh, the shared-objects block,
+  `stkhost.c`) was checked by reading its source: every host buffer it
+  would announce is a subrange of an automatic, unqualified `int` array
+  (its `hb` buffers and its `main`'s), and it passes scalars too, which
+  are no announcement. Passing the address of a qualified object the
+  units already share, with no announcement of it, is not affected.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's

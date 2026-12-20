@@ -616,8 +616,8 @@ literals*). The bootstrap is last.
 
 | Option | Who passes it | `lean-cc` today | Where it is fixed |
 |---|---|---|---|
-| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | refused: no debug information (milestone 11) | milestone 11. Until then, pending D1, each build turns it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
-| `-Werror=NAME` | Redis (`WARN`), CPython, a gcc-configured musl | refused with C input (the frontend cannot make warnings errors) | pending D2 |
+| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | refused: no debug information (milestone 11) | milestone 11. Until then, by D1 (a), each build turns it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
+| `-Werror=NAME` | Redis (`WARN`), CPython, a gcc-configured musl | refused with C input (the frontend cannot make warnings errors) | D2 (a): a lean-c-frontend request |
 | `-ffreestanding`, `-nostdinc` | a gcc-configured musl | refused with C input | the musl profile (D3) |
 | `-frounding-math` | a gcc-configured musl | refused by design: the floating profile fixes the rounding mode (the default MXCSR control bits) and does not implement `#pragma STDC FENV_ACCESS` (`docs/PROFILE.md`, *Floating point*) | not planned; see below |
 | `-fno-strict-overflow` | CPython | refused by design (it implies `-fwrapv` and `-fwrapv-pointer`) | not planned |
@@ -897,19 +897,24 @@ the table's last two rows are the option-only lanes (`-g`,
   (`-fstack-clash-protection`, accepted today under decision 62:b's
   dated exception).
 
-### 5.3 Decisions needed (for the coordinator to route to Kim)
+### 5.3 Decisions
 
-Each is **pending**; the plan is written on the recommendation shown.
+*Decided 2026-12-20 (ledger 165, Kim: "a"):* each recommendation below
+is accepted: D1 (a), D2 (a), D3 as a design document of its own, and D4
+routed separately (member addresses to #435 first, then the access guard
+to #455). The plan was written on these, so nothing else in it changes.
+The musl design document (D3) and the frontend request (D2) are the
+follow-ons.
 
-* **D1. `-g` before milestone 11** (pending). (a) The builds turn `-g`
+* **D1. `-g` before milestone 11** (decided: a). (a) The builds turn `-g`
   off with each build system's control (4.1), recorded as an exclusion
   (recommended: it is what the driver's rule allows today, and it needs
   no change); (b) accept `-g` and emit no debug information, which the
   driver's rule forbids (an accepted setting is carried out).
-* **D2. `-Werror=NAME`** (pending). (a) A lean-c-frontend request to
+* **D2. `-Werror=NAME`** (decided: a). (a) A lean-c-frontend request to
   make named warnings errors (recommended); (b) the builds drop the
   options (Redis `WARN=`), recorded as an exclusion, until it lands.
-* **D3. The musl profile** (pending). How a C library is built by
+* **D3. The musl profile** (decided: a design document of its own). How a C library is built by
   `lean-cc`: `-ffreestanding` and `-nostdinc`, its definitions of
   reserved and library names and their hidden visibility, `weak` and
   `alias`, the checking builtins (3.6), the library's form (an archive,
@@ -921,7 +926,7 @@ Each is **pending**; the plan is written on the recommendation shown.
   musl 1.2.5's exports, before any PR that builds or checks musl under
   the profile; RC-5's survey row of the gcc-configured sources does not
   wait for it.
-* **D4. Union members** (pending; decision 72's `slice.union-addr` and
+* **D4. Union members** (decided: routed separately; decision 72's `slice.union-addr` and
   `slice.union-unseq`, whose exact scope is `docs/C-SEMANTICS.md`, *The
   decision-72 refusals*). Both are syntactic and conservative. The
   first concerns a union member's address and the paths along which
@@ -1153,7 +1158,8 @@ concurrent entry, and neither for its build unless its configuration
 keeps a `_Thread_local` object beside a `pthread_*` reference (4.4). A native `lean-cc`
   configure of curl may choose differently, so the choice waits for
   RC-6's result and RC-4's rows.
-* The musl profile (D3) and union members (D4).
+* The musl profile's content (D3: its own design document) and the
+  union members' semantics (D4: #435, then #455).
 * Performance targets: milestone 8's. The protocol compile-time
   measurement starts when unpatched `sqlite3.c` compiles to an object
   with `lean-cc -c` under the benchmark's defines; RC-16 is a profile, not that measurement.

@@ -5979,9 +5979,12 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 |---|---|---|---|---|
 | `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
 | `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
-| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
 | `m247-items-cfi-refused` | Target/X64/Obj | itemsModel: a CFI directive is an item with no model directive, so a program with CFI has no model | Target/ObjModelsTests `cfi_skipped` | not measured |
 | `m247-items-cfi-bytes` | Target/X64/Obj | itemsModel: a CFI directive moves the offset by a byte | Target/ObjModelsTests `cfi_no_bytes` | not measured |
+| `d1a-items-loc-refused` | Target/X64/Obj | itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model | Target/ObjModelsTests `loc_skipped` | not measured |
+| `d1a-items-loc-bytes` | Target/X64/Obj | itemsModel: a `.loc` line entry moves the offset by a byte | Target/ObjModelsTests `loc_no_bytes` | not measured |
+| `d1a-items-loc-dir` | Target/X64/Obj | itemsModel: a `.loc` line entry is an empty model directive of its own | Target/ObjModelsTests `loc_shared_offset` | not measured |
 | `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
 | `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
 | `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
@@ -7709,3 +7712,36 @@ startup step at `main`'s address.
 | `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
 | `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
 | `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |
+
+## The stack the units' calls hold (#645 PR C2a)
+
+Registered and run once on the PR (all killed by their named test).
+The same PR re-anchored 21 earlier mutations whose hunks quoted
+`E.imageArea` or a rule the breach premises extended (`c-contract-extret`,
+`c-r2-callin-ub-event`, `c-r2-impossible-read`, `c-c4-area-step`,
+`extret-decode-before-ops`, `asm-violation-noblock`, `sg-noreturn-ext-abi`,
+`atom-envviol-nonatomic`, `ea-noreturn-enums`, `c1-envviol-callin-shape`,
+`c1-uncov-badops`, `c1-envviol-extret-conv`, `rf-envplace-ub`,
+`cv-callin-before`, `cv-envviol-shape-before`, `cv-callinvol-before`,
+`cv-callinub-before`, `cs-envplace-fail-drop`, `cs-envplace-outcome-drop`,
+`cs-cimpl-inv-before`, `cs-cimpl-inv-some`); each was run again and is
+killed by its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-active-callin` | C/Env | ActiveCall.next: a call in pushes no call in progress | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extcall` | C/Env | ActiveCall.next: a call out records no witness | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extret` | C/Env | ActiveCall.next: a call out's return (`extRet`) keeps its witness | C/SemTestsStackOwn `active_after_ret` | not measured |
+| `c-active-retout` | C/Env | ActiveCall.next: a return out pops no call | C/SemTestsStackOwn `active_returned` | not measured |
+| `c-holds-waiting` | C/Env | ActiveCall.Holds: a waiting call holds its range from its bottom | C/SemTestsStackOwn `area_above` | not measured |
+| `c-holds-running` | C/Env | ActiveCall.Holds: a running call holds nothing | C/SemTestsStackOwn `area_running` | not measured |
+| `c-area-image-only` | C/Env | EnvSpec.area: only the image's area | C/SemTestsStackOwn `area_frames` | not measured |
+| `c-envmeets-dead` | C/Env | Mem.EnvMeets: a dead announcement still meets the range | C/SemTestsStackOwn `callIn_dead_ok` | not measured |
+| `c-envmeets-top` | C/Env | Mem.EnvMeets: the range's end is inclusive | C/SemTestsStackOwn `callIn_above_ok` | not measured |
+| `c-envmeets-lo` | C/Env | Mem.EnvMeets: a buffer ending at the range's low end meets it | C/SemTestsStackOwn `callIn_below_lo_ok` | not measured |
+| `c-envmeets-empty` | C/Env | Mem.EnvMeets: an empty range can be met | C/SemTestsStackOwn `empty_range_ok` | not measured |
+| `c-retbreach-top` | C/Env | RetBreach: the return judges the call's whole range | C/SemTestsStackOwn `ret_breach_above_witness` | not measured |
+| `c-viol-ret-breach` | C/Step | EnvViolation (extRet): a return leaving an announcement below the witness is no violation | C/SemTestsStackOwn `ret_breach_envBad` | not measured |
+| `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
+| `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
+| `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |

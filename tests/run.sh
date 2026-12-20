@@ -3517,8 +3517,38 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
+# writes nothing and succeeds: identical stale outputs left from before
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
+  rm -f "$out/repro-fail/count"
+  nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
+     reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
 # report_meets REPORT PYTHON-CONDITION: the first line of the time report
@@ -5964,7 +5994,7 @@ for r in rows:
     if len(ps) < 2:
         continue
     r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5988,7 +6018,7 @@ for r in rows:
         sys.exit("theorems: more proved rows than shared modules to misname as their ast")
     m = others.pop(0)
     r = dict(r, ast=f"TrackerTheorems/{m}.lean")
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns, mod = r["namespace"], f"TrackerTheorems.{m}"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -6005,7 +6035,7 @@ for r in rows:
     if len(r.get("proofs", [])) != 2:
         continue
     r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p, t in zip(r["statements"], r["proofs"], templates):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
