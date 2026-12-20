@@ -232,11 +232,11 @@ def LW : Linked := { target := .x86_64_linux, units := [], profile := fun _ => P
 def aW : Act := { unit := 0, fn := default, body := twiceBody, locals := fun x => if x = "n" then some 0 else none,
                   va := none }
 /-- Block 0 is `n`, holding 3. -/
-def mW : Mem := storeMem (Mem.empty.alloc 4 4 .untyped [] (.object true) .unit false).1 0 4 3
+def mW : Mem := storeMem (Mem.empty.alloc 4 4 (LW.declTy 0 lvN.type) [] (.object true) .unit false).1 0 4 3
 
 theorem mW_n : cellVal mW 0 4 true 4 = some 3 := by
   have h := cellVal_storeMem' (s := true)
-    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (ty := .untyped) (owner := .unit) (rl := false) (n := 4) (al := 4)
+    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (ty := LW.declTy 0 lvN.type) (owner := .unit) (rl := false) (n := 4) (al := 4)
       (by decide) (by decide) (by decide) (by decide)) 3
   rw [wrap4 (by decide) (by decide)] at h
   exact h

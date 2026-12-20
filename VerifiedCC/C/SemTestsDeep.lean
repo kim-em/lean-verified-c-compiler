@@ -28,11 +28,14 @@ open VerifiedCC.C.Mem
 
 /-! ### Allocation at any depth -/
 
+/-- A link of no units, for the declared type of `stack`'s objects. -/
+def LDeep : Linked := { target := .x86_64_linux, profile := fun _ => Profile.base, units := [] }
+
 /-- `n` four-byte objects, aligned to 4, as the `int x;` of `n` frames of
-a recursion. -/
+a recursion, each of declared type `int`. -/
 def stack : Nat → Mem
   | 0 => Mem.empty
-  | n + 1 => ((stack n).alloc 4 4 .untyped [] (.object true) .unit false).1
+  | n + 1 => ((stack n).alloc 4 4 (LDeep.declTy 0 (.mk (.int .int) {} none)) [] (.object true) .unit false).1
 
 theorem stack_next : ∀ n, (stack n).next = n
   | 0 => rfl
@@ -57,7 +60,7 @@ theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
     refine ⟨fun _ => 0, fun _ _ h => ?_, fun _ _ _ _ _ h => ?_, fun _ h => ?_⟩ <;> simp [stack, Mem.empty] at h
   | n + 1 => by
     obtain ⟨pl, hc⟩ := deep_places n
-    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := .untyped) (vr := []) (k := .object true) (o := .unit) (rl := false)
+    obtain ⟨pl', hc', -⟩ := Proof.CStep.alloc_consistent (size := 4) (align := 4) (ty := LDeep.declTy 0 (.mk (.int .int) {} none)) (vr := []) (k := .object true) (o := .unit) (rl := false)
       hc (stack_bounded n) (by decide) (by decide)
       (fun c hc => by rw [stack_constraints n] at hc; cases hc)
     exact ⟨pl', hc'⟩
