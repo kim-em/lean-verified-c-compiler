@@ -4862,6 +4862,39 @@ for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
   else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
 done
+# The patterns the pinned frontend miscompiles (Driver/FrontendDefect.lean,
+# ledger 173 F; docs/TRUST.md, Known frontend defects), each refused at its
+# token with its code: #837's generic selection, #844's array bounds, an
+# attribute argument before the tag body that redeclares it, an array of
+# unknown size naming itself (#844's v1), #829's volatile compound
+# literal, through a typedef too, and #899's GNU __alignof__ of an
+# expression. The near misses, the same programs with
+# the declaration moved or the qualifier dropped, compile with -c.
+for t in 'fd-generic|enum { N = 1 };\nint f(void) { (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 })); int y = N; return y; }|2:57|tag-scope' \
+         'fd-bounds|enum { N = 1 };\nint f(void) { int a[(enum { N = 2 })2][N]; return sizeof a; }|2:27|tag-scope' \
+         'fd-attr|enum { N = 1 };\nint f(void) { typedef __attribute__((aligned(N))) enum { N = 16 } T; return sizeof(T); }|2:56|tag-scope' \
+         'fd-self|int a[4];\nint f(void) { static char a[] = { [sizeof a[0]] = 1 }; return sizeof a; }|2:43|self-init' \
+         'fd-vol|int b = 3;\nint f(void) { int a[2] = {1, (volatile int){b}}; return a[1]; }|2:30|volatile-literal' \
+         'fd-voltd|typedef volatile int VI;\nint f(int b) { int x = (VI){b}; return x; }|2:24|volatile-literal' \
+         'fd-alignof|int f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(a); }|1:67|alignof-expr'; do
+  n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
+  else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
+    && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+for t in 'fd-ok-generic|enum { N = 1 };\nenum M { K = 2 };\nint f(void) { (void)_Generic(0, int: 0, default: sizeof(enum M)); int y = N; return y; }' \
+         'fd-ok-bounds|enum { N = 1 };\nenum { P = 2 };\nint f(void) { int a[P][N]; return sizeof a; }' \
+         'fd-ok-attr|enum { N = 1 };\nint f(void) { typedef __attribute__((aligned(N * 16))) int T; enum { M = 16 }; return sizeof(T) + M; }' \
+         'fd-ok-self|int a[4];\nint f(void) { static char a[3] = { [sizeof a[0]] = 1 }; return sizeof a; }' \
+         'fd-ok-vol|int b = 3;\nint f(void) { int a[2] = {1, (int){b}}; return a[1]; }' \
+         'fd-ok-voltd|typedef const int CI;\nint f(int b) { int x = (CI){b}; return x; }' \
+         'fd-ok-alignof|typedef long T;\nint f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(long) + __alignof__(T); }'; do
+  n=${t%%|*}; body=${t#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
+    || fail "intake: $n.c must compile: $(head -3 "$out/s1.err")"
+done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper

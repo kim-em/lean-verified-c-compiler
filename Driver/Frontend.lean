@@ -9,6 +9,7 @@ import Driver.BoolInit
 import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.FrontendDefect
 import Driver.PlacementAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
@@ -1063,6 +1064,21 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
+  -- Patterns the pinned frontend miscompiles (`Driver.FrontendDefect`,
+  -- ledger 173 F; docs/TRUST.md, *Known frontend defects*), refused by
+  -- a scan of the preprocessed unit's tokens: temporary, until the pin
+  -- that fixes them. After `BoolInit`, whose scope-hazard refusals of
+  -- static initialisers keep their own code.
+  match FrontendDefect.defectIn fo'.dialect (displayName path) (text?.getD "") p with
+  | some (.tagScope, pos) =>
+    return .error (subsetRefusal .tagScope (toString pos) "this tag declaration (a struct, union or enum body inside parentheses or brackets, such as a sizeof, alignof, typeof, _Generic, __builtin_constant_p or attribute operand, a cast, an array bound or a prototype; a struct, union or enum keyword inside a _Generic or __builtin_constant_p; or a body after an attribute or _Alignas argument naming an identifier) is " ": the pinned lean-c-frontend can roll back, reorder or bind out of source order the tags and enumeration constants declared there (C17 6.2.1p4, p7), so a name or layout after it could differ from C17's (issues #837 and #844); a temporary refusal until the frontend pin that fixes them (docs/TRUST.md, Known frontend defects); declare the tag outside the parentheses")
+  | some (.selfInit, pos) =>
+    return .error (subsetRefusal .selfInit (toString pos) "this name, in the initialiser of the array of unknown size it declares, is " ": the pinned lean-c-frontend computes the array's length before the array is in scope, so the name could denote an outer declaration (C17 6.2.1p7; issue #844); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); give the array its length")
+  | some (.volatileLiteral, pos) =>
+    return .error (subsetRefusal .volatileLiteral (toString pos) "this compound literal, whose type may be volatile (a volatile keyword, a typeof, or a typedef or tag name declared with volatile in it), is " ": in GNU modes the pinned lean-c-frontend can elaborate a compound literal that initialises an object of its type as the braced list it holds, erasing its volatile accesses (C17 5.1.2.3p6; issue #829); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects)")
+  | some (.alignofExpr, pos) =>
+    return .error (subsetRefusal .alignofExpr (toString pos) "this GNU __alignof__ (or __alignof), whose operand is not a type name (one starting with a type keyword or a file-scope typedef name the unit declares as nothing else), is " ": the pinned lean-c-frontend can fold __alignof__ of an expression to its type's alignment where GCC gives the designated object's (issue #899, lean-c-frontend#356); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); write the type name, or _Alignof of a type")
+  | none => pure ()
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.

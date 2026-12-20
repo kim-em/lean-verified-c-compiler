@@ -1284,6 +1284,102 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-! Ledger 173 F: the patterns the pinned frontend miscompiles
+(`Driver.FrontendDefect`), refused until the pin that fixes them. -/
+
+/-- `src` elaborated (GNU C17), or `none` on an error. -/
+def defectElab? (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull .default "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- The refused pattern of `src` (GNU C17), with its line and column. The
+typedef names `driver.alignof-expr` takes as types are those of `src`'s
+elaboration; a trigger the pinned frontend rejects (one whose rolled-back
+name is then undeclared) is scanned with none. -/
+def defectOf (src : String) : Option (FrontendDefect.Defect × Nat × Nat) :=
+  (FrontendDefect.defectIn ({} : LeanCFrontend.Options).dialect "test.c" src
+    ((defectElab? src).getD default)).map fun (d, q) => (d, q.line, q.col)
+
+/-- A near miss: `src` elaborates, and no pattern of it is refused. -/
+def nearMiss (src : String) : Bool :=
+  (defectElab? src).isSome && (defectOf src).isNone
+
+/-- `driver.tag-scope`: a tag body inside parentheses or brackets (each
+of issue #837's and #844's reproducers, and a cast in an array bound), a
+tag keyword inside a generic selection or `__builtin_constant_p`, and a
+tag body after an attribute argument naming an identifier. The near
+misses compile: a tag named, not defined, in a `sizeof` or cast, a tag
+body at block scope, in a structure's member or in a statement
+expression's block, a generic selection without a tag keyword, and an
+attribute argument with no identifier, or one whose declaration ended. -/
+theorem defect_tag_scope : True := by
+  -- #837.
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 })); int y = N; return y; }") (some (.tagScope, 2, 57))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { int y = _Generic(0, int: N, enum { N = 2 }: 3); return y; }") (some (.tagScope, 2, 43))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { (void)__builtin_constant_p(sizeof(enum { N = 3 })); return N; }") (some (.tagScope, 2, 49))
+  run_tac expectEq (defectOf "int f(void) { (void)(__builtin_constant_p)(sizeof(enum { N = 3 })); return N; }") (some (.tagScope, 1, 51))
+  -- #844, items 1 to 4, and v2 and v4.
+  run_tac expectEq (defectOf "enum { N = 5 };\nint f(void) { int a[] = { sizeof(enum { N = 2 }), [N] = 9 }; return sizeof a / sizeof a[0]; }") (some (.tagScope, 2, 39))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { return sizeof(char[sizeof(enum { N = 2 })][N]); }") (some (.tagScope, 2, 46))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { int z = sizeof(__typeof__((enum { N = 2 }){0})); return z + N; }") (some (.tagScope, 2, 47))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { typedef __attribute__((aligned(N))) enum { N = 16 } T; return sizeof(T); }") (some (.tagScope, 2, 56))
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { return sizeof(enum __attribute__((packed, unused)) { N = 2 }) + N; }") (some (.tagScope, 2, 66))
+  run_tac expectEq (defectOf "int f(void) { (void)__builtin_constant_p((struct S *)0); { struct S { int a; }; return __builtin_types_compatible_p(struct S *, int); } }") (some (.tagScope, 1, 43))
+  -- Bounds elaborated right to left, with no `sizeof`.
+  run_tac expectEq (defectOf "enum { N = 1 };\nint f(void) { int a[(enum { N = 2 })2][N]; return sizeof a; }") (some (.tagScope, 2, 27))
+  -- A C23 attribute's argument.
+  run_tac expectEq (defectOf "enum { N = 1 };\nstruct [[gnu::aligned(N)]] S { enum { N = 16 } k; };") (some (.tagScope, 2, 30))
+  -- Near misses.
+  run_tac expectEq (nearMiss "struct S { int a; int b; };\nint f(struct S *p) { struct T { int c; } t = { 1 }; return (int)sizeof(struct S) + ((struct S *)p)->a + t.c; }") true
+  run_tac expectEq (nearMiss "struct S { struct { int a; } in; enum { K = 2 } k; };\nint f(void) { return ({ struct U { int u; } x = { 3 }; x.u; }) + K; }") true
+  run_tac expectEq (nearMiss "int f(int x) { return _Generic(x, int: 1, default: 2) + __builtin_constant_p(x); }") true
+  run_tac expectEq (nearMiss "int printf(const char *, ...) __attribute__((format(printf, 1, 2)));\nstruct __attribute__((aligned(8))) S { int a; };\nenum E { A = 1 };") true
+  run_tac expectEq (nearMiss "struct S f(void);\nstruct S { int a; };\nstruct S g(int (*p)(void)) { struct S s = { p() }; return s; }") true
+  trivial
+
+/-- `driver.self-init`: the name of an array of unknown size in its own
+initialiser (#844's v1), also under parentheses; not a member name after
+`.`, not an array of known size, nor a parameter of unknown size. -/
+theorem defect_self_init : True := by
+  run_tac expectEq (defectOf "int a[4];\nint f(void) { static char a[] = { [sizeof a[0]] = 1 }; return sizeof a; }") (some (.selfInit, 2, 43))
+  run_tac expectEq (defectOf "int a[4];\nint f(void) { char (a)[] = { sizeof a[0] }; return sizeof a; }") (some (.selfInit, 2, 37))
+  run_tac expectEq (nearMiss "struct P { int a; };\nint f(void) { struct P a[] = { { .a = 1 } }; return a[0].a; }") true
+  run_tac expectEq (nearMiss "int a[4];\nint f(void) { static char a[3] = { [sizeof a[0]] = 1 }; return a[1]; }") true
+  run_tac expectEq (nearMiss "int f(int a[], int n) { return a[n]; }\nint g = 1;\nint h(int a) { int x = a; return x; }") true
+  trivial
+
+/-- `driver.volatile-literal`: a compound literal whose type is volatile
+(#829's three forms), through a typedef, a structure with a volatile
+member, a `typeof`, or a nested volatile type. The near misses compile:
+an unqualified or `const` literal, a volatile cast, a function
+definition with a volatile parameter, and a statement after `if` with a
+volatile cast. -/
+theorem defect_volatile_literal : True := by
+  run_tac expectEq (defectOf "int b = 3;\nint f(void) { int x = (volatile int){b}; return x; }") (some (.volatileLiteral, 2, 23))
+  run_tac expectEq (defectOf "int b = 3;\nint f(void) { int a[2] = {1, (volatile int){b}}; return a[1]; }") (some (.volatileLiteral, 2, 30))
+  run_tac expectEq (defectOf "int f(void) { int a[2] = {1, (__volatile__ int){a[0]}}; return a[1]; }") (some (.volatileLiteral, 1, 30))
+  run_tac expectEq (defectOf "typedef volatile int VI;\ntypedef VI VJ;\nint f(int b) { int x = (VJ){b}; return x; }") (some (.volatileLiteral, 3, 24))
+  run_tac expectEq (defectOf "struct V { struct { volatile int m; } in; };\nstruct W { struct V v; };\nint f(int b) { struct W w = (struct W){{{b}}}; return w.v.in.m; }") (some (.volatileLiteral, 3, 29))
+  run_tac expectEq (defectOf "int f(int b) { int x = (__typeof__(b)){b}; return x; }") (some (.volatileLiteral, 1, 24))
+  run_tac expectEq (defectOf "int f(int b) { int x = sizeof (volatile int[1]){b}; return x; }") (some (.volatileLiteral, 1, 31))
+  run_tac expectEq (nearMiss "int f(int b) { int x = (int){b}; const int y = (const int){b}; return x + y + (volatile int)b; }") true
+  run_tac expectEq (nearMiss "int f(volatile int *p) { if ((volatile int)*p) { return 1; } while ((volatile int)*p) { } return 0; }") true
+  run_tac expectEq (nearMiss "int (*g(volatile int x))(void) { return 0; }\nint h(void) __attribute__((noinline));") true
+  trivial
+
+/-- `driver.alignof-expr` (#899): GNU `__alignof__` of an expression, in
+parentheses or not, through `*&`, or of a name the unit declares as an
+object as well as a typedef name. The near misses compile: a type
+keyword, a qualifier, a tag, and a file-scope typedef name. -/
+theorem defect_alignof_expr : True := by
+  run_tac expectEq (defectOf "int f(void) { long a __attribute__((aligned(4))); (void)a; return __alignof__(a); }") (some (.alignofExpr, 1, 67))
+  run_tac expectEq (defectOf "long a __attribute__((aligned(16)));\nint f(void) { return __alignof__(*&a) + __alignof a; }") (some (.alignofExpr, 2, 22))
+  run_tac expectEq (defectOf "typedef long T;\nint f(void) { int T = 1; return __alignof__(T) + T; }") (some (.alignofExpr, 2, 33))
+  run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
+  trivial
+
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
 `[slice.placement-attribute]`). -/
 

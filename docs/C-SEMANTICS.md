@@ -14084,7 +14084,10 @@ where GCC gives `int`, so a later identifier, tag or member can take a
 value or layout other than C17's (6.2.1p4 and p7; Codex rounds 4 and 5
 on PR #795). The same defects reach automatic code and the
 identifier-free static initialisers this check admits as before RC-1
-(`sizeof` operands; issue #844), which it does not cover. In the
+(`sizeof` operands; issue #844), which it does not cover; the driver's
+unit-wide refusals cover them (`driver.tag-scope`, `driver.self-init`,
+`Driver/FrontendDefect.lean`; docs/TRUST.md, *Known frontend defects*),
+until the frontend pin that fixes them. In the
 scanned tokens (outside a skipped `sizeof` or alignof operand) of an
 integer initialiser of any unit, a declarator's name (after a type
 keyword, a typedef name, a tag name or a declarator's `*`), a `(` that

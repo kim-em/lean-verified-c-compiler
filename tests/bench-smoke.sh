@@ -1247,6 +1247,10 @@ stub boolinit 'echo "lean-cc: x.c:1:16: this token of the initialiser is outside
 stub vis 'echo "lean-cc: x.c:1:16: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden [driver.visibility]" >&2; exit 1'
 stub hidlib 'echo "lean-cc: x.c: the visibility(\"hidden\") of memcpy is outside the verified subset [driver.hidden-library]" >&2; exit 1'
 stub hidsys 'echo "lean-cc: x.c: an unused definition of a system header refers to h, which is outside the verified subset, conservatively [driver.hidden-sysdef]" >&2; exit 1'
+stub tagscope 'echo "lean-cc: x.c:2:5: this tag declaration is outside the verified subset: a temporary refusal until the frontend pin that fixes them [driver.tag-scope]" >&2; exit 1'
+stub selfinit 'echo "lean-cc: x.c:2:5: this name, in the initialiser of the array of unknown size it declares, is outside the verified subset [driver.self-init]" >&2; exit 1'
+stub vollit 'echo "lean-cc: x.c:2:5: this compound literal, whose type may be volatile, is outside the verified subset [driver.volatile-literal]" >&2; exit 1'
+stub alignexpr 'echo "lean-cc: x.c:2:5: this GNU __alignof__ is outside the verified subset [driver.alignof-expr]" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
@@ -1675,7 +1679,7 @@ else
   fstubs=
   skip "codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys forcon warnincl; do
+for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys tagscope selfinit vollit alignexpr forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
