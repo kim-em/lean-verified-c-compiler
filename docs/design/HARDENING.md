@@ -1209,12 +1209,34 @@ sketched:
   the same with and without them, and that a `Program.files` table
   changes neither; mutants as #637's. This is the model only:
   `Emit.total`'s acceptance of rows and files is D1b2's.
-- **D1b1. Positions through the passes.** Needs nothing. Each
+- **D1b1. Positions through the passes.** Needs nothing. Each full
   expression's presumed file and line (`SrcPos`) carried through `Lc`,
   `Cfg` and `Mx` as annotations no semantics reads; statements without
   an expression (a bare `return`, `break`, `goto`) get the position of
-  the nearest enclosing one, or, with none (`void f(void) { return; }`),
+  the nearest enclosing one (a `for` with no condition or step having
+  its first clause's), or, with none (`void f(void) { return; }`),
   the function declaration's, until D1b4.
+  *Status:* implemented (`VerifiedCC/IR/Pos.lean`). The positions are
+  per full expression: all the code of a full expression has its
+  line, but for the joins and back edges linearisation adds (as the
+  jumps to the join of `x ? g() : h()`), which have none; sub-expression positions (a call on the second line of a
+  multi-line expression) are #896, with D1b4, as are the cases where
+  the frontend's normalisation keeps an inner expression's position
+  (`_Generic`, `__builtin_expect`) or turns a GNU `return e;` in a
+  `void` function into a bare return after `e`. The lowering's positions
+  come from `Compile/LowerPos.lean` (`sitePos`, one per node of the
+  lowered body), linearisation's from `Linearise.goP` (the same blocks
+  as `go`, `goP_erase`), selection's from `selPosBlocks` (one per
+  instruction of each tile), and register assignment and SSA
+  destruction keep them (a parallel move and a block on an edge have
+  none). The full rule, with its exceptions (an initialisation with no
+  stored value, a string literal's, has its declarator's position; a
+  `for` with no condition or step has its first clause's), is in
+  `VerifiedCC/IR/Pos.lean`. The function declaration's position is the
+  defining declaration's (the last `DeclLoc` with status `definition`),
+  else, an AST with none recorded, `FunctionDecl.loc`; the prologue
+  selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
+  before writing rows.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,
   never left pending after a sequence that emits nothing. An

@@ -24,7 +24,7 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
   `benum_to_double`;
 * from it: `double_to_enum`, `negPoint9_to_enum`, `double_to_senum`,
   `double_to_penum`, `double_to_wenum`;
-* undefined (6.3.1.4p1: out of the compatible type's range; 4p2: NaN;
+* undefined (6.3.1.4p1: out of the compatible type's range, or a NaN;
   an indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
   `nan_to_enum_ub`, `undef_to_enum_ub`, `two56_to_penum_ub`;
 * defined, so not undefined: `enum_to_double_not_ub`;
@@ -246,7 +246,7 @@ theorem two32_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .assign (.float .double) (.enum 0) (.f64 two32D)) m :=
   .enumFlt (by decide) rfl (uint_inSlice _ (.inl rfl)) (flt_to_enum_no_step (.inl rfl) rfl (by decide) (by decide +kernel))
 
-/-- `(enum U)NAN`: a NaN converts to no integer (C17 6.3.1.4p1, 4p2). -/
+/-- `(enum U)NAN`: a NaN converts to no integer (C17 6.3.1.4p1). -/
 theorem nan_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.float .double) (.enum 0) (.f64 SemTestsFloat.qnan64)) m :=
   .enumFlt (by decide) rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) (by decide +kernel))

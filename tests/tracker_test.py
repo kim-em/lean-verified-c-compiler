@@ -55,7 +55,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "mandel": ("mandel.c", "floats"),
+    "dsum": ("dsum.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
@@ -74,8 +74,8 @@ DEMOS = {
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
-# fn-ptr F3a).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn"]
+# fn-ptr F3a; mandel: double scalars, #692's S3b).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "mandel"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1432,8 +1432,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1442,7 +1442,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words and records classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records and mandel classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1764,7 +1764,8 @@ try:
         return dict(refused_(name), witness=fix_wit_[name], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
     # Their witnesses (listsort was void-ptr's demo before #221 let it
-    # compile; its old refusals still classify so).
+    # compile, and mandel floats' before #692's S3b; their old refusals
+    # still classify so).
     fix_wit_ = dict(listsort="void-ptr", ticks="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
@@ -2334,6 +2335,42 @@ try:
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+    thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
+    # As collect.py records a build of this repository's c/rgb.c (source()).
+    bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
+                driver=[], driver_calls=None)
+    okr_ = dict(name="rgb", kind="classic", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64],
+                defs=[], build=bld_)
+    check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
+          " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record"
+          " or kind, defines (the result's or its build's), include directories, libraries, a generation step, a"
+          " driver, a recipe field not recorded, a source from outside the repository, another source or digest,"
+          " or none recorded, has none",
+          gen.theorem_of(thr_, okr_) is not None
+          and gen.theorem_of(thr_, dict(okr_, bench=["rgb"])) is None
+          and gen.theorem_of(thr_, dict(okr_, record="zlib")) is None
+          and gen.theorem_of(thr_, dict(okr_, kind="software")) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "record"}) is None
+          and gen.theorem_of(thr_, dict(okr_, defs=["-DN=1"])) is None
+          and gen.theorem_of(thr_, dict(okr_, units=["c/other.c"])) is None
+          and gen.theorem_of(thr_, dict(okr_, unit_sha256=["b" * 64])) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "bench"}) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "build"}) is None
+          and all(gen.theorem_of(thr_, dict(okr_, build=dict(bld_, **{f: x}))) is None
+                  for f, x in (("incs", [{"repo": "sdk"}]), ("libs", ["-lm"]), ("gen", [{"repo": "g.sh"}]),
+                               ("flags_str", True), ("driver", [{"repo": "d.c"}]), ("driver_calls", "x"),
+                               ("defs", ["-DN=1"]),
+                               ("sources", [dict(other="rgb.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/x.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/rgb.c", unit="c/rgb.c"), dict(repo="c/x.c", unit="c/x.c")])))
+          and all(gen.theorem_of(thr_, dict(okr_, build={k: v for k, v in bld_.items() if k != f})) is None
+                  for f in bld_))
+    # A workload row's theorem is not a repository classic's: Fib's with no
+    # workload, though every other field (its plain recipe too) is its own.
+    fbld_ = dict(bld_, sources=[dict(repo="f.c", unit="f.c")], defs=["-DN=1"])
+    check("theorem_of: a workload row's theorem is not shown for a result of no workload built by the plain recipe",
+          gen.theorem_of(thf_, dict(okp_, kind="classic", record="repo", build=fbld_)) is not None
+          and gen.theorem_of(thf_, dict(okp_, kind="classic", bench=[], record="repo", build=fbld_)) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))

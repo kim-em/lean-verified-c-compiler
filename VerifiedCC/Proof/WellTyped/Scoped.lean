@@ -40,9 +40,12 @@ open VerifiedCC.Proof.Progress (scE scN scArgs scList scStep scS scSs scSL convO
 /-- The checks of an expression's node, whether or not its value is
 discarded. -/
 theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
-    (h : (checkExpr (.mk n ty c loc) d).rejections.isEmpty = true) : (checkNode loc ty n).rejections.isEmpty = true := by
-  have hf := forbidden_none h
+    (h : (checkExpr (.mk n ty c loc) d true).rejections.isEmpty = true) (hn : ∀ v, n ≠ .floatConst v) :
+    (checkNode loc ty n true).rejections.isEmpty = true := by
+  have hf := forbidden_none h hn
   unfold checkExpr at h
+  split at h
+  · exact absurd rfl (hn _)
   rw [hf] at h
   simp only at h
   split at h
@@ -53,21 +56,35 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
        · simp [reject_ne] at h)
     | (split at h
        · exact h
-       · rw [rej_append, isEmpty_append] at h
+       · exfalso
+         rw [rej_append, isEmpty_append] at h
          replace h := h.1
          unfold Slice.checkTy at h
          split at h
-         · exfalso; simp_all
-         · split at h <;> simp [reject_ne] at h)
+         · simp_all
+         · rename_i hc _ _
+           simp only [Bool.or_eq_true, not_or] at hc
+           split at h <;> simp [hc.2, reject_ne] at h)
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
 theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
-    (h : (Slice.checkConv loc k e.ty ty (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
+    (h : (Slice.checkConv loc k e.ty ty true (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
       convOk k e = true := fun hk => by
-    obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts (intConv_ok hk h)
-    simp [convOk, Typed.isPtr, Typed.tyOf, hk']
+    rcases intConv_ok hk h with h' | h'
+    · obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts h'
+      simp [convOk, Typed.isPtr, Typed.tyOf, hk']
+    · -- A floating conversion's source is an integer or floating, not a pointer.
+      cases hs : Slice.QualType.slice? e.ty with
+      | none => simp [convOk, Typed.isPtr, Typed.tyOf, hs]
+      | some τ =>
+        have hfn := flt_none (not_float_of_slice hs)
+        cases τ
+        case ptr t =>
+          exfalso
+          simp [Slice.fltConvOk, hs, hfn] at h'
+        all_goals simp [convOk, Typed.isPtr, Typed.tyOf, hs]
   cases k
   all_goals first
     | rfl
@@ -103,8 +120,9 @@ theorem exprListLocals_mem : ∀ {es : List Expr} {a : Expr}, a ∈ es →
     · exact .inl hx
     · exact .inr (exprListLocals_mem h x hx)
 
-theorem memcpyPtr_form {loc : SrcPos} {a : Expr} (h : (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true) :
-    ∃ e cf fe ty c l, a = .mk (.conv .pointerToPointer e cf fe) ty c l ∧ (checkExpr e).rejections.isEmpty = true := by
+theorem memcpyPtr_form {loc : SrcPos} {a : Expr} (h : (Slice.checkMemcpyPtr loc a true).rejections.isEmpty = true) :
+    ∃ e cf fe ty c l, a = .mk (.conv .pointerToPointer e cf fe) ty c l ∧
+      (checkExpr e false true).rejections.isEmpty = true := by
   unfold Slice.checkMemcpyPtr at h
   split at h
   · split at h
@@ -117,21 +135,21 @@ theorem memcpyPtr_form {loc : SrcPos} {a : Expr} (h : (Slice.checkMemcpyPtr loc 
 /-- `scN` of a builtin the slice checks, from `scE` of its operands and
 of the operands of the conversions among them. -/
 theorem scN_builtin {B : List String} {loc : SrcPos} {ty : QualType} {b : Builtin} {args : List Expr}
-    {nm : String} {fe : Bool} (hc : (checkNode loc ty (.builtin b ⟨args⟩ nm fe)).rejections.isEmpty = true)
+    {nm : String} {fe : Bool} (hc : (checkNode loc ty (.builtin b ⟨args⟩ nm fe) true).rejections.isEmpty = true)
     (hl : ∀ x ∈ Typed.exprListLocals args, x ∈ B)
-    (hm : ∀ a ∈ args, (∀ x ∈ Typed.exprLocals a, x ∈ B) → ∀ d, (checkExpr a d).rejections.isEmpty = true →
+    (hm : ∀ a ∈ args, (∀ x ∈ Typed.exprLocals a, x ∈ B) → ∀ d, (checkExpr a d true).rejections.isEmpty = true →
       scE B a = true)
     (hi : ∀ a ∈ args, ∀ k p f g, a.node = .conv k p f g → (∀ x ∈ Typed.exprLocals p, x ∈ B) →
-      (checkExpr p).rejections.isEmpty = true → scE B p = true) :
+      (checkExpr p false true).rejections.isEmpty = true → scE B p = true) :
     scN B (.builtin b ⟨args⟩ nm fe) = true := by
   simp only [scN, scArgs, scList_iff]
-  have ptr : ∀ a ∈ args, (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true → scE B a = true := by
+  have ptr : ∀ a ∈ args, (Slice.checkMemcpyPtr loc a true).rejections.isEmpty = true → scE B a = true := by
     intro a ha h
     obtain ⟨e, cf, fe', ty', c, l, rfl, he⟩ := memcpyPtr_form h
     have hla := exprListLocals_mem ha
     simp only [scE, scN, convOk, Typed.intConv, Bool.false_and, Bool.not_false, Bool.true_and]
     exact hi _ ha _ e cf fe' rfl (fun x hx => hl x (hla x (by simpa [Typed.exprLocals, Typed.nodeLocals] using hx))) he
-  have gen : (Slice.checkExprList args).rejections.isEmpty = true → ∀ a ∈ args, scE B a = true :=
+  have gen : (Slice.checkExprList args true).rejections.isEmpty = true → ∀ a ∈ args, scE B a = true :=
     fun h a ha => hm a ha (fun x hx => hl x (exprListLocals_mem ha x hx)) false (checkExprList_mem h a ha)
   cases b
   case memcpy =>
@@ -154,13 +172,15 @@ theorem scN_builtin {B : List String} {loc : SrcPos} {ty : QualType} {b : Builti
 mutual
 /-- **`scE` of an expression the slice checks**, whose locals are in `B`. -/
 theorem scE_of : ∀ (e : Expr) {B : List String} {d : Bool}, (∀ x ∈ Typed.exprLocals e, x ∈ B) →
-    (checkExpr e d).rejections.isEmpty = true → scE B e = true
+    (checkExpr e d true).rejections.isEmpty = true → scE B e = true
   | .mk n ty c loc, _, _, hl, hc => by
     simp only [scE]
-    exact scN_of n ty c loc hl (checkNode_of hc)
+    by_cases hfc : ∃ v, n = .floatConst v
+    · obtain ⟨v, rfl⟩ := hfc; simp [scN]
+    · exact scN_of n ty c loc hl (checkNode_of hc fun v h => hfc ⟨v, h⟩)
 
 theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPos) {B : List String},
-    (∀ x ∈ Typed.nodeLocals n, x ∈ B) → (checkNode loc ty n).rejections.isEmpty = true → scN B n = true
+    (∀ x ∈ Typed.nodeLocals n, x ∈ B) → (checkNode loc ty n true).rejections.isEmpty = true → scN B n = true
   | .var (.local x), _, _, _, _, hl, _ => by simp [scN, hl x (by simp [Typed.nodeLocals])]
   | .conv k e cf fe, ty, _, loc, B, hl, hc => by
     simp only [Typed.nodeLocals] at hl
@@ -258,20 +278,20 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
   | .vmPtrCompoundAssign .., _, _, _, _, _, _ | .vmPtrIncDec .., _, _, _, _, _, _ => by simp [scN]
 
 theorem scMem_of : ∀ (es : List Expr) {B : List String}, ∀ a ∈ es, (∀ x ∈ Typed.exprLocals a, x ∈ B) →
-    ∀ d, (checkExpr a d).rejections.isEmpty = true → scE B a = true
+    ∀ d, (checkExpr a d true).rejections.isEmpty = true → scE B a = true
   | [], _, _, h => by cases h
   | e :: es, _, a, h =>
     (List.mem_cons.1 h).elim (fun h' => h' ▸ fun hl _ hc => scE_of e hl hc)
       (fun h' => scMem_of es a h')
 
 theorem scInners : ∀ (es : List Expr) {B : List String}, ∀ a ∈ es, ∀ k p f g, a.node = .conv k p f g →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p false true).rejections.isEmpty = true → scE B p = true
   | [], _, _, h => by cases h
   | .mk n _ _ _ :: es, _, a, h =>
     (List.mem_cons.1 h).elim (fun h' => by subst h'; exact scInner n) (fun h' => scInners es a h')
 
 theorem scInner : ∀ (n : ExprNode) {B : List String}, ∀ k p f g, n = .conv k p f g →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p false true).rejections.isEmpty = true → scE B p = true
   | .conv _ p _ _, _, _, _, _, _, h => by cases h; exact fun hl hc => scE_of p hl hc
   | .var _, _, _, _, _, _, h | .intConst _, _, _, _, _, _, h | .floatConst _, _, _, _, _, _, h
   | .complexConst .., _, _, _, _, _, h | .stringLit _, _, _, _, _, _, h | .sizeofType .., _, _, _, _, _, h
@@ -326,7 +346,7 @@ mutual
 /-- **`scS` of a statement the slice checks whose locals are in scope**
 (`Typed.stmtScoped`), for a scope `B` that holds `A`. -/
 theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtScoped A s = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt loc s).rejections.isEmpty = true → scS B s = true
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt loc s true).rejections.isEmpty = true → scS B s = true
   | .expr e, _, _, _, h, hAB, hc => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Typed.stmtScoped] at h
@@ -336,8 +356,8 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     replace hc := hc.1.1
     rw [← Array.foldl_toList] at hc
-    have hcs := (Lower.SliceCheck.foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st)
-      (fun st => (Slice.checkInitStep loc st).rejections) (fun _ _ => rej_append _ _) _ _ hc).2
+    have hcs := (Lower.SliceCheck.foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st true)
+      (fun st => (Slice.checkInitStep loc st true).rejections) (fun _ _ => rej_append _ _) _ _ hc).2
     simp only [scS, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
     refine ⟨hAB x h.1, fun st hst => ?_⟩
     cases st with
@@ -405,7 +425,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
   | .pragma _, _, _, _, _, _, _ => by simp [scS]
 
 theorem scSL_of : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList loc ss).rejections.isEmpty = true → scSL B ss = true
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true → scSL B ss = true
   | [], _, _, _, _, _, _ => rfl
   | s :: ss, _, _, _, h, hAB, hc => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc
@@ -431,7 +451,7 @@ theorem scoped_of_typed {p : Program} (ht : Typed p) (hs : Slice.InSlice p) : Pr
     simp only at hfn
     unfold Typed.func at hfn
     simp only [Bool.and_eq_true] at hfn
-    have hcf := Lower.SliceCheck.check_function hs hf (by simp [hb])
+    have hcf := (Lower.SliceCheck.check_functionAt' (fl := true) hs hf (by simp [hb])).1
     unfold Slice.checkFunction at hcf
     simp only [rej_append, isEmpty_append, hb] at hcf
     exact scS_of b.body hfn.1.1.2 (fun x hx => hx) hcf.2.1.2

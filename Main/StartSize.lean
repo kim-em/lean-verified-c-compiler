@@ -35,35 +35,13 @@ section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {os : List Opts}
 
 /-- A function type with a signature of the slice has a lowered signature. -/
-theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) :
-    (sigOf? Target.x86_64_linux f).isSome = true := by
-  simp only [Frontend.Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-  obtain ⟨hps, hr⟩ := h
-  have hmap : ∀ (qs : List QualType), (∀ q ∈ qs, (Frontend.Slice.QualType.slice? q).isSome = true) →
-      ∃ l, qs.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some l := by
-    intro qs hqs
-    induction qs with
-    | nil => exact ⟨[], rfl⟩
-    | cons q qs ih =>
-      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hqs q List.mem_cons_self)
-      obtain ⟨l, hl⟩ := ih (fun q' hq' => hqs q' (List.mem_cons_of_mem _ hq'))
-      exact ⟨_, by simp only [List.mapM_cons, Proof.Iface.styOf?_slice hτ, hl]; rfl⟩
-  obtain ⟨l, hl⟩ := hmap f.params (fun q hq => Frontend.Typed.sigTyOk_slice (hps q hq))
-  unfold sigOf?
-  rw [hl]
-  show (match f.ret.ty with
-    | .void => some ({ params := l, ret := none, fnParams := fnMarks f.params } : Sig)
-    | t => (styOf? Target.x86_64_linux t).bind fun r =>
-      some { params := l, ret := some r, fnParams := fnMarks f.params, fnRet := isFnPtr t }).isSome = true
-  rcases hr with hr | hr
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (Frontend.Typed.sigTyOk_slice hr)
-    have hs := Proof.Iface.styOf?_slice hτ
-    have hnv := Proof.Lower.slice_ne_void hτ
-    split
-    · rename_i he; exact absurd he hnv
-    · simp [hs]
-  · have hv := Proof.Lower.void_of_isVoidTy hr
-    rw [hv]; rfl
+theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f true = true) :
+    (sigOf? Target.x86_64_linux f true).isSome = true := by
+  obtain ⟨r, ps, v, pr⟩ := f
+  obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (by
+    simpa [Frontend.Typed.funTypeOk, Frontend.Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret,
+      FunType.variadic] using h)
+  exact Option.isSome_iff_exists.2 ⟨sig, hs⟩
 
 theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (middles os lcs) = (srcL ps).statics :=
   (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
@@ -126,9 +104,9 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
     (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed.usedDeclsOk P = true := by
+  have hok : Frontend.Typed.usedDeclsOk P true = true := by
     exact ht.usedDecls
-  have hft : Frontend.Typed.sliceSig f.type = true := by
+  have hft : Frontend.Typed.sliceSig f.type true = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
@@ -206,7 +184,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
-        (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := false) ht g hg hk))
+        (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) ht g hg hk))
       rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
       exact global_symsOf hl hP hg hk hn
     · exfalso

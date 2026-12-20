@@ -165,7 +165,9 @@ image's read-only data hull, which `Open.Ops.alloc` refuses
 
 Theorem 2' is stated for units that pass the intake check (`Intake`): the
 first slice (`Slice.InSlice`, which `lower` decides, rejecting the unit
-otherwise) and the facts `Frontend.Typed` and `Proof.Progress.Scoped`,
+otherwise; with the floats slice, `float` and `double` scalars, since
+#692's S3b pinned `Slice.check` and `Typed.check` to `checkAt true`, see
+docs/TRUST.md, *The floats slice's flag*) and the facts `Frontend.Typed` and `Proof.Progress.Scoped`,
 which the frontend's elaboration guarantees and the pipeline checks after
 lowering (`Compile.checkLowered`, an internal error if they fail). Lane A
 proves progress of the source (`C.progress_units`) under `Typed` and
@@ -614,8 +616,9 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
-most 22 parameters per defined function, used declaration and called
-function type; objects and initialisers below
+most 22 parameters of class INTEGER and 8 of class SSE, counted apart,
+per defined function, used declaration and called function type;
+objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
 literal's `.str.N` an initialiser takes the address of, an ASCII
 identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with

@@ -440,8 +440,9 @@ else fail "reduction: $(tail -3 "$d.log")"; fi
 # interesting, however the compiler fails on it.
 py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["false"]; m["result"]["class"]="cut-compile-fail"; json.dump(m, open(sys.argv[2],"w"))' \
   "$case_dir/meta.json" "$out/meta-ccf.json"
-sed 's/^int dt_unit_global = /double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
-if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && ! dt check --meta "$out/meta-ccf.json" "$out/outside.c"; then
+sed 's/^int dt_unit_global = /long double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
+dt check --verbose --meta "$out/meta-ccf.json" "$out/outside.c" > "$out/outside.check" 2>&1; ost=$?
+if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && [ "$ost" -eq 1 ] && grep -q '"class": "out-of-slice"' "$out/outside.check"; then
   pass "reduction of a compile failure: an out-of-slice candidate is not interesting"
 else fail "reduction of a compile failure can leave the slice"; fi
 
@@ -519,7 +520,7 @@ cat > "$lc/ok/lib.c" <<'C'
 int twice(int x) { return x + x; }
 C
 cat > "$lc/ok/wide.c" <<'C'
-double w(double x) { return x * 2; }
+long double w(long double x) { return x * 2; }
 int main(void) { return (int)w(0); }
 C
 cp "$lc/ok/print.c" "$lc/bad/print.c"; printf 'Ho\n' > "$lc/bad/print.c.expected"
