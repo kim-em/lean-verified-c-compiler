@@ -2217,7 +2217,8 @@ theorem cfg_ret_combined (E : EnvSpec) :
 /-- `atomic_store(t1, 7)` then `atomic_load(t1)` with `t1 = &a[1]`: the
 atomic store writes the four bytes of 7 at offset 4 (`InstrStep.astore`,
 `Mem.Store`, as `Mem.AStore`), and the atomic load reads `7` back
-(`InstrStep.aload`, `Mem.Load`, as `Mem.ALoad`), whatever the orders. -/
+(`InstrStep.aload`, `Mem.Load`, as `Mem.ALoad`): a `seq_cst` store and a
+relaxed load, whose orders the sequential rules ignore. -/
 theorem lc_astore_aload :
     InstrStep ctxArr ρ₁ (.astore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4 .seqCst) memArr ρ₁ memArr' ∧
     ∃ v, InstrStep ctxArr ρ₁ (.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v)
@@ -2314,8 +2315,10 @@ theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' 
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which the bridge's `StaticInst` and selection's
-`scaleOkB` read to refuse them until PRs A2 and A4
+(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
+them; selection's `scaleOkB` matches the constructors itself, and an
+instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
+A2 and A4
 (docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧

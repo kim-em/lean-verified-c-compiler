@@ -19,7 +19,7 @@ Every case of each instruction maps to one rule of the C semantics
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
-to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `aload`, `astore`, `armw` and `afence` to `AtomicStep`, `ptrTruth` to `truth`, `copy` to
+to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -44,7 +44,7 @@ inductive FBin where
 
 /-- The operation of an atomic read-modify-write on the object's value
 (docs/design/ATOMICS.md; docs/design/CONCURRENCY.md 7.1): `xchg`
-installs the operand (C17 7.17.7.3, any scalar type); the others combine
+installs the operand (C17 7.17.7.3, on any of the IR types: an integer or a pointer); the others combine
 the old integer value with the operand at the object's width, wrapping
 (the locked `add`, `sub`, `and`, `or`, `xor` and `xadd` of 7.1's
 table). -/

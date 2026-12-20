@@ -252,8 +252,8 @@ state is stuck), while a dynamic pointer operation has one, to `.wrong`
 (`FAct.instr` gives it none, so `FStep.instrWrong`). Milestone 9's PR 4a
 narrows `ProgOk.static` (the flat machine steps the forms), and PR 4b
 discharges what remains. Also no atomic operation
-(docs/design/ATOMICS.md), interim: the flat semantics gives one no step
-before PR A2 (`FAct.instr`, so `FStep.instrWrong`), and PR A2 lifts
+(docs/design/ATOMICS.md), interim: before PR A2 `FAct.instr` gives one no
+action and `FStep.instrWrong` steps it silently to `.wrong`, and PR A2 lifts
 this. -/
 def StaticInst : Inst → Prop
   | .op i => i.isDyn = false ∧ i.isAtomic = false
