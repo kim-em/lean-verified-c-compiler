@@ -540,10 +540,24 @@ Notes:
   D3), has its outgoing argument
   area, `Frame.outArea` = 128 bytes, at the bottom of its frame,
   `[rsp, rsp + 128)` during the body, below the edge buffer. Those bytes
-  are emission's own (`Mx.Act.reserved`), so the simulation relation
-  asks nothing of them (`Proof/Emit/ArgWindow.lean`:
+  are emission's own (`Mx.Act.reserved`) while the function runs. While
+  its call out is pending they are the environment's argument window:
+  the suspended frames read nothing there, so rebuilding them asks
+  nothing of those bytes (`Proof/Emit/ArgWindow.lean`:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
-  `envBound_window`, `Pend.congrRW`). The compiler's bound follows: at
+  `envBound_window`, `SimMem`'s `Pend.congrW`). A stack buffer the
+  environment announces there that `Mx` still records is a live
+  allocation, whose bytes the relation keeps equal (`Mx.accReserved`,
+  `MemAgree` while the program runs, `WaitAgree` outside `E.O.free`
+  while the environment has control, the snapshot `SnapAt`); one the
+  source forgot at a return to the chain or a call in
+  (`Bridge.Flat.heapDrop`) is no longer an allocation: its bytes are
+  what the current reservations make them (in every running state from
+  the return on, equal wherever `Mx.accReserved` is false, as below the
+  resumed frame or in a later frame's ordinary slots, while the bytes
+  the resumed frame reserves, such as the returning call's own outgoing
+  area, may differ; in a later wait, outside `Mx.envReserved`, agreeing
+  in the mapping on `E.O.free` and byte for byte elsewhere). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types
