@@ -390,8 +390,10 @@ metadata that assumption does not cover.
     step from the new state is a fault at an address in the guard; a
     step that faults is terminal and no `%rsp` is claimed for it. This
     state-local form is for the static forms and for S2b's protected
-    dynamic sequences, whose every `%rsp` write is a page step (section
-    5, S2b). A default dynamic frame's restore reloads `%rsp` from a
+    dynamic sequences, whose dynamic reservations and releases are page
+    steps; their other `%rsp` writes are the static prologue's and
+    epilogue's forms (a partial step included), `push`/`pop %rbp`, calls
+    and `ret` (section 5, S2b). A default dynamic frame's restore reloads `%rsp` from a
     saved mark, which a state with `%rsp` in the stack and the guard
     unmapped can hold below the guard, so the state-local form does not
     cover it, and a unit using it under `-fstack-clash-protection` is
@@ -939,7 +941,11 @@ design note before its first PR*.
   constructor changes reach `StackFrontierStatement` through
   `Ast.Program` before 7b's premise; pre-7b-4 and the 7b and 7c intake
   changes reach `TotalWTStatement` through `Slice.check`; 7c-1's
-  `Step.alloca` reaches `RefinesStatement` in either merge order; and
+  `Step.alloca` reaches `RefinesStatement`, `SafeStatement` and
+  `NoStuckStatement`, and its `Slice` sequencing change reaches
+  `TotalWTStatement`, `TotalIntakeStatement` and `NoStuckStatement`, in
+  either merge order (the check's inventory, not this list, is
+  authoritative); and
   likewise whichever dispositions of #319 and #320 change tracked
   definitions; VLA.md section 10): 7b
   adds it (it must, since the proof no longer holds without it), and,
@@ -995,13 +1001,35 @@ design note before its first PR*.
     16-byte rounding and the outgoing area, as one page count) and made
     by `sub $4096, %rsp` steps, each followed by a probe of the new
     `%rsp`, so there is no variable-size step;
-  - a release, and the dynamic part of an epilogue, is made by
-    `add $4096, %rsp` steps, as many as the page count saved with the
-    reservation (and the running total of an activation's `alloca`
-    pages for the epilogue). A corrupted count moves `%rsp` too far or
-    not far enough, but always upward. It stays within the stack as
-    far as the state-local premise (`%rsp` in `[stackLo, top]`) holds,
-    exactly as for the static epilogue's `add`.
+  - a release to a mark keeps `Mx.release`'s numeric semantics (it
+    ends the selected VLA and every newer reservation above it). It
+    computes its page count at run time, `(mark - %rsp) / 4096` (every
+    reservation above a mark is whole pages), and makes that many
+    `add $4096, %rsp` steps. The dynamic part of an epilogue does the
+    same toward the fixed-frame floor (`%rbp` minus the fixed frame's
+    size). So a return reclaims every live VLA and `alloca` page,
+    whatever its `first` lists, and then runs the fixed frame's own
+    `add` and `pop %rbp`. A corrupted mark or anchor changes the
+    count, but every step moves `%rsp` upward: a mark below `%rsp`
+    wraps the subtraction to a huge count, which is still upward.
+    Tests: a release ending two VLAs (one page and two pages, three
+    steps), and a return with live VLAs above an earlier `alloca`.
+
+  **The upper bound (clause 3's "within the stack") is not settled by
+  this state-local argument.** An `add` from near `top` leaves `%rsp`
+  above it. `RspSafe` allows that, and `StackFrontier`, which checks
+  only the lower frontier, does not see it. The open machine's `callIn`
+  may also enter any compiled address (`OurCode`). S1b2's static
+  guarantee has the same scope for the static epilogue's `add`. The
+  upper bound for every executed restore, the static tail of a dynamic
+  epilogue included, needs a linked-execution proof, which does not
+  exist yet. So S2b lifts `CUnit.dynAllocGate` only once all three
+  clauses are proved, and the page steps and the gate stay until then.
+  Whether clause 3 asks the upper bound of a corrupted execution, which
+  S1b2 does not prove of static code either, is raised with the
+  coordinator. Tests: the corrupted-count regression asserts the
+  upward move and reports the upper bound as unclaimed, and a callback
+  entry at a compiled restore pins the `callIn` boundary.
 
   The anchor's `mov %rbp, %rsp` and the release's `mov` of a mark into
   `%rsp` then do not occur in protected code. The anchor stays for
@@ -1010,6 +1038,19 @@ design note before its first PR*.
   upward move) added to the accepted shape, and `pop %rsp` staying
   outside it.
 
+  **The reservation policy is part of the semantics.** Page rounding is
+  observable on successful traces: a VLA's address and the outgoing
+  window's position reach the environment (a pointer passed to a
+  foreign function, a callback's frame base). So the policy, exact
+  16-byte rounding or whole pages under the flag, is a parameter of
+  `FrameLayout`. It is carried through the flat and `Mx` allocation
+  rules, selection and emission. The bridge and emission proofs are
+  stated for both policies: exact extents, outgoing windows, release
+  ranges and snapshots. The C semantics, whose placement the compiler
+  does not fix, is unchanged. Tests: a successful protected call out
+  and a callback, with the VLA pointer and the window addresses
+  asserted.
+
   **The cost.** Under `-fstack-clash-protection`, dynamic reservations
   become page-granular: each VLA or `alloca` reservation takes a whole
   number of 4096-byte pages, at least one, so a small VLA in a loop or a
@@ -1017,9 +1058,9 @@ design note before its first PR*.
   its rounded size. Without the flag, reservations are unchanged. This
   is an estimate: S2b measures it (stack high-water mark and run time,
   protected against unprotected) on the VLA corpus once 7b runs, and
-  records the measurement in docs/DRIVER.md beside the flag. The
-  refinement allows the larger reservations: the extra bytes
-  are reserved padding, and a target that faults on a reservation the
+  records the measurement in docs/DRIVER.md beside the flag. With the
+  policy in the flat and `Mx` rules, the target reserves the bytes they
+  reserve, and a target that faults on a reservation the
   flat semantics fits is the guard fault after a matching prefix that
   `RefinesAt`'s fault disjunct permits (PLAN.md *Finite stack*).
   `RefinesAt` is not changed; any change to its fault disjunct goes to
@@ -1028,6 +1069,29 @@ design note before its first PR*.
   functions alike. So S1b2's state-local statement extends to it, its
   no-dynamic premise relaxed to "protected, or no dynamic allocation",
   and no separate whole-execution statement is needed.
+
+  **Coverage in a link.** The linked statement covers the code sections
+  of units compiled with the flag or without a dynamic allocation. In a
+  link with an unprotected dynamic unit, it covers the other sections
+  only. Its state-local premise (`%rsp` in `[stackLo, top]`) is assumed
+  at each state, so a return from an uncovered section that broke it
+  is outside the claim. Pinned: a link of a protected VLA unit with an
+  unprotected dynamic one. The dependency row, the flag row and VLA.md
+  section 7 name the same coverage.
+
+  **The flag selects code.** S2b adds the stack-clash setting to
+  `Compile.Opts` (TRUSTED, no default value) and propagates it through
+  ordinary and frozen emission, every replay path and `ImageCert.check`'s
+  option reconstruction. So a recorded flag selects the page-step
+  sequences on every path, and the affected statement goldens are
+  updated. Pinned: a frozen-image replay whose emitted sequence tells
+  the two settings apart.
+
+  **CFI.** In the protected epilogue, the CFA row switches from
+  `%rbp + 16` to `%rsp + 16` after the page releases and the fixed
+  frame's `add` (where `%rsp = %rbp`), before `pop %rbp`. Row tests
+  check the rows inside the loop, after the pop and at `ret`. CFI is
+  outside the machine refinement, so these rows have their own oracle.
 
   The raw state-local lemma `frontier_of_probed`
   (`Proof/Emit/StackFrontier.lean`) keeps the static predicate for the
@@ -1048,13 +1112,15 @@ design note before its first PR*.
     which the release still moves `%rsp` upward;
   - a mixed protected unit, which the extended state-local statement
     covers;
-  - a protected unit with an `alloca`, accepted after S2b;
+  - a protected hand-built `Mx` unit with an `alloca`, emitted with page
+    steps (S2b can land before 7c; the source and replay pair goes to
+    the later of S2b and 7c, as the 7a row specifies);
   - the gate's refusal of a dynamic unit under the flag before S2b.
 
-  Once S2b is proved, `CUnit.dynAllocGate` lifts for protected dynamic
-  units. A corrupted saved count can only make a release go further
-  upward, never skip the guard page downward, which the machine-only
-  statement allows.
+  Once all three clauses are proved, the upper bound included (above),
+  `CUnit.dynAllocGate` lifts for protected dynamic units. A corrupted
+  mark can only make a release go further upward, never skip the guard
+  page downward.
 
 ### P: the stack protector
 
@@ -1703,7 +1769,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b, with its page-step sequences, relaxes both premises to "protected, or no dynamic allocation" and lifts the refusal; until then every unit with a dynamic allocation stays refused under the flag; dynamic reservations under the flag become page-granular (an estimate until measured on the VLA corpus) |
+| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b, with its page-step sequences and the reservation policy, relaxes both premises to "protected, or no dynamic allocation" and lifts the refusal once all three clauses are proved (the upper bound needing a linked-execution proof); in a link with an unprotected dynamic unit it covers the other sections only; until then every unit with a dynamic allocation stays refused under the flag; dynamic reservations under the flag become page-granular (an estimate until measured on the VLA corpus) |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
