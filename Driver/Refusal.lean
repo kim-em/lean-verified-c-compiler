@@ -39,6 +39,14 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
+  labels give one symbol several C names (`Program.sharedGlobals`,
+  `Program.sharedFunctions`): the pinned frontend
+  can fold `__builtin_constant_p` of an expression comparing their
+  addresses to 1
+  (lean-c-frontend#382). A temporary guard, broader than the defect, until
+  the frontend fix lands. -/
+  | asmSharedFold
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -50,6 +58,7 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .asmSharedFold => "asm-shared-fold"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

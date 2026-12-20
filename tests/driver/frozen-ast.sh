@@ -336,11 +336,19 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
-   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 4 ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 5 ] \
+   && [ "$(member ol1.o.vcc.json config.codegen.debugLevel)" = 0 ] && [ "$(member ol1.o.vcc.json config.codegen.dwarfVersion)" = 0 ] \
    && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-4 record, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0) in a version-5 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
+# A frozen compile has no debug setting: its record edited to level 1 at
+# DWARF 5 (a valid pair for a source unit) is refused, though the
+# compilation, without line rows, is the same.
+py 'import json,sys; r=json.load(open(sys.argv[1])); c=r["config"]["codegen"]; c["debugLevel"]=1; c["dwarfVersion"]=5; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1g.json
+if "$cc" --check-ast-record=ol1g.json ol1.o > ol1g.log 2>&1; then fail "check: a frozen record edited to debug level 1 accepted"
+elif has "debug level is not 0, the only one a frozen unit is compiled at" < ol1g.log; then pass "check: a frozen record edited to debug level 1 at DWARF 5 is refused"
+else fail "check: a frozen record edited to debug level 1: $(tail -2 ol1g.log)"; fi
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
 "$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
   || { has "compiles to other assembly" < ol1e.log && pass "check: an -O1 frozen record edited to O0 is refused by the replayed assembly" \
