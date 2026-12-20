@@ -248,7 +248,7 @@ def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run [] (.branch c t f) a _ m => ExprUB (a.ctx gs) a.temps c ∨
       ∃ v b, c.eval (a.ctx gs) a.temps = some v ∧ C.truth m v = some b ∧
         ∃ x ∈ (if b then t else f).args, ExprUB (a.ctx gs) a.temps x.2
-  | .run [] (.ret (some v) _) a _ _ => ExprUB (a.ctx gs) a.temps v.2
+  | .run [] (.ret (some v) []) a _ _ => ExprUB (a.ctx gs) a.temps v.2
   | _ => False
 
 /-- **The model-only failures** of `Cfg.lts gs E`, as the states their
