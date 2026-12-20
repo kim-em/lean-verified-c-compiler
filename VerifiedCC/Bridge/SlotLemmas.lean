@@ -632,6 +632,10 @@ theorem Covered.alive {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta 
     Covered ta m' O :=
   fun b blk y hb hal hadd hy i hi => h b blk y (hs b blk hb hal) hal hadd hy i hi
 
+theorem VolAt.alive {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) (hs : AliveSame m m') :
+    VolAt ta m' V :=
+  fun b blk y i hb hal => h b blk y i (hs b blk hb hal) hal
+
 end VerifiedCC.Bridge
 
 namespace VerifiedCC.Bridge

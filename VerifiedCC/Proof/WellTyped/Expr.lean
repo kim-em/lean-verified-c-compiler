@@ -1702,7 +1702,7 @@ theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f 
     (Slice.checkFunType f.loc f.name f.type true).rejections.isEmpty = true := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  exact h.1.1.1.1.1.1
+  exact h.1.1.1.1.1
 
 /-- **A checked definition is not variadic** (`Slice.checkFunction`:
 variadic definitions are a later slice). -/
@@ -1710,7 +1710,7 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
     (h : (Slice.checkFunction f true).rejections.isEmpty = true) : f.type.variadic = false := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have h' := h.1.1.1.1.2
+  have h' := h.1.1.1.2
   cases hv : f.type.variadic
   · rfl
   · simp [hv, hb, reject_ne] at h'

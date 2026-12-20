@@ -225,8 +225,10 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       FL.symAddr s = some a)
     {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
     (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
-    (hborn : blk.born = 0) (hdied : blk.died = none) :
+    (hborn : blk.born = 0) (hdied : blk.died = none) (hvols : FL.vols = []) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
+  have hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1 :=
+    fun a i _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil hvols]; decide)
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
   have hsize := startSize_of (os := os) hl hwf s hs blk hib
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
@@ -283,7 +285,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       simp only [postFunc_name, func_name hfb', cfg_symOfRef_refOf]
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsz]; exact Nat.one_pos), (fun a _ => by rw [hal]; exact Nat.mod_one a),
       hrevealed, hexposed, fun _ => ho, fun _ => .inr ⟨u, _, mem_funcsOf_of (gs_get hU) hF, hFs⟩,
-      (fun hkw => by rw [hk] at hkw; cases hkw), ?_, (by rw [ho]; decide), (fun w hk' => by rw [hk] at hk'; cases hk')⟩
+      (fun hkw => by rw [hk] at hkw; cases hkw), ?_, (by rw [ho]; decide), (fun w hk' => by rw [hk] at hk'; cases hk'), hvol⟩
     intro uo x hk'
     rw [hk] at hk'; cases hk'
     refine ⟨(by rw [ho]; decide), isFuncSym_of (gs_get hU) (.inr ⟨_, hF, hFs⟩), ⟨postFunc (optsAt os u) U fn,
@@ -316,7 +318,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       intro hadd; obtain ⟨a, ha⟩ := henvAddr ho; rw [hadd] at ha; cases ha
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsz]; exact Nat.one_pos), (fun a _ => by rw [hal]; exact Nat.mod_one a),
       hrevealed, hexposed, fun h => (hnoAddr h).elim, (fun h => by rw [ho] at h; cases h),
-      (fun hkw => by rw [hk] at hkw; cases hkw), ?_, (by rw [ho]; decide), (fun w hk' => by rw [hk] at hk'; cases hk')⟩
+      (fun hkw => by rw [hk] at hkw; cases hkw), ?_, (by rw [ho]; decide), (fun w hk' => by rw [hk] at hk'; cases hk'), hvol⟩
     intro uo x hk'
     rw [hk] at hk'; cases hk'
     refine ⟨(by rw [ho]; decide), hfs, ?_, ?_, rfl⟩
@@ -347,7 +349,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     obtain ⟨G, y, hG, hy, hys, hyal, hyini⟩ := global_low hl hP hg (kept_of_def hst)
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact Proof.Lower.objDef_pos hT hdef hsz'), ?_,
       hrevealed, hexposed, fun _ => ho, fun _ => .inl ⟨u, G, y, hG, hy, hyini.2 hst, hys.trans hgs⟩,
-      hwrite u g hdecl hk, ?_, (by rw [ho]; decide), fun _ _ => ⟨u, G, y, hG, hy, hys.trans hgs⟩⟩
+      hwrite u g hdecl hk, ?_, (by rw [ho]; decide), fun _ _ => ⟨u, G, y, hG, hy, hys.trans hgs⟩, hvol⟩
     · intro a ha
       rw [hal, ← hyal]
       exact (halign u G y hG hy a (by rw [hys, hgs]; exact ha)).2
@@ -357,7 +359,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     have hnoAddr : blk.addr = none → False := by
       intro hadd; obtain ⟨a, ha⟩ := henvAddr ho; rw [hadd] at ha; cases ha
     refine ⟨halive, hborn, hdied, hsize, hpos, ?_, hrevealed, hexposed, fun h => (hnoAddr h).elim,
-      (fun h => by rw [ho] at h; cases h), hwrite u g hmem hk, ?_, (by rw [ho]; decide), ?_⟩
+      (fun h => by rw [ho] at h; cases h), hwrite u g hmem hk, ?_, (by rw [ho]; decide), ?_, hvol⟩
     · intro a ha
       obtain ⟨a', ha'⟩ := henvAddr ho
       obtain rfl := Option.some.inj (ha.symm.trans (hrevealed a' ha'))
@@ -382,8 +384,12 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) {b : C.BlockId} {x : Nat × StringData}
     (hx : x ∈ (srcL ps).strs) {blk : C.Block} (hb : m₀.blocks b = some blk)
     (hS : C.StrBlock (srcL ps).target x.2 blk) (halive : blk.alive = true) (hborn : blk.born = 0)
-    (hdied : blk.died = none) (hrevealed : ∀ a, blk.addr = some a → FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a) :
+    (hdied : blk.died = none) (hrevealed : ∀ a, blk.addr = some a → FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a)
+    (hvols : FL.vols = []) :
     Bridge.StartBlock (middles os lcs) FL ⟨some x.1, x.2.symbol⟩ blk := by
+  have hvol : ∀ a i, FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a → i < blk.size → FL.volB (a + i) = true →
+      C.VolHit blk.volatile i 1 :=
+    fun a i _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil hvols]; decide)
   obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
   obtain ⟨U, hU, hlow, hy⟩ := lit_global hl hP hd
   have hG := gs_get (lcs := lcs) (os := os) hU
@@ -402,7 +408,7 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     rcases hk.1.2 with (h | h) | h <;> (show 0 < (Target.x86_64_linux.intLayout x.2.elem).size; omega)
   refine ⟨halive, hborn, hdied, ?_, hpos, ?_, hrevealed, hexposed, fun _ => hS.owner,
     fun _ => .inl ⟨x.1, _, _, hG, hy', rfl, rfl⟩, (fun hk => by rw [hS.kind] at hk; cases hk), ?_,
-    (by rw [hS.owner]; decide), fun _ _ => ⟨x.1, _, _, hG, hy', rfl⟩⟩
+    (by rw [hS.owner]; decide), fun _ _ => ⟨x.1, _, _, hG, hy', rfl⟩, hvol⟩
   · rw [hS.size]
     exact lit_symsOf hl rfl hx
   · intro a ha
@@ -419,7 +425,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
     {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) (hnext : m₀.next = (srcL ps).statics.length)
     (hrev : ∀ b s blk a, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
-      FL.symAddr s = some a) :
+      FL.symAddr s = some a) (hvols : FL.vols = []) :
     Bridge.StartMem (middles os lcs) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock
@@ -432,7 +438,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       rw [Proof.Lower.statics_getElem?_syms hsy] at hsb; cases hsb
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
       exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
-        (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd⟩
+        (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd hvols⟩
     | none =>
       rw [Proof.Lower.statics_lit hsy] at hsb
       obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hsb
@@ -440,7 +446,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       obtain ⟨blk, hb, hS, ha, hbo, hd, -⟩ := hm.strs _ x hx
       rw [Nat.add_sub_cancel' hlen] at hb
       refine ⟨blk, hb, startBlock_lit hl halign hm (List.mem_of_getElem? hx) hb hS ha hbo hd
-        (fun a h => hrev b _ blk a ?_ hb h)⟩
+        (fun a h => hrev b _ blk a ?_ hb h) hvols⟩
       rw [Proof.Lower.statics_lit hsy, hx]; rfl
   noOther b hb := by
     rw [syms_eq hl] at hb
@@ -463,6 +469,6 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed rfl
 
 end VerifiedCC.Main

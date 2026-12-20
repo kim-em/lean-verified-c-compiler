@@ -100,6 +100,9 @@ units' or the environment's static storage). -/
   /-- An object block is an object of the units (C11 6.2.7p2: a symbol the
   units declare as a function is not an object). -/
   object : ∀ w, blk.kind = .object w → ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s
+  /-- The layout's volatile bytes in the symbol's extent are volatile
+  bytes of its block (volatile part (c), c-1c-ii-b). -/
+  vol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
 describes; nothing else; the only comparisons recorded put a symbol's
@@ -211,7 +214,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     (hstack : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
   have hI := startMem_inv hwf hm hd
-  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- sym
     intro s b hb
     have hs := genvOf_iff.1 hb
@@ -309,6 +312,11 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     refine List.any_eq_true.2 ⟨y, hy, ?_⟩
     simp only [hro, e, hta, covers, Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
     omega
+  · -- vol
+    intro b blk a i hb _ _ hta hi hv
+    obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
+    rw [startTa_eq hs] at hta
+    exact hS.vol a i hta hi hv
 
 /-- The stack is mapped in the loaded image (`InitInv.stackMapped`, in the
 form `Select.correct` takes). -/

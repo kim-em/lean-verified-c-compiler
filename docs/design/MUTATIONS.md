@@ -3541,6 +3541,13 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-open-carry` | C/LinkAttrs | openLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
 | `la-closed-step` | C/LinkAttrs | closedLTSA: no step | C/SemTestsLinkAttrs `mix_closed_steps` | not measured |
 | `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
+| `la-noreturn-names-any` | C/Program | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
+| `la-noreturn-names-shared` | C/Program | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
+| `la-alias-name` | C/LinkAttrs | Linked.resolveFun: a redirected alias keeps its own C name | C/SemTestsLinkAttrs `noreturn_alias_resolved` | not measured |
+| `la-alias-decls` | C/LinkAttrs | Linked.resolvedName: only an alias's own entry takes the target's C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
+| `la-alias-identifier` | C/LinkAttrs | Linked.resolvedName: a declaration whose C name is its symbol is taken for the alias | C/SemTestsLinkAttrs `noreturn_alias_identifier` | not measured |
+| `la-alias-defname` | C/LinkAttrs | Linked.resolvedName: a redirected alias takes the target's symbol, not its C name | C/SemTestsLinkAttrs `noreturn_alias_decls_resolved` | not measured |
+| `la-alias-shared` | C/LinkAttrs | Linked.resolveUnit: the other C names of a symbol keep the alias's symbol | C/SemTestsLinkAttrs `noreturn_alias_shared` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
 | `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
@@ -7842,6 +7849,30 @@ startup step at `main`'s address.
 | `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
 | `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
 | `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |
+
+## `_Noreturn` functions (the `functions` unblocker)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). The intake no longer refuses
+`_Noreturn` functions, only `main` declared so (C17 6.7.4p4), one with
+the symbol `main`, and those whose symbol is not their C name or is
+shared with another C name (`Slice.checkNoreturn`). The driver's
+refusal of promises GCC ignores (`Driver.NoreturnAttr`) is untrusted
+code, so it has no mutations here: its tests are `DriverTests
+noreturn_attrs` (the scanner), `DriverTests noreturn_builtins` (the
+built-in table, explicit spellings included), `DriverTests
+noreturn_bare_name` (names without a following `(`), `DriverTests
+noreturn_queries` (feature queries) and the `tests/run.sh` intake
+cases.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `nr-main-accepted` | Frontend/Slice | checkNoreturn: main may be _Noreturn | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-main-symbol` | Frontend/Slice | checkNoreturn: a _Noreturn entry named main by its assembler name only loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-main-name` | Frontend/Slice | checkNoreturn: a _Noreturn main with another assembler name loses its main diagnosis | tests/lean/IntakeTests `noreturn_checked` | not measured |
+| `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
+| `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 
 ## The stack the units' calls hold (#645 PR C2a)
 

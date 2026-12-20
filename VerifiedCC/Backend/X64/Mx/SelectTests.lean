@@ -163,7 +163,7 @@ def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 
 
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
-    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
@@ -291,7 +291,7 @@ def undefU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], 
 
 def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
-    frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
+    frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def Lu := lts [undefU] FLu (.windows FLu)
 
@@ -1013,7 +1013,7 @@ theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Te
 def dummyF : Mx.Func :=
   { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
-def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0 }
+def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,

@@ -38,7 +38,12 @@ the bytes of a frame that are not slots: return address, spill slots,
 saved registers; `pending`: a pending external call's alignment pad),
 unless the byte lies in a pending call's argument window inside a live
 allocation of the environment (a stack buffer it announced there,
-`accReserved`; the byte must still be mapped); a store
+`accReserved`; the byte must still be mapped); an ordinary access to a
+volatile byte of the units' static objects (`FlatLayout.vols`,
+`ordReserved`, as `Cfg.ordReserved`): every access but a `vload`'s read
+and a `vstore`'s write of its destination (`vexec`'s volatile access,
+checked against `accReserved` only), a `vstore`'s memory source
+included, an ordinary read; a store
 to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
@@ -206,6 +211,21 @@ frames' reserved bytes, except those of a pending call's argument window
 that a live allocation of the environment covers. -/
 def accReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
   (a.reserved x || stkReserved stk x) && !(inHeap a.heap x && inWindows FL.top (pendSps stk) x)
+
+/-- The bytes an ordinary program access (`exec`, and a branch's memory
+operand) may not touch while activation `a` runs on call stack `stk` (as
+`Cfg.ordReserved`): those of `accReserved`, and the volatile bytes of the
+units' static objects (`FlatLayout.volB`). A volatile access (`vexec`)
+is checked against `accReserved` only; a `vstore`'s memory source, an
+ordinary read, against `ordReserved`. -/
+def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
+  accReserved FL a stk x || FL.volB x
+
+/-- With no volatile ranges, the ordinary accesses refuse the reserved
+bytes only. -/
+theorem ordReserved_nil {FL : FlatLayout} (h : FL.vols = []) (a : Act) (stk : List Frame) :
+    ordReserved FL a stk = accReserved FL a stk := by
+  funext x; simp [ordReserved, FlatLayout.volB, h]
 
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
 the stack that the environment may use while it has control, at a wait
@@ -564,28 +584,31 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .call .. | .callInd .. | .vload .. | .vstore .. => .stuck
 
 /-- **A volatile access** (volatile part (c)), in activation `a` with
-the reserved bytes `R`: its event, and the new registers and memory. A
+the reserved bytes `R` of the volatile access itself and `Ro` of an
+ordinary read (a `vstore`'s memory source, which is not volatile:
+`Step.vol` gives it `ordReserved`, so it may not read a volatile byte):
+its event, and the new registers and memory. A
 `vload` reads as `mov` from memory and a `vstore` writes as `store`,
 with the same checks; when they pass, the event is the access's
 (`C.Event.vol`: the address, and the bits read or written at the
 access's width, as `.mk`), and when one fails the result is `.wrong`,
 with no event (`Step.volWrong`, silent).
 Every other instruction has none (`.stuck`). -/
-def vexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)
+def vexec (R Ro : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)
   | .vload w dst x => do
       let p ← Res.ofOption (addrOf FL a x)
       let bs ← loadBytes R m p w.bytes
       pure (.vol false p (.mk w.n (low w (ofBytes bs))), a.regs.setW w dst (low w (ofBytes bs)), m)
   | .vstore w x src => do
-      let v ← readOp FL R a m w src
+      let v ← readOp FL Ro a m w src
       let p ← Res.ofOption (addrOf FL a x)
       let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v)
       pure (.vol true p (.mk w.n (low w v)), a.regs, m')
   | _ => .stuck
 
 /-- An instruction is run by at most one of `exec` and `vexec`. -/
-theorem exec_or_vexec_stuck (R : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
-    exec P FL R a m i = .stuck ∨ vexec P FL R a m i = .stuck := by
+theorem exec_or_vexec_stuck (R R' Ro : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
+    exec P FL R a m i = .stuck ∨ vexec P FL R' Ro a m i = .stuck := by
   cases i <;> first | exact .inr rfl | exact .inl rfl
 
 /-- Assign values to parameters simultaneously. -/
@@ -690,14 +713,14 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
   /-- An instruction other than a call. -/
-  | exec {a i is t stk m ρ m'} : exec P FL (accReserved FL a stk) a m i = .ok (ρ, m') →
+  | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
-  | execWrong {a i is t stk m} : exec P FL (accReserved FL a stk) a m i = .wrong →
+  | execWrong {a i is t stk m} : exec P FL (ordReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A volatile access, with its event (`vexec`). -/
-  | vol {a i is t stk m ev ρ m'} : vexec P FL (accReserved FL a stk) a m i = .ok (ev, ρ, m') →
+  | vol {a i is t stk m ev ρ m'} : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i = .ok (ev, ρ, m') →
       Step (.run a (i :: is) t stk m) (some ev) (.run { a with regs := ρ } is t stk m')
-  | volWrong {a i is t stk m} : vexec P FL (accReserved FL a stk) a m i = .wrong →
+  | volWrong {a i is t stk m} : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A call to a function of the units: the callee's frame below the
   aligned stack pointer, its parameters holding the arguments, its
@@ -760,11 +783,11 @@ inductive Step : State → Option C.Event → State → Prop
   | jmp {a e stk m ρ b} : takeEdge a e = some (ρ, b) →
       Step (.run a [] (.jmp e) stk m) none (.run { a with regs := ρ } b.body b.term stk m)
   | br {a w c x y e₁ e₂ stk m v ρ b} :
-      readOp FL (accReserved FL a stk) a m w y = .ok v →
+      readOp FL (ordReserved FL a stk) a m w y = .ok v →
       takeEdge a (if c.eval (low w (a.regs x)) (low w v) then e₁ else e₂) = some (ρ, b) →
       Step (.run a [] (.br w c x y e₁ e₂) stk m) none (.run { a with regs := ρ } b.body b.term stk m)
   | brWrong {a w c x y e₁ e₂ stk m} :
-      readOp FL (accReserved FL a stk) a m w y = .wrong →
+      readOp FL (ordReserved FL a stk) a m w y = .wrong →
       Step (.run a [] (.br w c x y e₁ e₂) stk m) none .wrong
   /-- Return into the caller of the units; the frame holds anything
   afterwards. -/

@@ -464,9 +464,9 @@ theorem blockFor_env (ho : (blockFor S FL f₀ sh s).owner = .env) (hobj : (bloc
 end
 
 /-- The size of the startup block of `s` (as `blockFor`). -/
-noncomputable def symSize (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0⟩ (fun _ => none) false s).size
+noncomputable def symSize (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).size
 /-- The alignment of the startup block of `s` (as `blockFor`). -/
-noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0⟩ (fun _ => none) false s).align
+noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false s).align
 
 /-! ### The string literals' blocks -/
 
@@ -532,15 +532,15 @@ theorem blockAt_map {α : Type} {S : Linked} {FL FL' : Bridge.FlatLayout} {f₀ 
 
 /-- The size of the startup block of static object `b`. -/
 noncomputable def stSize (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0⟩ (fun _ => none) false b).map (·.size)).getD 0
+  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.size)).getD 0
 /-- The alignment of the startup block of static object `b`. -/
 noncomputable def stAlign (S : Linked) (b : Nat) : Nat :=
-  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0⟩ (fun _ => none) false b).map (·.align)).getD 0
+  ((blockAt S ⟨fun _ => none, fun _ => none, 0, 0, []⟩ (fun _ => none) false b).map (·.align)).getD 0
 
 theorem blockAt_size {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
     {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.size = stSize S b := by
   have := blockAt_map (F := (·.size)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0⟩) (f₀' := fun _ => none) (sh' := false)
+    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
     (fun _ => blockFor_size _ _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stSize; rw [← this]; rfl
@@ -548,7 +548,7 @@ theorem blockAt_size {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Optio
 theorem blockAt_align {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool} {b : Nat}
     {blk : Block} (h : blockAt S FL f₀ sh b = some blk) : blk.align = stAlign S b := by
   have := blockAt_map (F := (·.align)) (S := S) (b := b) (FL := FL) (f₀ := f₀) (sh := sh)
-    (FL' := ⟨fun _ => none, fun _ => none, 0, 0⟩) (f₀' := fun _ => none) (sh' := false)
+    (FL' := ⟨fun _ => none, fun _ => none, 0, 0, []⟩) (f₀' := fun _ => none) (sh' := false)
     (fun _ => blockFor_align _ _ _) (fun _ _ => rfl)
   rw [h] at this
   unfold stAlign; rw [← this]; rfl
@@ -669,7 +669,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     · intro b blk hb
       obtain ⟨s, hs, had, -, -⟩ := blockAt_addr (startMem_blocks hb)
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs
-      simp only [hs, Option.bind_some, ha, Option.getD_some, blockAt_size (startMem_blocks hb),
+      simp only [hs, Option.bind_some, ha, Option.getD_some,
         blockAt_align (startMem_blocks hb)]
       have hx : ∀ a', blk.addr = some a' → a = a' := by
         intro a' ha'
