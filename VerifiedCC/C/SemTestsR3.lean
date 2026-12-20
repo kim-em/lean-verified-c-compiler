@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR2
-import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Regression tests of the C semantics: the third review of PR 10

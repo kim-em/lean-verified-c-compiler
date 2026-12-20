@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.CStep.Mem
-import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)

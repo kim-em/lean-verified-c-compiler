@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.C.SemTests
 import VerifiedCC.IR.Cfg.SemTests
-import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof

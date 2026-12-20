@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 
 import VerifiedCC.C.SemTests
-import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Tactic macros of `VerifiedCC.C.SemTestsCompoundCall`

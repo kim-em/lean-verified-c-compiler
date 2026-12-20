@@ -270,18 +270,3 @@ theorem Block.not_writableBytes_of_constAt {blk : Block} {off n j k : Nat} (h1 :
   h j k h1 h2 (byte255_bit hk) hc
 
 end VerifiedCC.C
-
-/-- Closes `blk.WritableBytes off n` for a concrete block of writable
-storage with no `const` part (`Block.writableBytes_of_constFree`). -/
-macro "writable_bytes" : tactic =>
-  `(tactic| exact VerifiedCC.C.Block.writableBytes_of_constFree (by decide) (by decide +kernel) _ _)
-
-/-- Closes `Mem.ZeroDst`'s block check for a concrete block of writable
-storage with no `const` part (`Block.zeroDst_of_constFree`). -/
-macro "zero_dst" : tactic =>
-  `(tactic| exact VerifiedCC.C.Block.zeroDst_of_constFree (by decide) (by decide +kernel))
-
-/-- Closes `blk.BFWritable bf o` for a concrete block of writable storage
-with no `const` part (`Block.writableAt_of_constFree`). -/
-macro "bf_writable" : tactic =>
-  `(tactic| exact VerifiedCC.C.Block.writableAt_of_constFree (by decide) (by decide +kernel) _ _ _)

@@ -486,6 +486,7 @@ import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.WritableFacts
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsLostFragAgg
 import VerifiedCC.C.SemTestsConvAlign
@@ -532,4 +533,5 @@ import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.C.SemTestsWritable
+import VerifiedCC.C.SemTestsWritableSteps
 import VerifiedCC.Frontend.CallTypeFacts

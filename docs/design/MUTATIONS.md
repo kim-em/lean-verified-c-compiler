@@ -1419,7 +1419,7 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-char-alias` | C/Expr | Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) is defined | C/SemTestsR4 `char_alias_conflicts` | none |
 | `c-r4-char-alias-span` | C/Expr | Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict | C/SemTestsR4 `elements_independent` | none |
 | `c-r4-tentative-const` | C/Program | InitBlock.objUnit: a unit's object is untyped, so a tentative const int x; is writable | C/SemTestsR4 `tentative_const_readonly` | none |
-| `c-r4-extern-const` | C/Program | InitBlock.objEnv: an object no unit defines is writable, so extern const int y; is writable | C/SemTestsR4 `extern_const_readonly` | none |
+| `c-r4-extern-const` | C/Program | InitBlock.objEnv: an object no unit defines is writable, so extern const int y; is writable | C/SemTestsWritable `objEnv_all_const` (PR 3c; `SemTestsR2`'s `objEnv_two` rejects it first otherwise) | C/SemTestsR4 `extern_const_readonly` |
 | `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
 | `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
 | `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
@@ -8032,6 +8032,43 @@ All nineteen were run on 2026-12-20, and each was killed by the test it names.
 | `tb-blk-volatileat-guard` | C/Mem | Block.VolatileAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
 | `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
 | `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |
+
+## Typed blocks: writability per bit (c17-profile PR 3c, #597)
+
+Writability judged per bit by the block's declared type
+(`Block.WritableAt`, `WritableBytes`, `BFWritable`, `Mem.ZeroDst`'s
+whole-block rule, `Block.shKind`, `InitBlock.objEnv`'s kind;
+docs/design/C17-PROFILE.md, section 4.4), and initialisation exempt from
+it (`Mem.Initialise`). The tests are `VerifiedCC/C/SemTestsWritable.lean`.
+PR 3c also retargets `c-r3-const-local`, `vla-alloc-kind`,
+`c-r4-tentative-const` and `c-r4-extern-const` (the kinds `localKind`,
+`vlaKind` and `objKind` they mutated are gone): each now makes the
+block untyped, or the environment object writable, and is killed by the
+same test.
+
+The tests are split in two: `VerifiedCC/C/SemTestsWritable.lean` imports
+no larger fixture, so that a mutant of a rule the fixtures of
+`SemTestsMemcpy`, `SemTestsVarargs` or `SemTestsCompLit` also use reaches
+its test, and `VerifiedCC/C/SemTestsWritableSteps.lean` holds the tests
+that need those fixtures. `wr-writableat-const` is killed by the lemma
+`Block.not_writableBytes_of_constAt` (`VerifiedCC/C/WritableFacts.lean`,
+whose test tactics live in `WritableTactics.lean`), which states the
+property it breaks. On 2026-12-20, `wr-bfwritable-mask`,
+`wr-vaarg-gp-bytes` and `wr-shkind-const` were killed by the test they
+name; the others were rejected first elsewhere before the split, and are
+being rerun after it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `wr-writableat-const` | C/Mem | Block.WritableAt: no bit's constness checked | C/WritableFacts `Block.not_writableBytes_of_constAt` | not measured |
+| `wr-bfwritable-mask` | C/BitField | Block.BFWritable: every bit of the field's bytes | C/SemTestsWritable `bf_writable_b` | not measured |
+| `wr-zerodst-noconst` | C/Mem | Mem.ZeroDst: no constness rule | C/SemTestsWritable `zeroDst_const_obj` | not measured |
+| `wr-zerodst-somebit` | C/Mem | Mem.ZeroDst: one const bit excludes the block | C/SemTestsWritable `zeroDst_const_member` | not measured |
+| `wr-vaarg-gp-bytes` | C/Expr | Red.vaArgReg: eight bytes writable, not gp_offset's four | C/SemTestsWritableSteps `va_arg_const_fp` | not measured |
+| `wr-shkind-const` | C/Env | Block.shKind: a const declared type writable to a contract | C/SemTestsWritable `shKind_const_obj` | not measured |
+| `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
+| `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
+| `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritableSteps `const_lit_inits` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 

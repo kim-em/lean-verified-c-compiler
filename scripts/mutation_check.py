@@ -1006,6 +1006,10 @@ C_EXPR = "VerifiedCCSpec/C/Expr.lean"
 C_STEP = "VerifiedCCSpec/C/Step.lean"
 C_VOLF = "VerifiedCCSpec/C/Volatile.lean"
 C_TESTS = "VerifiedCC/C/SemTests.lean"
+# c17-profile PR 3c (writability per bit)
+C_TESTS_WR = "VerifiedCC/C/SemTestsWritable.lean"
+C_TESTS_WRS = "VerifiedCC/C/SemTestsWritableSteps.lean"
+C_WRF = "VerifiedCC/C/WritableFacts.lean"
 MUTATIONS += [
     dict(id="c-signed-overflow",
          what="intArith: signed + does not overflow (INT_MAX + 1 is defined)",
@@ -1920,7 +1924,7 @@ MUTATIONS += [
          file=C_PROG,
          hunks=[('      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env →',
                  '      blk.kind = .object true → blk.owner = .env →')],
-         test=(C_TESTS_R4, "extern_const_readonly")),
+         test=(C_TESTS_WR, "objEnv_all_const")),
     dict(id="c-r4-void-round-trip",
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
               "misaligned int * is undefined",
@@ -22454,6 +22458,65 @@ MUTATIONS += [
          hunks=[("  Event.eraseLog ((histViewOf ms (log ++ ev :: t)).drop (log.length + 1))",
                  "  (histViewOf ms (log ++ ev :: t)).drop (log.length + 1)")],
          test=(C_TESTS_CB, "invView_erased")),
+]
+
+
+# --- Typed blocks: writability per bit (c17-profile PR 3c, #597) ---
+C_BITF = "VerifiedCCSpec/C/BitField.lean"
+MUTATIONS += [
+    dict(id="wr-writableat-const",
+         what="Block.WritableAt: no bit's constness checked, so a const member may be stored to",
+         file=C_MEM,
+         hunks=[("  blk.isWritable = true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k = true → ¬ blk.ConstAt j k",
+                 "  blk.isWritable = true")],
+         test=(C_WRF, "Block.not_writableBytes_of_constAt")),
+    dict(id="wr-bfwritable-mask",
+         what="Block.BFWritable: every bit of the field's bytes, so a field beside a const one in its byte is read-only",
+         file=C_BITF,
+         hunks=[("    (fun j => BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf))))", "    (fun _ => 255)")],
+         test=(C_TESTS_WR, "bf_writable_b")),
+    dict(id="wr-zerodst-noconst",
+         what="Mem.ZeroDst: no constness rule, so an all-const block is a destination",
+         file=C_MEM,
+         hunks=[("ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable ∧\n    ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)",
+                 "ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable")],
+         test=(C_TESTS_WR, "zeroDst_const_obj")),
+    dict(id="wr-zerodst-somebit",
+         what="Mem.ZeroDst: one const bit makes the block no destination (less defined than C17)",
+         file=C_MEM,
+         hunks=[("¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)",
+                 "¬ (0 < blk.size ∧ ∃ j < blk.size, ∃ k < 8, blk.ConstAt j k)")],
+         test=(C_TESTS_WR, "zeroDst_const_member")),
+    dict(id="wr-vaarg-gp-bytes",
+         what="Red.vaArgReg: the whole first eight bytes of the va_list must be writable, not gp_offset's four",
+         file=C_EXPR,
+         hunks=[("m₂.blocks b = some blk → blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →",
+                 "m₂.blocks b = some blk → blk.WritableBytes off 8 → X.L.target.vaList = .sysvX86_64 →")],
+         test=(C_TESTS_WRS, "va_arg_const_fp")),
+    dict(id="wr-shkind-const",
+         what="Block.shKind: a block const by its declared type is writable to a contract",
+         file=C_ENV,
+         hunks=[("  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false)) blk.owner",
+                 "  | .object w => .object w blk.owner")],
+         test=(C_TESTS_WR, "shKind_const_obj")),
+    dict(id="wr-objenv-all",
+         what="InitBlock.objEnv: writable only when every declaration is not const",
+         file=C_PROG,
+         hunks=[("blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type)",
+                 "blk.kind = .object ((L.objDecls s).all fun d => !constObj d.2.type)")],
+         test=(C_TESTS_WR, "objEnv_one_writable")),
+    dict(id="wr-bindparams-store",
+         what="BindParams.cons: a parameter is bound by a store, so a const parameter cannot be bound",
+         file=C_STEP,
+         hunks=[("(.object true) .unit false).1.Initialise c al\n        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0)\n        (entryVal",
+                 "(.object true) .unit false).1.Store c al\n        (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (.object true) .unit false).2 0)\n        (entryVal")],
+         test=(C_TESTS_WR, "const_param_binds")),
+    dict(id="wr-litstore-store",
+         what="Red.litStore: a compound literal's member is initialised by a store, so (const int){7} has no step",
+         file=C_EXPR,
+         hunks=[("      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Initialise c al (.blk b off) v b off m' →",
+                 "      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Store c al (.blk b off) v b off m' →")],
+         test=(C_TESTS_WRS, "const_lit_inits")),
 ]
 
 # --- Floats S2b2b (#692): parameters and arguments counted per register class (F16) ---
