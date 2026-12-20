@@ -907,6 +907,29 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- A write's store follows its own operands' value computations (6.5.16p3;
 -- their side effects are counted from the inner write).
 #guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
+-- Parts of two different variables are not the same object
+-- (`Slice.Expr.baseName?`): an element of a named array, or a member of a
+-- named structure, and another variable.
+#guard ids? "static char buf[32]; static int len; char next(void);
+  void f(void) { buf[len++] = next(); }" == some []
+#guard ids? "static char buf[32]; static int len; int put(int);
+  void f(void) { put(buf[--len]); }" == some []
+#guard ids? "struct S { int a; char b[4]; } s; int len; char next(void);
+  void f(void) { s.b[len++] = next(); (&s)->a = (len = 2) + next(); }" == some []
+-- An automatic structure whose address is never taken is not reached
+-- through a pointer.
+#guard ids? "struct S { int a; int b; }; int *pick(void);
+  int f(void) { struct S t = { 0, 0 }; return (t.a = 1) + *pick(); }" == some []
+-- Through a loaded pointer, a conversion or a conditional, or within one
+-- variable, they may be.
+#guard ids? "static char *bp; static int len; char next(void);
+  void f(void) { bp[len++] = next(); }" == some ["slice.call-order"]
+#guard ids? "static int x; static int len; int next(void);
+  void f(void) { ((char *)&x)[len++] = (char)next(); }" == some ["slice.pun", "slice.call-order"]
+#guard ids? "static char b1[4], b2[4]; static int len, k; char next(void);
+  void f(void) { (k ? b1 : b2)[len++] = next(); }" == some ["slice.call-order"]
+#guard ids? "static int a[4]; int next(void);
+  void f(void) { a[a[0]++] = next(); }" == some ["slice.call-order"]
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
@@ -1153,6 +1176,33 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI (manyWn 65) (callOf one))) = ["slice.call-order"] := by
   decide +kernel
 
+/-- `int buf[4]`. -/
+def bufG : Expr := .mk (.var (.global "buf")) (.mk (.array intTy (.fixed 4)) {} none) .lvalue pos0
+/-- The decay of an array lvalue. -/
+def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false) ptrQ .rvalue pos0
+/-- `q[i]`, for a pointer `q` to `int`. -/
+def elemOf (q i : Expr) : Expr := .mk (.deref (addP i q) false) intTy .lvalue pos0
+
+/-- The variable an access is part of (`Slice.Expr.baseName?`):
+`buf[x = 1] = h(1)` is not refused, the write and the root's store being
+parts of two different variables; through a loaded pointer (`p[x = 1] =
+h(1)`), through a conversion of the decay (`((int *)buf)[x = 1] = h(1)`)
+and to the same variable (`buf[buf[1] = 1] = h(1)`, `*&x = (x = 1) + h(1)`)
+it is. -/
+theorem d72_call_order_base :
+    rejIds (Slice.fullChecks cs [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (elemOf (.mk (.conv .cast (decayOf bufG) false false) ptrQ .rvalue pos0) (asg xG one)) (callOf one))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (elemOf (decayOf bufG) (asg (elemOf (decayOf bufG) one) one)) (callOf one))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (.mk (.deref (.mk (.addrOf xG) ptrQ .rvalue pos0) false) intTy .lvalue pos0)
+          (addI (asg xG one) (callOf one)))) = ["slice.call-order"] := by
+  decide +kernel
+
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source
 -- semantics refuses packed layouts (a decay asks the natural alignment),
@@ -1248,8 +1298,8 @@ theorem agg_assign_placed : True := by
   run_tac expectEq (accepted "struct s { int a; } a[4]; void f(int i, int *p) { a[i + *p] = a[*p ? i : 0]; }") true
   run_tac expectEq (accepted "struct S { unsigned i; }; union U { struct S a, b; }; struct S out[2]; void f(union U *p) { out[p->b.i & 1u] = p->a; }") true
   run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y, 0) + x.a; }") (some ["slice.expr"])
-  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int f(void) { struct S { int m; } x = {0}, y = {1}; flag = 0; return (x = y, set()) + (flag && x.m); }") (some ["slice.expr"])
-  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int get(void) { return flag; } int f(void) { struct S { int m; } x = {0}, y = {0}; flag = 0; return (x.m = 1, set()) + (get() && (y = x, 1)); }") (some ["slice.expr"])
+  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int f(void) { struct S { int m; } x = {0}, y = {1}; flag = 0; return (x = y, set()) + (flag && x.m); }") (some ["slice.call-order", "slice.expr"])
+  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int get(void) { return flag; } int f(void) { struct S { int m; } x = {0}, y = {0}; flag = 0; return (x.m = 1, set()) + (get() && (y = x, 1)); }") (some ["slice.call-order", "slice.expr"])
   run_tac expectEq (ids? "struct S { unsigned char c; }; struct S other = {2}; void f(struct S *p, unsigned *q) { *p = (&other)[(*q = 1) - 1]; }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct S { unsigned char c; }; struct S other = {2}; void f(struct S *p, unsigned *q) { (&other)[(*q = 1) - 1] = *p; }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } x, y; int i; void f(void) { i = (x = y, 1); }") (some ["slice.expr"])

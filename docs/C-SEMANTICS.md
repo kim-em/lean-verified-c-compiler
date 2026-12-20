@@ -13595,10 +13595,9 @@ over-approximation, and refuses more than the programs it is for:
   conflict with an unsequenced access to any of them and the read with
   an unsequenced write to any of them, also through a pointer to
   another member of an enclosing union (6.2.5p20) and also when a call's
-  body orders the two (6.5.2.2p10), and `Slice.mayMeet` does not relate
-  a whole access of a named automatic structure whose address the
-  function never takes to its members: `(x = y, set()) +
-  (flag && x.m)`, with `flag` 0 before it and `set()` setting `flag` to
+  body orders the two (6.5.2.2p10): `(x = y, set()) +
+  (flag && x.m)` (also `slice.call-order`'s, `Slice.mayMeet` relating
+  the whole access to the member of the same variable), with `flag` 0 before it and `set()` setting `flag` to
   1 and returning 0 (so `x.m` is read only if `set()`'s body, which
   follows the assignment, came first, 6.5.2.2p10, 6.5.13p4), and `*p =
   arr[(*q = 1) - 1]` (`p` and `q` to two members of one union) are
@@ -13640,10 +13639,16 @@ over-approximation, and refuses more than the programs it is for:
   &x)) += h()` (`h` with no side effect) is refused, conservatively,
   where `*idp((x = 1, &x)) += 1`, the write in a call's argument, stays
   in. Two
-  accesses may be to one object (`Slice.mayMeet`) unless they name two
-  different variables, one is not a variable (a member or a
-  dereference) and the other names an automatic object whose address
-  the function never takes, or their
+  accesses may be to one object (`Slice.mayMeet`) unless they are parts
+  of two different variables (`Slice.Expr.baseName?`: the variable, a
+  member of such a part, or a dereference of the address of one, taken
+  by `&` or an array's decay and moved by pointer arithmetic, not
+  through a conversion, a conditional or a loaded pointer: such an
+  access is to the variable's block or undefined, `Mem.PtrAdd`, and
+  `Touch.Same` needs the same block, so `buf[len++] = next()`, `buf` an
+  array and `len` another variable, stays in), one is through a pointer
+  whose syntax shows no variable and the other is part of an automatic
+  object whose address the function never takes, or their
   sizes cannot alias. `buf[n++] = getc(fp)`, `q += *idp(q++)`, `x +=
   ten(x = 4)` (at the root: the exemptions for a write in a call's
   arguments, or before a sequence point with a call after it, against
