@@ -1231,11 +1231,11 @@ def run(d):
     t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
       callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
     # Under a configured real check, membership asks that check, not the
-    # lexical one, also for +voidptr (a stub check refuses the identity
+    # lexical one, also for +voidptr (a stub check refuses the mixed-arm
     # cast the lexical check admits).
     saved_sc = harness.slice_check
     try:
-        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        harness.slice_check = lambda argv, src: ("out", "x") if "(k ? &x : p)" in open(src).read() else ("in", "")
         t("membership: a +voidptr candidate under the real check is judged by it",
           difftest.membership(idc, cfgvr)[0] == "out")
     finally:
@@ -1247,7 +1247,7 @@ def run(d):
     try:
         difftest.classify = lambda path, cfg, work, want=None: (
             seen.append(list(cfg.slice_argv or [])) or
-            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+            {"class": "outside" if "(k ? &x : p)" in open(path).read() else want})
         chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
         rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
         t("reducer: the saved +voidptr case's test passes the saved real check to classify",
