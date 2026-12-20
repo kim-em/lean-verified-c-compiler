@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic
+import TrackerTheorems.Logic.CompoundCall
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
@@ -1865,5 +1866,69 @@ example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" =
   · simp [hv, h4, h7, hs]
 
 end Edges
+
+/-! ### Callees that change the caller's memory (`TrackerTheorems/Logic/CallEff.lean`, `CompoundCall.lean`)
+
+The interface `CalleeSpecR` and its two rules on small forms: `f((unsigned
+long)g(1))` up to the call of `f` (`exec_call1CastR`), and `s += (unsigned
+long)g(1)` for an `unsigned long` local `s` (`exec_cpdCastR`), the
+compound assignment's facts (`CpdV`) built from the cell's, so that a
+change to either rule's premises or to `CpdV` fails here. -/
+
+namespace CallEff
+
+def tUL : QualType := .mk (.int .ulong) {} none
+def tV : QualType := .mk .void {} none
+def gFty : FunType := .mk tInt [tInt] false true
+def fFty : FunType := .mk tV [tUL] false true
+def gArgs : Array Expr := #[lit 1 10]
+/-- `(unsigned long)g(1)`, of designator type `gT` and pointer type `gP`. -/
+def castG (gT gP : QualType) : Expr :=
+  castCE (.global "g" none) gT (pos 1) gP (pos 2) gArgs gFty false tInt .rvalue (pos 3) false tUL .rvalue (pos 4)
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {I : Mem → Prop} {R : Mem → Mem → Prop}
+  {bf bg : BlockId} {m₀ : Mem} {K : Cont} {stk : List Frame} {w : Int} {fT fP gT gP : QualType}
+
+/-- A callee that keeps the caller's memory meets `CalleeSpecR` for `Keeps`. -/
+example (hs : CalleeSpec L E log a I bg gArgs gFty [.int 1] (.int w)) :
+    CalleeSpecR L E log a I Keeps bg gArgs gFty [.int 1] (.int w) := hs.toR
+
+/-- `f((unsigned long)g(1))`, up to the call of `f`: its argument is `g`'s
+value converted, in a memory `R` relates to the memory of the call. -/
+example [E.PreTrue] (hs : CalleeSpecR L E log a I R bg gArgs gFty [.int 1] (.int w)) (hI : I m₀) (hok : MemOK m₀)
+    (hbf : refBlock ⟨L, a⟩ (.global "f" none) = some bf) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun s => ∃ M fpa, R m₀ M ∧ MemOK M ∧ Reads fpa ∧
+        s = .expr (ready1 (.global "f" none) fT (pos 5) fP (pos 6) (castG gT gP) fFty false tV bf
+          (convInt L.target .ulong w) fpa) .discard K a stk M)
+      (.expr (.src (call1E (.global "f" none) fT (pos 5) fP (pos 6) (castG gT gP) fFty false tV .rvalue (pos 7)))
+        .discard K a stk m₀) :=
+  exec_call1CastR notAsm_discard hs hI hok hbf hbg rfl rfl rfl
+
+/-- `s += (unsigned long)g(1)`, `s` an `unsigned long` local of block `b`
+holding 5 and `g` returning 2, a memory `R` relates to the memory of the
+call keeping `s`'s block: `s` ends holding 7, the expression's value. -/
+example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "s" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "s") = false) (hc : cellVal m₀ b 8 false 8 = some 5)
+    (hs : CalleeSpecR L E log a I R bg gArgs gFty [.int 1] (.int 2)) (hI : I m₀) (hok : MemOK m₀)
+    (hRb : ∀ M, R m₀ M → M.blocks b = m₀.blocks b) (hbg : refBlock ⟨L, a⟩ (.global "g" none) = some bg) :
+    Exec L E log (fun st => ∃ M fp, R m₀ M ∧ MemOK M ∧
+        st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
+      (.expr (.src (.mk (.compoundAssign .add (.unsigned 64) (.mk (.var (.local "s")) tUL .lvalue (pos 8)) (castG gT gP)
+        tUL .usualArith .assign false) tUL .rvalue (pos 9))) .discard K a stk m₀) := by
+  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have h2 : convInt L.target .ulong 2 = 2 := by rw [hT]; decide
+  have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
+  have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
+  have hcpd : CpdV ⟨L, a⟩ m₀ (.mk (.var (.local "s")) tUL .lvalue (pos 8)) .add (.unsigned 64) tUL .usualArith .assign
+      b 8 false 8 5 (convInt L.target .ulong 2) 7 .ulong :=
+    ⟨⟨.local "s", tUL, pos 8, rfl, hb, rfl, hd, hacc, rfl⟩, hc, ⟨rfl, rfl⟩,
+      ⟨.ulong, false, 64, rfl, rfl, by rw [h5, h2]; decide⟩⟩
+  have := exec_cpdCastR (c := .discard) (kk := K) (stk := stk) (ty := tUL) (cat := .rvalue) (loc := pos 9)
+    (fe := false) (lhs := .mk (.var (.local "s")) tUL .lvalue (pos 8)) (rg := .global "g" none) (tg := gT) (lvg := pos 1)
+    (pTg := gP) (lfg := pos 2) (geng := false) (tyg := tInt) (catg := .rvalue) (lg := pos 3) (fe' := false) (tyc := tUL)
+    (catc := .rvalue) (lc := pos 4) notAsm_discard hs hI hok hcpd hRb hbg rfl rfl rfl
+  rwa [h7] at this
+
+end CallEff
 
 end VerifiedCC.LogicTests

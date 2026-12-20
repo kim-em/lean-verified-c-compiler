@@ -104,6 +104,7 @@ ast = "TrackerTheorems/Lcg/Program.lean"
 file = "TrackerTheorems/Lcg/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "The C standard's rand() first returns 16838"
+proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
 program = "roman"
