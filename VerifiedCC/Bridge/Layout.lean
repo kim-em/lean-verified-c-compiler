@@ -96,7 +96,10 @@ structure FlatLayout where
   top : Nat
   /-- The bytes of the volatile parts of the units' objects of static
   storage duration, as ranges `[lo, hi)` of flat addresses (volatile part
-  (c), c-1c-ii-b; the target's `Target.Open.volRangesOf`). An ordinary
+  (c), c-1c-ii-b; the target's `Target.Open.volRangesOf`). That they are
+  bytes of static objects (not of functions, say) is the layout
+  producer's to supply: `WF.vols` asks only that each lies in some
+  symbol's extent, so outside the stack. An ordinary
   access to one of them is undefined in the flat semantics and in `Mx`
   (`Cfg.ordReserved`, `Mx.ordReserved`), a volatile store's memory
   source in `Mx` included (`Mx.vexec`); the volatile access itself is
@@ -213,6 +216,10 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
     FL.symAddr s = some a → FL.symAddr s' = some a' → ¬ Meets a n a' n'
   /-- Every volatile byte of the layout lies in the extent of a symbol of
   the units (so, by `sym`, outside the stack and the 16 bytes below it).
+  This is all it establishes: symbol containment and stack exclusion. A
+  function's symbol has a one-byte extent (`symsOf`), so a layout may
+  mark it and satisfy this field; that the ranges are bytes of static
+  objects is the layout producer's to supply (`FlatLayout.vols`).
   This does not keep the environment's allocations off volatile bytes:
   `EnvResp` accepts an allocation over mapped bytes of a symbol; the
   Bridge excludes them by a separate invariant of the environment
