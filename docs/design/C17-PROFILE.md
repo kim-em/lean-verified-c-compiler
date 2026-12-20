@@ -377,8 +377,9 @@ of a qualified structure or union has the qualified type; 6.7.3p9:
 qualifying an array type qualifies its elements), and `Leaf` gives
 the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
 representation witnesses for padding and for the bits of a union that a
-shorter alternative leaves uncovered, so every in-bounds bit has at
-least one leaf (6.2.6.1p4, p6, p7) and no universal qualifier check
+shorter alternative leaves uncovered, so every bit of the type's own
+bytes, and of each whole flexible array element past them, has at least
+one leaf (6.2.6.1p4, p6, p7; a partial trailing element has none) and no universal qualifier check
 holds vacuously inside the object:
 
 ```lean

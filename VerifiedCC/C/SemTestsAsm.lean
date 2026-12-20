@@ -1397,6 +1397,14 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
   | outMem h => exact absurd h (by decide)
   | inVal _ h => cases h
 
+/-- A block of the environment's view (`Mem.envView`) is a block of the
+memory, its declared type and effective-type tags erased. -/
+theorem envView_blocks {m : Mem} {b : BlockId} {blk : Block} (h : m.envView.blocks b = some blk) :
+    ∃ blk₀, m.blocks b = some blk₀ ∧ blk = { blk₀ with ty := .unknown, eff := fun _ => none } := by
+  simp only [Mem.envView, Option.map_eq_some_iff] at h
+  obtain ⟨blk₀, h, rfl⟩ := h
+  exact ⟨blk₀, h, rfl⟩
+
 /-- **A precondition met by some placement**: `z` is not placed yet,
 and the executions that place it at `0x1008` may start the block
 (`asmS0` with `Mem.RevealMore`), in the memory with that placement. -/
@@ -1405,7 +1413,8 @@ theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
         (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 })) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
-    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008 }, by simp [Mem.envView, Mem.update], rfl⟩
+    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008, ty := .unknown, eff := fun _ => none },
+      by simp [Mem.envView, Mem.update], rfl⟩
 
 /-- `x` holds the first byte of a pointer to `y` (block 1, private and
 not exposed). -/
@@ -1461,7 +1470,9 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | asmS0PlaceUB _ hn => exact hn pmem_reveal
-  | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb hal => hpl 0 blk hb hal⟩
+  | asmS0UB _ _ hpl hn =>
+    exact hn ⟨_, share_none h0, fun blk hb hal => by
+      obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact hpl 0 blk₀ hb₀ hal⟩
 
 /-- Revealing more addresses keeps every block, and whether it is alive. -/
 theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
@@ -1531,7 +1542,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
     obtain rfl := hrs1 hrs
     exact hn ⟨_, _, _, _, _, _, _, _, _, .inVal rfl rfl (.int rfl) .nil,
       (nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched])), share_none h0,
-      fun blk hb hal => allPlaced_kill [] hpl 0 blk hb hal⟩
+      fun blk hb hal => by obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact allPlaced_kill [] hpl 0 blk₀ hb₀ hal⟩
 
 /-- A block whose contract asks that `z` have no address. -/
 def unplacedSpec : EnvSpec :=
@@ -1558,7 +1569,9 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       obtain ⟨blk, hb, hal⟩ := revealMore_alive hrm (b := 0) rfl
       obtain ⟨blk', hk, hal'⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk (by rw [hal', hal]; rfl)
-      rw [hpre _ hk] at this; cases this
+      have hz : blk'.addr = none :=
+        hpre { blk' with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
+      rw [hz] at this; cases this
     | outW h => exact absurd h (by decide)
     | outRW h => exact absurd h (by decide)
     | outMem h => exact absurd h (by decide)
