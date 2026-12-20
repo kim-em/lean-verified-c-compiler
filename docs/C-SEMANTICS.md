@@ -12875,9 +12875,9 @@ justified*):
    (`EnvOp.alloc` and `EnvOp.write` of its bytes in the response), but:
    (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
    `const char *name(void) { return "abc"; }`, whose string literal is
-   there) cannot be announced: an allocation at the target names no
-   byte of the image's modelled read-only data (`Open.Ops.alloc`,
-   `alloc_not_readOnly`; other read-only mappings, below), and the
+   there) cannot be announced: the target refuses an allocation there
+   (`Open.Ops.alloc`, `alloc_not_readOnly`; other read-only mappings,
+   below), and the
    source's allocation is always writable (`.object true`). Storage the
    program must not modify need not be read-only data: `strerror`'s
    string (C17 7.24.6.2p4: the program shall not modify it, and a
@@ -12895,13 +12895,12 @@ justified*):
    `const int *` is defined, as in C17; a store through the pointer
    with the `const` cast away (`((int *)p)[0] = 5`, modifying the
    element `a[0]`), which 6.7.3p6 makes undefined, is defined here; the
-   ordinary access and sequencing rules still apply. A block an announcement creates has no
-   volatile bytes, also when it stands for a host object defined
-   `volatile` (`c17-60`, *Volatile accesses*); a foreign object a unit
-   declares keeps its declaration's volatile bytes where its symbol has
-   a startup block (`Linked.syms`, `InitBlock.objEnv`; a mention only
-   in `sizeof v` gives none). An announcement of the image's read-only data
-   is refused by `Open.Ops.alloc`; one of other read-only mappings (a
+   ordinary access and sequencing rules still apply. An announced block
+   has no volatile bytes (`Mem.EnvOps.alloc`), also when it stands for
+   a host object defined `volatile` (`c17-60`, *Volatile accesses*);
+   the volatile bytes of a foreign object's startup block are
+   `InitBlock.objEnv`'s. An announcement of the image's read-only data
+   is refused (`Open.Ops.alloc`); one of other read-only mappings (a
    foreign `PROT_READ` page) is outside the guarantee by docs/TRUST.md's
    premise that announcements are of storage the process can write (a
    pointer into such a page that is not announced, compared with null,

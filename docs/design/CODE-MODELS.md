@@ -1158,9 +1158,7 @@ names another, and that PR may refine, merge or replace them.
   non-`const` lvalue to a `const` object, or an access to `x` through a
   non-volatile lvalue, is defined; the ordinary access and sequencing
   rules still apply (docs/C-SEMANTICS.md, row c17-60 and restriction 8
-  (a)). The block has no volatile ranges; an access through a
-  volatile-qualified lvalue is still a volatile event by the lvalue's
-  rule. That is sound: the erased qualifier adds no volatile-range
+  (a)). That is sound: the erased qualifier adds no volatile-range
   obligation, and refinement relates the observable behaviour under the
   environment's contract as for any announced block. An announcement
   of the image's read-only data is refused (`Open.Ops.alloc`), and an
@@ -1171,15 +1169,10 @@ names another, and that PR may refine, merge or replace them.
   premise #645's PR C2a added for this case was removed (ledger
   173 B), as no proof or soundness argument used it. (#645's Q2 made
   breaches of the caller-side stack-ownership premises the
-  environment's violation, `envBad`: an allocation over a held range is
-  a bad operation (`EnvBadOps.allocBad`), and the two stack-ownership
-  breaches are below. Which events reach `envBad` on account of them,
-  and with which shape checked in which memory, is `C.EnvViolation`'s
-  and the step rules' case analysis, not restated here. The
-  writability premise is not among these breaches: that a page is
-  physically read-only gives an announcement over it no `envBad` step
-  of its own, while the ordinary checks still apply, `allocBad` over
-  `E.imageArea` among them.)
+  environment's violation, `envBad`: see `EnvBadOps.allocBad`, the two
+  stack-ownership breaches below, and `C.EnvViolation`. The
+  writability premise is not one of them: it is a premise on the
+  concrete environment, docs/TRUST.md.)
   A read-only announcement, so that a unit can dereference read-only
   foreign storage that needs an announcement to get a block, is
   restriction 8 (a)'s TODO (#926). Once announced,
@@ -1190,7 +1183,7 @@ names another, and that PR may refine, merge or replace them.
   page while the announcement lives would make a store that the source
   permits fault on the machine; that host breaks the ongoing premise
   that announcements are of storage the process can write
-  (docs/TRUST.md), and no modelled step records it. Before PR C1, at the top level, `Open.bound` was
+  (docs/TRUST.md). Before PR C1, at the top level, `Open.bound` was
   the fixed stack top, `Open.Scribble` allowed unlisted changes below
   it, and `Open.EnvMem` ran it again after the listed operations. The
   draft therefore keeps `Scribble` off every live announced range, as
