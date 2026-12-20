@@ -299,7 +299,7 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
 # their message holds no newline.
 LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
                                   r"|this __alignof__ of an (?:expression that may|indirection through)"
-                                  r"|this statement expression, whose last block item )")
+                                  r"|this statement expression, whose last block item[ ,])")
 
 
 def join_refusals(lines, src=None):
@@ -564,7 +564,7 @@ DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
                             r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
                             r"|this __alignof__ of an (?:expression that may|indirection through)"
-                            r"|this statement expression, whose last block item ).*)$", re.S)
+                            r"|this statement expression, whose last block item[ ,]).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 

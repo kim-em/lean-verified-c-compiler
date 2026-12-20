@@ -1735,7 +1735,8 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
     "sizeof (({ 1L; __attribute__((unused)); typedef int T; }))",
     "sizeof (({ 1L; typedef int T; __attribute__(()); }))",
-    "sizeof (({ 1L; __attribute__(()); typedef int T; }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; __attribute__(()); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused(fallthrough))); }))"] (some "stmt-expr-decl")) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1785,7 +1786,10 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
     "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
+    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))"] none) true
+  -- Not in an observer's operand.
+  run_tac expectEq (gnuFoldAll "long x;" ["sizeof x * ({ 1L; __attribute__((fallthrough)); })"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))
   trivial
 

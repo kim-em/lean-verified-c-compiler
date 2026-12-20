@@ -322,8 +322,8 @@ STMT_EXPR_DECL_MSG = (
     "where GCC gives it the type of that expression, and the scan cannot rule that out here "
     "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
 STMT_EXPR_ATTR_MSG = (
-    "this statement expression, whose last block item is an attribute statement "
-    "(__attribute__((fallthrough)); or another) after an expression statement, in the operand of "
+    "this statement expression, whose last block item, past null statements and static "
+    "assertions, is an attribute statement (__attribute__((fallthrough)); or another) after an expression statement, in the operand of "
     "sizeof, an alignof, typeof or _Generic, is outside the verified subset: the pinned frontend "
     "takes the attribute statement for a null statement and gives the statement expression the "
     "type of that expression, where GCC gives it the type void after a fallthrough or assume "

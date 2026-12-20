@@ -633,9 +633,10 @@ structure ItemKind where
   /-- A null statement with an attribute (`__attribute__((fallthrough));`,
   `[[...]];`): an attribute statement, which GCC does not skip. -/
   attr : Bool := false
-  /-- An attribute statement naming `fallthrough` or `assume` (either
-  spelling), which GCC 14 keeps as a statement; another attribute may be
-  one GCC ignores, leaving a null statement. -/
+  /-- An attribute statement whose GNU `__attribute__((...))` list names
+  `fallthrough` or `assume` (either spelling), which GCC 14 keeps as a
+  statement; another attribute may be one GCC ignores, leaving a null
+  statement. -/
   eff : Bool := false
   deriving Inhabited
 
@@ -647,11 +648,21 @@ def itemKind (s : Scan) (a e : Nat) : ItemKind :=
   | .punct .semi =>
     -- An attribute before the `;`, past labels and `__extension__`.
     let ks := (List.range (i - a)).map fun k => s.kind (a + k)
+    -- `eff`: an attribute name of a GNU `__attribute__((...))` list (at
+    -- depth 2 in its parentheses, not an argument), with no `[[...]]`
+    -- (C23 syntax, whose namespaces GCC tells apart).
+    let effName : TokKind → Bool
+      | .ident n => n == "fallthrough" || n == "__fallthrough__" || n == "assume" || n == "__assume__"
+      | _ => false
+    let (eff, _) := ks.foldl (init := (false, 0)) fun (e, d) k =>
+      match k with
+      | .kw .attribute => (e, 0)
+      | .punct .lparen => (e, d + 1)
+      | .punct .rparen => (e, d - 1)
+      | k => (e || (d == 2 && effName k), d)
     { null := true,
       attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket,
-      eff := ks.any fun k => match k with
-        | .ident n => n == "fallthrough" || n == "__fallthrough__" || n == "assume" || n == "__assume__"
-        | _ => false }
+      eff := eff && !ks.any (· == .punct .lbracket) }
   | .pragma _ | .kw .staticAssert => { null := true }
   | .kw k =>
     if declKw k then { pd := s.mayDeclareNoObject i e }
