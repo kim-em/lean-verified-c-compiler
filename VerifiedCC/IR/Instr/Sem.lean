@@ -34,6 +34,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `fconv` | `C.FltConv` (`Conv.fltToFlt`) |
 | `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
+| `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
+| `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -162,15 +164,17 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   undefined for a pointer to a dead object. -/
   | ptrTruth {x p m v b} : p.eval X ρ = some v → truth m v = some b →
       InstrStep X ρ (.ptrTruth x p) m (ρ.set ⟨_, x⟩ (.int (if b then 1 else 0))) m
-  /-- `*d := *s` for `n` bytes (C17 7.24.2.1; `Red.memcpy`, the same
-  conditions on the same memory): both pointers reach `n` bytes of a live
-  object, the destination's writable, the two ranges disjoint; the bytes
-  are copied as abstract bytes. -/
+  /-- `*d := *s` for `n` bytes (C17 7.24.2.1; `Red.memcpy`'s checks on
+  the memory): both pointers reach `n` bytes of a live object, the
+  destination's writable; the two ranges disjoint, as `Red.memcpy` asks,
+  or the same (a structure assignment `s = s`, `Red.assignAgg`, which is
+  defined for an exact overlap, C17 6.5.16.1p3, where `Red.memcpy` has
+  no step); the bytes are copied as abstract bytes. -/
   | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
-      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
@@ -197,6 +201,35 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   result the C view permits. -/
   | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
       a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
+  -- Milestone 9 (docs/design/VLA.md section 4.1).
+  /-- `x := p ± k * stride` (C11 6.5.6p8; `C.Red.vmPtrAdd` exactly): the
+  index is the integer value of `k` at its own type and signedness (so,
+  with a positive stride, an unsigned `ULONG_MAX` is a huge positive
+  index, not `-1`), negated for `sub`; the displacement is its exact
+  product with the stride's `size_t` value (zero for a wrapped stride of
+  zero, whatever the index). The result must point into the object or
+  one past its end (`Mem.PtrAdd`, the allocation's bounds); an ambiguous
+  `p` is committed by a nonzero displacement (`Mem.commitAdd`); a zero
+  displacement leaves it ambiguous and the memory unchanged
+  (`Mem.PtrAdd.ambZero`). -/
+  | ptrAddDyn {x p} {w : Bits} {s : Bool} {k : Expr (.int w s)} {sub stride m q n sz q'} :
+      p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) → stride.eval X ρ = some (.int sz) →
+      m.PtrAdd (m.norm q) ((if sub then -n else n) * sz) q' →
+      InstrStep X ρ (.ptrAddDyn x p k sub stride) m (ρ.set ⟨_, x⟩ (.ptr q'))
+        (m.commitAdd q ((if sub then -n else n) * sz))
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`'s value where its premises hold): within one object (`Mem.SameObj`, with its
+  pointer-ambiguity update), a positive stride dividing the byte
+  difference exactly, the result representable in `ptrdiff_t`. No
+  integer conversion, so `p - p` exposes nothing. `Red.vmPtrDiff`'s
+  `SameVmSize` is not checked (pointer values and one stride cannot
+  carry the operand types' saved bounds): where it fails the source is
+  undefined (`Step.exprUB`). -/
+  | ptrDiffDyn {x p q stride m pv qv m' bk sz} {o₁ o₂ : Nat} : p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → stride.eval X ρ = some (.int sz) →
+      m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
+      FitsSigned 64 (((o₁ : Int) - o₂) / sz) →
+      InstrStep X ρ (.ptrDiffDyn x p q stride) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / sz))) m'
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

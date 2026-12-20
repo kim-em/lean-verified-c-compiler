@@ -65,8 +65,10 @@ definitions of `F.objs` and of the external functions, and the
 addresses and alignments of `F.objAligns`, `Open.declsFit`; and the extents of the volatile
 objects, `F.vols`, `Open.volsFit`; each as its definition states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
-`Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
-our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
+`Open.footprint`: for an executable, the stack and the 16 bytes below
+it; for a shared object (`Link.Linked.profile = .lib`), those 16 bytes
+alone; plus the `.text` hull, our pieces and the symbol table's objects
+(decision 12)). Then some initial state `c₀` of the open
 semantics of the source units exists that matches the loaded image
 (`ImageStart`: a startup memory `m₀`, `C.InitMem`, with the
 environment in control and the empty trace, or undefined behaviour from
@@ -120,7 +122,10 @@ return address, and neither its link nor its load asks for one (its
 link takes a label that resolves nowhere, `Link.link_lib_envRet`, and
 its legacy loader image `L.toImageAs prof st` exports nothing, while the
 open image's entries are the interface's); `Open.lts` takes
-each call in's own return address, for either profile. For a shared
+each call in's own return address, for either profile; and the
+footprint's stack, which the link's profile selects
+(`Link.Linked.profile`, `Open.footprint`: an executable's whole stack,
+a shared object's 16 bytes below it). For a shared
 object the initial state is the one after `ld.so` has relocated it and
 applied its `PT_GNU_RELRO` protection, before it dispatches any
 initialiser of this load; the facts about the real load that this relies
@@ -130,10 +135,10 @@ stack, imports resolving outside our pieces, no tail-jump re-entry that
 keeps a return address of ours) are premises of the trusted base, not
 hypotheses of the theorems (docs/TRUST.md, *Shared objects*). The link
 binds a library's calls to functions it defines to its own definitions
-(D1), whatever an executable's lookup would find for the same name. The
-statements generalise the start only: the caller-owned stack buffers of
-section 10, which change the transitions after the start, are not yet
-modelled (#645).
+(D1), whatever an executable's lookup would find for the same name. A
+shared object's caller may announce its own stack's objects (#645 PR
+C2b; of a shared object's stack, the footprint's stack term keeps only
+the 16 bytes below it).
 
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call
@@ -202,10 +207,15 @@ def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
     profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
-names of the foreign functions they declare and call (`Open.Iface.extNames`,
-which the loader's placement check reads: each must be placed in foreign
-code), the objects they declare that no unit defines, with their declared
-sizes and alignments, and their objects with static storage duration
+names of the foreign functions they declare and refer to
+(`Open.Iface.extNames`, `Open.extNamesOf`: a unit's retained references,
+`C.usedSyms`, which include a function whose address is taken and never
+called; the loader's placement check reads them: each must be placed in
+foreign code), the objects they declare that no unit defines and some
+unit uses (`Open.objsOf`, `Open.objAlignsOf`: a symbol of the linked
+program, `C.Linked.syms`; once a symbol is one, every unit's declaration
+of it, used in that unit or not, contributes its alignment and, when
+its type has one, its size), and their objects with static storage duration
 whose type has a volatile part (`Open.volsOf`). It carries no function
 signatures: how calls appear on the machine is `Abi.AbiMatch`'s. -/
 def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
@@ -286,8 +296,21 @@ def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :
 The placement of the blocks that are not revealed is fixed by the initial
 state's memory, `pin` (`ImageStart`). Nothing here asks two static objects
 to be at different addresses: whether two blocks may share storage is the
-memory model's (`C.Mem.Consistent`), so the read-only storage that C17
-lets identical string literals share (6.4.5p7) needs no change here.
+memory model's (`C.Mem.Consistent`). The model does not let string
+literals share the storage that C17 6.4.5p7 allows them to share: every
+literal is a block of its own, and a consistent placement puts two
+blocks whose lifetimes overlap at disjoint addresses
+(docs/C-SEMANTICS.md, *Model choice: distinct storage*). So the pinned
+memory (`pin`, whose `pins` put each literal's block whose label the
+link places at that label's address, and say nothing of a literal whose
+label it does not place) has a consistent placement only if the link
+gives any two literals whose labels it places disjoint storage: the
+compiler must merge no literals (no `SHF_MERGE` string sections, no tail
+merging). For `Compile.compileObj`, under the statements' premises, the
+pinned memory has a consistent placement (`Main.pin_consistent`): emission
+gives each literal its own label and the layout gives the labels
+disjoint extents. Letting literals share storage would change the
+memory model, not this definition.
 
 So a pointer that a foreign component stores at startup in an object our
 units declare and use (a relocated `int *p = &x;`, `p` a symbol whose

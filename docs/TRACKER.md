@@ -48,7 +48,8 @@ own page.
 
 ```sh
 bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih \
-  nauty quake glibc-libm linux-lib lean4-compile-bench
+  nauty quake glibc-libm linux-lib lean4-compile-bench b-con-crypto wjcryptlib \
+  siphash blake2 monocypher tiny-aes tiny-regex heatshrink jsmn branchless-utf8 sha-2
 python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --out results.json
 python3 -I scripts/tracker/generate.py --results results.json --bench bench/results/*.json --out site
 ```
@@ -563,9 +564,12 @@ the repository's x86-64 target (docs/PROFILE.md):
 | `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
 | `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
 
-The other rows are compiled only: a backlog of real code that lean-cc
-does not take yet, each shown on the index with what blocks it. They are
-the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+The other rows are compiled only (they have no driver, so they are not
+linked or run): a backlog of real code, each row that lean-cc does not
+take yet shown on the index with what blocks it. Some of them compile
+already (WjCryptLib's MD5, RC4, SHA-256 and SHA-512, `branchless-utf8`
+and amosnier's SHA-256, say): being compiled only is the row's
+configuration, not a refusal. They are the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
 (the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
 (SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
 `[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
@@ -781,7 +785,9 @@ back to a pointer to a structure of a stricter alignment
 (`Slice.checkCompCast`, removed by #755 PR 3); and `mandel.c`, the
 `floats` demo until the slice took `float` and `double` scalars (#692's
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
-subscript takes.
+subscript takes, and `dsum.c`, once the slice took those (#869), by
+`dnorm.c`, a pointer to `const double` (a qualified floating type,
+#870).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
@@ -838,8 +844,8 @@ otherwise unlinked, and it says so), and says
 no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
 39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
-discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
-#0040ff". The Theorem row of the program's own page
+discs take 134217727 moves", for rgb, "Alpha 0 blend gives pure
+#0040ff", and for ptrdiff, "9 first occurs at index 5". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads (or, for a classic that
@@ -853,11 +859,15 @@ program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
-each link), so an edit between invocations drops the theorem; an edit
-made and reverted within a single compiler invocation is not detected
-(the digests bound what was on disk between invocations, not what one
-compiler read).
+each link), so a disagreement at any of these samples drops the
+theorem; an edit made after one sample and undone before the next,
+within one compiler invocation or between two, is not detected (the
+digests bound what was on disk at the samples, not what a compiler
+read).
 The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+The plan for theorems about the other compiling programs (libc contracts
+beyond `putchar`, `argv`, several units, library calls and `Exits`) is
+[docs/design/TRACKER-THEOREMS.md](design/TRACKER-THEOREMS.md), a design note not yet implemented.
 
 *What a theorem is about.* Its subject is the unit recorded in the
 program's `Program.lean`, compiled with `-O1` on the host whose headers
@@ -869,7 +879,13 @@ the recorded ones byte for byte.
 The theorems are the `TrackerTheorems` library, one directory per program
 (`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
 or its correctness theorems import depends on it
-(`scripts/spec-imports.sh`). Each program has:
+(`scripts/spec-imports.sh`). Its program logic (`TrackerTheorems/Logic`)
+extends `VerifiedCCLogic` with lemmas that need the compiler's proofs
+of the semantics (`VerifiedCC/Proof`), which `VerifiedCCLogic` may not
+import. These lemmas include the call-in bridge (`Logic/CallIn.lean`,
+#729): `C.CImplements` for a function with an integer result, from an
+`Exec` proof of its body. `tests/lean/CallInTests.lean` tests it. Each
+program has:
 
 * **its program** (`Program.lean`, generated: do not edit), the
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
@@ -880,7 +896,7 @@ or its correctness theorems import depends on it
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
   `-DFIB_MAX=38`), or none, for a classic of one source of this
-  repository that is no workload (rgb); the module records the SHA-256 of the source and of
+  repository that is no workload (rgb, ptrdiff); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -897,7 +913,12 @@ or its correctness theorems import depends on it
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
   number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
   `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
-  0, is the second colour exactly), or, where the
+  0, is the second colour exactly; for ptrdiff, `Common.Piece '\n' 9
+  "9 5"`: line 9 is `9 5`, the value 9 and the index, 5, of its first
+  occurrence in the table: `find`'s pointer scan returns a pointer to
+  that element (or one past the table, for a value not there), and
+  `main` subtracts the table's start from that pointer to get the
+  index, reporting -1 when it is 12, past the table), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
@@ -914,17 +935,43 @@ or its correctness theorems import depends on it
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
-  lose); startup and `exit` list no reads of modeled memory, `stdout` is
-  open and of byte or no orientation, as at startup, its buffer is the
-  library's own, no foreign code runs inside the library's startup,
-  `putchar` or `exit` (a constructor or `atexit` handler, a signal
-  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
-  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
-  called with `main`'s value; whether it then ends the process, or blocks
-  in its flush, the theorems do not say), all the state of the library that `putchar`
-  touches (the stream's control object, buffer and error indicator) is
-  outside the memory the operations model, and no signal ends the process during a call, at
-  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  lose); the premises of the contracts (`VerifiedCCSpec/C/Libc.lean`)
+  are: `stdout` is open and of byte or no orientation, as at startup;
+  its buffer is not memory the operations model, so not a modeled array
+  (a unit's, one of foreign code the units' memory includes, or one the
+  environment announced) that the library uses after `setvbuf(stdout,
+  buf, …)` or `setbuf(stdout, buf)` supplied it (defined C17 when made
+  first on the stream, but for an unsuccessful `setvbuf`, with a
+  writable array of the size passed, or `BUFSIZ`, that lives until the
+  stream is closed, 7.21.5.6p2, 7.21.5.5p2), which `putchar` would then write, or read to flush it:
+  outside the contract from the first such access (the programs call no
+  `setvbuf`); foreign code may run inside the library's startup and
+  `exit` (a constructor or `atexit` handler, a signal handler, code the
+  toolchain's ordinary C runtime hooks, such as GCC's `crtbegin.o`,
+  dispatch) only if it reads no modeled memory (startup and `exit` list
+  no reads), enters no unit (one call in, and no other), changes neither
+  the exit value nor how the process ends as the contract sees them (the
+  only response after the call in is `.exit`, once `main` has returned,
+  with `main`'s value: no `_Exit` from a constructor, no `_Exit` with
+  another value or `abort()` ending the process abnormally from an
+  `atexit` handler; so an `.exit` response carries the value `main`
+  returned; `exit`'s flush may instead block after `main` returns, and
+  the trace then ends at the return with no `.exit`; whether the
+  process ends, the theorems do not say), and makes only operations the environment may
+  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  that runs inside a call of `putchar` (a signal handler, a stream with
+  user callbacks) adds no operation the model lists to the call's own
+  (no access to modeled memory, no input or output), enters no unit,
+  does not end the process, and changes neither the call's return value
+  nor the byte it writes (the response stays one the contract allows:
+  the byte written and returned, or `EOF` with that byte written or
+  nothing); the rest of the library's state that `putchar` touches (the
+  pointer object `stdout`, the stream's control object and its error
+  indicator) is not modeled memory when `putchar` touches it (no block
+  covers it: no unit uses a declaration of it, and the environment
+  announced none of it); and no
+  signal ends the process during a call, at
+  startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
   in as a function the startup can call with no arguments, which for each

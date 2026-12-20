@@ -59,7 +59,7 @@ theorem seek_eq_find (J : JumpTo) : ∀ s : Stmt, seek J s = (s.cands J.sw).find
       simp only [seek, Stmt.cands, JumpTo.sw, ite_true, find?_map_cons, this]
     | case v => simp [seek, Stmt.cands, JumpTo.sw]
     | dflt => simp [seek, Stmt.cands, JumpTo.sw]
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => rfl
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => rfl
 
 theorem mem_of_seek {J : JumpTo} {s : Stmt} {fs : List PathFrame} {t : Stmt} (h : seek J s = some (fs, t)) :
     (fs, t) ∈ s.cands J.sw ∧ J.hits t = true := by
@@ -151,7 +151,7 @@ def Stmt.scopeCount : Stmt → Nat
   | .seq a b | .ite _ a b => Stmt.scopeCount a + Stmt.scopeCount b
   | .scope _ b => Stmt.scopeCount b + 1
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => Stmt.scopeCount b
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => 0
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => 0
 
 /-- The scopes on the way to a labelled statement are at most the
 statement's. -/

@@ -1271,11 +1271,7 @@ array element within its size (section 8).
 **Blocking follow-ups** (decision 72; refusal PRs and semantic fixes): none open among the
 refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
-or may not meet), blocked on the choice-oracle work and #433;
-`c17-148` (GNU C: a local whose only address use is a memory `asm`
-operand the frontend erases, taken as `register`-like), blocked on
-lean-c-frontend#312, a frontend change that marks such an operand's
-object; and
+or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
@@ -1302,7 +1298,7 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 *The profile and its costs*' less-defined table): among them
 `__builtin_expect`'s erased sequencing (#358), and `c17-147` (#574: a
 plain multi-byte integer read, not volatile, atomic, of a bit-field or
-of an enumerated type, of an object with an indeterminate byte gives
+of an enumerated type, or a plain floating read, of an object with an indeterminate byte gives
 `mixed`, so a use that needs a determinate value is undefined where C17
 gives an unspecified value (6.2.6.1p5, no trap representation; 3.19.2,
 3.19.3) and the use's own conditions define it; a copy into a

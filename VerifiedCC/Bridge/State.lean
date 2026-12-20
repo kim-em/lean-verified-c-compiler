@@ -109,20 +109,36 @@ inductive StackRel (FL : FlatLayout) (ta : TA) (m : Mem) : List Cfg.Frame → Li
   | pending {f args hist ret dst body term a fa stk fstk} : ActRel FL ta m a fa → StackRel FL ta m stk fstk →
       StackRel FL ta m (.pending f args hist ret dst body term a :: stk) (.pending fa dst (ret.map (·.ty)) f body term :: fstk)
 
+/-- The memory the units own (`Owned`) or that lies in the stack: where
+every live block whose address the source has not revealed lies
+(`FrameInv.covered`). The environment may announce storage in the stack
+outside the parts the units' calls in progress hold, which the
+invariant tracks apart (`Inv.calls`, `StackOwn`). -/
+def OwnedStk (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop := Owned gs FL x ∨ (FL.stackLo ≤ x ∧ x < FL.top)
+
 /-- The stack and frame invariant, for the reserved bytes `R` of the
 current state. -/
 structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R : Nat → Bool) : Prop where
   reserved : Avoids ta m R fun _ => true
   readOnly : Avoids ta m (readOnlyB gs FL) kindWritable
-  covered : Covered ta m (Owned gs FL)
+  covered : Covered ta m (OwnedStk gs FL)
+
+/-- The frame invariant for fewer reserved bytes. -/
+theorem FrameInv.mono_reserved {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {R R' : Nat → Bool}
+    (h : FrameInv gs FL ta m R) (hR : ∀ x, R' x = true → R x = true) : FrameInv gs FL ta m R' := by
+  refine ⟨fun b blk a i hb hal ho hs hta hi => ?_, h.readOnly, h.covered⟩
+  cases h' : R' (a + i)
+  · rfl
+  · have := h.reserved b blk a i hb hal ho hs hta hi
+    rw [hR _ h'] at this; cases this
 
 /-- **The state relation.** -/
 def StateRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) : FState → Cfg.State → Prop
   | .run fa body term fstk f, .run body' term' a stk m =>
       body = body' ∧ term = term' ∧ MemInv ta m f ∧ SymRel gs FL ta m ∧ ActRel FL ta m a fa ∧
-        StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (runReserved fa fstk)
+        StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (accReserved FL fa fstk)
   | .wait fstk f _ _, .wait stk m =>
-      MemInv ta m f ∧ SymRel gs FL ta m ∧ StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (stackReserved fstk)
+      MemInv ta m f ∧ SymRel gs FL ta m ∧ StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (envReserved FL fstk)
   | .halted, .halted => True
   | .trapped, .trapped => True
   | _, _ => False
@@ -189,7 +205,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
+    (hi : isCall i = false) (hv : isVol i = false) (hd : i.isDyn = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
@@ -206,7 +222,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rename_i temps f'
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hd hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
@@ -215,7 +231,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   | instrWrong _ _ hf =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hd hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
@@ -228,7 +244,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
 /-- The startup states are related. -/
 theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {f₀ : FMem}
     (h : InitInv (genvOf gs) gs FL ta m₀ f₀) : StateRel gs FL ta (flatInit FL f₀) (.wait [] m₀) := by
-  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered⟩⟩
+  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl⟩⟩
   · rw [resolve_eq_genvOf] at hb
     obtain ⟨hs, hta⟩ := h.sym _ b hb
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hs

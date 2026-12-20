@@ -92,6 +92,26 @@ inductive Stmt where
   /-- Trap (`__builtin_trap()`): the program ends abnormally
   (`Sem.Beh.trap`). -/
   | trap
+  -- Milestone 9: variable length arrays and `alloca` (docs/design/VLA.md
+  -- section 4.1).
+  /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
+  `vlaBytes n` bytes (C's `vlaAllocV`): indeterminate, aligned to 16,
+  read-only for a `const` array. For a declared `s` it is undefined
+  where `n` is not an integer or no placement holds the new block
+  (`vlaAllocUB`); an undeclared `s` has no step at all, whatever `n`. -/
+  | dynAlloc (s : SlotId) (n : Expr .size)
+  /-- The end of the current instances of the dynamic slots `ss`, in
+  order (C's `vlaFreeS`). -/
+  | dynFree (ss : List SlotId)
+  /-- A jump `j` out of the scope of the dynamic slots `ss` (C's
+  `vlaExitS`): their instances become the innermost cleanup frame
+  (`Cont.scope`), which `j` frees as it frees the scopes it leaves (an
+  `exit` or a `goto` first, a `ret` after evaluating its value). -/
+  | dynExit (ss : List SlotId) (j : Stmt)
+  /-- `x := __builtin_alloca(n)` (C's `Step.alloca`): a new block of
+  `vlaBytes n` bytes, aligned to 16, whose lifetime ends when the
+  activation returns (`Cont.addBase`). -/
+  | alloca (x : Temp .ptr) (n : Expr .size)
   deriving Repr
 
 /-! ### Jumps
@@ -160,7 +180,7 @@ def PathFrame.scopes : List PathFrame → List (List SlotId)
 node, in pre-order (the node, then its children from left to right). -/
 def Stmt.size : Stmt → Nat
   | .seq a b | .ite _ a b => 1 + a.size + b.size
-  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => 1 + b.size
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => 1 + b.size
   | _ => 1
 
 /-- The label numbers of a statement's labels (`label`, `case`, `dflt`). -/
@@ -183,14 +203,15 @@ def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
   | .loop b => (Stmt.cands sw b).map (fun p => (.loop b :: p.1, p.2))
   | .scope ss b => (Stmt.cands sw b).map (fun p => (.scope ss :: p.1, p.2))
   | .switch _ b => if sw then (Stmt.cands sw b).map (fun p => (.block :: p.1, p.2)) else []
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => []
 
 /-- The statement has no jump and no label (`switch`, `goto` and the
 labels). -/
 def Stmt.jumpFree : Stmt → Bool
-  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
   | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
-  | .block b | .loop b | .scope _ b => Stmt.jumpFree b
+  | .block b | .loop b | .scope _ b | .dynExit _ b => Stmt.jumpFree b
   | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
 
 /-- The label of a labelled statement. -/
@@ -251,7 +272,8 @@ def Stmt.gotosOk (body : Stmt) (S : List SlotId) : Stmt → Bool
   | .switch _ t => Stmt.gotosOk body S t
   | .seq a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
   | .ite _ a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
-  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
+  | .dynExit _ t => Stmt.gotosOk body S t
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
 
 /-- A function definition. The parameters are slots, allocated and
 initialised from the arguments at entry (C11 6.9.1p10). -/
@@ -260,6 +282,9 @@ structure Func where
   sig : Sig
   /-- Every automatic object: parameters and block-scope objects. -/
   slots : List SlotDecl
+  /-- The dynamic slots (milestone 9: the variable length arrays), apart
+  from the static `slots`. -/
+  dyns : List DynDecl := []
   /-- The parameters' slots, in order, with their types. -/
   params : List (SlotId × Sty)
   body : Stmt
@@ -414,6 +439,8 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .fconv _ a => a.slotRefs
   | .vload _ p _ _ => p.slotRefs
   | .vstore p v _ => p.slotRefs ++ v.slotRefs
+  | .ptrAddDyn _ p k _ st => p.slotRefs ++ k.slotRefs ++ st.slotRefs
+  | .ptrDiffDyn _ p q st => p.slotRefs ++ q.slotRefs ++ st.slotRefs
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -432,6 +459,8 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps
   | .vload (t := t) x p _ _ => (x.idx, t) :: p.temps
   | .vstore p v _ => p.temps ++ v.temps
+  | .ptrAddDyn x p k _ st => (x.idx, .ptr) :: p.temps ++ k.temps ++ st.temps
+  | .ptrDiffDyn x p q st => (x.idx, .offset) :: p.temps ++ q.temps ++ st.temps
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/
@@ -442,7 +471,10 @@ def _root_.VerifiedCC.IR.Instr.sigOk : Instr → Bool
        | none => true)
   | _ => true
 
-/-- The slots a statement names. -/
+/-- The slots a statement's expressions reference (`Expr.slotRefs`),
+for diagnostics. The slots of lifetime operands are not listed: a
+`scope`'s, and milestone 9's `dynAlloc`, `dynFree` and `dynExit` slots
+(of `dynAlloc 3 n` only `n`'s references). -/
 def Stmt.slotRefs : Stmt → List SlotId
   | .skip | .exit _ | .ret none | .trap => []
   | .instr i => i.slotRefs
@@ -453,6 +485,9 @@ def Stmt.slotRefs : Stmt → List SlotId
   | .goto _ _ => []
   | .label _ b | .case _ _ _ b | .dflt _ b => b.slotRefs
   | .switch e b => e.slotRefs ++ b.slotRefs
+  | .dynAlloc _ n | .alloca _ n => n.slotRefs
+  | .dynFree _ => []
+  | .dynExit _ j => j.slotRefs
 
 /-- The temporaries a statement mentions, with their types. -/
 def Stmt.temps : Stmt → List (Nat × Sty)
@@ -465,17 +500,29 @@ def Stmt.temps : Stmt → List (Nat × Sty)
   | .goto _ _ => []
   | .label _ b | .case _ _ _ b | .dflt _ b => b.temps
   | .switch e b => e.temps ++ b.temps
+  | .dynAlloc _ n => n.temps
+  | .alloca x n => (x.idx, .ptr) :: n.temps
+  | .dynFree _ => []
+  | .dynExit _ j => j.temps
 
 /-- The slots the statement's `scope`s allocate, each occurrence. -/
 def Stmt.binders : Stmt → List SlotId
-  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap => []
+  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
   | .seq a b | .ite _ a b => a.binders ++ b.binders
-  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => b.binders
+  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => b.binders
   | .scope ss b => ss ++ b.binders
 
 /-- Every `exit` leaves only enclosing `block`s and `loop`s (`depth` of
 them enclose the statement); every call agrees with its signature; every
-`return` returns a value of the result type `ret` (none for `void`). -/
+`return` returns a value of the result type `ret` (none for `void`).
+
+**Interim (milestone 9, PR 1b):** a dynamic statement (`dynAlloc`,
+`dynFree`, `dynExit`, `alloca`) fails the check, so `Lc.Ok`, the premise
+of `Linearise.correct`, excludes them; the lowering produces none yet
+(the VLA objects' statements from milestone 9's PR 3, `alloca` from PR
+7c-2), and PR 1d, which proves their linearisation, replaces this with
+their own conditions
+(docs/design/VLA.md section 4.1: a `dynExit`'s `j` a jump). -/
 def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .skip => true
   | .instr i => i.sigOk
@@ -487,6 +534,7 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .exit n => decide (n < depth)
   | .ret v => v.map (·.1) == ret
   | .goto _ _ | .trap => true
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
 
 /-- The checks of one function: its slot declarations are distinct and
 aligned, its parameters and its scopes' slots are declared slots, each
@@ -497,16 +545,51 @@ passes `Stmt.gotosOk`. (Temporaries are identified with their types,
 `ATemp`, so a number used at two types is two temporaries; and a slot
 that is not declared has no instance, so naming one is undefined
 behaviour of the instruction, not an ill-formed function. Neither is
-checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.) -/
+checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.)
+
+**Interim (milestone 9, PR 1b):** the function has no dynamic slots
+(`dyns = []`), as it has no dynamic statement (`Stmt.check`); PR 1d
+replaces this with the declaration facts of docs/design/VLA.md section
+4.1. -/
 def Func.check (f : Func) : Bool :=
   let ids := f.slots.map (·.id)
   let bound := f.params.map (·.1) ++ f.body.binders
-  ids.Nodup && f.slots.all (0 < ·.align) &&
+  f.dyns.isEmpty && ids.Nodup && f.slots.all (0 < ·.align) &&
   bound.Nodup && bound.all (· ∈ ids) &&
   f.params.map (·.2) == f.sig.params &&
   f.body.check f.sig.ret 0 &&
   f.body.labels.Nodup && f.body.labels.all (· < f.body.labels.length) &&
     (List.range f.body.labels.length).all (· ∈ f.body.labels) && Stmt.gotosOk f.body [] f.body
+
+/-- A statement has no dynamic statement of milestone 9 (`dynAlloc`,
+`dynFree`, `dynExit`, `alloca`) inside it. -/
+def Stmt.isStatic : Stmt → Bool
+  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap => true
+  | .seq a b | .ite _ a b => a.isStatic && b.isStatic
+  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .scope _ b => b.isStatic
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
+
+/-- A checked statement is static (interim, `Stmt.check`). -/
+theorem Stmt.isStatic_of_check : ∀ (s : Stmt) {r : Option Sty} {d : Nat}, s.check r d = true → s.isStatic = true
+  | .skip, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .instr _, _, _, _ | .goto _ _, _, _, _
+  | .trap, _, _, _ => rfl
+  | .seq a b, _, _, h | .ite _ a b, _, _, h => by
+    simp only [Stmt.check, Bool.and_eq_true] at h
+    simp only [Stmt.isStatic, Bool.and_eq_true]
+    exact ⟨a.isStatic_of_check h.1, b.isStatic_of_check h.2⟩
+  | .block b, _, _, h | .loop b, _, _, h | .label _ b, _, _, h | .case _ _ _ b, _, _, h | .dflt _ b, _, _, h
+  | .scope _ b, _, _, h => by
+    simp only [Stmt.check] at h; exact b.isStatic_of_check h
+  | .switch _ b, _, _, h => by
+    simp only [Stmt.check, Bool.and_eq_true] at h; exact b.isStatic_of_check h.1
+  | .dynAlloc .., _, _, h | .dynFree _, _, _, h | .dynExit .., _, _, h | .alloca .., _, _, h => by
+    simp [Stmt.check] at h
+
+theorem Func.dyns_of_check {f : Func} (h : f.check = true) : f.dyns = [] := by
+  unfold Func.check at h
+  cases hd : f.dyns with
+  | nil => rfl
+  | cons => simp [hd] at h
 
 /-- The checks of a unit: its functions' names are distinct, and each
 function is well formed. -/

@@ -147,6 +147,24 @@ def Cont.base : Cont → Cont
     | .stop => .scope bs .stop
     | b => b
 
+/-- Add the block `b` at the end of the instances of the outermost scope
+of an activation's continuation, the parameters' scope `.scope bs
+.stop` (as `C.Cont.addBase`'s `.endBlock bs .stop`; a continuation with
+no such frame keeps no new block, as in C): the block of an `alloca`.
+It survives every exit from an
+inner scope (`exit`, `goto`, the end of a scope); it dies with the
+outermost frame: at a return, after the instances of every inner scope,
+or when falling off the end of the body (`skipScope` ends the outermost
+frame before `skipStop` returns). Among the `alloca` blocks, the older
+dies first (allocation order). -/
+def Cont.addBase (b : BlockId) : Cont → Cont
+  | .stop => .stop
+  | .seq s k => .seq s (k.addBase b)
+  | .block k => .block (k.addBase b)
+  | .loop body k => .loop body (k.addBase b)
+  | .scope bs .stop => .scope (bs ++ [b]) .stop
+  | .scope bs k => .scope bs (k.addBase b)
+
 /-- The current instances of the slots `ss` of a scope, if they are
 among the instances `keep` of the scopes the jump starts in: the scope
 encloses the jump, and stays (`C.keptOf`). -/
@@ -427,6 +445,55 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ a' m' k', Enter a m rest k₁ a' m' k') → Step (.stmt (.goto l path) k a stk m) none .wrong
   /-- A trap (`C.Step.trap`). -/
   | trap {k a stk m} : Step (.stmt .trap k a stk m) none .trapped
+  -- Variable length arrays and `alloca` (milestone 9, docs/design/VLA.md
+  -- section 4.1: `C.Step.vlaAllocV`, `vlaAllocUB`, `vlaFreeS`, `vlaExitS`,
+  -- `alloca`, `allocaUB`).
+  /-- The lifetime of a dynamic slot's new instance begins (C11 6.2.4p7,
+  `C.Step.vlaAllocV`): a block of `vlaBytes n` bytes at 16, indeterminate,
+  read-only for a `const` array (`DynDecl.writable`), with no volatile
+  bytes (`allocDyn`), which the activation now gives to `s`. -/
+  | dynAlloc {s n k a stk m sz d} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.stmt (.dynAlloc s n) k a stk m) none
+        (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object d.writable)).2 } stk
+          (allocDyn m sz (.object d.writable)).1)
+  /-- An undefined dynamic allocation of a declared slot
+  (`C.Step.vlaAllocUB`): the size is not an integer (an indeterminate
+  value, or none), or no placement can hold the block (explicit
+  restriction, docs/C-SEMANTICS.md, *Restrictions*, 1 (a)). The
+  declaration comes first: an undeclared slot has no step, whatever the
+  size. -/
+  | dynAllocUB {s n k a stk m d} : dynDecl a.fn.dyns s = some d →
+      (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.stmt (.dynAlloc s n) k a stk m) none .wrong
+  /-- The end of the dynamic slots' current instances, in order (C11
+  6.2.4p7, `C.Step.vlaFreeS`). -/
+  | dynFree {ss k a stk m bs} : ss.mapM a.slots = some bs →
+      Step (.stmt (.dynFree ss) k a stk m) none (.stmt .skip k a stk (m.freeAll bs))
+  /-- A jump out of the scope of the dynamic slots `ss` (`C.Step.vlaExitS`):
+  their instances, live objects, become the innermost scope of the
+  continuation, so that `j` frees them as it frees the scopes it leaves
+  (`exit`, `goto` first; `ret` after evaluating its value, `retInternal`,
+  `retOut`). -/
+  | dynExit {ss j k a stk m bs} : ss.mapM a.slots = some bs → (∀ b ∈ bs, m.isLiveObject b) →
+      Step (.stmt (.dynExit ss j) k a stk m) none (.stmt j (.scope bs k) a stk m)
+  /-- `x := __builtin_alloca(n)` (`C.Step.alloca`): a new writable block
+  of `vlaBytes n` bytes at 16 (`allocDyn`, `allocDyn_alloca`), its
+  pointer in `x`, added at the end of the parameters' scope
+  (`Cont.addBase`): it outlives every inner scope and dies with the
+  outermost frame (at a return or the fall off the end), after the
+  inner scopes' instances, the older `alloca` blocks before it. -/
+  | alloca {x n k a stk m sz} : n.eval (a.ctx us) a.temps = some (.int sz) →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.stmt (.alloca x n) k a stk m) none
+        (.stmt .skip (k.addBase (allocDyn m sz (.object true)).2)
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)) } stk
+          (allocDyn m sz (.object true)).1)
+  /-- An undefined `alloca` (`C.Step.allocaUB`): the size is not an
+  integer, or no placement can hold the block. -/
+  | allocaUB {x n k a stk m} :
+      (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.stmt (.alloca x n) k a stk m) none .wrong
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))

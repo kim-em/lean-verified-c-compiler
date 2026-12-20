@@ -682,9 +682,30 @@ theorem inv_addrOf {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.addrOf e
   obtain ⟨rfl, rfl⟩ := run_pure k₁
   exact ⟨code, hem, .addrOf hl⟩
 
-theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv) : RInvAt X fl (.mk (.assign lv rv) ty c l) := by
+theorem inv_assign {lv rv ty c l} (ihl : LInvAt X fl lv) (ihr : RInvAt X fl rv)
+    (ihe : ∀ e cf fe rty c' l', rv = .mk (.conv .lvalue e cf fe) rty c' l' → LInvAt X fl e) :
+    RInvAt X fl (.mk (.assign lv rv) ty c l) := by
   intro s r s' h
-  rw [rvalue, rvalueNode] at h
+  rw [rvalue, rvalueNode.eq_def] at h; dsimp only at h
+  split at h
+  · -- A structure assignment: the two addresses, then the `copy`.
+    rename_i k hk
+    split at h
+    · rename_i e cf fe rty c' l'
+      split at h
+      · rename_i hok
+        obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+        obtain ⟨ce, b, s₂, heme, hle, k₂⟩ := bindL (ihe e cf fe rty c' l' rfl) k₁
+        split at k₂
+        · rename_i sz hsz
+          obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+          obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+          obtain ⟨rfl, rfl⟩ := run_pure k₃
+          refine ⟨_, (heml.trans heme).trans (Em.push ho₃), ?_⟩
+          rw [hn₃]; exact .assignAgg rfl hk hll hle ⟨hok, hk ▸ hsz⟩
+        · exact (run_fail k₂).elim
+      · exact (run_fail h).elim
+    · exact (run_fail h).elim
   obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
   obtain ⟨t, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨ht, rfl⟩ := run_styOf h₂
@@ -1230,7 +1251,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .cond cnd a b => inv_cond (rvalue_inv cnd) (rvalue_inv a) (rvalue_inv b)
   | _, _, _, .comma a b => inv_comma (rvalue_inv a) (rvalue_inv b)
   | _, _, _, .addrOf e => inv_addrOf (lvalue_inv e)
-  | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv)
+  | _, _, _, .assign lv rv => inv_assign (lvalue_inv lv) (rvalue_inv rv) (fun e _ _ _ _ _ _ => lvalue_inv e)
   | _, _, _, .compoundAssign _ _ lv rv _ _ _ _ => inv_compound (lvalue_inv lv) (rvalue_inv rv)
   | _, _, _, .ptrCompoundAssign lv i _ _ => inv_ptrCompound (lvalue_inv lv) (rvalue_inv i)
   | _, _, _, .incDec _ _ lv _ _ _ => inv_incDec (lvalue_inv lv)

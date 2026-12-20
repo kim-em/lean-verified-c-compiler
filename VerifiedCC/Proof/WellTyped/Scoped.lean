@@ -56,13 +56,17 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
        · simp [reject_ne] at h)
     | (split at h
        · exact h
-       · exfalso
-         unfold Slice.checkTy at h
-         split at h
-         · simp_all
-         · rename_i hc _ _
-           simp only [Bool.or_eq_true, not_or] at hc
-           simp only [hc.2, Bool.false_eq_true, ↓reduceIte, reject_ne] at h)
+       · split at h
+         · split at h
+           · exact h
+           · simp [reject_ne] at h
+         · exfalso
+           unfold Slice.checkTy at h
+           split at h
+           · simp_all
+           · rename_i hc _ _ _
+             simp only [Bool.or_eq_true, not_or] at hc
+             simp only [hc.2, Bool.false_eq_true, ↓reduceIte, reject_ne] at h)
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
@@ -209,8 +213,29 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
     exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
-  | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc
   | .assign a b, _, _, _, _, hl, hc => by
+    simp only [Typed.nodeLocals, List.mem_append] at hl
+    simp only [scN, Bool.and_eq_true]
+    rw [checkNode.eq_def] at hc
+    dsimp only at hc
+    split at hc
+    · obtain ⟨bn, bty, bc, bl⟩ := b
+      cases bn
+      case conv ck e cf fe =>
+        cases ck
+        case lvalue =>
+          dsimp only at hc
+          split at hc
+          · simp only [rej_append, isEmpty_append] at hc
+            refine ⟨scE_of a (fun x h => hl x (.inl h)) hc.1, ?_⟩
+            simp only [scE, scN, Bool.and_eq_true]
+            exact ⟨rfl, scE_of e (fun x h => hl x (.inr (by simpa [Typed.exprLocals, Typed.nodeLocals] using h))) hc.2⟩
+          · simp [reject_ne] at hc
+        all_goals simp [reject_ne] at hc
+      all_goals simp [reject_ne] at hc
+    · simp only [rej_append, isEmpty_append] at hc
+      exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
+  | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
@@ -312,7 +337,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     | string _ _ _ => rfl
   | .block xs ⟨ss⟩, _, _, _, h, hAB, hc => by
     simp only [Typed.stmtScoped, Typed.stmtArrScoped] at h
-    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
+    simp only [Slice.checkStmt, Slice.checkStmts] at hc
     simp only [scS, scSs]
     refine (scSL_of ss h (fun x hx => ?_) hc :)
     rcases List.mem_append.1 hx with hx | hx

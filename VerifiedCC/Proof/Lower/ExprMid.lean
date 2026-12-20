@@ -80,8 +80,8 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E l
           (Nat.le_refl _) hstk hdc
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)
-    · exact .inl (.inl (silentBad_of_redWrong hK .refl hwr))
-  | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (hstep.2 hn)))
+    · exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl hwr)))
+  | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
   | vol hs => exact absurd (VolInstrStep.isVol hs) (by rw [hiv]; decide)

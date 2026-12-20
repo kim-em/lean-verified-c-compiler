@@ -83,12 +83,16 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
           · exact RC.reject _
         | split
           · exact h hf
-          · next hc =>
-            intro hr
-            unfold checkTy at hr
-            split at hr
-            · next t ht => simp [ht] at hc
-            · exact nomatch hr
+          · split
+            · split
+              · exact h hf
+              · exact RC.reject _
+            · next hc _ =>
+              intro hr
+              unfold checkTy at hr
+              split at hr
+              · next t ht => simp [ht] at hc
+              · exact nomatch hr
   | true =>
     unfold checkExpr
     split
@@ -106,15 +110,19 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
             · exact RC.reject _
           | split
             · exact h hf
-            · next hc =>
-              intro hr
-              unfold checkTy at hr
-              split at hr
-              · next t ht => simp [ht] at hc
-              · simp only at hr
+            · split
+              · split
+                · exact h hf
+                · exact RC.reject _
+              · next hc _ =>
+                intro hr
+                unfold checkTy at hr
                 split at hr
-                · next hfl => simp [hfl] at hc
-                · exact nomatch hr
+                · next t ht => simp [ht] at hc
+                · simp only at hr
+                  split at hr
+                  · next hfl => simp [hfl] at hc
+                  · exact nomatch hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
@@ -164,7 +172,16 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .logAnd a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .logOr a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .comma a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .assign a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .assign a b, ty, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+    rw [checkNode.eq_def]; dsimp only
+    split
+    · split
+      · split
+        · rename_i e _ _ _ _ _ _ _
+          simpa [C.exprRefs, C.nodeRefs] using RC.app (expr_rc a) (expr_rc e)
+        · exact RC.reject _
+      · exact RC.reject _
+    · exact RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
     RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
@@ -265,7 +282,7 @@ mutual
 theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st fl) (C.stmtRefs st)
   | _, .expr e => RC.skip (expr_rc e)
   | loc, .init _ steps => RC.skipR (RC.skipR (steps_rc loc steps))
-  | loc, .block _ ⟨body⟩ => RC.skipR (stmtList_rc loc body)
+  | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
   | _, .ret (some e) => RC.skip (expr_rc e)

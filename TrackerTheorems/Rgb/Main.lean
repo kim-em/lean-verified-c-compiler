@@ -57,13 +57,6 @@ theorem allocLocals_main {M : Mem} (hpl₁ : ∃ pl, Consistent (lAlloc L u "a" 
   exact h
 end
 
-theorem memOK_freeAll_two {m : Mem} (h : MemOK m) {b c : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
-    (ha : blk.alive = true) (hc : m.blocks c = some blk') (ha' : blk'.alive = true) (hne : c ≠ b) :
-    MemOK (m.freeAll [b, c]) := by
-  have hc' : (m.free b blk).blocks c = some blk' := by simp [Mem.free, Mem.update, hne, hc]
-  simp only [Mem.freeAll, hb]
-  exact (h.free hb ha).freeAll_one hc' ha'
-
 section
 variable {L : Linked} {E : EnvSpec} {u bb bp bc bh N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
@@ -252,7 +245,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   obtain ⟨blkA', hbA', haA', -⟩ := hi₈.ablk
   obtain ⟨blkS', hbS', haS', -⟩ := hi₈.sblk
   have hfin := hk _ _ (.seq [ret0 r₂] (.endBlock [b, b + 1] (.endBlock [] .stop))) hw
-    (by simpa [Cont.scopes] using memOK_freeAll_two hi₈.ok hbA' haA' hbS' haS' (by bomega))
+    (by simpa [Cont.scopes] using hi₈.ok.freeAll_two hbA' haA' hbS' haS' (by bomega))
   simp only [List.append_assoc] at hPc hfin ⊢
   exact reach_of_rule (fun h => only_discardV.exec (exec_nullSeq (exec_ret rfl h))) hPc hfin
 end

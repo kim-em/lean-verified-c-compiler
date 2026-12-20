@@ -387,9 +387,11 @@ theorem Cfg.ptrCmpB_rel {a o₁ o₂ : Nat} (h₁ : a + o₁ < 2 ^ 64) (h₂ : a
 
 /-! ### Copies
 
-The flat copy (`Cfg.copyPieces`) runs piece by piece; the source's
-ranges are disjoint, so each piece reads the original bytes, and the
-result is the original bytes of the source at the destination. -/
+The flat copy (`Cfg.copyPieces`) runs piece by piece; no source byte is
+written before it is read (`copyPieces_spec`'s condition, which disjoint
+ranges and identical ones, `s = s`, both satisfy), so each piece reads
+the original bytes, and the result is the original bytes of the source
+at the destination. -/
 
 theorem add_ofNat_toNat {x o : Nat} (h : x + o < 2 ^ 64) :
     (BitVec.ofNat 64 x + BitVec.ofNat 64 o).toNat = x + o := by
@@ -431,14 +433,17 @@ theorem copyPiece_spec {R W : Nat → Bool} {d s o k : Nat} {f f₀ : FMem} (hd 
     exact e.symm
   · rw [ite_eq_right hx, ite_eq_right hx]
 
-/-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, the
-source's range disjoint from the destination's. -/
+/-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, no
+source byte written before it is read, by the sufficient condition that
+the source's `i`-th byte is none of the destination's bytes before the
+`i`-th (stated byte by byte, though a piece reads all its bytes before
+writing any), which disjoint ranges and identical ones satisfy. -/
 theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (q o : Nat) (f : FMem),
     d + o + k * q < 2 ^ 64 → s + o + k * q < 2 ^ 64 →
     (∀ i < k * q, R (s + o + i) = false ∧ R (d + o + i) = false ∧ W (d + o + i) = false ∧
       (f (d + o + i)).isSome) →
     (∀ i < k * q, ∃ w, f (s + o + i) = some w ∧ f₀ (s + o + i) = some w) →
-    (∀ i < k * q, ∀ j < k * q, s + o + i ≠ d + o + j) →
+    (∀ i < k * q, ∀ j < i, s + o + i ≠ d + o + j) →
     ∃ f', Cfg.copyPieces R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) k o q f = some f' ∧
       ∀ x, f' x = if d + o ≤ x ∧ x < d + o + k * q then f₀ (s + (x - d)) else f x
   | 0, o, f, _, _, _, _, _ => ⟨f, rfl, fun x => by rw [ite_eq_right (by omega)]⟩
@@ -471,13 +476,15 @@ theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (
         · rw [ite_eq_left h2, ite_eq_left (by omega)]
         · rw [ite_eq_right h2, ite_eq_right (by omega)]
 
-/-- **The flat copy**: `n` bytes from `s` to `d`, the ranges disjoint,
-none reserved, the destination's writable and mapped, the source's
+/-- **The flat copy**: `n` bytes from `s` to `d`, no source byte written
+before it is read (by the sufficient condition that the source's `i`-th
+byte is none of the destination's before the `i`-th, byte by byte:
+disjoint ranges or the same satisfy it), none reserved, the destination's writable and mapped, the source's
 mapped: the result holds the source's bytes at the destination. -/
 theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n < 2 ^ 64) (hs : s + n < 2 ^ 64)
     (hok : ∀ i < n, R (s + i) = false ∧ R (d + i) = false ∧ W (d + i) = false ∧ (f (d + i)).isSome ∧
       (f (s + i)).isSome)
-    (hdisj : ∀ i < n, ∀ j < n, s + i ≠ d + j) :
+    (hdisj : ∀ i < n, ∀ j < i, s + i ≠ d + j) :
     ∃ f', Cfg.copyBytes R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) n f = some f' ∧
       ∀ x, f' x = if d ≤ x ∧ x < d + n then f (s + (x - d)) else f x := by
   have hn := Nat.div_add_mod n 8
@@ -556,7 +563,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hW : Avoids ta m W kindWritable)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
+    {i : Instr} (hd : i.isDyn = false) {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL R W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
@@ -745,11 +752,12 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     rw [htad] at htad'; cases htad'
     obtain ⟨as', htas', -, -, hbnds⟩ := hI.placed bs blks hbs
     rw [htas] at htas'; cases htas'
-    have hdisj : ∀ i < n, ∀ j < n, as + os + i ≠ ad + od + j := by
+    have hdisj : ∀ i < n, ∀ j < i, as + os + i ≠ ad + od + j := by
       by_cases hbb : bd = bs
       · subst hbb; rw [htad] at htas; cases htas
-        rcases hov with h | h | h
+        rcases hov with h | h | h | h
         · exact absurd rfl h
+        · intro i hi j hj; omega
         · intro i hi j hj; omega
         · intro i hi j hj; omega
       · have := hI.disjoint bd bs blkd blks ad as hbb hbd hbs htad htas
@@ -817,6 +825,9 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     exact ⟨_, m, a.temps.set x (fconvBits fm fm' xa), f,
       by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa], .fconv ha hC', hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_fltVal fm' _)⟩
+  -- Milestone 9's dynamic pointer arithmetic: excluded (`hd`, from
+  -- `ProgOk.static`) until milestone 9's PR 4a.
+  | ptrAddDyn | ptrDiffDyn => simp [Instr.isDyn] at hd
 
 /-! ### Volatile accesses (volatile part (c)) -/
 

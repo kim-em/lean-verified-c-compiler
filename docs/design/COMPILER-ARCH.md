@@ -172,7 +172,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 |---|---|
 | `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers, binary32 and binary64 floating values), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
 | `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
-| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet, and selection's premise `instExtra` refuses them); each maps to rules of the C semantics (`IR/Instr/Sem.lean`'s table: `copy`, for one, to `Red.memcpy` and `Red.memcpyZero`) |
+| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet; selection lowers each by its fixed rule, `Rules.vloadRule` or `vstoreRule`, proved by `Proof/Select/Vol.lean`'s `item_vol`); each maps to rules of the C semantics (`IR/Instr/Sem.lean`'s table: `copy`, for one, to `Red.memcpy` and `Red.memcpyZero`) |
 | `IR/Pos.lean` | `LinePos` (presumed file and line), `BlockPos`, `PosTable`: the source positions each function of `Lc`, `Cfg` and `Mx` carries (`Func.pos`, `Func.declPos`), which no semantics reads (milestone 11, D1b1) |
 | `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
@@ -420,7 +420,8 @@ the target of its simulation).
   growing down from `Image.top`, globals at `FL.symAddr`, each
   activation's frame at the frame base `B` (the spike's `frameBase`)
   with slot `s` at `B - off s`, the rest of the frame reserved, values
-  64-bit patterns, pointer operations as integer operations, `alloc` and
+  bit patterns of their type's width (`Sty.width`, `FTemps`), pointer
+  operations as integer operations, `alloc` and
   `free` without effect on bytes, the environment's accesses checked
   against the reserved regions (the spike's `EnvBadAccess`,
   `envTop`, `StackReserved`). While it has control the environment may
@@ -492,8 +493,11 @@ the target of its simulation).
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
-  environment never allocates, contains the stack, the 16 bytes below
-  it, the units' objects and functions and the symbols they declare),
+  environment never allocates, contains `Owned` (the 16 bytes below the
+  stack, the units' initialized objects and their functions) and the
+  extents of the symbols they declare; an executable's linked footprint
+  also reserves the whole stack, a shared object's, of the stack, only
+  the 16 bytes below it, `Open.footprint`),
   for units with `ProgOk gs`, `FuncSymsUnique gs` and
   `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
@@ -504,7 +508,12 @@ the target of its simulation).
   flat machine rejects or treats as not writable by the program, and
   which the C semantics allowed since it knows no layout and no stack) is
   closed by the block semantics: such an allocation meets the image's
-  area, a contract violation (`Mem.EnvBadOps.allocBad`). Theorem 2
+  area (`ImageAreaOK`), which the environment's forbidden area
+  (`C.EnvSpec.area`) contains, so the operation, if reached after
+  permitted operations, is bad (`Mem.EnvBadOps.allocBad`); whether the response is then the
+  environment's violation is `Cfg.EnvViolation`'s (the counterpart of
+  `C.EnvViolation`). The forbidden area also has the stack each call in
+  progress holds after the trace (`C.ActiveCall.Holds`). Theorem 2
   takes `E` with `E.imageArea` covering the loaded image's footprint
   (`Open.footprint`), so `ImageAreaOK` is discharged from the link
   layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` from
@@ -568,7 +577,7 @@ the target of its simulation).
   a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
-  terminators, calls and `alloc`/`free` are instead fixed lowerings
+  terminators, calls, `alloc`/`free` and the volatile accesses are instead fixed lowerings
   (`FixedRule`: a lowering, no pattern and no `RuleSound`), proved in
   the selection simulation itself. Tiling terminates by a
   separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
@@ -581,11 +590,12 @@ the target of its simulation).
   condition (`sideFree`: the unconditional fallback), and
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692);
-  the selector is total, the volatile accesses' (`vload`, `vstore`)
-  tiles included, but those are placeholders (`load`'s and `store`'s
-  code), outside the checked domain: `Backend.ready` refuses a unit
-  with one before selection runs (`instExtra`, until volatile part
-  (c)'s c-1b-ii).
+  the selector is total. The volatile accesses (`vload`, `vstore`)
+  are not table signatures but fixed ones (`FSig.vload`, `FSig.vstore`;
+  volatile part (c)'s c-1b-ii): their fixed rules compute the address
+  (a symbol or slot directly, otherwise into a register) and the
+  stored value with the ordinary tiles, then make the one access, so
+  no tile, optional or baseline, matches, fuses or merges one.
   Until #692's S3b the `fltFree_*` lemmas tied the floating operations'
   table signatures to the lowering's invariant at the flag off
   (`exprFltFree`, `instrFltFree`); the lowering takes the floats slice
@@ -598,7 +608,8 @@ the target of its simulation).
   slots and symbols it names, non-empty code for an instruction). The
   baseline is one rule per typed signature of the table
   (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
-  call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
+  call, lifetime, terminator and volatile access signature
+  (`Rules.fixedFor`). The tiler
   (`Select.selExpr`) is maximal munch over a list of optional rules,
   then the baseline; `select` runs the optional rules `Rules.opt`
   (`Rules/Opt.lean`: a constant or scaled `ptrAdd` offset, a constant
@@ -629,15 +640,24 @@ the target of its simulation).
   memory source is an ordinary read before it) of exactly its width,
   and on success its step, `Step.vol`, is labelled with its `.vol` event,
   a failed one's, `Step.volWrong`, silent, to `.wrong`;
-  selection emits them from volatile part (c)'s c-1b-ii) and environment rules
+  selection emits them by their fixed rules) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
+  The environment's responses differ: `Mx.EnvResp` protects none of
+  the units' memory from allocation, while `Cfg.EnvResp` refuses an
+  allocation over `Cfg.Owned`. Selection's proof maps each `Mx`
+  response's operations to flat ones that are permitted or bad
+  (`resp_widen`, `Proof/Select/Correct.lean`); `Cfg.EnvWrong` is the
+  premise of the flat violation step (`Cfg.FStep.envWrong`), and
+  `Cfg.FStep`'s other rules give the permitted responses.
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,
-  destruction, emission) instantiates it with `Mx.EnvStack.below FL`, the free
-  stack below the wait state's bound, as the flat semantics has it; the
+  destruction, emission) instantiates it with `Mx.EnvStack.windows FL` (its calls in
+  at or below `envTop`), the free
+  stack below the wait state's bound and the pending calls' argument
+  windows, outside the live allocations, as the flat semantics has it; the
   schematic `Mx.lts ms FL` in this document means that instance (#645
   plans another for the library profile).
 * **Relation.** Same memory, same stack and frames; each virtual
@@ -737,6 +757,14 @@ the target of its simulation).
   reads and writes, spill slots) are ordinary, labelled steps that match
   no source event, erasable as every ordinary access is while the
   volatile ranges are empty (`volRanges = []`, until c-1c).
+  The access instruction is labelled (`volLabel`, just before it in
+  `SCtx.instrAt`'s code for the instruction's block position, which
+  every body proof runs through `SCtx.bodyFrom`), and the unit's table
+  of volatile accesses (`Obj.vols`) lists that label with the access's
+  kind and width: the table has one entry per `Mx.vload` and `Mx.vstore`,
+  at its volatile read or final write, in code order (`unitVols`,
+  `emit_vols_eq`), and each entry labels its access instruction
+  (`emit_vols`).
   `Proof/Emit/OpenAccess.lean` (one access per load or store directive,
   when its bytes do not wrap past `2 ^ 64`, as the loaded image's mapped
   bytes ensure; `ev_accessAt`), `SimVol.lean`
@@ -784,7 +812,8 @@ the target of its simulation).
 
 The driver compiles each `.c` input (`frontend → compileUnit`,
 `Driver/Main.lean` and `Driver/CUnit.lean`, with a unit tag from the
-file's stem, `CUnit.tagOf`), prints `Obj.asm` with the asm library's
+file's resolved path, `CUnit.tagOf`, so that `a/io.c` and `b/io.c`
+differ, made distinct within one invocation by `CUnit.uniqueTag`), prints `Obj.asm` with the asm library's
 printer (trusted), assembles with `as` and links with the host linker,
 in link order. A unit outside the slice (the intake, or
 `CompileError.rejected`) gets its reasons and exit status 1. Then, on
@@ -869,9 +898,11 @@ is `RefinesBy (abiRel …)`; no-stuck's, for every target behaviour, a
 source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
 stuck; safety's, a source behaviour that the target's matches
 (`SameBy`), or an environment violation (`envBad`) after a matched
-prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since the open semantics takes the
-widths of every boundary function from the source declarations
-(`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
+prefix, or a stack-exhaustion fault after a chopped one; `ArityAgrees` is gone, since the
+boundary relation reads arguments at the C event's widths
+(`Abi.AbiMatch`), though the link model's arity gates remain until
+ABI-MATCH's PR C3 (`LinkError.noArity`, `Linked.wfErrors`, mirrored by
+`ForeignFor.arity` and `hasArity`); and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
 `TotalIntakeStatement` (`Intake p ∧ Bounds p ∧ Names p`,
 `Main.compile_total`) and `TotalWTStatement` (`WellTyped
@@ -1001,13 +1032,15 @@ configuration.
 `E` of all three statements (decision 12, option a: `∀ x,
 Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
 x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
-the stack with the 16 bytes below it, the `.text` hull, our pieces of
+the stack with the 16 bytes below it (for a shared object,
+`Link.Linked.profile`, the 16 bytes alone), the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our
 image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
-it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
-symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
+it (`Main.imageAreaOK_of_footprint`: the 16 bytes below the stack, in
+either profile's footprint, and the units' symbols, by
+`Proof.Emit.symsInFootprint_of`, from the link's placement
 and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** (Proved, as Theorem 2, for
@@ -1137,7 +1170,7 @@ first PR and agreed with lane G before its proof starts.
 | `Spike/Codegen.lean` | replaced by selection, assignment and emission; kept: `rsp` equals the flat stack pointer at instruction boundaries, a probe for each new stack extent, padding to 16 before calls, relative branch targets. Dropped: zeroing slots (C objects start indeterminate), the stubs for externals (linking puts foreign functions in the image) |
 | `Spike/CodegenProof/*` | the Kraken toolkit (`Instr`, `Exec`, `Steps`, `Wp`, `Bytes`, `Guard`, `Exhaustion`, `Env`, `React`, `Diverge`, `Trace`, `Layout`, `Compile`'s `labels_of_compile`/`extent_of_compile`) generalised into `Proof/Emit/*`, as copies; the spike's files stay untouched |
 | `Spike/EndToEnd.lean`, `LinkedSingle.lean` | milestone-2 evidence; `EndToEnd`'s theorems are still listed in `scripts/main-theorems.txt`, while the proved milestone-3 theorems are in `scripts/main-proved.txt` |
-| `Target/X64/Machine.lean`, `Loaded.lean`, `Link.lean`, `LinkCheck.lean` | kept; `Target/X64/Open.lean` adds the `C.Event` boundary on top (D7) |
+| `Target/X64/Machine.lean`, `Loaded.lean`, `Link.lean`, `LinkCheck.lean` | kept; `Target/X64/Open.lean` adds the boundary on top, with its own events (`Abi.X64Event`, related to `C.Event` by `Abi.EvMatch`; D7) |
 
 ## 6. Growth
 
@@ -1182,12 +1215,12 @@ first PR and agreed with lane G before its proof starts.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
   operations, calls and returns, proved since #692's S3a; the intake
-  admits them at S3b), volatile accesses as their own instructions, so the
+  admits them since S3b, #878), volatile accesses as their own instructions, so the
   event correspondence is by construction (`vload` and `vstore`, a
   volatile lvalue's read and an assignment's store, are in the IR, its
-  semantics and the memory bridge since volatile part (c)'s c-1a;
-  selection, the lowering to them and the target's volatile ranges are
-  later stages; an automatic volatile object's initialisation, whose
+  semantics and the memory bridge since volatile part (c)'s c-1a, and
+  selection lowers them by fixed rules since c-1b-ii; the lowering to
+  them and the target's volatile ranges are later stages; an automatic volatile object's initialisation, whose
   writes make events, the explicit ones by `C.Step.initVol` (through
   `Mem.Initialise`) and the implicit zeros by `C.Step.initZeroVol` (writing
   the bytes directly), neither through `Mem.Store`, so also into a `const`
@@ -1283,7 +1316,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 | D → E | `Mx` syntax; `Mx.lts`; `Mx.Ok` | `Backend/X64/Mx.lean`, `Backend/X64/Mx/Sem.lean` |
 | E → F | `Obj`, `ObjSection.start`, `Obj.component` | `Backend/X64/Obj.lean` |
 | E → C | `Emit.data` (data bytes of the image) | `Proof/Emit/Data.lean` |
-| G → E, F | `Open.lts` (the target with `C.Event`) | `Target/X64/Open.lean` |
+| G → E, F | `Open.lts` (the target, with `Abi.X64Event`, related to `C.Event` by `Abi.EvMatch`) | `Target/X64/Open.lean`, `Target/X64/Event.lean`, `Target/X64/Abi.lean` |
 | all → G | the top-level lemma of each lane, statement as in section 3 | each lane's `Proof/*/Main.lean` |
 
 ### Order constraints
@@ -1336,11 +1369,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes the foreign function symbols and the addresses of the labels
   our placed pieces mention (`ourRefs`) instead, and `RetNotExt`, `Image.ext`, `Open.extOf` and
   `Open.extOf_lookup` are gone: docs/design/ABI-MATCH.md, section 3.)
-* The target's interface ties `Image.ext` to the units' declarations
-  (lane G3): `Open.extOf` takes some of the units' declarations (see
-  its definition), and `Open.extOf_lookup` gives, under its premises
-  (see it), the `Image.ext` entry of such a declaration (until decision
-  50's PR C2c, which left only the names, `Iface.extNames`). That a compiled call's
+* The target's interface tied `Image.ext` to the units' declarations
+  (lane G3): `Open.extOf` took some of the units' declarations, and
+  `Open.extOf_lookup` gave, under its premises, the `Image.ext` entry of
+  such a declaration, until decision 50's PR C2c, which left only the
+  names (`Iface.extNames`). No width comes from the interface now: the
+  ABI relation reads a call's arguments at the widths of the C event's
+  values (`Abi.AbiMatch`, `ArgsAt`). That a compiled call's
   argument widths are its callee's declared parameter widths is the
   lowering's and selection's (lanes A, D, E: the chain from the C call
   through `Mx.callExt`'s `abiArgs`).
@@ -1538,8 +1573,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     declared objects of `symsCovered`) needs a premise relating `F` to
     `ms` in the chain's `emit_correct` (integration round 3: the premise
     `Proof.Emit.IfaceMx`, which `Main.iface_lower` proves from the
-    lowering, lane A22, `Proof/Iface/Mx.lean`; `EntryIface.entry` is `entry_of_iface` under
-    `FindByAddr`); one base per section (`cover`)
+    lowering, lane A22, `Proof/Iface/Mx.lean`; `EntryIface.entry`, that a function the
+    layout finds at an address is placed there, is `findByAddr_entry_of`,
+    `Proof/Emit/LinkFacts.lean`, from the functions' labels); one base per section (`cover`)
     is now a premise of `LinkedFrom` and `EmitCorrectStatement`
     (lane E6, `BasesCover`); `StoreWritable` is
     derived (lane E6, `storeWritable_of`: `Open.Ops.alloc` allocates no
@@ -1610,8 +1646,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
     m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
-    entries' widths against `entriesOf`, `EmitGaps.entry`, are
-    `entry_of_iface`).
+    entries' widths against `entriesOf`, `EmitGaps.entry`, were
+    `entry_of_iface`; `EmitGaps` has no such field today, and a
+    function's placement is `findByAddr_entry_of`).
   - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (see
     it; first owed
     upstream, kim-em/lean-verified-asm#14, now proved here against the
@@ -1661,7 +1698,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     tags, says their objects link (`Link.link`) with any foreign
     components fit for them (`ForeignFor`, one field per check of
     `Link.link` on foreign code) at any placement apart from them
-    (`Placed`), and that the link exports exactly the functions the
+    (`Placed`, the placement's layout conditions), and that the link exports exactly the functions the
     units define with external linkage (`definedFuns`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
     `Link.link`'s checks given what our components satisfy (`OursOk`);
     `Main/Links.lean` proves `OursOk` of the compiled objects

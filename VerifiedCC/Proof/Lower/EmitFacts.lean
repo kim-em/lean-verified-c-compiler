@@ -96,6 +96,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrAdd _ p k _ _ => ESyms G p ∧ ESyms G k
   | .ptrCmp _ _ p q => ESyms G p ∧ ESyms G q
   | .ptrDiff _ p q _ => ESyms G p ∧ ESyms G q
+  | .ptrAddDyn _ p k _ st => ESyms G p ∧ ESyms G k ∧ ESyms G st
+  | .ptrDiffDyn _ p q st => ESyms G p ∧ ESyms G q ∧ ESyms G st
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
@@ -489,10 +491,19 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ⟨this.1, RGood.of this.2⟩
   case assign =>
     intro fl lv rv ty c l n cl a n₁ t cr v n₂ al hL hs hR hal ihl ihr ht hr
+    obtain ⟨g₁, g₂⟩ := expr_assignScalar ht (styOf?_noComp hs)
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    have h1 := ihl (by typed_op ht) (fun s hs => hr s (.inl hs))
-    have h2 := ihr (by typed_op ht) (fun s hs => hr s (.inr hs))
+    have h1 := ihl g₁ (fun s hs => hr s (.inl hs))
+    have h2 := ihr g₂ (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), RGood.of h2.2.get⟩
+  case assignAgg =>
+    intro _ lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz hrv hk hL hE hsz ihl ihe ht hr
+    subst hrv
+    obtain ⟨g₁, g₂, -⟩ := expr_assignAgg ht hk
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl g₁ (fun s hs => hr s (.inl hs))
+    have h2 := ihe g₂ (fun s hs => hr s (.inr hs))
+    exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2⟩, trivial⟩), RGood.none⟩
   case compound =>
     intro fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er _ hL hR hs hs' hal hk har ihl ihr ht hr
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr

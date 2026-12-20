@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CopyFacts
 
 /-!
 # The lowering of expressions does not fail on `Typed` expressions
@@ -38,6 +39,9 @@ def sty : Ty → Sty
   | .void => .ptr
   -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
   | .arr _ _ => .ptr
+  -- Only a pointer's target or an array's element, never a value's type
+  -- (`Slice.Ty.flt`: a floating value's type is `Slice.QualType.flt?`'s).
+  | .flt _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -83,9 +87,15 @@ theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
-/-- A pointer of the slice: to a structure or union, to `void`, or to a
-slice type or an array of a fixed, positive length of them
-(`Slice.QualType.elem?`). -/
+/-- A slice type is not a floating type (`Slice.Ty.flt`, only a pointee
+or an array's element, #869). -/
+theorem slice_ne_flt {q : QualType} {k : FloatKind} (h : Slice.QualType.slice? q = some (.flt k)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A pointer of the slice: to a structure or union, to `void`, to a
+slice type, to an unqualified `float` or `double` (#869), or to an array
+of a fixed, positive length of them (`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
@@ -257,6 +267,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | comp _ => simp [Typed.arithOk] at hk
   | void => simp [Typed.arithOk] at hk
   | arr _ _ => simp [Typed.arithOk] at hk
+  | flt _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -365,6 +376,40 @@ def ValOk (ty : QualType) (r : Option AExpr) : Prop :=
 theorem valOk_some {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? ty = some τ → v.1 = sty τ) :
     ValOk ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
+/-- The lowering of a scalar assignment: the address, the value, the
+store. -/
+theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
+    rvalueNode X ty (.assign l r) fl = (do
+      let a ← lvalue X l fl
+      let t ← styOf X.T l.ty fl
+      let v ← asTy t (← needVal (← rvalue X r fl))
+      emitI (.store a v (← alignOfQ X.T l.ty))
+      pure (some ⟨t, v⟩)) := by
+  rw [rvalueNode.eq_def]; dsimp only; split
+  · rename_i hc; exact absurd hc (h _)
+  · rfl
+
+/-- The lowering of a structure assignment `l = e` (`e` under its lvalue
+conversion): the two addresses, then the `copy` of the structure's size. -/
+theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
+    {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
+    (hok : Frontend.Slice.copyOk X.P.composites k = true) :
+    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
+      let a ← lvalue X l fl
+      let b ← lvalue X e fl
+      match C.objSize X.T X.P.composites l.ty.ty with
+      | some n =>
+        emitI (.copy a b n)
+        pure none
+      | none => fail "a structure assignment of unknown size") := by
+  rw [rvalueNode]; split
+  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hok, if_true]; rfl
+  · rename_i hc; exact absurd h (hc k)
+
+/-- The left operand of a structure assignment has no lowered scalar type. -/
+theorem styOf?_comp {T : Target} {k : Nat} {fl : Bool} : styOf? T (.composite k) fl = none := by
+  cases fl <;> rfl
+
 theorem valOk_none {ty : QualType} (h : Slice.QualType.slice? ty = none) : ValOk ty none :=
   fun τ hτ => by rw [h] at hτ; cases hτ
 
@@ -375,10 +420,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
-  · exact .inr rfl
-  · exact .inr rfl
-  · exact .inr rfl
-  · exact .inr rfl
+  all_goals exact .inr rfl
 
 /-! ### The lowering's context agrees with the typing context -/
 

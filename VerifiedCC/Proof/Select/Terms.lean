@@ -86,7 +86,7 @@ theorem item_jump {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {s
       simp only [blockTemps, List.mem_append, hbt, termTemps]; exact .inr hp)
   obtain ⟨⟨ia, rs, k₁⟩, hsa⟩ : ∃ x, selArgs (ET opt) e.args k = x := ⟨_, rfl⟩
   obtain ⟨ρs, he, hf, -, hh, -⟩ :=
-    selArgs_ok (P := selUnits O gs) (R := rsv a stk) (m := m) e.args k hB.act.on hT hvs
+    selArgs_ok (P := selUnits O gs) (R := rsv FL a stk) (m := m) e.args k hB.act.on hT hvs
   rw [hsa] at he hf hh
   have hA : ARel gs opt FL fa { a with regs := ρs } := hB.act.withRegs (hB.act.on.regs.frame hf)
   obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
@@ -127,7 +127,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, hbt]; exact .inr hp)
   have hcT : ∀ p ∈ c.temps, p ∈ funcTemps fa.fn := fun p hp =>
     hmem p (by simp only [termTemps, List.mem_append]; exact .inl (.inl hp))
-  have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv a stk) (m := m) hB.act.on hcT hv k)
+  have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on hcT hv k)
   obtain ⟨⟨ic, rc, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ c k) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ht0
   obtain ⟨ρs, he, hval, hf, -, -⟩ := ht0
@@ -167,12 +167,12 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
     · exact .inl (.inr hp)
     · exact .inr hp
   have hsT : (selArgs (ET opt) (if v ≠ 0 then t else f).args k₁).1 = [] := by split <;> simp [htT, hfT]
-  obtain ⟨ρ'', he'', -, -, hh, -⟩ := selArgs_ok (P := selUnits O gs) (R := rsv a stk) (m := m)
+  obtain ⟨ρ'', he'', -, -, hh, -⟩ := selArgs_ok (P := selUnits O gs) (R := rsv FL a stk) (m := m)
     (if v ≠ 0 then t else f).args (a := { a with regs := ρs }) k₁ hA.on (heT) hvs
   rw [hsT] at he''
   rw [(execs_nil_inv he'').1] at hh
   obtain ⟨ρ', htk, hA', hfn, hcs, hl⟩ := edge_ok hA hed hvs hh
-  have hread : readOp FL (fun z => ({ a with regs := ρs } : Act).reserved z || stkReserved stk z)
+  have hread : readOp FL (accReserved FL { a with regs := ρs } stk)
       { a with regs := ρs } m w (.imm 0) = .ok 0 := rfl
   have htk' : takeEdge { a with regs := ρs }
       (if Cond.ne.eval (low w (({ a with regs := ρs } : Act).regs rc)) (low w 0) then sel t else sel f) =
@@ -255,10 +255,10 @@ theorem ret_regs {S : List (Nat × Sty)} {ρs ρc ρ : Regs} {mv : Option (Bits 
 
 theorem ret_code {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v) fstk) {r : Option FVal}
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v []) fstk) {r : Option FVal}
     (hr : (v.map fun e => (fa.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r) :
-    ∃ ρs mv, (selTerm opt (.ret v) k).2 = .ret mv ∧
-      execs (selUnits O gs) FL (rsv a stk) a m (selTerm opt (.ret v) k).1 = .ok (ρs, m) ∧
+    ∃ ρs mv, (selTerm opt (.ret v []) k).2 = .ret mv ∧
+      execs (selUnits O gs) FL (rsv FL a stk) a m (selTerm opt (.ret v []) k).1 = .ok (ρs, m) ∧
       RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρs ∧ RetHold ρs mv r := by
   cases v with
   | none =>
@@ -278,7 +278,7 @@ theorem ret_code {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
       | some rv =>
         simp only [he, Option.map_some, Option.map_eq_map, Option.map_some, Option.some.injEq] at hr
         subst hr
-        have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv a stk) (m := m) hB.act.on heT he k)
+        have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv FL a stk) (m := m) hB.act.on heT he k)
         obtain ⟨⟨ie, rr, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ e k) = x := ⟨_, rfl⟩
         simp only [toRegT, ht] at ht0
         obtain ⟨ρs, hex, hval, hf, -, -⟩ := ht0
@@ -313,8 +313,8 @@ theorem missing_abi (t : Sty) (y : BitVec (width t).n) :
 /-- A `ret none` of a non-`void` function. -/
 theorem item_ret_missing {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {fstk : List Cfg.FFrame} {t : Sty} (ht : fa.fn.sig.ret = some t)
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret none) fstk) :
-    ItemOK gs O opt FL k a code term stk m fa [] (.ret none) fstk := by
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret none []) fstk) :
+    ItemOK gs O opt FL k a code term stk m fa [] (.ret none []) fstk := by
   have hat : a.fn.sig.ret = some t := by rw [hB.act.fn]; exact ht
   by_cases hgood : ¬ ∃ t x, (none : Option AExpr) = none ∧ fa.fn.sig.ret = some t ∧
       ∀ c dst rest term stk', fstk = .internal c dst rest term :: stk' →
@@ -365,15 +365,15 @@ theorem item_ret_missing {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.T
       refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [missing_abi]
         exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm')
-          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hcs]; exact hsn))
+          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hB.srel.pendSps, ← hB.act.heap, ← hcs]; exact hsn))
       · rw [← hcs]
         exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
 
 /-- A return. -/
 theorem item_ret {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
     {fa : Cfg.FAct} {v : Option AExpr} {fstk : List Cfg.FFrame}
-    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v) fstk) :
-    ItemOK gs O opt FL k a code term stk m fa [] (.ret v) fstk := by
+    (hB : Bnd gs opt FL k a code term stk m fa [] (.ret v []) fstk) :
+    ItemOK gs O opt FL k a code term stk m fa [] (.ret v []) fstk := by
   by_cases hmiss : v = none ∧ ∃ t, fa.fn.sig.ret = some t
   · obtain ⟨rfl, t, ht⟩ := hmiss
     exact item_ret_missing ht hB
@@ -435,7 +435,7 @@ theorem item_ret {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {st
       obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
       refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm')
-          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hcs]; exact hsn))
+          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hB.srel.pendSps, ← hB.act.heap, ← hcs]; exact hsn))
       · rw [← hcs]
         exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 

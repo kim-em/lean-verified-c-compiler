@@ -301,7 +301,10 @@ as `while`'s was.
 
 The slice is done in three steps, each fully checked: layout and member
 access; copies and initialisers of whole structures; passing and
-returning by value under the ABI. The first step is in.
+returning by value under the ABI. The first step is in; of the second,
+structure assignment of structures with no padding byte is in (the
+aggregates unblocker's PR B, below), and initialisation from a
+structure value is not yet.
 
 **Step 1: layout and member access.** The layout is the frontend's
 composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
@@ -390,7 +393,9 @@ head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
 lvalue conversion of a whole structure or union (`struct-assign.c`,
-`struct-copyinit.c`), structure parameters and results
+`struct-copyinit.c`; Step 2 below admits a structure assignment, with
+the lvalue conversion of its right operand, since the aggregates
+unblocker's PR B), structure parameters and results
 (`struct-param.c`, `struct-return.c`), bit-field accesses
 (`bitfield.c`), flexible array members (`flexarray.c`), packed
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
@@ -408,9 +413,74 @@ initialisation from a structure value, structure parameters and
 results, and the boundary's bytes (`Red.loadAgg`, `Red.assignAgg`,
 `Step.initAggV`, `BindParams.consAgg`, `ToAbi.agg`, `OfAbi.agg`;
 docs/C-SEMANTICS.md, *Structures and unions as values*), ahead of the
-compiler (PLAN.md, *Milestones*). Next: a copy instruction in the IR (or
-an unrolled sequence of 8-byte moves), its lowering and selection, and
-the simulation of it; the intake refuses copies until then.
+compiler (PLAN.md, *Milestones*).
+
+Since the aggregates unblocker's PR B the intake admits structure
+assignment (`tests/intake/accept/struct-assign.c`): `x = y` where both
+operands are lvalues of one structure type, `y` under its lvalue
+conversion (`Slice.aggAssignShape`), and the value is discarded (an
+expression statement, a `for` loop's third clause, the left operand of
+a comma, or under a cast to `void`), in its place (the whole full
+expression, or on a path from its root through successive comma
+operands and casts to `void`, as in `(0, (void)(x = y));`, where
+a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; with
+operands holding no store, call (whatever its body does), builtin (even
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
+so that no access is unsequenced with its whole store and no write with
+its whole read; other reads of its operands may be unsequenced with that
+read, as in C17 without conflict), of a
+structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
+`Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
+(`maxCopySize`), with no padding byte, and whose members at any depth
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
+enumerated, atomic or complex member, and no flexible array member;
+`copyTyOk`, whose recursion through the composite table is bounded by
+its size plus one, the depth a well-formed table nests to; a table that
+nests deeper is refused). Neither operand is `volatile`.
+The lowering takes both addresses and emits the IR's `copy` of the
+structure's size (`Lower.rvalueNode`), the instruction
+`__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
+x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
+`ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
+padding rule `PadStore` keeping every byte since there is no padding).
+These rules are gates in addition to the slice's other refusals, which
+still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
+`tests/lean/StructsTests.lean`) is an obscure corner or a later step:
+
+* a structure with a padding byte (6.2.6.1p6 lets the store change it,
+  `PadStore`, which stores a `.undef` padding byte as a concrete one, so
+  the byte copy, keeping the marker, would not be a store the semantics
+  has), a union (a slice restriction: whole-union assignment is
+  defined, 6.5.16.1p2), a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
+  `volatile` member or operand (the copy would access volatile objects,
+  events), a flexible array member or an array of no element, or more
+  than 4096 bytes (`slice.type`);
+* a used value (`(x = y).a`, `slice.expr`; `x = y = z`, whose right
+  operand is no lvalue, `slice.type`, and whose inner assignment is out
+  of place, `slice.expr`);
+* an assignment out of place or with an operand holding a store, a
+  call or builtin (whatever it does) or a `volatile` read (`(x = y, 0) +
+  x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `a[__builtin_popcount(0u)] =
+  a[0]`, `*p = a[(*q = 1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
+  *The decision-72 refusals*), a check on elaborated AST nodes, which
+  `__builtin_expect` and `__builtin_constant_p` are gone from (#358);
+* an assignment the slice's other checks refuse: with `union U { struct
+  S s; int a; } g;`, `(g.s = src, g.a = 2);` (`slice.union-unseq`, which
+  counts the two union members' accesses although the comma sequences
+  them, 6.5.17p2);
+* a right operand that is not an lvalue: a comma or conditional of
+  structure type, or a call's result (`slice.type`);
+* a compound literal (an lvalue, 6.5.2.5p4), `x = (struct s){1}`, which
+  the slice refuses wherever its node reaches the slice's checks
+  (`slice.expr`; `sizeof((struct s){1})`, unevaluated, 6.5.3.4p2, is
+  elaborated to a `sizeofType` node and admitted); and
+  initialisation from a structure value
+  (`struct-copyinit.c`, `slice.init` and `slice.type`).
+
+Still refused, for Step 3 and later: structure and union arguments and
+results (`struct-param.c`, `struct-return.c`).
 
 **Step 3 (next): the ABI.** Structure and union arguments and results by
 value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
@@ -473,11 +543,12 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   the function (`[slice.goto]`), one that jumps into the scope of an
   object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
-  one that goes back (its label at or before it) while a block around
-  both has an object declared without an initialiser
-  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
-  but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  one that goes back (its label at or before it) to before the
+  declaration of an object declared without an initialiser in a block
+  it stays in, or inside a block with an object that has no declaration
+  among its items (`[slice.goto-back]`: C17 6.8p3 makes the object
+  indeterminate again when its declaration is reached again;
+  docs/C-SEMANTICS.md, *A declaration reached again*), or over the
   initialisation of a structure, union or array whose block it stays in
   (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or
@@ -723,7 +794,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   running, and `CopyHeadAt` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_headsAt`, at either flag): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
-  the C one). Operands that are not two pointers, or whose accesses
+  the C one), or, for a positive length on an exact overlap, which the
+  `copy` steps on since the aggregates unblocker's PR B, C going wrong
+  (C17 7.24.2.1p2; `copy_vals`). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
   shows the flat pieces (`Cfg.copyPieces`) are the copy.
 * Tests: `IR/Lc/LowerTests.lean` (the forms accepted and refused, and
@@ -797,7 +870,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   buf[8]`, recorded alignment 1, unless a placement or a comparison has
   fixed its alignment) has no step, where C17 defines the placements
   that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-  (blocking, issue #433), a class already admitted through a checked
+  (blocking, issue #925), a class already admitted through a checked
   conversion from an equal-alignment source. Through `void *`
   (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
   later operation that needs the alignment (an `int` load), not at a
@@ -1184,8 +1257,13 @@ relocation label's (that the label has an address is the loaded image's,
   copied from `grw`), the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
-  designated out of order, refused as a hoisted value, see
-  `Slice.checkHoisted`, `slice.init-order`), `tests/lean/IntakeTests.lean`
+  designated out of layout order, refused as a value naming a structure,
+  `Slice.compSelfUseAt?`, whose writes are to character elements that
+  earlier string steps write but no earlier `.store` step stores (a
+  string step adds no path to `selfReadAt?`'s stored list) and no later
+  step stores a nonzero constant into,
+  and beside string steps, see
+  `Slice.checkInitOrder`, `slice.init-order`), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their
   mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,
@@ -1286,7 +1364,8 @@ and aggregate trailing arguments, and variadic definitions
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
 The intake accepts objects whose type is an array of arrays of an
-integer or pointer type of the slice, to any depth (`int m[2][3]`,
+integer or pointer type of the slice (and since #869 of an unqualified
+`float` or `double`, docs/design/FLOATS.md section 17), to any depth (`int m[2][3]`,
 `unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
 (`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
 state_t[4][4]`), with what C17 does with them: the decay of an array of
@@ -1299,7 +1378,8 @@ while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it 
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
-  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  target only, never a value's type (as `Slice.Ty.flt` is, since #869,
+  for an unqualified `float` or `double` element or target). `Slice.QualType.elem?` gives it: a
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and

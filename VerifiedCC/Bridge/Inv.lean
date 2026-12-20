@@ -100,10 +100,74 @@ def fmemOf : FState → FMem
 /-- `[x, x + n)` lies outside the stack and the 16 bytes below it. -/
 def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + 16 ≤ FL.stackLo ∨ FL.top ≤ x
 
+/-! ### The units' calls in progress -/
+
+/-- A call out's layout witness (`C.Event.extCall`'s `sp`) for a pending
+call made with stack pointer `sp`: the end of its argument window, cut
+at the top of the stack (`Flat.inWindow`; `Abi.outWitness` on the
+machine). -/
+def outWit (FL : FlatLayout) (sp : Nat) : Nat := min (sp + argWindow) FL.top
+
+/-- The units' calls in progress of a call stack, innermost first, below
+a chain of activations whose outermost one so far has frame base `b` and
+which waits for a call out with witness `out`, if it does: each chain of
+activations entered by one call in (`C.ActiveCall`: the stack's bottom,
+the frame base of the activation the call in entered, the witness of the
+call out it waits for). -/
+def callsOf (FL : FlatLayout) (out : Option Nat) (b : Nat) : List FFrame → List ActiveCall
+  | [] => [⟨FL.stackLo, b, out⟩]
+  | .internal a .. :: stk => callsOf FL out a.base stk
+  | .pending a .. :: stk => ⟨FL.stackLo, b, out⟩ :: callsOf FL (some (outWit FL a.sp)) a.base stk
+
+/-- The units' calls in progress while the environment has control with
+call stack `stk`: those of the pending call out's chain and below (none
+if no call out is pending). -/
+def waitCalls (FL : FlatLayout) : List FFrame → List ActiveCall
+  | .pending a .. :: stk => callsOf FL (some (outWit FL a.sp)) a.base stk
+  | _ => []
+
+/-- **The units' calls in progress in a flat state**, as the block
+semantics reads them off the trace (`C.activeCalls`, `Inv.calls`). -/
+def flatCalls (FL : FlatLayout) : FState → List ActiveCall
+  | .run a _ _ stk _ => callsOf FL none a.base stk
+  | .wait stk _ _ _ => waitCalls FL stk
+  | _ => []
+
+/-- The calls in progress the trace `log` records are those of the flat
+state `t`, while it runs or waits (`flatCalls`). -/
+def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
+  match t with
+  | .run .. | .wait .. => activeCalls log = flatCalls FL t
+  | _ => True
+
+/-- The activation's frame keeps its bottom `argWindow` bytes free of
+slots, below its return address (`FrameLayout.WF.out`, for a function
+that may call out): while its call out is pending they are the
+environment's (`Flat.inWindow`). -/
+def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
+  argWindow + 8 ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
+
+/-- Every pending call's activation has room for the argument window. -/
+def PendRoom : List FFrame → Prop
+  | [] => True
+  | .internal .. :: stk => PendRoom stk
+  | .pending a .. :: stk => a.Room ∧ PendRoom stk
+
+/-- Every pending call of a flat state's call stack has room for its
+argument window, and the environment has control only between calls of
+the units (`Flat.NotInternal`). -/
+def StkRoom : FState → Prop
+  | .run _ _ _ stk _ => PendRoom stk
+  | .wait stk _ _ _ => PendRoom stk ∧ NotInternal stk
+  | _ => True
+
 /-- Every live block is outside the stack, or one of the live slot
-instances `L`. -/
-def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) : Prop :=
-  ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L
+instances `L`, or an allocation of the environment (a stack buffer it
+announced) at or above the stack's bottom, of positive size, outside the stack every call
+in progress `C` holds (`C.ActiveCall.Holds`). -/
+def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List ActiveCall) : Prop :=
+  ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L ∨
+    (blk.owner = .envHeap ∧ FL.stackLo ≤ x ∧ 0 < blk.size ∧ ∀ i, i < blk.size → ∀ c ∈ C, ¬ c.Holds (x + i))
 
 /-- The stack is mapped. (Not the 16 bytes below it: in a loaded image
 they are the start of the unmapped guard, `X64.Loaded.guard` with
@@ -178,18 +242,80 @@ def CallTyped : Inst → Prop
 
 /-- A returned value has the function's result type. -/
 def RetTyped (fn : Func) : Term → Prop
-  | .ret (some e) => some e.1 = fn.sig.ret
+  | .ret (some e) _ => some e.1 = fn.sig.ret
   | _ => True
+
+/-- An instruction is no dynamic form of milestone 9 (`dynAlloc`,
+`alloca`, `ptrAddDyn`, `ptrDiffDyn`), interim. The flat semantics
+treats them differently: a dynamic allocation has no flat step (the
+state is stuck), while a dynamic pointer operation has one, to `.wrong`
+(`FAct.instr` gives it none, so `FStep.instrWrong`). Milestone 9's PR 4a
+narrows `ProgOk.static` (the flat machine steps the forms), and PR 4b
+discharges what remains. -/
+def StaticInst : Inst → Prop
+  | .op i => i.isDyn = false
+  | .dynAlloc .. | .alloca .. => False
+  | _ => True
+
+/-- A return's `first` list is empty (interim, as `StaticInst`). The
+flat machine has no step at a return whose `first` is nonempty (stuck),
+whether or not its slots have live instances. -/
+def StaticTerm : Term → Prop
+  | .ret _ first => first = []
+  | _ => True
+
+/-- A function has no dynamic form of milestone 9 (`StaticInst`,
+`StaticTerm`, no declared dynamic slot). -/
+def StaticFn (fn : Func) : Prop :=
+  fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
+
+/-- No function of the units has a dynamic form (`ProgOk.static`). -/
+def StaticProg (gs : List Cfg.Unit) : Prop := ∀ u fn, (u, fn) ∈ funcsOf gs → StaticFn fn
 
 /-- What the bridge needs of the units beyond `Cfg.Ok`: the flat machine
 checks the types of calls and returns, which the block semantics does
 not, and it places every slot instance, which `MemInv` asks to be of
-positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.) -/
+positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
+Until milestone 9's PR 4a, also no dynamic form (`static`: no declared
+dynamic slot, no dynamic instruction, no return with a nonempty
+`first`; `StaticInst` says which are stuck and which go wrong). PR 4a
+narrows it and PR 4b discharges it. -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
+  static : StaticProg gs
+
+/-- The code of a running activation has no dynamic form
+(`ProgOk.static`). -/
+theorem static_of_code {gs : List Cfg.Unit} (hs : StaticProg gs) {u : Nat} {fn : Func} {body : List Inst} {term : Term}
+    (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, rfl⟩ := hc
+  have h := (hs _ _ hmem).2 l blk hlb
+  exact ⟨fun i hi => h.1 i (hsuf.subset hi), h.2⟩
+
+/-- What flat progress needs of the code (milestone 9, interim): no
+dynamic allocation, which has no flat step, and no return with a
+nonempty `first`, which has none either. A dynamic pointer operation has
+a step (to `.wrong`), so it is allowed. -/
+def NoStuckCode (gs : List Cfg.Unit) : Prop :=
+  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ StaticTerm term
+
+/-- What the simulation of an instruction needs of the code (milestone
+9, interim): a running instruction is no dynamic pointer operation. -/
+def OpsStatic (gs : List Cfg.Unit) : Prop :=
+  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isDyn = false
+
+theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
+  intro u fn body term hc
+  obtain ⟨hi, ht⟩ := static_of_code hs hc
+  refine ⟨fun i hm => ?_, ht⟩
+  have := hi i hm
+  cases i <;> first | rfl | exact this.elim
+
+theorem StaticProg.ops {gs : List Cfg.Unit} (hs : StaticProg gs) : OpsStatic gs :=
+  fun _ _ _ _ _ hc => (static_of_code hs hc).1 _ List.mem_cons_self
 
 /-- An `alloc` names distinct slots, none of whose current instance is
 live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the
@@ -201,17 +327,19 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
 
 /-! ### The environment's allocations
 
-The flat environment may not allocate over `Owned` memory (the stack and
-the 16 bytes below it, the units' defined objects, their functions):
+The flat environment may not allocate over `Owned` memory (the 16 bytes
+below the stack, the units' defined objects, their functions; the stack
+itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
-function of the environment that they declare), which the flat machine
-then treats as not writable by the program (`Cfg.writableB`). The source
-rejects both through the image's area (`EnvSpec.imageArea`,
-`Mem.EnvBadOps.allocBad`), which `Bridge.Correct` asks to cover them
-(`ImageAreaOK`): the C semantics knows no layout and no stack, and would
-otherwise accept an allocation over a block of the units it has not
-revealed, over the stack, or over a symbol that has no block (a
+function of the environment that they declare); in the flat machine
+that leaves each byte there as writable as it was (`Cfg.writableB`).
+The source rejects both allocations through the image's area
+(`EnvSpec.imageArea`, `Mem.EnvBadOps.allocBad`), which `Bridge.Correct`
+asks to cover them (`ImageAreaOK`): the C semantics knows no layout and
+no stack, and `Mem.ValidAddr` alone could accept an allocation over an
+unrevealed block of the units that no placement constraint pins, over
+the stack, or over a symbol that has no block (a
 declaration the units do not use, which `Cfg.syms` leaves out, as
 `C.Linked.syms` does, but the layout places, `FlatLayout.WF.sym`). -/
 
@@ -228,10 +356,15 @@ structure Inv (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) 
   reach : ∃ tr, Sem.Star (Cfg.lts gs E) (.wait [] m₀, []) tr (s, log)
   rel : StateRel gs FL ta t s
   geo : Geo FL t
-  own : StackOwn FL ta (memOf s) (liveOf s)
+  own : StackOwn FL ta (memOf s) (liveOf s) (flatCalls FL t)
   fn : FunInv (genvOf gs) gs FL ta (memOf s)
   code : CodeOf gs s
   mapped : StackMapped FL (fmemOf t)
   heap : HeapInv gs FL ta (memOf s) (heapOf t)
+  /-- The calls in progress the trace records are the flat state's. -/
+  calls : CallsOK FL log t
+  /-- Every pending call has room for its argument window; the
+  environment has control only between calls of the units. -/
+  room : StkRoom t
 
 end VerifiedCC.Bridge

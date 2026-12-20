@@ -162,9 +162,10 @@ in a `_Bool` object's initialiser, an enumerator's too, and an integer
 object's `__builtin_bswap32(1u)` or `(long)(int *)0`): a restriction,
 not a semantic rule (docs/C-SEMANTICS.md, *Restrictions of the
 supported domain*). An overflow the fold reports (`const.overflow`)
-the driver refuses wherever it is (`Driver.Overflow`); one it does not
-report, in a pointer's integer operand (`(int)(void *)(2147483647 +
-1)`, `ptrConstP`), is this scan's (docs/C-SEMANTICS.md, c17-156). A structure or union's initialiser
+the driver refuses wherever it is (`Driver.Overflow`; the pinned
+frontend reports one in a pointer's integer operand, `(int)(void
+*)(2147483647 + 1)`, too); one it does not report is this scan's where
+the scan reaches it (docs/C-SEMANTICS.md, c17-156). A structure or union's initialiser
 (`compInitBad`, milestone 12's RC-1b, issue #807) gets the `_Bool` and
 `typeof` keyword check over all of it, and each of its members of
 integer type, found through the typed initialiser, the integer object's

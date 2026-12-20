@@ -37,10 +37,35 @@ B - size              the stack pointer during the body
 ```
 
 The bytes of the frame that are not slots (the return address, spill
-slots, saved registers, outgoing arguments in later slices) are the
-back end's own: the flat semantics treats them as reserved, so neither
-the units nor the environment may access them (the spike's
-`StackReserved`).
+slots, saved registers, the outgoing argument area) are the back end's
+own: the flat semantics treats them as reserved, so neither the units
+nor the environment may access them (`Cfg.FAct.reserved`,
+`Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
+except in a pending call's argument window, which `Cfg.envReserved`
+opens to the environment and `Cfg.accReserved` to program accesses of
+the environment's buffers announced there.
+The outgoing argument area differs from the other reserved homes on
+the target. It
+is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
+gives to a function that may call out or makes a direct call of more
+than six arguments (`Backend.X64.callsOut`), and it holds only the stack
+arguments of the call being made (a call's INTEGER arguments past the
+sixth, of a call of the units' own functions too). While a call out is
+pending the target lets the environment change, unlisted, the call's
+argument window above its return slot (`Target.Open.argWindow`, up to
+`Target.Open.envBound`), which is that area, outside the live recorded
+allocations (`Target.Open.FreeStack`; the target may record one there,
+and then, for an executable, the matching source announcement is the
+environment's violation under the statements' premise that
+`E.imageArea` covers `Open.footprint`, the whole stack included,
+`C.Mem.EnvBadOps.allocBad`; the stack term of a shared object's
+footprint keeps only the 16 bytes below the stack), so the compiled code keeps
+nothing there across a call out; `FrameLayout.WF.out` keeps the window
+free of slots for a function that may call out (`Cfg.Func.callsOut`),
+and the emission proof relates the target's permitted changes there,
+beyond the free stack below `sp`, to the source's share of the stack,
+the windows included (`Proof.Emit.envMirror_windows`,
+`Mx.EnvStack.windows`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/
@@ -127,10 +152,11 @@ with room for the return address at `B - 8`; every slot of `f` has an
 offset, lies inside the frame below the return address, is aligned to
 its alignment from every 16-byte-aligned base, and is disjoint from the
 other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
-the bottom `Flat.argWindow` bytes of its frame free of slots (the back
-end's outgoing argument area, `Frame.outArea`). This is slot geometry
-only: what the environment may do to those bytes during a call out is
-the target's (`Target.Open.envBound`, `Target.Open.FreeStack`). -/
+the bottom `Flat.argWindow` bytes of its frame free of slots and below
+its return address (the back end's outgoing argument area,
+`Frame.outArea`): while its call out is
+pending they are the environment's argument window (`Flat.inWindow`),
+where the environment may announce storage. -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
   retAddr : 8 ≤ fl.size
@@ -138,7 +164,7 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
-  out : f.callsOut = true → Flat.argWindow ≤ fl.size ∧
+  out : f.callsOut = true → Flat.argWindow + 8 ≤ fl.size ∧
     ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size
 
 /-- The layout is well formed for the units `gs`:

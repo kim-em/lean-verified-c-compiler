@@ -87,6 +87,8 @@ def Instr.tag : Instr → String
   | .fconv .. => "fconv"
   | .vload (t := t) .. => s!"vload {reprStr t}"
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
+  | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
+  | .ptrDiffDyn .. => "ptrDiffDyn"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -105,6 +107,10 @@ def tags : Lc.Stmt → List String
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
   | .trap => ["trap"]
+  | .dynAlloc s _ => [s!"dynAlloc {s}"]
+  | .dynFree ss => [s!"dynFree {ss}"]
+  | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
+  | .alloca .. => ["alloca"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -408,13 +414,22 @@ interface with the environment; a used one does. -/
 /- Outside the first slice: rejected with the slice's reasons. -/
 #guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice.jump-init"]
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
+-- Back to a label past the declaration of `x` (no initialiser): the jump
+-- does not reach it again (C17 6.8p3), so it is in the slice.
+#guard rejections "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" = []
+#guard (match lowerSrc "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" with
+  | .ok _ => true
+  | .error _ => false)
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
-#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
+-- (`s` is a structure and its initialiser names it, so `slice.init-order`
+-- too: `Slice.compSelfUseAt?`.)
+#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.init-order", "slice.goto-reinit"]
 -- The escaping shape of docs/design/CONCURRENCY.md 1.4 N8(c): the address is published, and padding follows `c`.
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { { l: ; struct S s = { 1, 2 }; publish(&s); if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { goto l; { m: ; struct S s = { 1, 2 }; l: publish(&s); if (!n) { n = 1; goto m; } return s.x; } }" = ["slice.jump-init", "slice.goto-reinit"]
--- (The second value names `a`, so the frontend evaluates it before the
--- stores, since lean-c-frontend 63fa194: `slice.init-order` too.)
+-- (The second value reads `a`, which the semantics may do before the
+-- store of `n`, `Step.initEarly`, so `slice.init-order` too:
+-- `Slice.selfReadAt?`.)
 #guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
@@ -1696,8 +1711,8 @@ def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
   | .instr (.call _ _ sig vs) => [(sig, vs.map fun v => (v.1, eNum v.2))]
   | .seq a b | .ite _ a b => callArgs a ++ callArgs b
   | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
-  | .label _ b | .case _ _ _ b | .dflt _ b => callArgs b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+  | .label _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => callArgs b
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
 
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/
@@ -1743,7 +1758,14 @@ with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 #guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
   some (false, true)
 #guard typedAt "double g(double); double f(float x) { return g(x); }" = some (false, true)
-#guard typedAt "int f(double *p) { return 0; }" = some (false, false)
+-- A pointer to `double` is a slice type since #869: as an address it is
+-- typed off the floats slice too, and its element with it.
+#guard typedAt "int f(double *p) { return 0; }" = some (true, true)
+#guard typedAt "double f(double *p, int i) { return p[i] + *p; }" = some (false, true)
+-- An element's value alone, with no other floating value in the function
+-- (an integer result, the load discarded), against an address alone.
+#guard typedAt "int f(double *p, int i) { (void)p[i]; return 0; }" = some (false, true)
+#guard typedAt "double *f(double *p) { return p + 1; }" = some (true, true)
 /-- `double`, and the constant `1.0`. -/
 def dblTy : Ast.QualType := .mk (.float .double) {} none
 def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Backend.X64.Obj
+import VerifiedCC.Backend.X64.Lines
 import X86Asm.Encode.Lower
 import Std.Data.HashSet
 import Std.Data.HashMap
@@ -36,8 +37,11 @@ label), lays out the unit's data from its `DataItem`s, and builds both
 
 Both come from one list of `EItem`s per section, so they cannot drift
 apart; the `.text` program items add the functions' CFI directives
-(`funcItems`), and with those erased they are that list's items
-(`eraseCfi_text`), which the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
+(`funcItems`) and, when the unit asks for them (`Mx.Unit.lines`), their
+line rows (`.loc` items, `funcLines`, with the program's file table,
+`lineFiles`: D1b2, `Backend/X64/Lines.lean`), and with those erased they
+are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
+the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`) and the distinctness of the symbol
 definitions; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
@@ -139,7 +143,7 @@ def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assign
   let (blocks, tramps, _) := f.blocks.foldl (fun (acc : Code × Code × Nat) (l, b) =>
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term
-    (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
+    (bs ++ [.label (blockLabel o fi l)] ++ c.bodyFrom l 0 b.body ++ tc, ts ++ tt, n + 2)) ([], [], 0)
   entryLabels o fi f ++ (prologue c.toFCtx f.params f.pflt ++
     jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
 
@@ -264,6 +268,66 @@ def funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assig
       withEpilogues (epilogue c) (epilogueCfi c) (code.drop (pre.length + pro.length)) ++ [.cfi .endproc]
   else krItems code
 
+/-! ### Line rows
+
+Milestone 11, D1b2 (`Backend/X64/Lines.lean`): when the unit asks for
+them (`Mx.Unit.lines`), each function's items get their `.loc` rows
+(`funcLines`) and the program its file table (`lineFiles`). -/
+
+/-- The positions of the directives of function `fi`'s code
+(`emitFunc`), one each, in order: every directive of the code of an
+instruction of a block's body has its `Mx` instruction's position
+(`Mx.Func.pos`; a volatile access's label, `SCtx.instrAt`, is one of
+them and takes a slot, though `locate` emits no `.loc` for a label), a
+terminator's code has the terminator's, and the rest (the entry labels, the prologue, the
+jump to the entry block, the block labels, the trampolines, the end
+label) has none, for a function whose blocks have distinct labels (as
+a well-formed one's do). A function whose table is not the shape of its
+blocks (`Mx.Func.posAligned`) has no positions at all. -/
+def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : List (Option LinePos) :=
+  if f.posAligned then
+    let c := SCtx.ofFunc o fns fi f a
+    let t := f.pos.index
+    let (blocks, tramps, _) := f.blocks.foldl (fun (acc : List (Option LinePos) × List (Option LinePos) × Nat) (l, b) =>
+      let (bs, ts, n) := acc
+      let (tc, tt) := c.term n b.term
+      (bs ++ [none] ++ (b.body.zip (t.bodyOf l b.body.length)).zipIdx.flatMap
+          (fun ((i, p), j) => List.replicate (c.instrAt l j i).length p) ++
+        List.replicate tc.length (t.termOf l), ts ++ List.replicate tt.length none, n + 2)) ([], [], 0)
+    List.replicate ((entryLabels o fi f).length + (prologue c.toFCtx f.params f.pflt).length +
+      (jumpTo (blockLabel o fi f.entry)).length) none ++ blocks ++ tramps ++ [none]
+  else []
+
+/-- The presumed file names of a unit's positions that the file table
+can hold (`fileNameOk`), each once, in order of first appearance in
+the functions in unit order: each function's definition's, then those
+of its position table in table order, not code order (for a function
+whose table is the shape of its blocks, `Mx.Func.posAligned`). -/
+def lineFiles (u : Mx.Unit) : List String :=
+  (dedupNames (u.funcs.flatMap fun f =>
+    f.declPos.toList.map (·.file) ++
+      if f.posAligned then f.pos.flatMap fun (_, bp) => (bp.body.filterMap id ++ bp.term.toList).map (·.file)
+      else [])).filter fileNameOk
+
+/-- Function `fi`'s items `its` with their rows (`locate`), in a file
+table of `n` entries indexed by `idx`: its start row is its definition's
+position's, or, with none, the placeholder's. -/
+def funcLines (idx : Std.HashMap String Nat) (n : Nat) (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func)
+    (a : Assignment) (its : List (Item X86Asm.x86_64)) : List (Item X86Asm.x86_64) :=
+  locate ((f.declPos.map (rowOf idx n)).getD (n + 1, placeholderLine)) none
+    ((codePos o fns fi f a).map (·.map (rowOf idx n))) its
+
+/-- A `.loc` of the placeholder file, in a table of `n` entries. -/
+def isPlaceholderLoc (n : Nat) : Item X86Asm.x86_64 → Bool
+  | .loc f _ _ => f == n + 1
+  | _ => false
+
+/-- The file table of a `.text` section's items `text` whose rows were
+made from table `tbl`: `tbl`, and the placeholder file if a row is
+its. -/
+def filesOf (tbl : List String) (text : List (Item X86Asm.x86_64)) : List String :=
+  tbl ++ if text.any (isPlaceholderLoc tbl.length) then [placeholderFile] else []
+
 /-! ### Data -/
 
 /-- Whether the name `n` an initialiser of unit `u` refers to has internal
@@ -368,6 +432,35 @@ structure Emitted where
   defs : List Link.SymDef
   frames : List (String × Bridge.FrameLayout)
   writable : List (String × Nat) := []
+  vols : List (String × Link.VolAcc) := []
+
+/-! ### The table of volatile accesses -/
+
+/-- The volatile access an `Mx` instruction makes, if any: a `vload`'s
+read, a `vstore`'s write, of its width in bytes. -/
+def volAccOf : Mx.Instr → Option Link.VolAcc
+  | .vload w _ _ => some { write := false, bytes := w.bytes }
+  | .vstore w _ _ => some { write := true, bytes := w.bytes }
+  | _ => none
+
+/-- The entries of the instructions `is` of block `l` of function `fi`,
+the first numbered `j`: each volatile access's label (`volLabel`, which
+`SCtx.instrAt` puts just before its access instruction) with its
+access (a `filterMap` over `zipIdx`, tail-recursive in the compiled
+code; `blockVols_cons` is its recursion equation). -/
+def blockVols (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) (is : List Mx.Instr) : List (String × Link.VolAcc) :=
+  (is.zipIdx j).filterMap fun p => (volAccOf p.1).map fun acc => (volLabel o fi l p.2, acc)
+
+theorem blockVols_cons (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
+    blockVols o fi l j (i :: is) =
+      ((volAccOf i).map fun acc => (volLabel o fi l j, acc)).toList ++ blockVols o fi l (j + 1) is := by
+  simp only [blockVols, List.zipIdx_cons, List.filterMap_cons]
+  cases volAccOf i <;> rfl
+
+/-- The table of a unit's volatile accesses (`Link.Component.vols`):
+every volatile access of every block of every function, in code order. -/
+def unitVols (o : Opts) (u : Mx.Unit) : List (String × Link.VolAcc) :=
+  u.funcs.zipIdx.flatMap fun (f, fi) => f.blocks.flatMap fun (l, b) => blockVols o fi l 0 b.body
 
 /-- The external symbols that have a `visibility` attribute, indexed
 once per unit (`Mx.Unit.visAttrs`; the first entry of a name wins, as
@@ -437,6 +530,21 @@ label is tag-qualified, `symLabel`, never a C identifier.) -/
 def undefVis (vi : Std.HashMap String Bool) (refs : Std.HashSet String) (n : String) : VerifiedAsm.Visibility :=
   if vi[n]? == some true && refs.contains n then .hidden else .default
 
+/-- The file table the unit's rows are made from: `lineFiles` when the
+unit asks for line rows (`Mx.Unit.lines`), else none. -/
+def lineTbl (u : Mx.Unit) : List String := if u.lines then lineFiles u else []
+
+/-- The items of the unit's `.text` section: its start label, then each
+function's items (`funcItems`), with their rows when the unit asks for
+them (`funcLines`, from `lineTbl`). -/
+def textItems (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : List (Item X86Asm.x86_64) :=
+  let fns := funcNames u
+  let tbl := lineTbl u
+  let idx := fileIndex tbl
+  .kraken (.label (startLabel o .text)) :: u.funcs.zipIdx.flatMap fun (f, fi) =>
+    if u.lines then funcLines idx tbl.length o fns fi f (alloc f) (funcItems o fns fi f (alloc f))
+    else funcItems o fns fi f (alloc f)
+
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
   let vi := visIndex u
   let fns := funcNames u
@@ -449,8 +557,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     [(.text, text), (.rodata, dataOf .rodata), (.data, dataOf .data), (.bss, dataOf .bss)].filter
       (!·.2.isEmpty)
   let lowered := parts.map fun (k, es) => (k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es))
-  let textItems : List (Item X86Asm.x86_64) := .kraken (.label (startLabel o .text)) ::
-    u.funcs.zipIdx.flatMap fun (f, fi) => funcItems o fns fi f (alloc f)
+  let textItems := textItems o u alloc
   let sections : List (Section X86Asm.x86_64) := lowered.map fun (k, (its, _)) =>
     { name := secName k, items := if k = .text then textItems else its }
   let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
@@ -477,10 +584,11 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
       { name := g.name.name, func := false, size := g.size })
-  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms }
+  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if u.lines then filesOf (lineTbl u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
-    writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size) }
+    writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size)
+    vols := unitVols o u }
 
 /-! ### The checks emission's correctness relies on -/
 
@@ -943,6 +1051,30 @@ theorem eraseCfi_text (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
   simp only [List.map_cons, EItem.item, List.map_flatMap, List.flatMap_map, eraseCfi_funcItems]
   simp [EItem.ofCode, krItems, Function.comp_def, EItem.item]
 
+/-- A function's items have no `.loc` row (`funcItems`: its code's
+directives and CFI directives). -/
+theorem funcItems_noLoc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    ∀ it ∈ funcItems o fns fi f a, isLoc it = false := by
+  intro it hit
+  cases it with
+  | loc fl l c =>
+    have h : Item.loc fl l c ∈ eraseCfi (funcItems o fns fi f a) := List.mem_filter.mpr ⟨hit, rfl⟩
+    rw [eraseCfi_funcItems] at h
+    simp [krItems] at h
+  | _ => rfl
+
+/-- **Without its rows, the `.text` section is the functions' items.** -/
+theorem eraseLocs_textItems (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    eraseLocs (textItems o u alloc) = .kraken (.label (startLabel o .text)) ::
+      u.funcs.zipIdx.flatMap fun x => funcItems o (funcNames u) x.2 x.1 (alloc x.1) := by
+  unfold textItems
+  simp only [eraseLocs_cons, isLoc, Bool.false_eq_true, ite_false, eraseLocs_flatMap]
+  congr 1
+  congr 1; funext x
+  split
+  · simp only [funcLines]; rw [eraseLocs_locate, eraseLocs_of_noLoc (funcItems_noLoc _ _ _ _ _)]
+  · exact eraseLocs_of_noLoc (funcItems_noLoc _ _ _ _ _)
+
 theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
@@ -957,10 +1089,10 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   rcases hx.1 with h | h | h | h <;> cases h
   · refine ⟨rfl, rfl, ?_, ?_⟩
     · simp only [Function.comp_apply, ite_true]
-      rw [itemsModel_eraseCfi, eraseCfi_text]
+      rw [itemsModel_eraseLocs, eraseLocs_textItems, itemsModel_eraseCfi, eraseCfi_text]
       exact lower_model 0 _ hpl
     · simp only [Function.comp_apply, ite_true]
-      rw [alignOf_eraseCfi, eraseCfi_text, alignOf_lower, secAlign_text]
+      rw [alignOf_eraseLocs, eraseLocs_textItems, alignOf_eraseCfi, eraseCfi_text, alignOf_lower, secAlign_text]
       simp only [EItem.alignOf]
       refine (EItem.alignOf_of_noAlign _ fun e he k' => ?_).symm
       obtain ⟨_, -, he⟩ := List.mem_flatMap.mp he
@@ -1154,7 +1286,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       if hd : nodupB (e.defs.map (·.name)) ∅ = true then
         .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
               models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
-              tag := o.unitTag, writable := e.writable }
+              tag := o.unitTag, writable := e.writable, vols := e.vols }
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else

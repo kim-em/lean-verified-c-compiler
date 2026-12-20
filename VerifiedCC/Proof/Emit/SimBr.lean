@@ -38,8 +38,8 @@ theorem edge_vregs {t : Mx.Term} {e : Mx.Edge} (he : e ∈ t.edges) {v : Mx.VReg
 /-- **An edge's code, run from its start.** -/
 theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}
     {h : Open.Heap} {a : Mx.Act} {e : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
-    {b : Mx.Block} {j : Nat} (hpc : s.pc = E.addr j) (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    {b : Mx.Block} {j : Nat} (hpc : s.pc = E.addr j) (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (he : e ∈ b.term.edges)
     (hsp : (s.data.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes E a s.data.regs.get64 s.data.dmem)
     (hrest : Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl)
@@ -143,15 +143,14 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
       have hk' := spill_lt (a := E.al a.fn) hq1 hk
       have := spill_in hk'
       rw [hfrr] at hx hsz ⊢; rw [spillOff_eq]; omega
-  have hMA' : MemAgree E h (fun x => ({ a with regs := ρ } : Mx.Act).reserved x || Mx.stkReserved stk x)
+  have hMA' : MemAgree E h (Mx.accReserved E.FL ({ a with regs := ρ } : Mx.Act) stk)
       d.dmem m := by
     refine hMA.mono fun x hx => ?_
-    have hr : a.reserved x = false := by
-      simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+    have hr : a.reserved x = false := hhp.res_false hx
     rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
-  refine ⟨hhp, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp.regs _, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
   · show @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target) = _
     rw [hco, hcfi]
     exact Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')
@@ -251,12 +250,12 @@ block's first body position. -/
 theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) {s : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {w : Bits} {cc : Mx.Cond} {x : Mx.VReg} {y : Mx.Opnd}
     {t f : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .br w cc x y t f)
     (hbody : BodyAt E s a l b.body.length stk ctl) (hms : MemShape E.I s.data.dmem) :
     SimAt E (.run s ctl h) (.run a [] (.br w cc x y t f) stk m) := by
-  cases hr : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y with
+  cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | wrong => exact simAt_br_wrong hr
   | stuck => exact absurd hr (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
@@ -283,7 +282,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_br] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm, term_br] at hpl hrun
   generalize hn : 2 * (blocksBefore l a.fn.blocks).length = n at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
@@ -361,7 +360,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
       (hsafe'.homeOut (c := c.toFCtx) hxv (by simp [scratchRegs])) fun d hd => ⟨d, hd, by rw [hcond]⟩
   · rintro t' ⟨d, hd, rfl⟩
     have hdfd : d.df = false := hd.df ▸ hdf
-    have hMAd : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m := by rw [hd.dmem]; exact hMA
+    have hMAd : MemAgree E h (Mx.accReserved E.FL a stk) d.dmem m := by rw [hd.dmem]; exact hMA
     have hspd : (d.regs.get64 .rsp).toNat = a.sp := by rw [hd.regs .rsp (by simp)]; exact hbody.2.1
     have hkr : ∀ r ∈ allocatable, d.regs.get64 r = s.data.regs.get64 r := fun r hr' => hd.regs r (by
         have := allocatable_not_scratch hr'

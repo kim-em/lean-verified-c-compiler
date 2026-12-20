@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
 import VerifiedCCLogic.ExprStep
@@ -12,6 +13,8 @@ import VerifiedCCLogic.Assign
 import VerifiedCCLogic.IncDec
 import VerifiedCCLogic.Compound
 import VerifiedCCLogic.Rules
+import VerifiedCCLogic.PtrStmt
+import VerifiedCCLogic.Cond
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
 
@@ -36,6 +39,9 @@ only.
   signed overflow undefined (the rule's side condition).
 * `Arrays`: the read of an element of a named array, `a[k]`.
 * `Rules`: the statement rules `c_exec` applies.
+* `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
+  block, which ends in an observed memory (`Observed`), and `!`, `&&`
+  and `||`; their `while`, `for`, `if` and `return` rules.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.
 -/

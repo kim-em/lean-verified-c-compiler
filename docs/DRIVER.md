@@ -1421,6 +1421,35 @@ two units. A compilation's rows share its `compilation`,
 one row per pass its level ran, in pass order; rows are grouped by
 `compilation`, not by `(unit, tag)`.
 
+### Line tables
+
+C code generation with `-g` at a level above 0 is refused (above); D1b3
+(docs/design/HARDENING.md, *D: debug information*) accepts levels 1 and
+2 (`-g3` stays refused). The verified backend can already
+write line rows (`.loc file line 0`) and their file table (`.file N
+"name"`), from each function's presumed source positions, when a unit
+asks for them (`Mx.Unit.lines`); nothing in `lean-cc` does yet, and the
+test tool `vcc-line-rows` (tests/lean/LineRows.lean, tests/lines/run.sh)
+does. The rules (`VerifiedCC/Backend/X64/Lines.lean`):
+
+- one row per run of instructions with a new position, coalesced, with
+  no column; code with no position continues the previous row; a
+  function's first instruction always has a row, the definition's
+  position when its code has none (the prologue), so no row runs on from
+  one function into the next. That is the declarator's line, where GCC
+  11.5 at `-O0 -g` gives a prologue the opening brace's.
+- **The placeholder.** A position the line table cannot hold gets the
+  reserved placeholder row: file `<unknown>`, line 1. The positions it
+  replaces are a presumed name GNU `as` or the asm library's checker
+  refuses (empty, ending in `/`, or with a NUL, as `#line 1 ""` gives;
+  the name is kept out of the file table) and a line of 0 or from
+  `2 ^ 31` (a `.loc` cannot take it: after `#line 2147483647`, the next
+  line is 2147483648). A refused line affects only its row: its file's
+  entry stays, for the file's other rows. The placeholder has its own
+  entry, after the positions' files, only when a row is its, even if a
+  presumed name is also spelled `<unknown>` (the two are then not told
+  apart in the decoded table).
+
 ## Lean's Lake
 
 `lean-cc` can be Lake's C compiler for the C files of an `extern_lib`
@@ -2351,7 +2380,12 @@ its preprocessor command (which has its own predefined macros,
 `docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
 `-E`, `-E -dM`, `-M`, `-MM`, `-save-temps`' `.i` and `-H` describe exactly
 what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself. The dependency file of
+frontend preprocesses the C it compiles itself. The two can answer a
+query differently: `__has_builtin(__builtin_alloca)` is 1 in the host
+pass (GCC's) and 0 in the frontend's, which does not support that
+builtin, so a unit that tests it can pass `-fsyntax-only` and fail
+`-E`, or have a `-save-temps` `.i` or `-H` tree of another branch than
+the one compiled. The dependency file of
 compiled C already follows the frontend: it is written from the files its
 preprocessing read (issue #540).
 
@@ -2387,8 +2421,9 @@ compiler detection, and each is tested:
   lean-cc's compared with gcc's rule for each unit alone, with gcc's own
   last-unit file as a control where gcc's link succeeds, and the outputs'
   kinds compared where a dependency path names an object) in the same
-  directory, and the exit status,
-  standard output and every file left behind must be identical (macros under
+  directory: both must succeed or both fail (`same_as_gcc` in
+  `tests/driver/flags.sh` compares only zero against nonzero), and standard output and every file left behind must be
+  identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
   naming it while gcc accepts it. A self-check makes sure that a wrapper which
@@ -2419,13 +2454,14 @@ compiler detection, and each is tested:
   phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
   check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson
   (`project(…, 'c')`, `has_argument`), with `CC=lean-cc`, each skipped if
-  the tool is not installed. A one-line C program decides what is expected:
-  if it builds, detection must succeed; if it fails with the diagnostic that
-  C needs `lean-c-frontend`, detection must fail, and the check that decided
-  the failure (Autoconf's last check before its error in `config.log`,
-  CMake's "simple test program" output, Meson's sanity check) must show that
-  same diagnostic; any other failure of the one-line program is a failure of
-  the suite. Where a tool runs
+  the tool is not installed. A one-line C program (`int main(void) {
+  return 0; }`) must first compile, link and run; if it does not, the
+  suite fails at once and no tool is run. Detection must then succeed, or
+  fail as an expected rejection: the check that decided the failure
+  (Autoconf's last check before its error in `config.log`, CMake's
+  "simple test program" output, Meson's sanity check) must show the
+  slice's refusal of the tool's own test program (`check` in
+  `tests/driver/probes.sh` gives the diagnostic it looks for). Where a tool runs
   `--version`, its log must contain lean-cc's version banner. The probe
   projects fail when their feature checks fail (the header check,
   `check_c_source_compiles`, `has_argument`), and each is first configured

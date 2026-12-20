@@ -101,7 +101,6 @@ theorem pv_rdS {x : Int} (hc : cellVal M (b + 1) 4 false 4 = some x) (l₁ l₂ 
 theorem pv_cvI {k : ConvKind} {v : Int} (hk : intConvKind k = true) (h0 : 0 ≤ v) (h1 : v < 2 ^ 32)
     (l₁ l₂ : SrcPos) : pureVal (mX L u b) M (cvI k v l₁ l₂) = some v := by
   simp [pureVal, hk, Expr.ty, QualType.ty, intTy, convInt, hT, wrapU, QualType.quals]
-  refine ⟨rfl, ?_⟩
   show v % 2 ^ 32 = v
   omega
 
@@ -119,7 +118,6 @@ set_option maxRecDepth 4000 in
 theorem pv_cond2 (l : List SrcPos) : pureVal (mX L u b) M (cond2 l) = some (if x < 256 then 1 else 0) := by
   rw [pureVal, pv_rdA hT hc, pv_cvI hT (k := .usualArith) rfl (by decide) (by decide)]
   simp [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
-  refine ⟨rfl, ?_⟩
   split <;> split <;> omega
 
 /-- `a == 255`. -/
@@ -132,15 +130,15 @@ theorem pv_sepC (l : List SrcPos) :
 
 /-- The first loop's arguments of `blend`. -/
 theorem pv_blend1 (l : List SrcPos) :
-    pureVals (mX L u b) M (blend1Args l).toList = some (bArgs 255 128 0 0 64 255 x) := by
-  simp only [pureVals, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 255) (by decide),
+    argVals (mX L u b) M (blend1Args l).toList = some ((bArgs 255 128 0 0 64 255 x).map .int) := by
+  simp only [argVals, argVal, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 255) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 128) (by decide), pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 0) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 64) (by decide), pv_rdA hT hc]
   rfl
 
 /-- The second loop's arguments of `blend`. -/
 theorem pv_blend2 (hx : x ≤ 255) (l : List SrcPos) :
-    pureVals (mX L u b) M (blend2Args l).toList = some (bArgs x (u32 (255 + 2 ^ 32 - x)) (x / 2) 17 34 51 x) := by
+    argVals (mX L u b) M (blend2Args l).toList = some ((bArgs x (u32 (255 + 2 ^ 32 - x)) (x / 2) 17 34 51 x).map .int) := by
   have hsub : pureVal (mX L u b) M (opU .sub (constU 255 l[2]!) (rdU "a" l[3]! l[4]!) l[5]!) =
       some ((u32 (255 + 2 ^ 32 - x) : Nat) : Int) := by
     rw [pureVal, pv_rdA hT hc]
@@ -150,7 +148,7 @@ theorem pv_blend2 (hx : x ≤ 255) (l : List SrcPos) :
       some ((x / 2 : Nat) : Int) := by
     rw [pureVal, pv_rdA hT hc]
     simp [pureVal, intTy, arithIntOf, intArith, Expr.ty, QualType.ty, QualType.quals, uint_ne_bool]
-  simp only [pureVals, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 17) (by decide),
+  simp only [argVals, argVal, pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 17) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 34) (by decide),
     pv_cvI hT (k := .assign) rfl (by decide : (0 : Int) ≤ 51) (by decide),
     pv_rdA hT hc, hsub, hdiv]

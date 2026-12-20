@@ -659,7 +659,7 @@ theorem symsOf_func {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? =
 
 /-- A byte the units own outside the stack is in a symbol's extent. -/
 theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (h : Cfg.Owned gs FL x)
-    (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top)) : Bridge.InSym gs FL x := by
+    (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.stackLo)) : Bridge.InSym gs FL x := by
   rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
   · exact absurd h hs
   · exact ⟨_, _, a, symsOf_global hg hy, ha, h1, h2⟩
@@ -677,11 +677,11 @@ theorem visible_ours {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign = f
   .inr (.inr ⟨(p.base, p.hi), List.mem_append_left _ (List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨hp, by simp [hpf]⟩, rfl⟩),
     h1, h2⟩)
 
-/-- **`SymsInFootprint`, unfolded**: every byte the units own outside the
-stack, and every byte of a symbol's extent, is in the loaded image's
-footprint: ours in our pieces (`Image.visible`), a foreign object in its
-symbol's extent (`declsFit`, `objsFit`), a foreign function in the
-`.text` hull. -/
+/-- **`SymsInFootprint`, unfolded**: every byte the units own, and every
+byte of a symbol's extent, is in the loaded image's footprint, for
+either profile: the 16 bytes below the stack in its margin, ours in our
+pieces (`Image.visible`), a foreign object in its symbol's extent
+(`declsFit`, `objsFit`), a foreign function in the `.text` hull. -/
 theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
@@ -689,9 +689,15 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ x, Cfg.Owned gs (Emit.layout L objs st) x ∨ Bridge.InSym gs (Emit.layout L objs st) x →
-      ¬ ((Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st).top) → Open.footprint L st F x := by
-  intro x hx hs
+      Open.footprint L st F x := by
+  intro x hx
   have hwf := hld.link.wf
+  by_cases hs : (Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st).stackLo
+  · have horder := hld.link.loaded.order
+    refine .inl ⟨hs.1, ?_⟩
+    have h2 : x < st.stackLo := hs.2
+    have h3 : st.stackLo ≤ st.top := horder.2
+    split <;> omega
   obtain ⟨s, n, b, h, ha, h1, h2⟩ : Bridge.InSym gs (Emit.layout L objs st) x := by
     rcases hx with hx | hx
     · exact inSym_of_owned hx hs

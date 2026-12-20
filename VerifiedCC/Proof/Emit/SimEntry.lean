@@ -982,17 +982,18 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       · exact h'
       · rw [List.getElem?_eq_none h'] at hi; cases hi)]
     rw [List.getElem?_eq_some_iff.mp hi |>.2]
-  have hinstr : c.instr i = callPre c i ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := by
+  have hinstr : c.instrAt l k' i =
+      callPre c l k' i ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := by
     rcases hci with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ | ⟨w, d, x, rfl, rfl⟩
-    · exact instr_call c g args ret
-    · exact instr_callInd c g args ret
-    · exact instr_vload c w d x
-  rw [hdrop, List.flatMap_cons, hinstr, hcf] at hpl hrun
-  rw [show (callPre c i ++ callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++
-      (bb.body.drop (k' + 1)).flatMap c.instr) ++
+    · exact instr_call c l k' g args ret
+    · exact instr_callInd c l k' g args ret
+    · exact instrAt_vload c l k' w d x
+  rw [hdrop, bodyFrom_cons, hinstr, hcf] at hpl hrun
+  rw [show (callPre c l k' i ++ callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++
+      c.bodyFrom l (k' + 1) (bb.body.drop (k' + 1))) ++
       (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post =
-      callPre c i ++ (callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++
-        ((bb.body.drop (k' + 1)).flatMap c.instr ++
+      callPre c l k' i ++ (callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++
+        (c.bodyFrom l (k' + 1) (bb.body.drop (k' + 1)) ++
       (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post)) by simp only [List.append_assoc],
     sized_append] at hpl hrun
   have hpl2 := hpl.append.2
@@ -1000,7 +1001,7 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
   rw [sized_append] at hpl2 hrun2
   have hplX := hpl2.append.1
   have hrunX := hrun2.append.1
-  generalize hjc : E.pl.body a.unit (fidx E a) l k' + (sized (callPre c i)).length = jc at hplX hrunX
+  generalize hjc : E.pl.body a.unit (fidx E a) l k' + (sized (callPre c l k' i)).length = jc at hplX hrunX
   have hcont : E.pl.cont a.unit (fidx E a) l k' = jc := by
     rw [hP.cont _ _ _ _ _ _ _ _ hu hf hbb hi, ← hjc, sized_length, hcdef]
   have hpc : s.pc = E.I.base.exe.addrOf jc := by
@@ -1009,7 +1010,8 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       jc + (sized (callRet (fctx E a) (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret))).length := by
     have hb1 := hP.body _ _ _ _ _ _ (k' + 1) hu hf hbb
     have hb0 := hP.body _ _ _ _ _ _ k' hu hf hbb
-    have : (sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn)).instr i = c.instr i := by rw [← hcdef]; rfl
+    have : (sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn)).instrAt l k' i = c.instrAt l k' i := by
+      rw [← hcdef]; rfl
     rw [hb1, instrOff_succ _ _ _ _ _ _ _ hi, ← hjc, hb0, sized_length, sized_length, this, hinstr, hcf,
       List.length_append]; omega
   cases hrr : Mx.Instr.retReg ret with
@@ -1116,8 +1118,8 @@ a call or a volatile load's access (`ContAt`), simulates: the code there
 (the prologue, the result's store) runs to the body position. -/
 def EntryCont (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    k ≤ b.body.length → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
     SimAtI E (.run s ctl h) (.run a code term stk m)
 
@@ -1129,8 +1131,8 @@ theorem EntryCont.term {E : ECtx} (h : EntryCont E) (t : Mx.Term) : EntryContSim
 obligations' body-position cases together. -/
 def BodySim (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → code = b.body.drop k → term = b.term →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    k ≤ b.body.length → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a code term stk m)
 
 /-- **`EntryCont` from the body positions' simulation**: the prologue
@@ -1142,11 +1144,10 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   by_cases hsb : SilentBad E.src (.run a code term stk m)
   · exact .inl hsb
   refine .inr ?_
-  have hRa : ∀ x, (a.reserved x || Mx.stkReserved stk x) = false → a.reserved x = false := by
-    intro x hx; simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+  have hRa : ∀ x, Mx.accReserved E.FL a stk x = false → a.reserved x = false := fun x hx => hhp.res_false hx
   have hsh : MemShape E.I s.data.dmem := hi.1
   have key : ∀ t, (BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
-      MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) t.data.dmem m) →
+      MemAgree E h (Mx.accReserved E.FL a stk) t.data.dmem m) →
       OInv E.I (.run t ctl h) → EvI E.EM E.tgt E.src (Match E) (.run a code term stk m) (.run t ctl h) := by
     rintro t ⟨hbody, htdf, htMA⟩ hti
     rcases hB t ctl h a code term stk m l b k hb hcode hterm hk hhp (htdf.trans hdf) htMA hti hbody with h' | h'
