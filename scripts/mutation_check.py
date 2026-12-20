@@ -7565,8 +7565,8 @@ EVAL_EXEMPT = {
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
     ("tests/lean/LogicTests.lean", 1330, "run_elab do"):
-        "runs c_exec's condShape and pureShape screens on six pointer operands and throws if one is "
-        "screened wrongly; adds no declaration",
+        "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
+        "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
 }
 
 

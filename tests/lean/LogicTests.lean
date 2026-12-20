@@ -1469,6 +1469,64 @@ example {Q : State → Prop} {t e : Stmt} (_hz : condVal ⟨L, a⟩ m (rdU "n" t
   c_exec
   exact hf
 
+/-! Evaluation (`CExec.evalPrep`): a short circuit computed from the
+expression, and an operand's value given by the context, inside a larger
+condition. -/
+
+def mul23 : Expr := .mk (.arith .mul (.signed 32) (lit 2 1) (lit 3 2) false) tInt .rvalue (pos 1)
+def orMulN : Expr := .mk (.logOr mul23 (rdU "n" tInt 5)) tInt .rvalue (pos 3)
+
+/-- `if (2 * 3 || n)`: `n` skipped, the `else` impossible. -/
+example {Q : State → Prop} {t e : Stmt} (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m')) :
+    Exec L E log Q (.stmt (.ite orMulN t e) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `while (2 * 3 || n)`: no exit. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopWhile orMulN body k) a stk m')) :
+    Exec L E log Q (.stmt (.while orMulN body) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- The same for `for (; 2 * 3 || n;)`. -/
+example {Q : State → Prop} {body : Stmt}
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt body (.loopFor (some orMulN) none body .none k) a stk m')) :
+    Exec L E log Q (.stmt (.for (some orMulN) none body .none) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- `if (c || p++)` with `c`'s value 1 given: the side condition and the
+`else` are decided by `c`'s value. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.logOr (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) (incPU 6))
+      tInt .rvalue (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact ht _ ‹_›
+
+/-- `if (c && p++)` with `c`'s value 1 given: `p++` is needed, outside
+`condVal`, so the side condition is false and the rule is not applied. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (h : Exec L E log Q (.stmt (.ite (.mk (.logAnd (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))
+      (incPU 6)) tInt .rvalue (pos 3)) t e) k a stk m)) :
+    Exec L E log Q (.stmt (.ite (.mk (.logAnd (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) (incPU 6))
+      tInt .rvalue (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (!c)` with `c`'s value 1 given: the side condition and the `then`
+are decided. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (_hc : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 1)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.logNot (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))) tInt .rvalue
+      (pos 3)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
 /-- A branch refuted by a condition's value in the context
 (`condVal … = some 0`): only the `else` is left. -/
 example {Q : State → Prop} {x y : Expr} {t e : Stmt}
@@ -1478,14 +1536,14 @@ example {Q : State → Prop} {x y : Expr} {t e : Stmt}
   c_exec
   exact hf _ ‹_›
 
-/-- The same the other way round (`some 0 = condVal …`); the side
-condition is left to the caller here. -/
+/-- The same the other way round (`some 0 = condVal …`), the side
+condition too (by evaluation, `CExec.evalPrep`). -/
 example {Q : State → Prop} {x y : Expr} {t e : Stmt}
-    (hz : some 0 = condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)))
+    (_hz : some 0 = condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)))
     (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
     Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
   c_exec
-  all_goals first | exact hf _ ‹_› | simp [← hz]
+  exact hf _ ‹_›
 
 /-- **A repeated condition**, `if (c) { if (c) ; else return; }`: the
 inner test is in a memory observing the outer's, which keeps `c`'s value
@@ -1671,7 +1729,6 @@ example {e : Expr} (hz : some 0 = pureVal ⟨L, a⟩ m e) :
     Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e (.expr incS) .null) k a stk m) := by
   c_exec
   exact .done rfl
-  simp [← hz]
 
 /-- An expression whose node is stuck on a variable is unknown, not
 outside the rules: with its value given, `return` runs. -/
