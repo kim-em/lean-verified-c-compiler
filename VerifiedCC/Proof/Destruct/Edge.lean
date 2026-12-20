@@ -31,13 +31,13 @@ theorem act_regs (a : Act) : { a with regs := a.regs } = a := rfl
 /-- **The original runs over self-moves silently.** -/
 theorem star_selfs {a : Act} {term : Term} {stk : List Frame} {m : FMem} :
     ∀ {sl rest : List Mx.Instr}, (∀ i ∈ sl, isSelf i = true) →
-      Star (Mx.lts P FL (.below FL)) (.run a (sl ++ rest) term stk m) [] (.run a rest term stk m)
+      Star (Mx.lts P FL (.windows FL)) (.run a (sl ++ rest) term stk m) [] (.run a rest term stk m)
   | [], _, _ => Star.refl _
   | i :: sl, rest, h => by
     obtain ⟨d, rfl⟩ := isSelf_eq (h i List.mem_cons_self)
-    have hs : Step P FL (.below FL) (.run a (mv d d :: (sl ++ rest)) term stk m) none (.run a (sl ++ rest) term stk m) := by
-      have := Step.exec (P := P) (FL := FL) (O := .below FL) (is := sl ++ rest) (t := term) (stk := stk)
-        (exec_mv P FL (fun x => a.reserved x || stkReserved stk x) a m d d)
+    have hs : Step P FL (.windows FL) (.run a (mv d d :: (sl ++ rest)) term stk m) none (.run a (sl ++ rest) term stk m) := by
+      have := Step.exec (P := P) (FL := FL) (O := .windows FL) (is := sl ++ rest) (t := term) (stk := stk)
+        (exec_mv P FL (accReserved FL a stk) a m d d)
       rw [set_self] at this; exact this
     exact Star.step (l := none) hs (star_selfs (fun j hj => h j (List.mem_cons_of_mem _ hj)))
 
@@ -73,7 +73,7 @@ theorem takes_mem {a : Act} {stk : List Frame} {m : FMem} {term : Term} {e : Edg
 
 theorem takes_step {a : Act} {stk : List Frame} {m : FMem} {term : Term} {e : Edge} (h : Takes FL a stk m term e)
     {ρ : Regs} {b : Block} (ht : takeEdge a e = some (ρ, b)) :
-    Step P FL (.below FL) (.run a [] term stk m) none (.run { a with regs := ρ } b.body b.term stk m) := by
+    Step P FL (.windows FL) (.run a [] term stk m) none (.run { a with regs := ρ } b.body b.term stk m) := by
   cases term with
   | jmp e' => cases h; exact Step.jmp ht
   | br w c x y e₁ e₂ =>
@@ -111,7 +111,7 @@ theorem edge_done {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edg
     {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hpos : Pos a.fn [] term l b)
     (htk : Takes FL a stk m term e) (h0 : Agree a.fn ρ₀ a.regs) (hregs : a'.regs = runMoves ρ₀ (seqF a.fn e))
     (hstk : StkRel stk' stk) {ρ' : Regs} {b' : Block} (ht : takeEdge a' ⟨e.target, []⟩ = some (ρ', b')) :
-    ∃ i s1, Step P FL (.below FL) (.run a [] term stk m) none s1 ∧ SR FL i (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 := by
+    ∃ i s1, Step P FL (.windows FL) (.run a [] term stk m) none s1 ∧ SR FL i (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 := by
   have he := takes_mem FL htk
   obtain ⟨bt, hbt, hl⟩ := edge_target hok hpos.blk (hpos.eterm ▸ he)
   rw [takeEdge_func hfn, block_dB hbt] at ht
@@ -147,9 +147,9 @@ theorem edge_step {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edg
     (hpos : Pos a.fn [] term l b) (htk : Takes FL a stk m term e) (h0 : Agree a.fn ρ₀ a.regs)
     (hk : k ≤ (seqF a.fn e).length) (hregs : a'.regs = runMoves ρ₀ ((seqF a.fn e).take k)) (hstk : StkRel stk' stk)
     {lb : Option C.Event} {t1 : State}
-    (ht : Step (P.map Destruct.unit) FL (.below FL) (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) lb t1) :
-    ∃ i s1, SR FL i t1 s1 ∧ (Plus (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∨
-      (Star (Mx.lts P FL (.below FL)) (.run a [] term stk m) lb.toList s1 ∧ i < (seqF a.fn e).length - k)) := by
+    (ht : Step (P.map Destruct.unit) FL (.windows FL) (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) lb t1) :
+    ∃ i s1, SR FL i t1 s1 ∧ (Plus (Mx.lts P FL (.windows FL)) (.run a [] term stk m) lb.toList s1 ∨
+      (Star (Mx.lts P FL (.windows FL)) (.run a [] term stk m) lb.toList s1 ∧ i < (seqF a.fn e).length - k)) := by
   rcases Nat.lt_or_ge k (seqF a.fn e).length with hlt | hge
   · rw [emF_drop hlt] at ht
     simp only [mv] at ht
@@ -167,6 +167,6 @@ theorem edge_step {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edg
     cases ht with
     | jmp h =>
       obtain ⟨i, s1, hst, hr⟩ := edge_done P FL hs hfn hok hpos htk h0 hregs hstk h
-      exact ⟨i, s1, hr, .inl (by simpa using Plus.step (L := Mx.lts P FL (.below FL)) hst (Star.refl s1))⟩
+      exact ⟨i, s1, hr, .inl (by simpa using Plus.step (L := Mx.lts P FL (.windows FL)) hst (Star.refl s1))⟩
 
 end VerifiedCC.Proof.Destruct

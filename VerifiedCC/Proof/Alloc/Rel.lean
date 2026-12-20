@@ -91,14 +91,34 @@ theorem stkReserved_rel {stk' stk : List Frame} (h : StkRel S stk' stk) : stkRes
     | internal h => funext x; simp only [stkReserved]; rw [h.same.reserved, ih]
     | pending h => funext x; simp only [stkReserved]; rw [h.same.reserved, h.same.sp, ih]
 
+theorem pendSps_rel {stk' stk : List Frame} (h : StkRel S stk' stk) : pendSps stk' = pendSps stk := by
+  induction h with
+  | nil => rfl
+  | cons hf _ ih =>
+    cases hf with
+    | internal h => exact ih
+    | pending h => simp only [pendSps]; rw [h.same.sp, ih]
+
+theorem envReserved_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) :
+    envReserved FL stk' = envReserved FL stk := by
+  funext x; simp only [envReserved, stkReserved_rel h, pendSps_rel h]
+
+theorem accReserved_rel {FL : Bridge.FlatLayout} {a' a : Act} {stk' stk : List Frame} (hs : Same a' a)
+    (h : StkRel S stk' stk) : accReserved FL a' stk' = accReserved FL a stk := by
+  funext x; simp only [accReserved, hs.reserved, stkReserved_rel h, pendSps_rel h, hs.heap]
+
+theorem snapAt_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) (sp : Nat) (hp : Bridge.Flat.Heap)
+    (m : FMem) (sn : C.Snapshot) : SnapAt FL (.windows FL) stk' sp hp m sn = SnapAt FL (.windows FL) stk sp hp m sn := by
+  unfold SnapAt; simp only [stkReserved_rel h, pendSps_rel h, EnvStack.windows_free_fn]
+
 theorem envTop_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (sp : Nat) : envTop stk' sp = envTop stk sp := by
   cases h with
   | nil => rfl
   | cons hf _ => cases hf <;> rfl
 
 theorem EnvSP_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvSP FL (.below FL) stk' = EnvSP FL (.below FL) stk := by
-  funext sp hp sp'; unfold EnvSP; simp only [EnvStack.below_top]; rw [envTop_rel h]
+    EnvSP FL (.windows FL) stk' = EnvSP FL (.windows FL) stk := by
+  funext sp hp sp'; unfold EnvSP; simp only [EnvStack.windows_top]; rw [envTop_rel h]
 
 theorem notInternal_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
     (∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') ↔ (∀ c ret is t stk'', stk ≠ .internal c ret is t :: stk'') := by
@@ -112,12 +132,12 @@ theorem notInternal_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
 variable (P : List Mx.Unit) (FL : Bridge.FlatLayout)
 
 theorem envResp_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvResp (P.map (renU S)) FL (.below FL) stk' = EnvResp P FL (.below FL) stk := by
-  rw [EnvResp_renU]; funext sp m hp ops m'; unfold EnvResp; rw [stkReserved_rel h]; rfl
+    EnvResp (P.map (renU S)) FL (.windows FL) stk' = EnvResp P FL (.windows FL) stk := by
+  rw [EnvResp_renU]; funext sp m hp ops m'; unfold EnvResp; simp only [envReserved_rel h, EnvStack.windows_free_fn, pendSps_rel h]
 
 theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvRespBad (P.map (renU S)) FL (.below FL) stk' = EnvRespBad P FL (.below FL) stk := by
-  rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]; rfl
+    EnvRespBad (P.map (renU S)) FL (.windows FL) stk' = EnvRespBad P FL (.windows FL) stk := by
+  rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; simp only [envReserved_rel h, EnvStack.windows_free_fn, pendSps_rel h]
 
 theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × Bool × Option VReg)) (v : Option C.AbiVal) :
     resultFits (ret.map fun p => (p.1, p.2.1, p.2.2.map σ)) v = resultFits ret v := by
@@ -129,7 +149,7 @@ theorem argsShape_rename (σ : VReg → VReg) (ps : List (Bits × VReg)) (fl : L
   rw [List.zipWith_map_left]
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
-    (ev : C.Event) : EnvWrong (P.map (renU S)) FL (.below FL) stk' m sp hp ev ↔ EnvWrong P FL (.below FL) stk m sp hp ev := by
+    (ev : C.Event) : EnvWrong (P.map (renU S)) FL (.windows FL) stk' m sp hp ev ↔ EnvWrong P FL (.windows FL) stk m sp hp ev := by
   cases ev with
   | extRet v ops =>
     simp only [EnvWrong]

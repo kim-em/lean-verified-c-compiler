@@ -333,7 +333,7 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
 /-- **`envMirror` at the open process's free stacks**: the target's
 below a bound `B` (`Open.EnvMem`; its rules supply `Open.envBound`), the
 source's below the wait state's bound `sp` (`ECtx.O`,
-`Mx.EnvStack.below`), where the stack bytes in `[sp, B)`, a pending call
+`Mx.EnvStack.windows`), where the stack bytes in `[sp, B)`, a pending call
 out's argument window, are reserved (`hwin`). In the response branch
 (`Mx.EnvResp`), the target keeps the reserved bytes at `B` and above. -/
 theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}
@@ -351,13 +351,13 @@ theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m :
   have hF : ∀ (hh : Open.Heap) x, Mx.stkReserved stk x = false →
       Open.FreeStack E.I hh B x → E.O.free stk sp hh x := by
     intro _ x hx ⟨h1, h2, _⟩
-    simp only [ECtx.O, Mx.EnvStack.below_free, hEA.stackLo]
+    simp only [ECtx.O, Mx.EnvStack.windows_free, hEA.stackLo]
     refine ⟨h1, Nat.lt_of_not_le fun hs => ?_⟩
     rw [hwin x h1 hs h2] at hx; cases hx
   have hFP : ∀ (hh : Open.Heap) x, Mx.stkReserved stk x = false → E.O.free stk sp hh x →
       ¬ Open.FreeStack E.I hh B x → ¬ Open.Private E.I hh x := by
     intro _ x _ hx hnf hp
-    simp only [ECtx.O, Mx.EnvStack.below_free, hEA.stackLo] at hx
+    simp only [ECtx.O, Mx.EnvStack.windows_free, hEA.stackLo] at hx
     exact hnf ⟨hx.1, by omega, hp.2.2.2.2⟩
   obtain ⟨hh, hr⟩ := envMirror hEA (Ft := fun hh => Open.FreeStack E.I hh B)
     (fun y hy => (hres y hy).2) hF hFP hmap

@@ -72,11 +72,11 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
       {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} {done rest : List Mx.Instr}
       {ρ : Regs} {m' : Mx.FMem} :
       Bnd gs opt FL k a code term stk m fa body fterm fstk → code = done ++ rest → done <+: stut opt k body fterm →
-      execs (selUnits O gs) FL (rsv a stk) a m done = .ok (ρ, m') →
+      execs (selUnits O gs) FL (rsv FL a stk) a m done = .ok (ρ, m') →
       R rest.length (.run { a with regs := ρ } rest term stk m') (.run fa body fterm fstk m)
   | entry {opt : List Rules.Rule} {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : Mx.FMem} {ρ' : Regs}
       {m' : Mx.FMem} {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame} :
-      execs (selUnits O gs) FL (rsv a stk) a m rest = .ok (ρ', m') →
+      execs (selUnits O gs) FL (rsv FL a stk) a m rest = .ok (ρ', m') →
       a.fn = selFunc opt fa.fn → fa.fn.block fa.fn.entry = some blk → blk.params = [] →
       (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1 →
       Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
@@ -93,9 +93,9 @@ def ItemOK (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : Li
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop :=
   SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
   ∃ ρs ms C, code = stut opt k body fterm ++ C ∧
-    execs (selUnits O gs) FL (rsv a stk) a m (stut opt k body fterm) = .ok (ρs, ms) ∧
-    (∃ l t', Step (selUnits O gs) FL (.below FL) (.run { a with regs := ρs } C term stk ms) l t') ∧
-    ∀ l t', Step (selUnits O gs) FL (.below FL) (.run { a with regs := ρs } C term stk ms) l t' →
+    execs (selUnits O gs) FL (rsv FL a stk) a m (stut opt k body fterm) = .ok (ρs, ms) ∧
+    (∃ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρs } C term stk ms) l t') ∧
+    ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρs } C term stk ms) l t' →
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ RS gs O FL i t' s'
 
 end
@@ -148,14 +148,14 @@ theorem execs_cons_inv {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {
 /-- An instruction other than a call that runs has exactly one step. -/
 theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Instr} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {ρ : Regs} {m' : Mx.FMem} {l : Option C.Event} {t' : Mx.State}
-    (he : exec P FL (rsv a stk) a m i = .ok (ρ, m')) (hs : Step P FL (.below FL) (.run a (i :: is) t stk m) l t') :
+    (he : exec P FL (rsv FL a stk) a m i = .ok (ρ, m')) (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
     l = none ∧ t' = .run { a with regs := ρ } is t stk m' := by
   cases hs with
   | exec h =>
-      have : exec P FL (rsv a stk) a m i = _ := h
+      have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this; exact ⟨rfl, rfl⟩
   | execWrong h =>
-      have : exec P FL (rsv a stk) a m i = _ := h
+      have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | _ => simp [exec] at he
 
@@ -231,13 +231,13 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true, Bool.not_eq_true'] at hx
-  cases hfi : fa.instr FL (Cfg.runReserved fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+  cases hfi : fa.instr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hx.2 hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
   have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
-  have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
+  have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1.1) hfi' k
   have hne := selInstr_ne_nil opt i k

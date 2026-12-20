@@ -781,7 +781,7 @@ the guard are separate). -/
 theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
     E.O.top stk (Open.bound E.I ctl) hp r := by
-  simp only [ECtx.O, Mx.EnvStack.below_top]; rw [pend_envTop h]; exact hr
+  simp only [ECtx.O, Mx.EnvStack.windows_top]; rw [pend_envTop h]; exact hr
 
 theorem pend_bound_le {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by

@@ -323,7 +323,7 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
 
 /-- The environment's share of the stack in the source semantics
 (`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
-wait state's bound (`Mx.EnvStack.below`), the geometric interval. The
+wait state's bound (`Mx.EnvStack.windows`), the geometric interval. The
 open process's `Open.Scribble` has `Open.FreeStack`, the bytes of
 `[E.I.base.stackLo, Open.envBound)` outside the live recorded
 allocations. The bottoms agree (`EnvAgree.stackLo`), but the target's
@@ -332,7 +332,7 @@ window); outside the reserved bytes, `envMirror_below` gets the target's
 free stack inside this interval from the argument-window premise
 (`hwin`, the window's bytes reserved), and the bytes of the interval it
 leaves out are not private to the target's environment. -/
-def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
+def ECtx.O (E : ECtx) : Mx.EnvStack := .windows E.FL
 
 /-- The source semantics. -/
 def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL E.O
