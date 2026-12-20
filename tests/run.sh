@@ -4135,10 +4135,13 @@ if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 # --- The goldens' merge driver merges per constant, falls back to git's
-#     text merge on anything else, and .gitattributes routes the goldens
-#     to it (scripts/golden_merge.py, docs/design/MERGE-GATE.md).
+#     text merge on input that is not the writer's, works through git with
+#     the documented config, and .gitattributes routes the goldens to it
+#     (scripts/golden_merge.py, docs/design/MERGE-GATE.md).
 python3 -I "$root/scripts/golden_merge.py" --selftest > "$out/golden-merge-selftest.log" 2>&1; r=$?
-if [ "$r" -eq 0 ]; then pass "golden_merge: the goldens merge per constant, anything else as text, and .gitattributes routes them ($(grep -c '^PASS' "$out/golden-merge-selftest.log") cases)"
+gn=$(grep -c '^PASS' "$out/golden-merge-selftest.log")
+if [ "$r" -eq 0 ] && [ "$gn" -gt 0 ] && [ "$(tail -n 1 "$out/golden-merge-selftest.log")" = "golden_merge: 0 failed" ]; then
+  pass "golden_merge: its self-test's $gn cases pass (per-constant merges, the text fallback, git end to end, .gitattributes)"
 else fail "golden_merge selftest: exit $r: $(grep -m3 '^FAIL' "$out/golden-merge-selftest.log" || tail -n 3 "$out/golden-merge-selftest.log")"; fi
 # --- The documents' HTML anchors are unique in each file and every
 #     inline `(#c17-N)` or `(FILE.md#c17-N)` link names one (#721), and the check fails on planted

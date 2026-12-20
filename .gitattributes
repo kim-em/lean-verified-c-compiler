@@ -1,9 +1,10 @@
 # Merge drivers (docs/design/MERGE-GATE.md).
-# The statement-deps goldens merge per constant (scripts/golden_merge.py;
-# needs the one-time `git config merge.stmtdeps.driver ...` that the
-# document gives, and is a plain text merge without it). elided.txt is
+# The statement-deps goldens merge per constant (scripts/golden_merge.py).
+# That needs the one-time `git config merge.stmtdeps.driver ...` that the
+# document gives; without it they merge as plain text. elided.txt is
 # hand-written and merges as text.
-tests/statement-deps/VerifiedCC.*.txt merge=stmtdeps
+/tests/statement-deps/*.txt merge=stmtdeps
+/tests/statement-deps/elided.txt merge=text
 # Root import lists, one `import` per line: concurrent additions keep both.
 # Not VerifiedCCSpec.lean, the specification's root.
 /VerifiedCC.lean merge=union
