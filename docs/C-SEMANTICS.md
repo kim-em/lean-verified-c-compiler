@@ -13571,10 +13571,15 @@ over-approximation, and refuses more than the programs it is for:
   the parameter's value only as the pointer of dereferences, moved by
   pointer arithmetic (`p[k]`, `*(p + 1)`, `p->m`: not stored, returned,
   passed on, compared, converted, incremented, or used to take an
-  address, `&p[1]`), in full expressions that, where they dereference
+  address, `&p[1]`, `&p->b`, or an array member's decay, `p->a[0]`), in full expressions that, where they dereference
   it, write only automatic objects of the callee whose address it never
   takes, with no builtin, atomic operation or `va_arg` (and no `asm`
-  statement names it). No access through the parameter is then
+  statement names it). The callee is then read-only through the
+  parameter: an access through it is a read, and every write in a full
+  expression that reads through it is to an automatic object no pointer
+  reaches, so no write of the callee touches the union's bytes while
+  the parameter is in use, and two confined members of one union, read
+  only, cannot conflict. No access through the parameter is then
   unsequenced with a write that may touch the union, and no pointer
   derived from it outlives the call; the accesses of the call's body are
   not in the caller's footprints, so they meet no access of the caller's
