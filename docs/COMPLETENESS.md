@@ -662,8 +662,11 @@ p4, p8, 6.5.4; the argument's implicit conversion violates 6.5.2.2p2 and
 6.5.16.1p1 whatever the value); any other is no C17 conversion (J.5.7
 lists it as a common extension, routed to gnu-ext), so it stays refused whatever the value, as every
 conversion between a function pointer and an object pointer is; its
-message suggests `&fp` when the operand's outermost conversion,
-implicit or explicit, is from the function pointer
+message suggests `&fp` when the operand reaches the slice check (under
+`-std=c17` the frontend rejects an implicit conversion,
+`[conv.incompatible-pointer]`, C17 6.5.2.2p2, 6.5.16.1p1, before it
+can) and its outermost conversion, implicit or explicit, is from the
+function pointer
 (`__builtin_memcpy(b, fp, 8)`, `__builtin_memcpy((void *)fp, b, 8)`,
 `__builtin_memcpy(b, (const void *)fp, 8)`); when the function
 pointer's conversion is inside another, as `(void *)fp` as the source

@@ -47,6 +47,7 @@ not use it), and nothing is exported or external at the milestone-2
 boundary. -/
 def idL : Linked where
   relro := []
+  profile := .exe
   pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "f", 0⟩, ⟨.instr retI, 1⟩] }]
   externs := []
   exported := []
@@ -331,6 +332,7 @@ def jmpG : Instr := .regular .W64 .W64 (.jmp (.rel (.sub (.label "g") .after_cur
 `0x401010`, the external `g` of one argument. -/
 def tcL : Linked where
   relro := []
+  profile := .exe
   pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "f", 0⟩, ⟨.instr jmpG, 5⟩] },
     opaquePiece .text 0x401010 16 [("g", 0)]]
   externs := [("g", 1)]

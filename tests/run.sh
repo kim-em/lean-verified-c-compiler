@@ -2166,8 +2166,8 @@ else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
 #     shim (gcc), which calls a's level-sensitive function (-O0) while
 #     main is suspended; main resumes after the foreign return into its
 #     own level-sensitive code (q[r], whose -S differs between the
-#     levels). (Indirect calls are outside the C slice: it has no
-#     function pointers.)
+#     levels). (The shim calls a directly: the test is of the levels,
+#     not of how the call reaches a.)
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
 printf 'long shim(long *p, long i);\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = shim(v, 1);\n  r = r + q[r];\n  return r == 5 ? 0 : 1;\n}\n' > "$lv/fb.c"
 printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"

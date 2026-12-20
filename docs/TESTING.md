@@ -180,7 +180,9 @@ preprocessor probe, whose message may quote an `error:` diagnostic; the
 frontend's checker rejecting its own output, unless the intake refuses the
 pruned program (since fn-ptr F3a the driver then reports the intake's
 `[slice.` diagnostics, `Driver/Frontend.lean`, a rejection like any
-other: lean-c-frontend#384's dropped qualifier); and an internal error. The startup probe's out-of-slice program must be
+other: a qualified function type the frontend keeps, as in `typedef int FT(int);
+const FT *p;` with `p(1)`, C17 6.7.3p9; the qualifier it drops, in `extern const FT f;`,
+is c17-163's, lean-c-frontend#384); and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic (`slice` exits 1
 for rejections and 2 for checker errors; the self-tests' generated,
 prototyped `+fnptr` programs are accepted since fn-ptr F3b-i, while the

@@ -192,7 +192,8 @@ also `compoundLit` and `stmtExpr`, with the refusals of *Compound
 literals and statement expressions* (the intake still rejects both
 nodes), and structure and union values (lvalue conversion, assignment,
 arguments and results: *Structures and unions as values*; the intake
-does not accept them yet).
+accepts only a structure assignment whose value is discarded, since
+#771).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, zero steps, arrays initialised from a string
 literal, and stores of structure and union values), `block`, `ite`,
@@ -210,8 +211,9 @@ for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
 initialiser), pointers to variadic or unprototyped function types, a pointer-to-integer conversion
-retained in a static initializer (the other conversions between pointers
-and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and
+retained in a static initializer (the other conversions between object
+pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
+by #440 PR 3b*; those of a function pointer are fn-ptr F5's) and
 subtraction of `void *` pointers). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -8579,9 +8581,12 @@ environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
 area and the stack the calls in progress hold, `activeCalls`: the
 image's part in `env_alloc_area_violation`, the held stack's in
 `SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
-addresses the program occupies once linked and loaded, its stack and the
-static storage and code of the image (the units' objects and functions,
-and those of the environment they declare), fixed for the whole
+addresses the program occupies once linked and loaded; the main theorems
+ask it to include the loaded image's footprint (summary; the exact rule
+is `Open.footprint`'s docstring: the stack, for a shared object only the
+16 bytes below it since #645's PR C2b, the code, our pieces and the
+linked symbol table's objects, *Restrictions*, 8 (d)).
+It is fixed for the whole
 execution at the chosen load addresses and stack bounds, and given with
 the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
@@ -8610,9 +8615,12 @@ hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the
-environment's allocations), with one exception, a known restriction: an
-object the environment places on its own part of the stack and shares
-(*Restrictions*, 6). The alternatives were weaker or not
+environment's allocations), but for the known restrictions on
+announcing storage the footprint holds: for an executable, an object the
+environment places on its own part of the stack and shares
+(*Restrictions*, 6; lifted for a shared object), and, for either
+profile, foreign storage in the footprint, such as a foreign static
+whose address a foreign function returns (*Restrictions*, 8 (d)). The alternatives were weaker or not
 faithful: excluding every placement some consistent placement could
 give an unrevealed block would make almost every allocation a violation
 (the placement is the implementation's, so the environment's choice
@@ -9304,7 +9312,7 @@ under the main statements' premise that `E.imageArea` covers the
 footprint, the announcement below is a bad operation
 (`EnvBadOps.allocBad`; restriction 8 (d)). Its absence from `L.symbols` is not enough for the
 announcement either: the announced span must lie wholly outside
-`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack and unit pieces,
+`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack (an executable's; a shared object's stack term is only the 16 bytes below it) and unit pieces,
 with the allocation's other guards (`Mem.EnvOps.alloc`) and, at the
 target, the bytes mapped and writable. The contract
 describes it as an *announcement*: the response that first hands out
@@ -12667,7 +12675,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `grab`; its consumer making the call is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which only an uninitialised function pointer object (declared without an initialiser, its address taken: `Step.initIndet`, 6.7.9p10, 6.3.2.1p2), one with an uninitialised byte copied in, or a whole copy of either (6.7.9p11, 6.5.16.1p2) reaches, never ordinary use, as `F p; (void)&p;` or after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it), and a return steps to `wrong`, into the units by `Step.retIndetUB` (no `Passable` value) and to the environment by `Step.retOutUB` (no `ToAbiRet` form; `return p;`, the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
+| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which only an uninitialised function pointer object whose address is taken (`F p; F *q = &p; return *q == 0;`: `Step.initIndet`, 6.7.9p10, 6.3.2.1p2), one into which a write brought an uninitialised byte, or a whole copy of either (6.7.9p11, 6.5.16.1p2) reaches, never ordinary use, as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it), and a return steps to `wrong`, into the units by `Step.retIndetUB` (no `Passable` value) and to the environment by `Step.retOutUB` (no `ToAbiRet` form; `return p;`, the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only a function pointer object whose bytes a copy overwrote reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
 
@@ -12781,15 +12789,20 @@ justified*):
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (the image's, and since #645's PR C2a the
-   stack the calls in progress hold) is a contract violation, and the bridge
-   (`Bridge.Correct`, `ImageAreaOK`) asks the image's fixed area,
-   `E.imageArea`, to cover the whole stack (the trace's held ranges do
-   not count toward it), so a foreign function's automatic object that it shares with
-   the units (passing its address to a callback) ends the guarantee at
-   that allocation, although System V lets the environment use the
-   stack below the stack pointer. TODO: an area that follows the stack
-   pointer (the units' frames only), with the flat machine's `Owned` to
-   match.
+   stack the calls in progress hold) can make the response a contract
+   violation (summary; the exact rules are the held-stack note of
+   `VerifiedCCSpec/C/Env.lean`). For an executable the main theorems'
+   premise asks the image's fixed area, `E.imageArea`, to cover the
+   whole stack, so a foreign function's automatic object that it shares
+   with the units (passing its address to a callback) ends the guarantee
+   at that allocation, although System V (AMD64 psABI 3.2.2) lets the
+   host use the stack below the suspended unit's stack pointer for its
+   own frames once it reserves them. For a shared object (since #645's
+   PR C2b) the footprint's stack term keeps only the 16 bytes below the
+   stack, which
+   lifts the restriction: the caller may announce its own stack's
+   objects outside `E.area log` (summary; the exact rule is
+   `Open.footprint`'s docstring).
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a
@@ -13471,10 +13484,11 @@ empty provenance.
 6.5.9p6): not yet kept out* (*The decision-72 refusals*, *Not yet kept
 out*, *A function pointer holding an indeterminate byte*;
 [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)).
-It needs an uninitialised function pointer object (`F p; (void)&p;`:
-`Step.initIndet` stores indeterminate bytes, 6.7.9p10, and the address
-taken leaves 6.3.2.1p2's undefined case), one into which a byte copy
-brought an uninitialised byte, or a whole copy of either. Ordinary use (initialising,
+It needs an uninitialised function pointer object whose address is
+taken (`F p; F *q = &p; return *q == 0;`: `Step.initIndet` stores
+indeterminate bytes, 6.7.9p10, and the address taken leaves 6.3.2.1p2's
+undefined case), one into which a write brought an uninitialised byte,
+or a whole copy of either. Ordinary use (initialising,
 assigning, passing, returning, comparing or calling a determinate
 function pointer) never makes a byte indeterminate, though initialising
 or assigning from a `mixed` value copies it on (`F q = p; F r = 0; r = q;`
@@ -14146,8 +14160,10 @@ profile refusal):
   another (CODE-MODELS.md section 10, *Function pointers passed into the
   library*). Keeping it out means refusing every call through a function
   pointer that the units did not form themselves: a load from memory the
-  environment can write, a parameter, or an external call's result. That
-  is every callback interface. The fix for a function the units neither
+  environment can write, a parameter, or an external call's result: the
+  conservative option, which costs every interface whose units call a
+  function pointer the environment hands them (a callback the units only
+  pass out, for foreign code to call, is not one). The fix for a function the units neither
   refer to nor were given is milestone 14's callback
   registration (#236): a call through such a pointer becomes an external
   call under the contract library's declared callback contract (AbiMatch's
@@ -14214,8 +14230,9 @@ profile refusal):
   ([c17-155](#c17-155),
   [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839)):
   only an uninitialised function pointer object whose address is taken
-  (`F p; (void)&p;`, `Step.initIndet`, 6.7.9p10), one into which an
-  uninitialised byte was copied, or a whole copy of either, reaches it,
+  (`F p; F *q = &p; return *q == 0;`, `Step.initIndet`, 6.7.9p10), one
+  into which a write brought an uninitialised byte, or a whole copy of
+  either, reaches it,
   never ordinary use: `F p = 0; unsigned char byte;
   __builtin_memcpy(&p, &byte, 1); return p == 0;` loads `p` as `mixed` (`Mem.Decode.fnIndet`), and the
   comparison goes `wrong`, where C17, `byte`'s address being taken,
@@ -15698,9 +15715,8 @@ refusal.
   theorems assume an environment that keeps its allocations out of our
   image: their premise `∀ x, Open.footprint L st (ifaceOf
   Target.x86_64_linux units) x → E.imageArea x` (`ifaceOf T units` in the
-  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: the stack with the 16
-  bytes below it, the `.text` hull, our pieces and the symbol table's
-  objects), from which the composition gives `Bridge.ImageAreaOK`
+  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's
+  footprint; summary and exact rule as under *The environment*), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the
   frontend's flattened items alone, which give padding as zero (*The

@@ -48,8 +48,11 @@ out; the object-pointer case is TS 6010's, `Mem.Decode.ptrInts`):
   is live at `0x1000` and unexposed, those bytes load as `.addr 0x1000`,
   and `p(43)` (any argument) through it goes `wrong`.
 
-fn-ptr F5's exposure rule for function pointers (#754) flips
-`rebuilt_unexposed` for that witness.
+These are rule-level tests of that memory state, `f` unexposed at the
+decode: fn-ptr F5's exposure rule for function pointers (#754) may make
+the C witness defined by exposing `f` earlier while `rebuilt_unexposed`
+still holds of deliberately unexposed memory, so a test of that repair
+needs the overwrite, or the state it reaches, in its premise.
 
 c17-155 (docs/C-SEMANTICS.md, #839), a function pointer holding an
 indeterminate byte:
