@@ -1843,8 +1843,10 @@ assumes of the other code in the process:
   declared and used in our units, gives `*p` the current value of
   `a[1]` where the load of `p` still reads the startup address. The
   block's size is the one the declarations give: with only
-  `extern int a[];` in the units it is any positive whole number of
-  `int`s (`objEnv`), so for a foreign `int a[4]` it may be one `int`,
+  `extern int a[];` in the units `objEnv` asks only a positive multiple
+  of `sizeof(int)`, the sizes available being left to the startup
+  memory and placement (`Main.ImageMem` under the main statements), so for a
+  foreign `int a[4]` it may be one `int`,
   and then the address that `p = a + 2` holds at startup lies beyond
   that block's one-past bound (C17 6.5.6p8).
   The placement of unrevealed blocks (internal statics) is the image's
@@ -2023,7 +2025,8 @@ assumes of the other code in the process:
   listing them, from the accesses Kraken's step asks for
   (`Target.OutA`, `Open.memLabel`, the label of every `Open.Step` rule
   that fetches one of our instructions, one that ends in a fault
-  included). The trusted matcher `AccsMatch`
+  included: it lists the step's granted accesses, and an empty list
+  gives a silent step). The trusted matcher `AccsMatch`
   (*Volatile accesses* above, under the ABI matching) decides which of
   them are the source's volatile events. A volatile event matches an
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
@@ -3802,10 +3805,10 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source
-(a frozen unit's is replayed from its AST record instead,
-`-fvcc-frozen-record=`, and a checked final link is refused unless each
-frozen note the resulting image carries has an AST record whose replay
-gives that note; below),
+(after the link, for each note the output carries; a frozen unit's is
+replayed from its AST record instead, `-fvcc-frozen-record=`, and a
+checked final link is refused unless each frozen note the output
+carries has an AST record whose replay gives that note; below),
 and checks the image against those of them the link kept (a unit a
 `--gc-sections` link discarded whole is listed and not compared; *Units
 the link discarded* in docs/DRIVER.md). The records are never trusted

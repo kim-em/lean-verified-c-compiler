@@ -57,9 +57,10 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`). A call in is `C.Event.callIn`, or, at a target
-  `Abi.AbiMatch`'s domain does not cover, `C.Event.callInUncovered`;
-  whether the source enters, goes wrong or calls it the environment's
+  `C.CallInShape`). `Abi.AbiMatch` matches a call in to
+  `C.Event.callIn` or `C.Event.callInUncovered`; which of the two the
+  source takes, by whether the callee's definition is covered, is
+  `C.DefCovered`'s, in `C.Step` and `C.EnvViolation`; whether the source enters, goes wrong or calls it the environment's
   violation is `C.Step`'s (`callIn`, `callInVol`, `callInUB`,
   `envPlaceUB`, and `envBad` with `C.EnvViolation`), each judging the
   call in the memory its rule names, so a call's own read can make its
@@ -192,8 +193,8 @@ structure Iface where
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects whose type has no size in the
   declaring unit (`objAlignsOf`, which also takes a declaration its own
-  unit does not use), by label, with their alignment and the element
-  size `k` it records. The environment's block is aligned to every
+  unit does not use), by label, with their alignment and the size
+  multiple `k` it records (`1` when no scalar element size applies). The environment's block is aligned to every
   declaration's alignment (`C.InitBlock.objEnv`), the incomplete ones
   included (`LinkLoaded.declsFit`), and `objEnv` constrains its size;
   `LinkLoaded.volsFit` checks a row's `k` against the symbol's size only
@@ -825,8 +826,10 @@ trust the symbol table, the loader assumption asks of each such object
   `F.objAligns` that `F.objs` does not list, it also asks that object's
   symbol's size to be a positive multiple of its row's `k` (`volsFit`'s
   `apart`): the symbol table does not give its extent otherwise
-  (Codex's sixth and seventh reviews). An object of `F.objAligns` that no placed volatile
-  object is compared with is not checked.
+  (Codex's sixth and seventh reviews). `apart` asks nothing of an
+  object of `F.objAligns` that no placed volatile object of another
+  label is compared with; a volatile one is still checked by its own
+  `VolExtent.elems` entry, the first item.
 
 An object of the interface with a C size (`VolExtent.size n`, ours or
 foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
@@ -994,13 +997,14 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
       (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
-/-- The alignments and element sizes (`Iface.objAligns`) of the
+/-- The alignments and size multiples (`Iface.objAligns`) of the
 declarations without a size of the environment's objects: of every
 declaration whose type has no size in its own unit (`C.objSize`), under
 the filter of `objsOf`, used in its own unit or not. An unused
-`_Alignas(32)` declaration `int a[];` beside a
-used `int a[4];` still asks the environment's `a` to be 32-aligned
-(`C.InitBlock.objEnv`). -/
+non-defining `_Alignas(32)` declaration of `int a[]` beside another
+unit's used non-defining declaration of `int a[4]` (neither a tentative
+definition, C17 6.9.2p2) still asks the environment's `a` to be
+32-aligned (`C.InitBlock.objEnv`). -/
 def objAlignsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&

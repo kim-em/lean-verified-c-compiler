@@ -509,8 +509,8 @@ the target of its simulation).
   which the C semantics allowed since it knows no layout and no stack) is
   closed by the block semantics: such an allocation meets the image's
   area (`ImageAreaOK`), which the environment's forbidden area
-  (`C.EnvSpec.area`) contains, so the operation is bad
-  (`Mem.EnvBadOps.allocBad`); whether the response is then the
+  (`C.EnvSpec.area`) contains, so the operation, if reached after
+  permitted operations, is bad (`Mem.EnvBadOps.allocBad`); whether the response is then the
   environment's violation is `Cfg.EnvViolation`'s (the counterpart of
   `C.EnvViolation`). The forbidden area also has the stack each call in
   progress holds after the trace (`C.ActiveCall.Holds`). Theorem 2
@@ -648,8 +648,9 @@ the target of its simulation).
   the units' memory from allocation, while `Cfg.EnvResp` refuses an
   allocation over `Cfg.Owned`. Selection's proof maps each `Mx`
   response's operations to flat ones that are permitted or bad
-  (`resp_widen`, `Proof/Select/Correct.lean`), and `Cfg.EnvWrong`
-  decides the event's verdict.
+  (`resp_widen`, `Proof/Select/Correct.lean`); `Cfg.EnvWrong` is the
+  premise of the flat violation step (`Cfg.FStep.envWrong`), and
+  `Cfg.FStep`'s other rules give the permitted responses.
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,

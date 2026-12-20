@@ -3503,7 +3503,7 @@ a declaration that a definition refers to (it does not look at other
 declarations). It still refuses those it checks (`Slice.checkAt`
 checks `Program.functions`; an inline definition in `sharedFunctions`
 is not checked, `FrozenTests.sharedVlaSrc`), and of the attributes it
-now admits a visibility alone (`Slice.checkAttrs`).
+now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

@@ -1394,15 +1394,17 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 A volatile event of the C semantics is `C.Event.vol write addr v`
 (docs/C-SEMANTICS.md, *Volatile accesses*) or `C.Event.volRMW addr old
-new`, the one event of a volatile atomic exchange
-(`C.AtomicVolStep.exchange`; docs/C-SEMANTICS.md, *Atomics*). Which
-accesses make events is the profile's (docs/PROFILE.md, *Volatile*,
-C17 5.1.2.3p6 and 6.7.3p8 (N1570's p7)): the initialisation of an
-automatic volatile structure or union object, for one, makes an event
-only for a store to a scalar subobject whose own type is volatile
-(`C.Step.initVol`; the other initialisation rules are `C.Step.initS`,
-`initAgg`, `initStore` and `initAggV`), and a static object's bytes are
-in the startup memory (`C.InitMem`), before the trace starts.
+new`, the one event of a volatile scalar atomic exchange of the
+non-buffer form (`C.AtomicVolStep.exchange`, whose premises give the
+rest; docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
+the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
+(N1570's p7)), as the step rules define it: the initialisation of an
+automatic volatile structure or union object makes an event only for a
+store to a scalar subobject whose own type is volatile, explicit or
+implicit zero (`C.Step.initVol`, `C.Step.initZeroVol`; the other
+initialisation rules include `C.Step.initS`, `initAgg`, `initStore` and
+`initAggV`), and a static object's bytes are in the startup memory
+(`C.InitMem`), before the trace starts.
 *Matching* below has no case for `volRMW`, so no machine event matches
 it; the intake refuses every atomic operation (`slice.atomic`, and on
 the source path the driver's `profile.atomics` first). An ordinary and a volatile access
@@ -1663,9 +1665,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   address may announce a span meeting that extent on the target
   (`Open.Ops.alloc` has no footprint check); in the source, with
   `E.imageArea` covering the footprint (`Open.footprint`), such an
-  announcement is a bad operation (`C.Mem.EnvBadOps.allocBad`) and the
-  response is classified by `C.EnvViolation`, so the guarantee need not
-  reach past it; outside the
+  announcement is a bad operation (`C.Mem.EnvBadOps.allocBad`) once
+  the operations before it are permitted, and the response is an
+  environment violation, which ends the guarantee, when the premises
+  of `C.EnvViolation` hold; outside the
   image area, an announcement is still subject to the allocation's
   other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
   8 (d)).

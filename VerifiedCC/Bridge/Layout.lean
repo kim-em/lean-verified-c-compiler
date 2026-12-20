@@ -62,8 +62,10 @@ environment's violation under the statements' premise that
 16 bytes below the stack), so the compiled code keeps
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
-and the emission proof covers the window beyond the flat semantics'
-free stack (`Proof/Emit/EnvMirror.lean`, `envMirror_windows`).
+and the emission proof relates the target's permitted changes there,
+beyond the free stack below `sp`, to the source's share of the stack,
+the windows included (`Proof.Emit.envMirror_windows`,
+`Mx.EnvStack.windows`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/

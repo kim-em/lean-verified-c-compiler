@@ -498,7 +498,9 @@ does after elaboration, and checks the pruned unit again, since
 The replay of a frozen record, the image check's included, makes the
 same checks in another order, the record's stored unit's first
 (`Driver.AstRecord.checkParsed`, then `checkFrozen`), so when both
-units are invalid the stored unit's diagnostic is the one reported.
+units are invalid the stored unit's diagnostic is the one reported; a
+recomputed unit that differs from the stored one is checked itself
+(`FrozenIntake.checkPruned`) before the mismatch is refused.
 
 **Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
 takes the tag, the semantic profile, the code model `cm`, the third

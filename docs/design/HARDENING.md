@@ -391,7 +391,7 @@ metadata that assumption does not cover.
     mapping invariant derived. The landed state-local form
     (`Main.StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`,
     which lists its premises: the section's placement, `Open.CodeAt`,
-    the guard's width and the current state's) has no separate
+    the guard width and the current-state premises) has no separate
     `ExeGood` premise.
     `ExeGood` is a premise of the prologue-fault result `grow_fault`
     (besides `PlacedAt`, `ORunnable` and the memory in the modelled

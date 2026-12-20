@@ -2417,11 +2417,12 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
-decides `Linked.CompatTy` on those (`Driver.CLinkCheck.candidate`,
-`memberPairs`), soundly though possibly incompletely, and that relation
-(`C.CompMatch`, `C.memberMatch`) is C17 6.2.7p1 with this model's
-layout requirement added and member alignment specifiers left out
-(*Type compatibility*), so the comparison is not what the restriction
+decides `Linked.CompatTy` on those (`Driver.CLinkCheck.compatTyB`,
+sound by `compatTyB_sound`, possibly incomplete; its walk over member
+types is `candidate` and `memberPairs`), and that relation
+(`C.CompMatch`, through the model's recursive type relation,
+`C.memberMatch`) is C17 6.2.7p1 with the model's departures listed in
+*Type compatibility*, so the comparison is not what the restriction
 keeps out. The
 reasons differ by type. An enumerated value is carried through its
 compatible integer type, but no rule loads through a non-bit-field
@@ -9896,9 +9897,11 @@ template rather than through an operand. Two cases:
   A block that only produces its address (`leaq s(%rip), %0` with an
   `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
   nothing, but `OfAbi` decodes a pointer output through `Mem.IntToPtr`,
-  which considers only exposed blocks: unless an earlier `Mem.PtrToInt`
-  exposed `s` (`(uintptr_t)&s`, C17 6.3.2.3p6), `p` is decoded from the
-  other exposed candidates, not as `s`, and a load or store through it
+  which considers only exposed blocks: unless `s` is exposed when the
+  output is decoded (by an earlier `(uintptr_t)&s`, `Mem.PtrToInt`, C17
+  6.3.2.3p6, or at startup through a pointer the environment can reach,
+  `ExportReach`), `p` is decoded from the other exposed candidates, not
+  as `s`, and a load or store through it
   to reach `s` is undefined in the semantics, although it is `s` in
   the compiled program. Such a program is not covered past that use
   (restriction 15).
@@ -10280,8 +10283,8 @@ extern struct s g;` included (6.7.2.3p8), as long as it is compatible
 with the others and its alignment divides the definition's (C17
 6.7.5p8 also asks that `_Alignas` specifiers be equivalent, which
 neither this nor the driver's link check sees: the elaborated units
-record each declaration's explicit alignments (`DeclLoc.alignas`,
-`DeclLoc.gnuAligned`), but both compare only the effective alignment;
+record, for each declaration, the strongest effective nonzero request
+of each kind (`DeclLoc.alignas`, `DeclLoc.gnuAligned`), but both compare only the effective alignment;
 docs/TRUST.md, issue #91); the units
 were elaborated for the
 same target; an old-style definition (a K&R one, or `int f() { ...
@@ -10374,9 +10377,10 @@ are compatible, `compat_packed_layout`); a structure's members correspond in ord
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's recorded alignment (`Member.align`) is not compared
-(`compat_member_align`). Nor are a member's alignment specifiers
-(`Member.alignas`, `Member.gnuAligned`), which `memberMatch` ignores
-where C17 6.2.7p1 asks for equivalent ones; the driver's source path
+(`compat_member_align`). Nor are a member's explicit alignments:
+`memberMatch` ignores both `Member.alignas` and `Member.gnuAligned`,
+though C17 6.2.7p1 asks for equivalent `_Alignas` specifiers (GNU's
+`aligned` is an extension); the driver's source path
 refuses them on members but for GCC's `max_align_t`
 (`Driver.alignedMemberAt`, *Structures and unions*). `Member.align`
 always holds the effective alignment the target layout gives, and in the
@@ -12191,7 +12195,8 @@ numbers here are C17's (unchanged from C11).
   at its address on the stack, and the block of `argv` at `%rsp + 8`,
   its `8 (argc + 1)` bytes those pointers and the null pointer. The
   target's boot (`Open.CStep.boot`) enters the label `main` by a silent
-  call in and checks no C signature: `int main(void)` is the
+  call in and checks no C signature: a non-variadic external `main`
+  definition with no parameters and an `int` result is the
   freestanding driver's check (`mainProblem`) and a premise of the
   proposed whole-program corollary, not of the target semantics.
 
@@ -14103,12 +14108,14 @@ initialiser of an integer object outside an allowlist of tokens
 representations of a static initialiser, the flattened data items
 (`GlobalInit.flat`) and the typed initialiser (`GlobalInit.typed`), in
 which `C.InitExprsOK` looks for reachable undefined behaviour. The
-frontend keeps some pointer arithmetic in the typed part (since
-kim-em/lean-c-frontend#68: a top-level conversion of a pointer to
-`_Bool`, or a pointer-width one to an integer, with its operand as
-`foldPtrConds` leaves it) and reduces the rest of what it evaluates to
-values, unchecked (6.5.6p8), in both (`StaticInit.evalArith`,
-`foldPtrConds`, `addrSum`). So `int a[2]; _Bool f = a + 100;` keeps
+frontend keeps pointer arithmetic in the typed part where a scalar's
+value is a pointer as `foldPtrConds` leaves it: a pointer initialiser
+(`int *p = (a + 3) - 2;` keeps both additions, `static_init_ops_ub`),
+and, since kim-em/lean-c-frontend#68, a top-level conversion of a
+pointer to `_Bool` or a pointer-width one to an integer. The
+subexpressions it folds to values (`StaticInit.evalArith`, and those
+`foldPtrConds` and `addrSum` replace) lose their arithmetic, unchecked
+(6.5.6p8), in both representations. So `int a[2]; _Bool f = a + 100;` keeps
 `(_Bool)(a + 100)`, whose violation `InitExprsOK` sees, while `int x =
 (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
 (_Bool)(a + 100) ? a + 1 : a;` would hide it. A kept operand is

@@ -105,8 +105,10 @@ trace (`E.area log`, as the `callIn` steps take them); `SymAddr`'s and
 `CallAdmits`'s are those over the image's area (`E.imageArea`), which
 include them. A permitted outcome whose layout witness a live
 announcement meets after the operations (`Mem.EnvMeets`) takes no
-`callIn` rule and can only be the environment's violation
-(`EnvViolation`), which `CallInTotal` excuses. It quantifies over every
+`callIn` rule: it is the environment's violation (`envBad`, by the
+`.callIn` arm of `EnvViolation`) when the response has the callee's
+shapes in that outcome (`CallInShape`), which `CallInTotal` excuses,
+and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
 from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
@@ -469,8 +471,11 @@ the contract does not permit can only be the environment's violation
 `callIn` rules check `ContractOK` on the outcome they take. So the
 guarantee is about the executions through the permitted outcomes, and
 holds as soon as one exists. A permitted outcome whose layout witness
-a live announcement then meets (`Mem.EnvMeets`) is excused the same
-way. `Inv` and `CallAdmits` remain obligations
+a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
+when the response has the callee's shapes there (`CallInShape`, the
+`.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
+the totality obligations about executions through it hold vacuously.
+`Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return

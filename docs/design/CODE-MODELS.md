@@ -1330,8 +1330,10 @@ names another, and that PR may refine, merge or replace them.
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
   every live announced buffer. An announcement valid when made could
-  otherwise overlap the next callback's frame. Source tests cover both
-  sides (`callIn_callable_envWrong`, `callIn_dead_ok`); the combined
+  otherwise overlap the next callback's frame. Source tests: a call in
+  whose stack meets a live buffer is refused, and entered with its top
+  at the buffer's start (`callIn_callable_envWrong`); a freed buffer no
+  longer meets the range (`callIn_dead_ok`); the combined
   machine-level fixture, a callback then reuse of the same addresses,
   is planned. A live announcement could
   also miss the return slot but overlap the frame that the first

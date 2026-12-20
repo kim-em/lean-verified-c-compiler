@@ -1675,7 +1675,8 @@ node and then on every type it records (`table_complete`, and
 
 The tiler is maximal munch over each expression tree (`Select.pick`,
 `Select.munch`): at each node other than a temporary it takes the
-largest matching optional rule, else the baseline rule, and tiles the
+largest matching optional rule whose side condition accepts, else the
+baseline rule, and tiles the
 holes' subexpressions recursively; a temporary always takes its
 baseline rule.
 

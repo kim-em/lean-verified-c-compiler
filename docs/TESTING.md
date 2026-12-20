@@ -473,9 +473,12 @@ them, `sizeof`, integer suffixes).
    that mark a broken program (implicit declarations, missing returns,
    pointer/int conversions), links it with `rt.o` (`rt.c` compiled once
    by gcc) and runs it. A reference with no observation ends the seed
-   (`difftest.classify` gives its classes).
+   (`difftest.classify` gives its classes): if it does not compile, a
+   failure step 2 recorded with another status than the refusal exit
+   is `cut-compile-fail` at once.
 5. If step 2 compiled, it links the compiler under test's object with
-   gcc and `rt.o` and runs it, and, unless `--no-deliver` is given, has
+   gcc and `rt.o` and, if that link succeeds, runs it; and, unless
+   `--no-deliver` is given, whether or not that link succeeded, has
    the compiler under test deliver the program itself (`CC prog.c rt.o
    -o prog`, *The compiler under test*) and runs that. A failed link or
    delivery is recorded, and classified at step 9. Runs have the
