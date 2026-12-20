@@ -738,10 +738,14 @@ has none: the arguments are the parameters' (`scalar`). One that is
 (psABI §3.2.3, `mem`) has the address of the caller's space first, in
 the INTEGER class: it is read as a pointer to the result type (`OfAbi`,
 its provenance as an integer's), which must designate a live object
-the result can be stored into, of its size and alignment, writable
-(`Resolve`; the environment must have announced it, `EnvOp.alloc`, or
-it is an object of the units it can reach); the parameters' arguments
-follow. A call in whose first argument is no such address has no
+the result can be stored into, of its size and alignment (`Resolve`, in
+the memory after `OfAbi`, whose provenance is only that of exposed
+blocks), writable, with no volatile part (`Block.volatile`: the callee's
+stores are no volatile accesses, so a volatile object is no space for
+the result, C17 6.7.3p8, and the caller's volatile accesses are its
+own): an object the environment announced (`EnvOp.alloc`), one of its
+own present at startup (`InitMem`), or one of the units' it can reach;
+the parameters' arguments follow. A call in whose first argument is no such address has no
 `InArgs`: when its arguments have the right shapes (`CallInShape`;
 otherwise it is impossible) and its operations take place, the
 environment's violation (`EnvViolation`, as for an argument that is no
@@ -757,7 +761,7 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
   | mem {a args m₀ p n al b off blk m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = true →
       OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) →
       objSize L.target (L.comps u) d.type.ret.ty = some n → objAlign L.target (L.comps u) d.type.ret.ty = some al →
-      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable →
+      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable → blk.volatile = [] →
       OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       InArgs m u d body (a :: args) m₂ vs (some p)
 
@@ -2662,7 +2666,8 @@ inductive Step : State → Option Event → State → Prop
   or C23's `[[noreturn]]`; `Linked.NoreturnFn`, any declaration of it in
   the link) shall not return to its caller (C11 6.7.4p8), so a
   return from it is undefined (C11 4p2: a "shall" outside a constraint).
-  The return rules (`retInternal`, `retOut`) also apply; an undefined
+  The return rules (`retInternal`, `retOut`, `retOutMem`,
+  `retOutMemMissing` and their fallbacks) also apply; an undefined
   execution among them makes the return undefined. -/
   | retNoreturnUB {v k a stk m} : L.NoreturnFn a.fn → Step (.ret v k a stk m) none .wrong
   /-- An external function declared `_Noreturn` in a unit of the link

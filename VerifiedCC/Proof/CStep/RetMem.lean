@@ -62,7 +62,7 @@ theorem InArgs.params {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body 
       args' m₂ vs := by
   cases h with
   | scalar _ h => exact ⟨_, _, h⟩
-  | mem _ _ _ _ _ _ _ h => exact ⟨_, _, h⟩
+  | mem _ _ _ _ _ _ _ _ h => exact ⟨_, _, h⟩
 
 /-- A call in with no arguments has no result object: its address
 would be the first. -/

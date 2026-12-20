@@ -220,7 +220,7 @@ theorem rm_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs 
     m'.retMasks = m.retMasks := by
   cases h with
   | scalar _ h => exact rm_ofAbiList h
-  | mem _ ha _ _ _ _ _ h => rw [rm_ofAbiList h, rm_ofAbi ha]
+  | mem _ ha _ _ _ _ _ _ h => rw [rm_ofAbiList h, rm_ofAbi ha]
 theorem rm_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close

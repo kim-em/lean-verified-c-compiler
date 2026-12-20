@@ -1492,9 +1492,13 @@ assumes of the other code in the process:
   outside the domain, `C.DefCovered`) passes first, in the INTEGER class
   (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
   `C.inShapes`); the parameters' arguments follow. The environment must
-  provide there, for the whole call, a live writable object of the
-  result's size and alignment that it announced (`EnvOp.alloc`) or that
-  is an object of the units it can reach (`Mem.Resolve`). A call in of
+  provide there, for the whole call, a live, exposed, writable object of
+  the result's size and alignment with no volatile part
+  (`Mem.Resolve`, `Block.volatile`; the callee's stores are no volatile
+  accesses, so the caller of `vdst = f()` with a volatile `vdst` must
+  pass a temporary and copy it): one it announced (`EnvOp.alloc`), one
+  of its own static objects present at startup (`InitMem`), or one of
+  the units' it can reach. A call in of
   the right shapes (`C.CallInShape`), whose operations take place, and
   whose first argument is no such address is the environment's
   violation (no `InArgs`, `EnvViolation`); one of other shapes is

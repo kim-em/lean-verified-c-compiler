@@ -428,7 +428,7 @@ theorem funBack_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : In
     FunBack m m' := by
   cases h with
   | scalar _ h => exact funBack_ofAbiList h
-  | mem _ ha _ _ _ _ _ h => exact (funBack_ofAbi ha).trans (funBack_ofAbiList h)
+  | mem _ ha _ _ _ _ _ _ h => exact (funBack_ofAbi ha).trans (funBack_ofAbiList h)
 
 theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) : FunBack m m' := by
   cases h with

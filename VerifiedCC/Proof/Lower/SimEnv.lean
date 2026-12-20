@@ -156,7 +156,7 @@ theorem objPos_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InA
     (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | scalar _ h => exact objPos_ofAbiList h hp
-  | mem _ ha _ _ _ _ _ h => exact objPos_ofAbiList h (objPos_ofAbi ha hp)
+  | mem _ ha _ _ _ _ _ _ h => exact objPos_ofAbiList h (objPos_ofAbi ha hp)
 
 theorem objPos_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) (hp : ObjPos m) : ObjPos m' := by
   cases h with

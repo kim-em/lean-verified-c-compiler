@@ -2749,7 +2749,9 @@ C17 makes the execution undefined if the foreign caller uses the value
 (6.9.1p12). <a id="c17-22"></a>*More defined than C17 (6.9.1p12): forbids* replacing such a return with a trap or an unreachable path on the ground that the foreign caller uses the result (the result bits themselves stay arbitrary).
 
 **The boundary.** A structure or union crosses the boundary as
-`AbiVal.agg vs`, its bytes in memory order; where the System V ABI puts
+`AbiVal.agg vs`, its bytes in memory order (but a structure result of a
+call in returned in memory, `retInMem`, which crosses as its object's
+address, an INTEGER value, `Step.retOutMem`); where the System V ABI puts
 them (registers, the stack, a hidden result pointer) is the target's
 business (docs/TARGET-SEMANTICS.md), and both sides agree on the type.
 Passed to the environment (`ToAbi.agg`: an argument of an external call,

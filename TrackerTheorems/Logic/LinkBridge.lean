@@ -111,9 +111,9 @@ theorem inArgs_agree {L L' : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {bod
     (he : L'.enums u = L.enums u) (h : InArgs L m u d body args m₂ vs dest) : InArgs L' m u d body args m₂ vs dest := by
   cases h with
   | scalar hr h => exact .scalar (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact h)
-  | mem hr ha hn hal hres hb hw h =>
+  | mem hr ha hn hal hres hb hw hv h =>
     exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc]; exact hn)
-      (by rw [ht, hc]; exact hal) hres hb hw (by rw [ht, hc, he]; exact h)
+      (by rw [ht, hc]; exact hal) hres hb hw hv (by rw [ht, hc, he]; exact h)
 
 theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     (h : CallAdmits L' E m fa args ops) : CallAdmits L E m fa args ops := by

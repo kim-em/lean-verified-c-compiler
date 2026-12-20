@@ -990,7 +990,7 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     rw [hnc] at hc; cases hc
   | callInUB _ ht _ hops hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ _ (.inr hops) ht
-    rcases hv with ⟨-, hv⟩ | ⟨-, -, -, -, -, -, -, hv⟩
+    rcases hv with ⟨-, hv⟩ | ⟨-, -, -, -, -, -, -, -, hv⟩
     all_goals
       rw [hq] at hv
       simp only [List.map_cons, List.map_nil, hi] at hv
