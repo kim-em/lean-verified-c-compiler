@@ -118,7 +118,7 @@ theorem FnF.step {k r₀ x k' : RExpr} (h : FnF X m (.mk (.var r) t .lvalue lv) 
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     obtain ⟨rfl, rfl⟩ := red_decay_src hr
-    exact ⟨rfl, .op (.src (.inr ⟨_, _, _, rfl, by simp [hb]⟩)), by simp [μ, μl, esz]⟩
+    exact ⟨rfl, .op (.src (.inr (.inl ⟨_, _, _, rfl, by simp [hb]⟩))), by simp [μ, μl, esz]⟩
   | op hk =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩
     · obtain ⟨b', hb', rfl, rfl, rfl⟩ := red_decay_op hk hr

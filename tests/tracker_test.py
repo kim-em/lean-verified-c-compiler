@@ -2275,6 +2275,42 @@ try:
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+    thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
+    # As collect.py records a build of this repository's c/rgb.c (source()).
+    bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
+                driver=[], driver_calls=None)
+    okr_ = dict(name="rgb", kind="classic", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64],
+                defs=[], build=bld_)
+    check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
+          " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record"
+          " or kind, defines (the result's or its build's), include directories, libraries, a generation step, a"
+          " driver, a recipe field not recorded, a source from outside the repository, another source or digest,"
+          " or none recorded, has none",
+          gen.theorem_of(thr_, okr_) is not None
+          and gen.theorem_of(thr_, dict(okr_, bench=["rgb"])) is None
+          and gen.theorem_of(thr_, dict(okr_, record="zlib")) is None
+          and gen.theorem_of(thr_, dict(okr_, kind="software")) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "record"}) is None
+          and gen.theorem_of(thr_, dict(okr_, defs=["-DN=1"])) is None
+          and gen.theorem_of(thr_, dict(okr_, units=["c/other.c"])) is None
+          and gen.theorem_of(thr_, dict(okr_, unit_sha256=["b" * 64])) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "bench"}) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "build"}) is None
+          and all(gen.theorem_of(thr_, dict(okr_, build=dict(bld_, **{f: x}))) is None
+                  for f, x in (("incs", [{"repo": "sdk"}]), ("libs", ["-lm"]), ("gen", [{"repo": "g.sh"}]),
+                               ("flags_str", True), ("driver", [{"repo": "d.c"}]), ("driver_calls", "x"),
+                               ("defs", ["-DN=1"]),
+                               ("sources", [dict(other="rgb.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/x.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/rgb.c", unit="c/rgb.c"), dict(repo="c/x.c", unit="c/x.c")])))
+          and all(gen.theorem_of(thr_, dict(okr_, build={k: v for k, v in bld_.items() if k != f})) is None
+                  for f in bld_))
+    # A workload row's theorem is not a repository classic's: Fib's with no
+    # workload, though every other field (its plain recipe too) is its own.
+    fbld_ = dict(bld_, sources=[dict(repo="f.c", unit="f.c")], defs=["-DN=1"])
+    check("theorem_of: a workload row's theorem is not shown for a result of no workload built by the plain recipe",
+          gen.theorem_of(thf_, dict(okp_, kind="classic", record="repo", build=fbld_)) is not None
+          and gen.theorem_of(thf_, dict(okp_, kind="classic", bench=[], record="repo", build=fbld_)) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
