@@ -112,7 +112,7 @@ theorem strBlock_isSome {u : Nat} (hP : L.units[u]? = some P) {s : String}
 /-- The context of the expression induction, at a continuation. -/
 theorem sctx (hU : UnitsAt fl L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodKAt fl P a B k) : SCtx L a P B :=
   ⟨hU.target, fun x hx => by obtain ⟨b, -, he⟩ := hk.bound x hx; simp [he],
-    fun _ hd hu => resolve_of_used hP hd hu, fun _ hs => strBlock_isSome hP hs⟩
+    fun _ hd hu => resolve_of_used hP hd hu, fun _ hs => strBlock_isSome hP hs, by simp [Linked.comps, hP]⟩
 
 /-! ### Lists of statements -/
 

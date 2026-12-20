@@ -251,7 +251,7 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
     (hst : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp r.1) r.2) m ρ' m') :
     Wrongs L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
-  · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl ⟨inSlice1 rfl (nis_bitExpr hb), ?_⟩⟩
+  · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl (.inl ⟨inSlice1 rfl (nis_bitExpr hb), ?_⟩)⟩
     rintro ⟨r', m', hred⟩
     cases hred with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -513,7 +513,7 @@ end Ite
 /-- A compound literal is not typed (the intake refuses it). -/
 theorem not_srcT_compoundLit {fl : Bool} {Y : Typed.Ctx} {x s ty c l} :
     ¬ SrcTAt Y fl (.mk (.compoundLit x s) ty c l) := by
-  cases fl <;> simp [SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode]
+  cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode]
 
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates

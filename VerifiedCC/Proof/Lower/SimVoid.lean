@@ -110,6 +110,18 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
   | _, _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, _, .unreachable, _, _ => rfl
   | _, _, _, _, _, _, .trap, _, _ => rfl
+  | _, _, _, _, _, _, .assignAgg .., _, _ => rfl
+  | _, _, _, _, _, _, .assign .., ht, hv => by
+    replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
+    simp only [Ast.Expr.ty] at hv
+    have hs := slice_none_of_void hv
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, Typed.isScalar, Typed.tyOf,
+      beq_iff_eq, hs] at ht
+    rcases ht.2 with h | h
+    · obtain ⟨⟨⟨h₁, -⟩, -⟩, h₂⟩ := h
+      rw [← h₂] at h₁; cases h₁
+    · obtain ⟨_, _, _, _, _, _, _, -, -, hty, -⟩ := aggAssignOk_spec h
+      rw [hv] at hty; cases hty
   | _, _, _, _, _, _, .builtin (b := b) .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
@@ -181,7 +193,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
   | _, _, _, _, _, _, .ptrAdd .., ht, hv | _, _, _, _, _, _, .ptrDiff .., ht, hv
   | _, _, _, _, _, _, .logAnd .., ht, hv | _, _, _, _, _, _, .logOr .., ht, hv
   | _, _, _, _, _, _, .addrOf .., ht, hv
-  | _, _, _, _, _, _, .assign .., ht, hv | _, _, _, _, _, _, .compound .., ht, hv
+  | _, _, _, _, _, _, .compound .., ht, hv
   | _, _, _, _, _, _, .ptrCompound .., ht, hv | _, _, _, _, _, _, .incDec .., ht, hv
   | _, _, _, _, _, _, .ptrIncDec .., ht, hv | _, _, _, _, _, _, .fneg .., ht, hv
   | _, _, _, _, _, _, .farith .., ht, hv | _, _, _, _, _, _, .fcmp .., ht, hv
@@ -202,7 +214,7 @@ theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y 
     obtain ⟨⟨⟨⟨-, -⟩, ha⟩, hb⟩, h⟩ := h
     refine h.elim (fun h => ⟨ha, isVoidTy_ty h.1.2, hb, isVoidTy_ty h.2⟩) (fun h => ?_)
     have := h.1.1; rw [slice_none_of_void hv] at this; cases this
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl
     · exact hn h
     · simp only [Typed.expr] at h
@@ -216,6 +228,7 @@ theorem condVoid_kids {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y 
       · exact hn h
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
@@ -232,7 +245,7 @@ expression, so it has no lowered result. -/
 theorem commaVoid_right {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
     (h : SrcTAt Y fl (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)
     simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
     obtain ⟨⟨-, hb⟩, h⟩ := h
@@ -240,5 +253,6 @@ theorem commaVoid_right {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
     have := h.1; rw [slice_none_of_void hv] at this; cases this
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 end VerifiedCC.Proof.Lower

@@ -568,18 +568,90 @@ theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl)
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
 
+/-- A composite type has no slice type. -/
+theorem slice_comp {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.QualType.slice? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at h; subst h
+  simp [Slice.QualType.slice?, Slice.CType.slice?]
+
+/-- **A typed structure assignment** `lv = e` (`Typed.aggAssignOk`): both
+designators are typed. -/
+theorem node'_assignAgg {Y : Typed.Ctx} {fl : Bool} {ty : QualType} {lv e : Ast.Expr} {cf fe : Bool} {rty : QualType}
+    {c : ValueCat} {l : SrcPos} {k : Nat} (h : Typed.node' Y ty (.assign lv (.mk (.conv .lvalue e cf fe) rty c l)) fl = true)
+    (hk : lv.ty.ty = .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.lvalue Y e fl = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe) rty c l) ty fl = true := by
+  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
+  rcases h.2 with h' | h'
+  · exfalso
+    have := h'.1.1.1
+    simp [Typed.isScalar, Typed.tyOf, slice_comp hk] at this
+  · obtain ⟨_, _, _, _, _, _, _, hr, -, -, -, -, -, -, hel, -⟩ := aggAssignOk_spec h'
+    cases hr
+    exact ⟨h.1, hel, h'⟩
+
+/-- **A typed assignment of no structure or union** `lv = rv`: `Typed`'s
+scalar facts (`Typed.aggAssignOk` asks a structure). -/
+theorem node'_assignScalar {Y : Typed.Ctx} {fl : Bool} {ty : QualType} {lv rv : Ast.Expr}
+    (h : Typed.node' Y ty (.assign lv rv) fl = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.isScalar lv = true ∧ Typed.expr Y rv fl = true ∧
+      Typed.tyOf rv = Typed.tyOf lv ∧ Slice.QualType.slice? ty = Typed.tyOf lv := by
+  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h.2 with h' | h'
+  · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
+  · obtain ⟨k, -, -, -, -, -, -, -, hl, -⟩ := aggAssignOk_spec h'
+    exact absurd hl (hk k)
+
+/-- A lowered type is no structure or union. -/
+theorem styOf?_noComp {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf? T t fl = some s) :
+    ∀ k, t ≠ .composite k := by
+  rintro k rfl; rw [styOf?_comp] at h; cases h
+
+/-- The size a structure the slice assigns has (`Slice.copyOk`). -/
+theorem copyOk_size {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs c = true) :
+    ∃ n, C.compSize cs c = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize := by
+  unfold Slice.copyOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨-, h⟩, -⟩ := h
+  split at h
+  · rename_i n hn; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact ⟨n, hn, h⟩
+  · cases h
+
 theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl) (ihr : IH X Y r fl)
+    (ihe : ∀ e cf fe rty c lc, r = .mk (.conv .lvalue e cf fe) rty c lc → IHL X Y e fl)
     (h : Typed.node' Y ty (.assign l r) fl = true) : Succ (rvalueNode X ty (.assign l r) fl) (ValOk ty) := by
-  simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hl, hs, hr, hrl, hty⟩ := h
-  obtain ⟨τ, hτ⟩ := scalar_of hs
-  have hτr : Slice.QualType.slice? r.ty = some τ := hrl.trans hτ
-  rw [rvalueNode]
-  refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOf' hc.T hτ) fun t ht => ?_
-  subst ht
-  refine Succ.bindVal (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
-  refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  exact Succ.pure (valOk_sty (hty.trans hτ) _)
+  simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
+  obtain ⟨hl, h | h⟩ := h
+  · simp only [Bool.and_eq_true, and_assoc, beq_iff_eq] at h
+    obtain ⟨hs, hr, hrl, hty⟩ := h
+    obtain ⟨τ, hτ⟩ := scalar_of hs
+    have hτr : Slice.QualType.slice? r.ty = some τ := hrl.trans hτ
+    rw [rvalueNode_assign fun _ hcomp => by rw [slice_comp hcomp] at hτ; cases hτ]
+    refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOf' hc.T hτ) fun t ht => ?_
+    subst ht
+    refine Succ.bindVal (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+    exact Succ.pure (valOk_sty (hty.trans hτ) _)
+  · -- A structure assignment: the two designators' addresses, then the copy.
+    unfold Typed.aggAssignOk at h
+    split at h
+    · rename_i e cf fe rty c lc
+      split at h
+      · rename_i k hk
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨⟨he, hsh⟩, hok⟩ := h
+        have hty : ty.ty = .composite k := by
+          unfold Slice.aggAssignShape at hsh; rw [hk] at hsh; split at hsh
+          · rename_i _ _ _ _ h1 h2 _ _; cases h2; simp only [Bool.and_eq_true, beq_iff_eq] at hsh
+            rw [h1, hsh.1.1.1.1]
+          · cases hsh
+        obtain ⟨n, hn, -, -⟩ := copyOk_size hok
+        rw [rvalueNode_assignAgg hk (by rw [hc.P]; exact hok)]
+        refine Succ.bind (ihl hl) fun _ _ => Succ.bind (ihe e cf fe rty c lc rfl he) fun _ _ => ?_
+        rw [hk, C.objSize, hc.P, hn]
+        exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_none (slice_comp hty))
+      · cases h
+    · cases h
 
 theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k l r ct a b} (ihl : IHL X Y l fl) (ihr : IH X Y r fl)
     (h : Typed.node' Y ty (.compoundAssign op k l r ct a b fe) fl = true) :

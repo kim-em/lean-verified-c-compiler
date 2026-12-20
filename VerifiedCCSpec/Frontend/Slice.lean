@@ -143,9 +143,23 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
-  `__builtin_mul_overflow`.
-  Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating or compound literals, bit-fields, a pointer-to-integer
+  `__builtin_mul_overflow`; and structure assignment `l = r`
+  (`aggAssignShape`), where its value is discarded, in its place (the
+  whole full expression, or on a path from its root through successive
+  comma operands and casts to `void`, a comma whose right operand is a
+  structure assignment having the structure's type and so being refused
+  by its type, `(0, x = y)` and `(void)(0, x = y)`, with operands of
+  the elaborated node forms `ExprNode.noEffect` allows: no store, call
+  (whatever its body does), builtin (even a pure one) or `volatile` read,
+  `__builtin_expect` and `__builtin_constant_p` being elaborated away
+  before, #358; `checkAggPlaced`), of a structure
+  of 1 to `maxCopySize` bytes with no padding byte whose members at any
+  depth are only of integer, pointer, nonempty array or such structure
+  types, none a bit-field or volatile (`copyOk`), from the lvalue
+  conversion of a designator of the same type.
+  Not: another assignment or lvalue conversion of a structure or union
+  (a copy: a structure's value used, passed, returned or initialising an
+  object), floating or compound literals, bit-fields, a pointer-to-integer
   conversion retained in a static initializer (`checkStaticInit`; the
   conversions between pointers and integers are in since #440 PR 3b,
   `ptrToIntConv`, `intToPtrConv`),
@@ -1678,6 +1692,40 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
     | _ => ok
   | _ => ok
 
+/-- The shape of a structure assignment of the slice (`checkExpr`): `l =
+r` of a structure or union type, the right operand the lvalue
+conversion of a designator `e`, all four of the same entry of the unit's
+table (C17 6.5.16.1p1: compatible types, which the frontend gives one
+entry), neither designator volatile (`C.Red.assignAgg` and
+`C.Red.loadAgg` have no rule for a volatile one). That the entry is one
+the slice assigns is `checkAggAssign`'s. -/
+def aggAssignShape (ty : QualType) (l e : Expr) (rty : QualType) : Bool :=
+  match ty.ty, l.ty.ty, e.ty.ty, rty.ty with
+  | .composite c, .composite c₁, .composite c₂, .composite c₃ =>
+    c == c₁ && c == c₂ && c == c₃ && !l.ty.quals.volatile && !e.ty.quals.volatile
+  | _, _, _, _ => false
+
+/-- A structure or union assignment: an `.assign` node of a structure or
+union type (`checkExpr` admits it where its value is discarded). -/
+def isAggAssign (ty : QualType) : ExprNode → Bool
+  | .assign .. =>
+    match ty.ty with
+    | .composite _ => true
+    | _ => false
+  | _ => false
+
+/-- Why the value of a structure assignment is refused. -/
+def aggValueMsg : String :=
+  "the value of a structure assignment is used; the slice admits one only where its value is discarded (as a statement, a for loop's third clause, the left operand of a comma, or cast to void)"
+
+/-- Why a structure assignment of another shape is refused. -/
+def aggShapeMsg : String :=
+  "a structure or union assignment between different or volatile types is outside the slice"
+
+/-- Why a structure assignment from a value that is no lvalue is refused. -/
+def aggRhsMsg : String :=
+  "a structure or union assignment whose right operand is not an lvalue (a call's result, a conditional, a comma, a cast or another assignment) is outside the slice"
+
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
@@ -1708,6 +1756,10 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
         if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
+        -- A structure assignment, only where its value is discarded; its
+        -- operands are `checkNode`'s.
+        else if isAggAssign ty node then
+          (if discarded then checkNode loc ty node else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty ++ refusedOpWhy loc ty node
   | .mk node ty _ loc, discarded, true =>
     match node with
@@ -1727,6 +1779,8 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
         if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome then checkNode loc ty node true
+        else if isAggAssign ty node then
+          (if discarded then checkNode loc ty node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
 
 def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := false) → Result
@@ -1797,7 +1851,20 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .comma a b, fl =>
     checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
-  | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+  | .logAnd a b, fl | .logOr a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+  -- A structure assignment (`aggAssignShape`; whether the slice assigns the
+  -- structure is `checkAggAssign`'s): its operands are designators, the
+  -- right one under its lvalue conversion, which is checked here, not as
+  -- a value of the structure type.
+  | .assign a b, fl =>
+    match ty.ty with
+    | .composite _ =>
+      match b with
+      | .mk (.conv .lvalue e _ _) rty _ _ =>
+        if aggAssignShape ty a e rty then checkExpr a (floats := fl) ++ checkExpr e (floats := fl)
+        else reject "slice.type" loc aggShapeMsg
+      | _ => reject "slice.type" loc aggRhsMsg
+    | _ => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
   | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
@@ -3204,6 +3271,79 @@ are of `compShallowOk`. -/
 def compOk (cs : Array Composite) (c : Nat) : Bool :=
   deepAll cs (compShallowOk cs) c
 
+/-! ### Structure assignment (the aggregates unblocker's PR B)
+
+A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
+`C.Red.assignAgg`) is in the slice for the structures whose bytes it
+copies unchanged: those with no padding byte (`C.PadAt`) at any depth, so
+that `C.PadStore`, which lets a padding byte take any value on the store
+(C17 6.2.6.1p6), stores the value's bytes as they are, and the lowered
+byte copy is the store. -/
+
+/-- The largest structure an assignment of the slice copies, in bytes,
+the bound of `__builtin_memcpy`'s constant size (`memcpySize?`): the
+lowered copy is one instruction, unrolled into 8-byte pieces and a tail
+of 1-byte pieces. -/
+def maxCopySize : Nat := 4096
+
+/-- A type whose objects have no padding byte and no volatile part, and
+whose layout is known (`C.LaidOut`), for a structure assignment
+(`copyOk`): an integer or pointer type; an array of a fixed, nonzero
+number of such elements, not volatile; or a complete structure (no
+union) of at most `maxCopySize` bytes without a flexible array member or
+bit-fields, whose members are of such types, not volatile, each with its
+storage size (`C.layoutSize`), and cover every byte of its size. The
+bound is checked at each structure before its bytes are, and an array of
+no element (a GNU zero-length array) is refused, so each structure the
+check visits is at most `maxCopySize` bytes, its byte walk scanning its
+members for each byte. `fuel` bounds the depth of structures within
+structures: a structure met with no fuel left is refused (`false`), so
+running out narrows the slice and admits nothing. `copyOk` gives it
+`cs.size + 1`, the number of entries of the table plus one: a
+well-formed table (acyclic in by-value containment, the only edges
+`copyTyOk` follows, as every table the frontend builds is: a structure
+cannot hold itself, though it may hold a pointer to itself, C17
+6.7.2.1p3) nests structures at most `cs.size` deep,
+so no such table exhausts it. Floating, enumerated, complex and atomic
+members, and nested unions, are refused. -/
+def copyTyOk (cs : Array Composite) : Nat → CType → Bool
+  | _, .int _ | _, .pointer _ => true
+  | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs fuel t
+  | fuel + 1, .composite c =>
+    match cs[c]? with
+    | some d =>
+      !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
+        d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
+          (VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty).isSome && copyTyOk cs fuel mb.type.ty) &&
+        (List.range d.size).all (fun o => d.members.any (fun mb => decide (mb.offset ≤ o) &&
+          match VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty with
+          | some s => decide (o < mb.offset + s)
+          | none => false))
+    | none => false
+  | _, _ => false
+termination_by fuel t => (fuel, sizeOf t)
+
+/-- A structure the slice assigns (`checkAggAssign`): of the slice
+(`compOk`), with no padding byte, volatile part or union at any depth
+(`copyTyOk`), of a size from 1 to `maxCopySize` bytes. -/
+def copyOk (cs : Array Composite) (c : Nat) : Bool :=
+  compOk cs c &&
+    (match VerifiedCC.C.compSize cs c with
+    | some n => decide (0 < n) && decide (n ≤ maxCopySize)
+    | none => false) &&
+    copyTyOk cs (cs.size + 1) (.composite c)
+
+/-- The left operand `l` of an assignment: if it is a structure or union,
+the structure is one the slice assigns (`copyOk`; the operands' shape is
+`checkExpr`'s). -/
+def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
+  match l.ty.ty with
+  | .composite c =>
+    if copyOk cs c then ok else
+      reject "slice.type" loc
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+  | _ => ok
+
 /-- The bound of member offsets, exclusive (an implementation limit, as
 `Bounds.maxObjSize` is of objects): the lowering adds the offset to the
 structure's address as a 64-bit integer. -/
@@ -3346,8 +3486,9 @@ def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
       checkPtrComp cs loc a ++ checkPtrComp cs loc b ++ compExpr cs a ++ compExpr cs b
   | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ =>
+  | .comma a b | .compoundAssign _ _ a b _ _ _ _ =>
       compExpr cs a ++ compExpr cs b
+  | .assign a b => checkAggAssign cs loc a ++ compExpr cs a ++ compExpr cs b
   | .cond c a b => compExpr cs c ++ compExpr cs a ++ compExpr cs b
   | .call fn args _ _ => compExpr cs fn ++ compArgs cs args
   | .builtin _ args _ _ => compArgs cs args
@@ -4183,10 +4324,82 @@ def d72List (cs : Array Composite) : List Expr → Result
   termination_by structural x => x
 end
 
+/-! ### The place of a structure assignment (the aggregates unblocker's PR B)
+
+A structure assignment's whole store (`C.Red.assignAgg`) and whole read
+(`C.Red.loadAgg`) cover every byte of their objects, whatever members
+they hold, and the semantics finds the store in conflict with an
+unsequenced access to any of those bytes, and the read with an
+unsequenced write to any of them: also to another member of a union
+holding the structure, reached through a pointer, where C17 has distinct
+objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
+(6.5.2.2p10; `fullChecks`' call-order check does not relate a whole
+access to a named automatic object whose address the function never
+takes to that object's members). The slice admits a structure assignment
+only where no access is unsequenced with its store and no write with its
+read: as the whole of its full expression, or on a path from its root
+through successive comma operands (the right one only under a cast to
+`void`: a comma whose right operand is a structure assignment has the
+structure's type, which `checkExpr` refuses, `slice.type`) and operands
+of casts to `void`
+(`aggPlaced`; `(0, (void)(x = y))` is admitted), its own operands of
+the node forms `ExprNode.noEffect` allows (no store, call (whatever its
+body does), builtin (even a pure one) or `volatile` read, a syntactic
+allowlist on elaborated nodes, stricter than having no side effect;
+`__builtin_expect` and `__builtin_constant_p` are elaborated away
+before it, so an effect in a dropped hint argument is not seen, #358),
+so they are value computations, sequenced before its store (6.5.16p3), and the comma's
+other operand is sequenced with it (6.5.17p2). Its whole read may still
+be unsequenced with its operands' other reads (`out[p->b.i & 1u] =
+p->a`), which the semantics does not find in conflict either. -/
+
+/-- A node of the forms a structure assignment's operands may have: no
+store, call, builtin or read of a volatile object (C17 5.1.2.3p2), by its
+form alone, so a call or builtin with no side effect is excluded too;
+its operands are `Expr.anyNode`'s. -/
+def ExprNode.noEffect : ExprNode → Bool
+  | .conv .lvalue e _ _ => !e.ty.quals.volatile
+  | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType ..
+  | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .arith .. | .cmp ..
+  | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .comma .. | .cond .. => true
+  | _ => false
+
+/-- A structure or union assignment, by its left operand's type. -/
+def ExprNode.isAggAssign : ExprNode → Bool
+  | .assign a _ =>
+    match a.ty.ty with
+    | .composite _ => true
+    | _ => false
+  | _ => false
+
+mutual
+/-- Each structure assignment of a full expression is in its place: the
+whole expression, an operand of a comma in place, or the operand of a
+cast to `void` in place, with operands of the node forms
+`ExprNode.noEffect` allows; none is elsewhere. -/
+def Expr.aggPlaced : Expr → Bool
+  | .mk node _ _ _ => ExprNode.aggPlaced node
+
+def ExprNode.aggPlaced : ExprNode → Bool
+  | .comma a b => Expr.aggPlaced a && Expr.aggPlaced b
+  | .conv .toVoid e _ _ => Expr.aggPlaced e
+  | .assign a b =>
+    if ExprNode.isAggAssign (.assign a b) then
+      !Expr.anyNode (fun n => !ExprNode.noEffect n) a && !Expr.anyNode (fun n => !ExprNode.noEffect n) b
+    else !ExprNode.anyKid ExprNode.isAggAssign (.assign a b)
+  | n => !ExprNode.anyKid ExprNode.isAggAssign n
+end
+
+/-- A full expression's structure assignments are in place (`aggPlaced`). -/
+def checkAggPlaced (e : Expr) : Result :=
+  if Expr.aggPlaced e then ok else
+    reject "slice.expr" e.loc
+      "a structure assignment inside a larger expression (other than on a path of comma operands and casts to void from the full expression's root), or with an operand holding a store, a call, a builtin or a volatile read: its whole store and read could be unsequenced with another access to the structure's bytes, which the semantics treats as a conflict where C17 may not (docs/C-SEMANTICS.md, decision 72)"
+
 /-- The decision-72 refusals of a full expression: those of its parts
-(`d72Expr`) and those of the whole (`fullChecks`). -/
+(`d72Expr`) and those of the whole (`fullChecks`, `checkAggPlaced`). -/
 def d72Full (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
-  d72Expr cs e ++ fullChecks cs addr e
+  d72Expr cs e ++ fullChecks cs addr e ++ checkAggPlaced e
 
 mutual
 /-- The decision-72 refusals of the full expressions of a statement:
