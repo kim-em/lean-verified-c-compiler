@@ -2362,7 +2362,8 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
-collects the candidate pairs of those (`Driver.CLinkCheck.memberPairs`)
+collects the candidate pairs of those (`Driver.CLinkCheck.candidate`,
+following member types by `memberPairs`)
 and compares them (`Linked.CompatTy`, `C.CompMatch`): by tag and kind,
 and, where both are complete, member by member, by names, offsets,
 bit-field layouts and types compatible by the model's rules
@@ -9293,12 +9294,12 @@ behaviour of the units, so the safe-program corollary can apply.
 return without the announcement) the returned address is rebuilt from
 the candidate blocks live and exposed at the return (`C.OfAbi.ptr`,
 `Mem.IntToPtr`). With none, as in `unannounced_no_provenance`, whose
-memory has no block, the pointer has empty provenance and its
-dereference is undefined in the model, although `x` is live and the
+memory has no block, the pointer has empty provenance and an access
+through it (the load of `*p`, not `&*p`) is undefined in the model, although `x` is live and the
 pointer valid in C (6.2.4p2, 6.5.3.2p4): a restriction of the guarantee
 (restriction 8 (d)), not undefined behaviour of the program. The
 guarantee ends at the first use the model's pointer cannot support,
-such as that dereference, not at the return: in `int *p = get(); tick(); return *p;` the call of `tick`
+such as that access, not at the return: in `int *p = get(); tick(); return *p;` the call of `tick`
 and its events come first, and a caller that discards `get()`'s result
 need never leave the guarantee. An exposed
 neighbour that ends at the address gives it one-past provenance, which
@@ -9839,15 +9840,16 @@ template rather than through an operand. Two cases:
   the address it gives back does not get `s`'s provenance in the
   semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
   which finds only exposed objects (an earlier conversion of `&s` to an
-  integer, C17 6.3.2.3p6, exposes `s` in the model's provenance rules,
-  `Mem.PtrToInt`; the output is then rebuilt to `s` where `s` is the
+  integer through `Mem.PtrToInt`, `(uintptr_t)&s`, C17 6.3.2.3p6,
+  exposes `s` in the model's provenance rules, where a conversion to
+  `_Bool`, `Conv.toBool`, which only tests the pointer, does not; the output is then rebuilt to `s` where `s` is the
   only candidate, and where an exposed object ends at `s`, to an
   ambiguity, `.amb`, which a use that needs a block can resolve to one of
   the two, while `p + 0` keeps it, `Mem.PtrAdd.ambZero`, and `if (p)`
   tests it without choosing, `Mem.ptrTruth`), so `p` does not designate
   `s` (at most it is one past an exposed neighbour that ends there,
-  restriction 8 (d)), and dereferencing it to reach `s` is
-  undefined in the semantics, although it is `s` in
+  restriction 8 (d)), and a load or store through it to reach `s` is
+  undefined in the semantics (`&*p` accesses nothing), although it is `s` in
   the compiled program. Such a program is not covered past that use
   (restriction 15).
 

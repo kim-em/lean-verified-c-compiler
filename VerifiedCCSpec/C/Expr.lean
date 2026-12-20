@@ -1112,9 +1112,10 @@ frontend replicates gives `.store` steps of the same expression, at the
 same source position (`[0 ... 1] = i`; which elements keep one is
 `Slice.lean`'s *GNU range designators without a temporary*), so the
 model evaluates it once and holds the value for each of them. A string
-literal over a range gives string steps instead (`Red.litString`), with
-no expression to share, and an expression the frontend deems effectful
-gets a temporary (`RangeTemp`). Two expressions written separately differ in their
+literal that initialises an array element of the range (C17 6.7.9p14,
+p15) gives string steps instead (`Red.litString`), with no expression to
+share, and a range the frontend gives a temporary (`RangeTemp`; when it
+does is in the same section) has no replicated expression. Two expressions written separately differ in their
 positions (`Expr.loc`), but terms the frontend synthesizes at the default
 position can be equal without a range, and are shared too, with no change
 in value. -/

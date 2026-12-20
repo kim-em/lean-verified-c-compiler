@@ -3991,7 +3991,7 @@ Steps:
   trace matcher erases that access only at a PC the table records, of
   the operand width the table records and of an access kind the
   instruction makes, at the address the TSO step reports (6.2), not as an ordinary access and not as a volatile event,
-  and that the instruction is the source step's atomic access at that
+  and that a committing access is the source step's atomic access at that
   address (the inline flag lowering's too, an atomic store or exchange
   of the flag's byte) is a simulation obligation of the per-thread
   proof (7.2), not something the matcher sees. **Each entry is
@@ -4872,10 +4872,12 @@ statements are stated the same way, over thread-tagged events:
   operand, at the address the TSO step reports, and the width the
   table records, of a kind the checked instruction makes). **The
   matcher does not see the source atomic access**, which makes no
-  event; that the erased span is the one the source step used, and so
-  never an access to another object, is a **simulation
-  obligation** of the per-thread proof (7.2), which relates each inline
-  atomic instruction to its source atomic step and their spans (5.2),
+  event; that the erased span is the one the source step used (for a
+  committing access; a retry loop's sample load or failed attempt is
+  7.1's separate retry obligation), and so never an access to another
+  object, is a **simulation obligation** of the per-thread proof (7.2),
+  which relates each inline atomic instruction to its source atomic
+  step and their spans (5.2),
   so the matcher checks the PC, the span's width and the access kind
   against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s

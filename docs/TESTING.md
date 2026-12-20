@@ -531,10 +531,11 @@ them, `sizeof`, integer suffixes).
    `launch-fail`, an interpreter's `invalid` or `interp-error`, or step
    8's verdicts on a sanitizer build: `invalid` when it does not build,
    reports an error or has an observation that is not permitted, and
-   `launch-fail` when it cannot be started). Otherwise, both programs
-   are first checked for an abnormal run (a timeout or a death by a
-   signal): one on either path is a `disagree` before any observation
-   is compared (a corpus file has further rules, *Corpora*).
+   `launch-fail` when it cannot be started). Otherwise, each tested path
+   that ran (the compiled program, and the delivered one unless
+   `--no-deliver`) is first checked for an abnormal run (a timeout or a
+   death by a signal): one on any of them is a `disagree` before their
+   observations are compared (a corpus file has further rules, *Corpora*).
    Then a compiled or delivered program with an
    observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes

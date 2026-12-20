@@ -64,9 +64,12 @@ the volatile accesses (`Abi.AccsMatch`).
   premises hold in the memory after them, so a call whose own read
   shares its callee can make it a target
   (`C.SemTestsCallInVis.callIn_after_reads`). It is the environment's
-  violation (`envBad`) when some outcome of its operations (one way of
-  placing what their reads expose; outcomes can differ in which
-  function an address holds) gives a case of `C.EnvViolation`. It goes
+  violation (`envBad`, `C.EnvViolation`) when its shape holds before its
+  operations and they are themselves a violation (`C.Mem.EnvBadOps`), or
+  when some permitted outcome of them (one way of placing what their
+  reads expose; outcomes can differ in which function an address holds)
+  has the shape after them and fails the contract, target, arguments or
+  stack there. It goes
   wrong at placement (`envPlaceUB`) under that rule's premises: among
   them, the contract and the target judged in the memory before the
   operations (`C.ContractOK`, `C.EnvRespOK`), a read that fails at exposure or closure
@@ -217,9 +220,11 @@ structure Iface where
   `struct S`, with `S` incomplete in its unit, beside another unit's use
   of `s`. The environment's block is aligned to every declaration's
   alignment (`C.InitBlock.objEnv`), the incomplete ones included
-  (`LinkLoaded.declsFit`), and is a positive whole number of elements of
-  each (`objEnv`, for an element of scalar size; `1`
-  otherwise, as `volsOf` reads it). `LinkLoaded.volsFit` asks a row's
+  (`LinkLoaded.declsFit`), and has a positive size, a multiple of each
+  such declaration's element size when that is a scalar size
+  (`objEnv`, `C.scalarSize`; for any other element, a row of
+  `int rows[][2]`, say, `objEnv` asks no multiple and the row records
+  `k = 1`). `LinkLoaded.volsFit` asks a row's
   `k` of the symbol's size only for a row whose label `objs` does not
   list and whose symbol has an address, when it compares that extent
   with a volatile object of another label at an address (`volsFit`'s
@@ -863,8 +868,8 @@ trust the symbol table, the loader assumption asks of each such object
   length whose element has one, `1` otherwise, as `objAlignsOf` records
   it): the
   symbol table does not give its extent, which `C.InitBlock.objEnv`
-  makes a positive whole number of elements (Codex's sixth and seventh
-  reviews). Unlike the first item, which every `VolExtent.elems` entry
+  makes positive and, for a scalar element, a multiple of its size
+  (Codex's sixth and seventh reviews). Unlike the first item, which every `VolExtent.elems` entry
   must meet directly, this asks nothing of an object of `F.objAligns`
   that no volatile object at an address is compared with (a symbol of
   size zero passes when the interface has no volatile object).

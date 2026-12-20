@@ -11,7 +11,9 @@ object check without a built lean-cc, and the French-diagnostics
 control when gcc gives no French diagnostics. And without a compiler
 with -ftrivial-auto-var-init, the init guard's run-to-run variation
 test prints SKIP, and its later test (a delivered program that
-crashes) prints no line at all.
+crashes) prints no line at all. Some aggregate checks include subcases
+only where the host has the tool (clang's live diagnostics, under
+shutil.which("clang")), and print their usual PASS line without them.
 
 Usage: python3 -I harness_test.py
 """

@@ -858,8 +858,10 @@ design note before its first PR*.
   `alloca` compiler slice (its allocation sequence), after their C
   semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
-  arithmetic, exact-page boundaries, a request within the allocation
-  size domain, where the source block fits (`Block.Fits`: `vlaAlign al +
+  arithmetic, exact-page boundaries, a request that the source
+  semantics allocates (`Step.vlaAllocV`'s premises, `VlaSizeOk` and a
+  consistent placement, and the `alloca` rule's), whose size bound is
+  the fresh block's (`Block.Fits`: `vlaAlign al +
   vlaBytes n ≤ addrBound` for a VLA, whose alignment `al` may be
   stronger than 16, and `allocaAlign + vlaBytes n ≤ addrBound`, that is
   `16 + vlaBytes n`, for `alloca`; outside it a hand-built request such

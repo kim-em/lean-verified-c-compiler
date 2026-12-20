@@ -1407,7 +1407,11 @@ Which accesses make events is the
 profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)):
 the initialisation of a volatile structure or union object, for one,
-makes none yet. *Matching* below has no case for
+zeroes it with no event (`Step.initAgg`), and a scalar member's store
+is an event only when the member's own type is volatile
+(`Step.initVol`: the enclosing object's qualifier is not inherited,
+`subobject`); a structure or union member's store there has no rule
+(`Step.initStore`, `volAbove`). *Matching* below has no case for
 `volRMW`, so no machine event matches it; the intake refuses every
 atomic operation (`slice.atomic`). An ordinary and a volatile access
 can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target

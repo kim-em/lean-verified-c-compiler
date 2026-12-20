@@ -1695,13 +1695,14 @@ may judge by its arguments). Otherwise the frontend replicates `x` over
 the range, and the list's later designators then override it as
 `ITree.setAt` does (C17 6.7.9p19 for ordinary designators): an
 expression gives a store of the same elaborated `x`, at the same
-position, at each element left to it, and a string literal a string
-step (`InitStep.string`), split into a store per code unit at an
-element a later designator writes into; a later designator into an
+position, at each element left to it, and a string literal that
+initialises an array element (C17 6.7.9p14, p15; the frontend's
+`stringInitFor?`) a string step (`InitStep.string`), split into a store
+per code unit at an element a later designator writes into; a later designator into an
 element the range initialised from a whole aggregate expression is
 refused (`unsupported.init-override`). So in the initialiser of an
-automatic object's declaration a replicated expression store is evaluated once per element (the steps
-below; a compound literal's pending stores of one term share one
+automatic object's declaration a replicated expression store is
+evaluated once per element (the steps below; a compound literal's pending stores of one term share one
 evaluation instead, `Red.litHold`, and a static object's initialiser
 has only constant expressions and string literals, C17 6.7.9p4). GCC's
 documentation promises only that its side effects happen once; GCC can

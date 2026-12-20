@@ -660,7 +660,8 @@ the target of its simulation).
   proof maps each `Mx` response's operations to flat ones that are
   permitted or bad (`Cfg.EnvResp ∨ Cfg.EnvRespBad`, `resp_widen`,
   `Proof/Select/Correct.lean`); whether an event carrying them is a
-  violation is left to the step's shape premises.
+  violation is `Cfg.EnvWrong`'s, by the event's shape and control-stack
+  premises (a pending external call for a return or an `envStep`).
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,

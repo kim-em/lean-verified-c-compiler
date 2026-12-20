@@ -2433,9 +2433,9 @@ compiler detection, and each is tested:
   (Autoconf's last check before its error in `config.log`, CMake's
   "simple test program" output, Meson's sanity check) must show the
   slice's refusal of the tool's own test program (lean-cc's `outside the
-  slice` diagnostic for a `.c` file, with a current `[slice.…]`
-  identifier and no stale numbered one such as `[slice2.…]`: `check` in
-  `tests/driver/probes.sh`). Where a tool runs
+  slice` diagnostic for a `.c` file, with an identifier of the current
+  `[slice.…]` format and none with an old numbered prefix such as
+  `[slice2.…]`: `check` in `tests/driver/probes.sh`). Where a tool runs
   `--version`, its log must contain lean-cc's version banner. The probe
   projects fail when their feature checks fail (the header check,
   `check_c_source_compiles`, `has_argument`), and each is first configured

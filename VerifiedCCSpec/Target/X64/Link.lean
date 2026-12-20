@@ -238,11 +238,12 @@ reads the table (`Linked.vols`): since abi-match PR C2c the open
 semantics has no volatile-access gate, and the volatile accesses at the
 target are related to the source's `C.Event.vol` events by
 `Abi.AccsMatch`, so a dropped entry changes no step
-(docs/TARGET-SEMANTICS.md, *The table*). There the static volatile
-ranges (`Open.volRangesOf`) decide which accesses may be skipped (those
-touching none) and which give `forbidden`; an access matched to a
-volatile event may lie outside them (an automatic volatile object's,
-`AbiTests.evMatch_vol_read_outside`).
+(docs/TARGET-SEMANTICS.md, *The table*). There an access left unmatched
+to a volatile event may be skipped if it touches none of the static
+volatile ranges (`Open.volRangesOf`), and ends the block with
+`forbidden` if it touches one; an access matched to a volatile event
+may lie inside them (`AbiTests.evMatch_rmw`) or outside them (an
+automatic volatile object's, `AbiTests.evMatch_vol_read_outside`).
 `AccsMatch` has no case for a volatile atomic exchange's one
 `C.Event.volRMW`, so no machine event matches it; the intake refuses
 every atomic operation (`slice.atomic`). -/

@@ -774,8 +774,9 @@ which refuses a link whose units all appear discarded
 symbols of units with internal linkage only) or whose apparent discards
 no unit's local anchor witnesses (`discardUnwitnessed`), rather than
 let it through as one that checks nothing; and before the comparison,
-whose ELF reader refuses an image with no `SHT_SYMTAB` section
-(`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
+so an image with no `SHT_SYMTAB` section is refused
+(`Elf.Error.noSymtab`) only when the comparison runs, not in these two
+cases. Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
