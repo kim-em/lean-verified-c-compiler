@@ -1687,7 +1687,7 @@ theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
   -- `float` and `double`, unqualified (#869): `SigTy`'s floating case.
   | float k =>
-    refine ⟨?_, hf, .inr (.inr (.inr (.inr ⟨k, rfl⟩)))⟩
+    refine ⟨?_, .inr (.inr (.inr (.inr (.inr ⟨k, rfl⟩))))⟩
     cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h
     all_goals first
       | (rename_i hp; rw [plain_iff.1 hp]; exact sliceQuals_empty)
