@@ -8,6 +8,7 @@ import VerifiedCCSpec.Sem.MatchSim
 import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
+import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
 import VerifiedCCSpec.C.SmallGaps

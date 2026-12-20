@@ -48,15 +48,6 @@ open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Formats -/
 
-/-- The format of the floating type `k` on the target: `none` for a
-format the dialect has no values of (`long double`'s on the default
-target, x87 extended, or binary128 on AArch64). -/
-def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
-  match T.floatFormat k with
-  | .binary32 => some .f32
-  | .binary64 => some .f64
-  | _ => none
-
 /-- The format of a floating type's ABI value (the floats slice, the
 ABI): its format, for `float` and `double` (class SSE, psABI §3.2.3);
 none for `long double`, by the slice's policy (PLAN.md: `long double`

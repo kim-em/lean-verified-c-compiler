@@ -857,7 +857,7 @@ outside the fragment, not given a different meaning.
   so `atomic_thread_fence(1 / n ? memory_order_acquire :
   memory_order_relaxed)` with `n == 0` divides by zero before the fence.
 - **Scalar `_Atomic` types the sequential rules do not lay out or
-  step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
+  step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Layout.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration,
   **wherever it appears**, a declaration with no atomic operation
   included (its object still needs a layout), though the frontend emits
