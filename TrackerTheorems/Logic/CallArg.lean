@@ -214,11 +214,10 @@ end
 
 /-! ### Memories that keep the caller's -/
 
-/-- The variables of `X` read alike in a memory that keeps `m`, whose
-blocks they are below. -/
-theorem readsAlike_of_keeps {X : Ctx} {m M : Mem} (hX : ∀ r b, refBlock X r = some b → b < m.next) (hk : Keeps m M) :
-    ReadsAlike X M m :=
-  readsAlike_of_blocks fun r b hr => hk.old b (hX r b hr)
+/-- The pure expressions of `X` read alike in a memory that keeps a
+fresh `m` (`Keeps.liveAlike`). -/
+theorem readsAlike_of_keeps {X : Ctx} {m M : Mem} (hf : Mem.Fresh m) (hk : Keeps m M) : ReadsAlike X M m :=
+  hk.liveAlike hf
 
 /-! ### What a caller assumes of the callee -/
 
@@ -447,7 +446,7 @@ source, in a continuation not in an `asm` (`NotAsm`), with `f`'s
 designator resolving to `bf` and `g`'s to `bg`, `g`'s arguments having
 the values `vs` (`argVals`) and `g` meeting `CalleeSpec` for its
 return value `w` in every memory that keeps `m₀` (`hI`), from a sound
-memory `m₀` the caller's variables are in (`hX`), every execution makes
+memory `m₀`, every execution makes
 the call of `g` and reaches the call of `f` ready to be made, its
 argument `w`, in a sound memory that keeps `m₀`. -/
 theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop}
@@ -457,15 +456,14 @@ theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
     {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int} {vs : List Val} {c : ExprCont} {kk : Cont}
     {stk : List Frame} {m₀ : Mem}
     (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs (.int w)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
-    (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
-    (hbf : refBlock ⟨L, a⟩ r = some bf) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hok₀ : MemOK m₀) (hbf : refBlock ⟨L, a⟩ r = some bf) (hbg : refBlock ⟨L, a⟩ rg = some bg)
     (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) :
     Exec L E log (fun s => ∃ M fpa, Keeps m₀ M ∧ MemOK M ∧ Reads fpa ∧
         s = .expr (ready1 r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty bf w fpa) c kk a stk M)
       (.expr (.src (call1E r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty cat l)) c kk a
         stk m₀) := by
   have hpv : ∀ {M}, Keeps m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
-    rw [argVals_alike (readsAlike_of_keeps hX hk)]; exact hv
+    rw [argVals_alike (readsAlike_of_keeps hok₀.fresh hk)]; exact hv
   refine exec_calls_stop (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M k => (Keeps m₀ M ∧ MemOK M) ∧
       Call1C ⟨L, a⟩ M r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k)
@@ -512,10 +510,8 @@ theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
       · exact (hff.not_plugRet_hole hpr₁).elim
       obtain ⟨he, rfl⟩ := plugRet_hole hpr₂
       cases he
-      have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M.next := fun x b hb =>
-        Nat.lt_of_lt_of_le (hX x b hb) hk.next_le
       refine .done (.inr ⟨M', _, rfl, ⟨⟨hk.trans hk', hok'⟩,
-        .op (hff.alike (readsAlike_of_keeps hX' hk')) (.val (reads_settleCall hfr))⟩, ?_⟩)
+        .op (hff.alike (readsAlike_of_keeps hk.fresh hk')) (.val (reads_settleCall hfr))⟩, ?_⟩)
       simp [μc, μ, μl]
 
 /-! ### An assignment whose right operand is not pure -/
@@ -919,7 +915,7 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
   have hgl : Good ⟨L, a⟩ m₀ lhs := by
     obtain ⟨r, t, l, he, hb, -⟩ := hl.var
     subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
-  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hX hk
+  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hok₀.fresh hk
   have hpv : ∀ {M}, Keeps m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
     rw [argVals_alike (hRA hk)]; exact hv
   have hpx : ∀ {M}, Keeps m₀ M → pureVal ⟨L, a⟩ M p = some x₀ := fun hk => by
@@ -1066,9 +1062,7 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
         · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₃ hpp; cases he₀
         obtain ⟨he, rfl⟩ := plugRet_hole hpr₄
         cases he
-        have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M'.next := fun x b hb =>
-          Nat.lt_of_lt_of_le (hX x b hb) hk.next_le
-        have hra := readsAlike_of_keeps hX' hk₂
+        have hra := readsAlike_of_keeps (X := ⟨L, a⟩) hk.fresh hk₂
         refine .done (.inr ⟨M₂, _, rfl, ⟨M₂, ⟨hk.trans hk₂, hok₂⟩,
           .node (hpe.alike hra) (.op (hpp.alike hra) (.val (reads_settleCall hfr)))⟩, ?_⟩)
         simp [μa, μ, μl]

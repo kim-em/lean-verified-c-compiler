@@ -27,6 +27,7 @@ import TrackerTheorems.Logic.Keeps
 import TrackerTheorems.Logic.Measure
 import TrackerTheorems.Logic.MemOK
 import TrackerTheorems.Logic.Nodes
+import TrackerTheorems.Logic.Observed
 import TrackerTheorems.Logic.Open
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Putchar

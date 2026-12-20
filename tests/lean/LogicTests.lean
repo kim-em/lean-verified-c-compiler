@@ -436,7 +436,7 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
-    simp [ptrVal.eq_2, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    simp [ptrVal.eq_3, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
   have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
@@ -545,6 +545,211 @@ def negMinE : Expr := .mk (.unary .neg (.signed 32) (lit (-2147483648) 1)) tInt 
 
 theorem negMin_none {X : Ctx} {m : Mem} : pureVal X m negMinE = none := by
   simp [negMinE, lit, pureVal, Ast.Expr.ty, intTy, tInt, arithIntOf, intUnary, checkS, FitsSigned]
+
+/-! ### A read through a pointer variable
+
+`int f(int *p) { return *p; }`, as the frontend gives it: the read of
+the pointer variable `p` (`readPtr`: its cell's whole pointer,
+`ptrCellAt`), then an integer read where it points (`pureVal`'s `*p`
+case, `cellValAt`), in any live object. -/
+
+def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false) tPInt .rvalue (posU 25)
+def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false) tInt .rvalue (posU 24)
+
+#guard bodyU? "int f(int *p) { return *p; }" == some (.block #[] #[.ret (some derefPE)])
+
+/-- The pointer `p` holds, read whole. -/
+theorem rdP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp : BlockId} {q : Ptr}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m rdP = some q := by
+  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPInt = true := rfl
+  simp [rdP, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `*p` reads the integer where `p` points. -/
+theorem derefP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b off : Nat}
+    {v : Int} (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    pureVal ⟨L, a⟩ m derefPE = some v := by
+  have hv : volFree ⟨L, a⟩ (.mk (.deref rdP false) tInt .lvalue (posU 24)) = true := by
+    simp [volFree, namedObj, ptrObj, rdP]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  rw [derefPE, pureVal.eq_3]
+  simp [hv, rdP_val hT hbp hd hp, ha, hc]
+  rfl
+
+/-- `return *p;` with `c_exec`: the read of a pointer variable is a shape
+its screening admits (`ptrVarShape`). -/
+theorem derefP_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp b off : Nat} {v : Int}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some derefPE)) k a stk m) := by
+  have hv := derefP_val hT hbp hd hp hc
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
+
+/-! ### Conditions: pointer comparison and `&&`
+
+`int f(int *p, int *e, int v) { while (p != e && *p != v) p++; return 0; }`,
+the scan of `find` in ptrdiff.c. Its test is a condition (`condVal`):
+`p != e` compares two pointers into one live block by their offsets
+(`Red.ptrEq`, which records the comparison, `Observed`), and `*p != v`
+is evaluated only if `p != e`. -/
+
+def ptrRd (x : String) (c : Nat) : Expr := rdU x tPInt c
+def neE : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 39) (ptrRd "e" 44) false) tInt .rvalue (posU 41)
+def starP : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false) tInt .rvalue (posU 49)
+def neV : Expr := .mk (.cmp .ne (.signed 32) starP (rdU "v" tInt 55) false) tInt .rvalue (posU 52)
+def findC : Expr := .mk (.logAnd neE neV) tInt .rvalue (posU 46)
+def incP : Stmt := .expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tPInt .lvalue (posU 58)) 4) tPInt .rvalue (posU 59))
+
+#guard bodyU? "int f(int *p, int *e, int v) { while (p != e && *p != v) p++; return 0; }" ==
+  some (.block #[] #[.while findC incP, .ret (some (.mk (.intConst 0) tInt .rvalue (posU 70)))])
+
+/-- A pointer variable read whole. -/
+theorem ptrRd_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat}
+    {bp : BlockId} {q : Ptr} (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false)
+    (hp : ptrCellAt m bp 0 8 = some q) : ptrVal ⟨L, a⟩ m (ptrRd x c) = some q := by
+  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPInt = true := rfl
+  simp [ptrRd, rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `p != e` for two pointers into one live block: their offsets differ. -/
+theorem neE_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
+    (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b) :
+    condVal ⟨L, a⟩ m neE = some (if o = oe then 0 else 1) := by
+  have hl : m.aliveB b = true := aliveB_iff.mpr hal
+  have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
+  simp only [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hl]
+  by_cases h : o = oe <;> simp [h, hne]
+
+/-- Two pointers into different blocks are outside `condVal` (their
+comparison may depend on the placement, `Mem.PtrEq.unknownMay`). -/
+theorem neE_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b b' o oe : Nat}
+    (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hde : declVol ⟨L, a⟩ (.local "e") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (he : ptrCellAt m be 0 8 = some (.blk b' oe)) (hb : b ≠ b') :
+    condVal ⟨L, a⟩ m neE = none := by
+  simp [neE, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbe hde he, hb]
+
+/-- `*p != v`. -/
+theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b o : Nat} {x v : Int}
+    (hbp : a.locals "p" = some bp) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (hx : cellValAt m b o 4 true 4 = some x)
+    (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
+    pureVal ⟨L, a⟩ m neV = some (if x = v then 0 else 1) := by
+  have hvf : volFree ⟨L, a⟩ (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) = true := by
+    simp [volFree, namedObj, ptrObj, ptrRd, rdU]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  have hs : pureVal ⟨L, a⟩ m starP = some x := by
+    rw [starP, pureVal.eq_3]
+    simp [hvf, ptrRd_val hT hbp hdp hp, ha, hx]
+    rfl
+  have hr : pureVal ⟨L, a⟩ m (rdU "v" tInt 55) = some v := hv
+  have hti : intTy tInt = true := rfl
+  rw [neV, pureVal.eq_6]
+  simp only [Ast.Expr.ty, starP, rdU, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
+  rw [← starP, ← rdU, hs, hr]
+  by_cases h : x = v <;> simp [h, cmpNum]
+
+/-- **The test of the scan**: 0 at the end, else whether `*p` is not `v`
+(`*p` is read only before the end). -/
+theorem findC_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp be b o oe : Nat}
+    {x v : Int} (hbp : a.locals "p" = some bp) (hbe : a.locals "e" = some be)
+    (hdp : declVol ⟨L, a⟩ (.local "p") = false) (hde : declVol ⟨L, a⟩ (.local "e") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b o)) (he : ptrCellAt m be 0 8 = some (.blk b oe)) (hal : m.isAlive b)
+    (hx : o ≠ oe → cellValAt m b o 4 true 4 = some x) (hv : readVal ⟨L, a⟩ m (.local "v") tInt = some v) :
+    condVal ⟨L, a⟩ m findC = some (if o = oe then 0 else if x = v then 0 else 1) := by
+  have hn := neE_val hT hbp hbe hdp hde hp he hal
+  by_cases h : o = oe
+  · simp [findC, condVal, hn, h]
+  · have hw := condVal_of_pureVal (neV_val hT hbp hdp hp (hx h) hv)
+    simp only [findC, condVal, hn, h, ite_false, hw]
+    by_cases h' : x = v <;> simp [h']
+
+/-- **`c_exec` runs the scan's test** (`exec_whileC_auto`): it leaves the
+two branches, each in an observed memory. -/
+theorem find_while_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {a : Act} {m : Mem}
+    {k : Cont} {stk : List Frame} (hv : (condVal ⟨L, a⟩ m findC).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt incP (.loopWhile findC incP k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while findC incP) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
+
+def retNe : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 32) (ptrRd "q" 37) false) tInt .rvalue (posU 34)
+
+#guard bodyU? "int f(int *p, int *q) { return p != q; }" == some (.block #[] #[.ret (some retNe)])
+
+/-- `return p != q;` for `p` and `q` one past each other in one block
+returns 1 (`exec_retC_auto`). -/
+theorem retNe_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b (o + 4))) (hal : m.isAlive b) :
+    Exec L E log (fun st => ∃ m', st = .ret (.int 1) k a stk m')
+      (.stmt (.ret (some retNe)) k a stk m) := by
+  have hv : condVal ⟨L, a⟩ m retNe = some 1 := by
+    have hl : m.aliveB b = true := aliveB_iff.mpr hal
+    have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
+    simp [retNe, condVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, hl, hne]
+  c_exec
+  all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
+
+/-! ### Pointer subtraction
+
+`long f(int *p, int *q) { return p - q; }`: the element distance of two
+pointers into one live object (`Red.ptrDiff`, C17 6.5.6p9), a pure
+expression (`pureVal`). -/
+
+def tLong : QualType := .mk (.int .long) {} none
+def subPQ : Expr := .mk (.ptrDiff (ptrRd "p" 33) (ptrRd "q" 37) 4) tLong .rvalue (posU 35)
+
+#guard bodyU? "long f(int *p, int *q) { return p - q; }" == some (.block #[] #[.ret (some subPQ)])
+
+/-- `p - q` for `p` and `q` into one live object, a whole number of
+`int`s apart, is that number. -/
+theorem subPQ_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o₂)) (hl : m.isLiveObject b) (hd : ((o₁ : Int) - o₂) % 4 = 0)
+    (hr : InRange L.target .long (((o₁ : Int) - o₂) / 4)) :
+    pureVal ⟨L, a⟩ m subPQ = some (((o₁ : Int) - o₂) / 4) := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal,
+    liveObjB_iff.mpr hl, hd, hr]
+
+/-- Pointers into different blocks have no difference (C17 6.5.6p9). -/
+theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp bq b b' o₁ o₂ : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b o₁))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b' o₂)) (hb : b ≠ b') :
+    pureVal ⟨L, a⟩ m subPQ = none := by
+  have hty : tLong.ty = .int .long := rfl
+  simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal, hb]
+
+/-- **`c_exec` runs `return p - q;`** for `p` two `int`s past `q`: it
+returns 2. -/
+theorem subPQ_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
+    (hbp : a.locals "p" = some bp) (hbq : a.locals "q" = some bq) (hdp : declVol ⟨L, a⟩ (.local "p") = false)
+    (hdq : declVol ⟨L, a⟩ (.local "q") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b (o + 8)))
+    (hq : ptrCellAt m bq 0 8 = some (.blk b o)) (hl : m.isLiveObject b) :
+    Exec L E log (fun st => st = .ret (.int 2) k a stk m) (.stmt (.ret (some subPQ)) k a stk m) := by
+  have h2 : (((o + 8 : Nat) : Int) - (o : Nat)) / 4 = 2 := by omega
+  have hr : InRange L.target .long ((((o + 8 : Nat) : Int) - (o : Nat)) / 4) := by
+    rw [hT, h2]; decide
+  have hv := subPQ_val hT hbp hbq hdp hdq hp hq hl (by omega) hr
+  rw [h2] at hv
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
 
 /-! ### A `for` loop
 
@@ -952,6 +1157,70 @@ example {Q : State → Prop} {tp : QualType}
       (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
+
+/-- `return *p;` for a `volatile` pointer variable `p` is outside
+`pureVal` (`readPtr` reads no `volatile` object): `c_exec` leaves the
+goal as it is (`ptrTyShape`; the pointee type `tq` is unknown, so no side
+condition would be decided false). -/
+example {Q : State → Prop} {tq : QualType}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A relational pointer comparison is no condition `condVal` takes:
+`c_exec` leaves the `while` as it is (the side condition is decided
+false). -/
+example {Q : State → Prop} {body : Stmt}
+    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
+      body) k a stk m)) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .lt .pointer (ptrRd "p" 1) (ptrRd "e" 2) false) tInt .rvalue (pos 1))
+      body) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer comparison with an operand outside `ptrVal` (a null pointer
+constant, `nullToPointer`) is no condition `condVal` takes: `c_exec`
+leaves the `while` as it is (`condShape`; `p`'s cell is unknown, so the
+side condition would not be decided false). -/
+example {Q : State → Prop} {body : Stmt}
+    (h : Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      body) k a stk m)) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      body) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer difference with an operand outside `ptrVal` (a null pointer
+constant, `nullToPointer`) is no pure expression: `c_exec` leaves the
+`return` as it is (`pureShape`; `p`'s cell is unknown, so the side
+condition would not be decided false). -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
+      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A pointer comparison of operands of unknown shape is a condition, not
+a pure expression (`pureShape`): `c_exec` takes the condition rule. -/
+example {Q : State → Prop} {x y : Expr} {body : Stmt}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → Exec L E log Q
+      (.stmt body (.loopWhile (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) body k) a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) body) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› | exact hf _ ‹_›
 
 /-- A `for` step that is not a constructor: no rule, and the goal left. -/
 example {Q : State → Prop} {st : Option Expr}

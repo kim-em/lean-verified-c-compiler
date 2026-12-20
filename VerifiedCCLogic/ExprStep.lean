@@ -35,6 +35,9 @@ theorem plugRet_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r�
     | load _ hk' =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih hk'
+    | pload _ hk' =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih hk'
     | conv _ _ hk' =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih hk'
@@ -65,24 +68,34 @@ theorem plugRet_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r�
     | logNot _ hk' =>
       match i, hk with
       | 0, hk => simp at hk; subst hk; exact ih hk'
+    | ptrDiff _ ha hb =>
+      match i, hk with
+      | 0, hk => simp at hk; subst hk; exact ih ha
+      | 1, hk => simp at hk; subst hk; exact ih hb
   | seqd _ _ => intro e he; cases he
   | pend _ _ => intro e he; cases he
 
-/-- A partly evaluated read is of a non-volatile integer lvalue. -/
+/-- A partly evaluated read is of a non-volatile integer or pointer
+lvalue. -/
 theorem PE.load_ty {X : Ctx} {m : Mem} {e₀ e : Ast.Expr} {cst fe : Bool} {ty : QualType} {kids : List RExpr}
     (h : PE X m e₀ (.op (.conv .lvalue e cst fe) ty kids)) :
-    e.ty.quals.volatile = false ∧ ∃ ik, e.ty.ty = .int ik := by
+    e.ty.quals.volatile = false ∧ ((∃ ik, e.ty.ty = .int ik) ∨ ∃ q, e.ty.ty = .pointer q) := by
   cases h with
   | load hpv _ =>
     obtain ⟨v, hpv⟩ := isSome_iff.mp hpv
     obtain ⟨hit, -⟩ := readVal_some (show readVal _ _ _ _ = some v from hpv)
     obtain ⟨ik, htk, _, htv⟩ := intTy_ty hit
-    exact ⟨by simpa [Ast.Expr.ty] using htv, ik, by simpa [Ast.Expr.ty] using htk⟩
+    exact ⟨by simpa [Ast.Expr.ty] using htv, .inl ⟨ik, by simpa [Ast.Expr.ty] using htk⟩⟩
+  | pload hpv _ =>
+    obtain ⟨q, hq⟩ := isSome_iff'.mp hpv
+    obtain ⟨hpt, -⟩ := readPtr_some (ptrVal_pload_inv hq)
+    obtain ⟨q', htq, htv⟩ := ptrTy_ty hpt
+    exact ⟨by simpa [Ast.Expr.ty] using htv, .inr ⟨q', by simpa [Ast.Expr.ty] using htq⟩⟩
   | conv hk₁ => simp [intConvKind] at hk₁
   | dload hpv _ =>
     obtain ⟨hit, -⟩ := dload_facts hpv
     obtain ⟨ik, htk, _, htv⟩ := intTy_ty hit
-    exact ⟨by simpa [Ast.Expr.ty] using htv, ik, by simpa [Ast.Expr.ty] using htk⟩
+    exact ⟨by simpa [Ast.Expr.ty] using htv, .inl ⟨ik, by simpa [Ast.Expr.ty] using htk⟩⟩
 
 theorem PE.not_src_stmtExpr {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {xs body v ty cat loc}
     (h : PE X m e₀ (.src (.mk (.stmtExpr xs body v) ty cat loc))) : False := by
@@ -110,6 +123,9 @@ theorem PE.not_volRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : P
   | load hpv hk =>
     have := (PE.load hpv hk).load_ty.1
     rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRedex, this] at hvr
+  | pload hpv hk =>
+    have := (PE.pload hpv hk).load_ty.1
+    rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRedex, this] at hvr
   | @conv k _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRedex, intConvKind]
   | dload hpv hk =>
     have := (PE.dload hpv hk).load_ty.1
@@ -136,14 +152,14 @@ theorem PE.not_aggNodeIn {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {n ty kids} (h : 
     (hagg : AggNodeIn T cs n ty kids) : False := by
   cases h with
   | load hpv hk =>
-    obtain ⟨-, ik, htk⟩ := (PE.load hpv hk).load_ty
-    simp [AggNodeIn, htk] at hagg
+    obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.load hpv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
+  | pload hpv hk =>
+    obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.pload hpv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
   | @conv k _ _ _ _ _ _ _ hk₁ hv =>
     obtain ⟨⟨ie, hie⟩, ⟨k₂, htk⟩, -⟩ := conv_facts hk₁ hv
     revert hagg hk₁; cases k <;> simp [AggNodeIn, intConvKind, hie]
   | dload hv hk =>
-    obtain ⟨-, ik, htk⟩ := (PE.dload hv hk).load_ty
-    simp [AggNodeIn, htk] at hagg
+    obtain ⟨-, ⟨ik, htk⟩ | ⟨q, htk⟩⟩ := (PE.dload hv hk).load_ty <;> simp [AggNodeIn, htk] at hagg
   | _ => simp [AggNodeIn] at hagg
 
 theorem PE.not_volRMW {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h : PE X m e₀ r) {T P m₀ evs r' m'}
@@ -154,6 +170,7 @@ theorem PE.not_volRMWRedex {X : Ctx} {m : Mem} {e₀ : Ast.Expr} {r : RExpr} (h 
     (hvr : VolRMWRedex T r) : False := by
   cases h with
   | load _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
+  | pload _ hk => rcases hk.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex] at hvr
   | @conv k _ _ _ _ _ _ _ hk₁ => revert hvr hk₁; cases k <;> simp [VolRMWRedex, intConvKind]
   | _ => simp [VolRMWRedex] at hvr
 
