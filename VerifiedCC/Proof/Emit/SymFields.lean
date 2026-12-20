@@ -659,9 +659,9 @@ theorem symsOf_func {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? =
 
 /-- A byte the units own outside the stack is in a symbol's extent. -/
 theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (h : Cfg.Owned gs FL x)
-    (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top)) : Bridge.InSym gs FL x := by
+    (hlt : FL.stackLo ≤ FL.top) (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top)) : Bridge.InSym gs FL x := by
   rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
-  · exact absurd h hs
+  · exact absurd ⟨h.1, by omega⟩ hs
   · exact ⟨_, _, a, symsOf_global hg hy, ha, h1, h2⟩
   · obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
     exact ⟨_, _, x, symsOf_func hg (List.mem_of_getElem? hfi), ha, Nat.le_refl _, Nat.lt_succ_self _⟩
@@ -694,7 +694,8 @@ theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).m
   have hwf := hld.link.wf
   obtain ⟨s, n, b, h, ha, h1, h2⟩ : Bridge.InSym gs (Emit.layout L objs st) x := by
     rcases hx with hx | hx
-    · exact inSym_of_owned hx hs
+    · have horder := hld.link.loaded.order
+      exact inSym_of_owned hx horder.2 hs
     · exact hx
   rcases symClass_at he hl hb hbs hf hL hld hI h ha with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
       ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩

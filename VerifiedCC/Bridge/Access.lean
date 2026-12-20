@@ -489,6 +489,9 @@ def Covered (ta : TA) (m : Mem) (O : Nat → Prop) : Prop :=
   ∀ b blk a, m.blocks b = some blk → blk.alive = true → blk.addr = none → ta b = some a →
     ∀ i, i < blk.size → O (a + i)
 
+theorem Covered.mono {O O' : Nat → Prop} (hc : Covered ta m O) (h : ∀ x, O x → O' x) : Covered ta m O' :=
+  fun b blk a hb hal hadd hta i hi => h _ (hc b blk a hb hal hadd hta i hi)
+
 theorem Covered.grow {O : Nat → Prop} {m' : Mem} (hc : Covered ta m O) (hg : Grow m m') : Covered ta m' O := by
   intro b blk' a h hal hadd hta i hi
   obtain ⟨blk, hb, addr, e, s, rfl, -, ha⟩ := hg.back h

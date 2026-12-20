@@ -31,7 +31,7 @@ open VerifiedCC.Proof.Alloc (Same)
 variable (P : List Mx.Unit) (FL : Bridge.FlatLayout)
 
 theorem stuck_run {a : Act} {code : List Mx.Instr} {term : Term} {stk : List Frame} {m : FMem}
-    (h : ¬ ∃ l s1, Step P FL (.below FL) (.run a code term stk m) l s1) : (Mx.lts P FL (.below FL)).Stuck (.run a code term stk m) :=
+    (h : ¬ ∃ l s1, Step P FL (.windows FL) (.run a code term stk m) l s1) : (Mx.lts P FL (.windows FL)).Stuck (.run a code term stk m) :=
   ⟨fun h => h, fun h => h, fun h => h, fun h => h, fun h => h, fun l s' hs => h ⟨l, s', hs⟩⟩
 
 theorem stkRel_nil {stk : List Frame} (h : StkRel [] stk) : stk = [] := by cases h; rfl
@@ -41,14 +41,14 @@ theorem stkRel_nil' {stk' : List Frame} (h : StkRel stk' []) : stk' = [] := by c
 theorem progress_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label} {b : Block}
     {stk' stk : List Frame} {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok)
     (hrg : Agree a.fn a'.regs a.regs) (hpos : Pos a.fn code term l b) (hstk : StkRel stk' stk) :
-    SilentBad (Mx.lts P FL (.below FL)) (.run a code term stk m) ∨
-      (∃ s', Star (Mx.lts P FL (.below FL)) (.run a code term stk m) [] s' ∧ (Mx.lts P FL (.below FL)).Stuck s') ∨
-      (Mx.lts (P.map Destruct.unit) FL (.below FL)).fault (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) ∨
-      (Mx.lts (P.map Destruct.unit) FL (.below FL)).trap (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) ∨
-      ∃ l' t', (Mx.lts (P.map Destruct.unit) FL (.below FL)).step (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t' := by
+    SilentBad (Mx.lts P FL (.windows FL)) (.run a code term stk m) ∨
+      (∃ s', Star (Mx.lts P FL (.windows FL)) (.run a code term stk m) [] s' ∧ (Mx.lts P FL (.windows FL)).Stuck s') ∨
+      (Mx.lts (P.map Destruct.unit) FL (.windows FL)).fault (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) ∨
+      (Mx.lts (P.map Destruct.unit) FL (.windows FL)).trap (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) ∨
+      ∃ l' t', (Mx.lts (P.map Destruct.unit) FL (.windows FL)).step (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t' := by
   obtain ⟨sl, rest, rfl, hsl, hd, hrest⟩ := split_self code
   have hstar := star_selfs P FL (a := a) (term := term) (stk := stk) (m := m) (rest := rest) hsl
-  by_cases hex : ∃ l s1, Step P FL (.below FL) (.run a rest term stk m) l s1
+  by_cases hex : ∃ l s1, Step P FL (.windows FL) (.run a rest term stk m) l s1
   · obtain ⟨lb, s1, hst⟩ := hex
     obtain ⟨l', t1, ht⟩ := fwd_body P FL hs hfn hok hrg hpos.drop hstk hrest hst
     rw [hd]
@@ -56,7 +56,7 @@ theorem progress_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.
   · exact .inr (.inl ⟨_, hstar, stuck_run P FL hex⟩)
 
 /-- **Destruction's simulation.** -/
-def bsim (hP : ∀ m ∈ P, m.Ok) : BSim (Mx.lts (P.map Destruct.unit) FL (.below FL)) (Mx.lts P FL (.below FL)) where
+def bsim (hP : ∀ m ∈ P, m.Ok) : BSim (Mx.lts (P.map Destruct.unit) FL (.windows FL)) (Mx.lts P FL (.windows FL)) where
   R i t s := SR FL i t s
   final := by
     intro _ t s hr hf
@@ -97,11 +97,11 @@ def bsim (hP : ∀ m ∈ P, m.Ok) : BSim (Mx.lts (P.map Destruct.unit) FL (.belo
         exact .inr (.inr (.inr (.inr ⟨l', t1, ht⟩)))
     | wait hstk =>
       rename_i stk' stk m sp h
-      by_cases hex : ∃ l s1, Step P FL (.below FL) (.wait stk m sp h) l s1
+      by_cases hex : ∃ l s1, Step P FL (.windows FL) (.wait stk m sp h) l s1
       · obtain ⟨lb, s1, hst⟩ := hex
         obtain ⟨l', t1, ht⟩ := fwd_wait P FL hstk hst
         exact .inr (.inr (.inr (.inr ⟨l', t1, ht⟩)))
-      · have hns : ∀ l s', ¬ (Mx.lts P FL (.below FL)).step (.wait stk m sp h) l s' := fun l s' h => hex ⟨l, s', h⟩
+      · have hns : ∀ l s', ¬ (Mx.lts P FL (.windows FL)).step (.wait stk m sp h) l s' := fun l s' h => hex ⟨l, s', h⟩
         cases hstk with
         | nil => exact (hnf trivial).elim
         | cons _ _ =>
@@ -120,7 +120,7 @@ def bsim (hP : ∀ m ∈ P, m.Ok) : BSim (Mx.lts (P.map Destruct.unit) FL (.belo
 well-formed units, every behaviour of the destructed units is permitted
 by the originals. -/
 theorem correct (hP : ∀ m ∈ P, m.Ok) (f₀ : Bridge.Flat.FMem) :
-    Refines (Mx.lts (P.map Destruct.unit) FL (.below FL)) (Mx.init FL f₀) (Mx.lts P FL (.below FL)) (Mx.init FL f₀) :=
+    Refines (Mx.lts (P.map Destruct.unit) FL (.windows FL)) (Mx.init FL f₀) (Mx.lts P FL (.windows FL)) (Mx.init FL f₀) :=
   (bsim P FL hP).refines (i := 0) (SR.wait .nil)
 
 end VerifiedCC.Proof.Destruct
