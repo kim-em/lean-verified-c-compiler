@@ -939,16 +939,29 @@ design note before its first PR*.
   no machine instruction boundary to a source step (a foreign return
   with a listed write to an unshared stack object ends the source
   behaviour as `.envBad` while the target continues, with no undefined
-  source step). So S2b states an explicit execution-prefix criterion in
-  `VerifiedCCSpec/Hardening.lean`, in source and target vocabulary: a
-  target state is covered when it is reached by a target execution
-  prefix whose event trace is the trace of a source execution prefix
-  of the unit that has not ended in `.ub` or `.envBad`; coverage ends
-  at the target event at which the matched source prefix reaches
-  either (for `.envBad`, at the environment event the source rejects),
-  and the silent machine steps between two events are covered when
-  the prefix up to the later event is; the static-code guarantee stays
-  state-local, as today, and is stated as such beside it. `RefinesAt`
+  source step). A prefix criterion cannot place the cutoff either: a
+  source can fail silently (`int f(int n) { int a[n]; return sizeof a;
+  }` entered with `n == 0` reaches `vlaBoundUB` with no event), and
+  every later machine prefix with the same trace still matches the
+  source prefix before it. So S2b states its coverage per execution,
+  in `VerifiedCCSpec/Hardening.lean`, over linked executions (a linked
+  execution can call across several compiled units) and through the
+  existing ABI relation (`abiRel`, `Chop`, as `RefinesAt` uses them): a
+  target execution of the linked image is covered when no source
+  behaviour of the linked program whose trace the relation matches
+  with a prefix of the target's trace is `.ub` or `.envBad`; every state
+  of a covered execution, silent machine steps included, satisfies the
+  dynamic frontier property, and an execution with such a matched
+  behaviour is not covered at all (the guarantee is conditional on the
+  source being defined on that execution, a narrower claim than a
+  cutoff at the failing step, recorded in VLA.md section 11). A
+  defined allocation that reaches the guard is covered (the source's
+  resource fault is not `.ub`). Fixtures: the silent bound failure
+  (not covered), a rejected environment event (not covered), and a
+  defined allocation reaching the guard before its next observable
+  event (covered, the target faulting at the probe). The static-code
+  guarantee stays state-local, as today, and is stated as such beside
+  it. `RefinesAt`
   is not changed (any change to its fault disjunct goes to the
   coordinator first). The zero-mark fixture below shows that
   reachability and a valid placement alone do not give the restore
@@ -1546,7 +1559,7 @@ sketched:
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
 | P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing); the later of P3 and 7b adds the diagnostic-specific end-to-end interim refusal and its unprotected control, and P4 pins the protected acceptance and replay; for `alloca`, the later of P3 and 7c adds its interim refusal and control if P4 is pending then, and the later of P4 and 7c its protected acceptance and replay |
-| P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
+| P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8), whose compatibility handling (7c-0) already precedes 7b through the #386 marker repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
 | C2a | C1c, the companion's SHSTK shapes (filed and repinned first) |
@@ -1797,8 +1810,13 @@ scheduled; the repin is that PR's predecessor (section 5,
   (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
   profile class that the driver passes from the repin until 7c); the
   repin is queued behind #749's pin bump. #365's registration is a
-  predecessor of the `alloca` admission PR (7c in docs/design/VLA.md)
-  only, not of the VLA admission (7b), S2b or P4; if the same repin is
+  predecessor of the `alloca` source admission PR (7c in
+  docs/design/VLA.md) only, not of the VLA admission (7b), S2b or P4;
+  but its compatibility handling is a predecessor of 7b, since 7b needs
+  the #386 marker, whose commit descends from 0a61b58d: the first pin
+  containing #365, at the latest pre-7b-5's, carries 7c-0's native-node
+  compatibility and interim refusals before 7b (and so before S2b and
+  P4), even where an earlier pin supplied #219; if the same repin is
   the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
   depends on that repin through #219; and since #386 (the erased-bound
   marker, below) descends from 0a61b58d, if its repin is the first to
