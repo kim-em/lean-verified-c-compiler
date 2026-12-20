@@ -68,8 +68,8 @@ function.
   the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
   baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
   is empty (`rfl`) there and `Rules.opt` at every other level (proved);
-* `all_select_ok` (a `#guard`): a function using every instruction and every
-  expression former selects to a unit `Mx.Unit.check` accepts;
+* the `#guard (select allU).check`: a function using every instruction but `init`, `copy`
+  and the floating ones, and every integer and pointer expression former, selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
   signedness (for emission's extension of 8- and 16-bit arguments);
 * `regs_disjoint`: temporaries of different types get different
@@ -131,7 +131,7 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-#guard selFunc [] incF = incMx
+#guard (selFunc [] incF).erasePos = incMx
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
@@ -139,10 +139,10 @@ def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 `inc_select` checks. -/
 def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
 
-#guard (selectWith [] incU).funcs = incMxU.funcs
+#guard (selectWith [] incU).funcs.map Mx.Func.erasePos = incMxU.funcs
 -- With the optional rules (`select`, every level but `-O0`): the same
 -- code but for the last copy, at 64 bits (`set64`, OPT.md B1).
-#guard (select incU).funcs = [{ incMx with
+#guard (select incU).funcs.map Mx.Func.erasePos = [{ incMx with
   blocks := [(1, { params := [], body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
     (0, { params := [],
           body := [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 0 }),
@@ -244,7 +244,7 @@ def undefMx : Mx.Func :=
       (1, { params := [], body := [.mov .b32 (tempReg (ti 0)) (.imm 0)], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
-#guard selFunc [] undefF = undefMx
+#guard (selFunc [] undefF).erasePos = undefMx
 
 /-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
 entry through the edge, `t1` is the successor's parameter, which the
@@ -865,7 +865,7 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 #guard (scratchDefs (selFunc [] incF)).Nodup
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
-#guard (selectWith [] allU).funcs.getLast? = some incMx
+#guard (selectWith [] allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
 -- With the optional rules too: `allU`'s second function is selected as
 -- `incU` is, from `tmpReg 0`.
 #guard (select allU).funcs.getLast? = (select incU).funcs.head?
