@@ -183,4 +183,49 @@ theorem argVals_findArgs {u : Nat} {b c : BlockId} (hr : L.resolve u "table" = s
   simp only [argVals, argVal, n₁, n₂, h₁, h₂, h₃, Option.map_some]
 end
 
+
+/-! ### `main`'s locals allocated -/
+
+/-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
+abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
+  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (volRanges L.target (L.comps u) n (mLV x).type)
+    (localKind (mLV x).type) (regLike := regLikeIn mainBody (mLV x))
+
+section
+variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
+include hT
+
+theorem lAlloc_eq {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
+    (M : Mem) : lAlloc L u x n M = M.alloc n n [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+  rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (simp only [lAlloc]; rw [hT]; rfl)
+
+omit hT in
+theorem lAlloc_next (x : String) (n : Nat) (M : Mem) : (lAlloc L u x n M).2 = M.next := by simp [Mem.alloc]
+
+omit hT in
+theorem lAlloc_next' (x : String) (n : Nat) (M : Mem) : (lAlloc L u x n M).1.next = M.next + 1 := by
+  simp [Mem.alloc]
+
+omit hT in
+theorem lAlloc_blocks_ne {x : String} {n : Nat} (M : Mem) {c : BlockId} (hc : c ≠ M.next) :
+    (lAlloc L u x n M).1.blocks c = M.blocks c := alloc_blocks_ne hc
+
+omit hT in
+theorem lAlloc_extDefs (x : String) (n : Nat) (M : Mem) : (lAlloc L u x n M).1.extDefs = M.extDefs := rfl
+
+theorem lAlloc_memOK {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
+    {M : Mem} (hok : MemOK M) : MemOK (lAlloc L u x n M).1 := by
+  rw [lAlloc_eq hT hx]
+  rcases hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact hok.alloc (by decide) (by decide)
+
+theorem lAlloc_cellAt {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
+    (M : Mem) : CellAt (lAlloc L u x n M).1 M.next n n := by
+  rw [lAlloc_eq hT hx]
+  rcases hx with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+
+theorem lAlloc_blk {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
+    (M : Mem) : ∃ blk, (lAlloc L u x n M).1.blocks M.next = some blk ∧ blk.alive = true ∧ blk.shared = false := by
+  rw [lAlloc_eq hT hx]; simp [Mem.alloc, Mem.update]
+end
+
 end TrackerTheorems.Ptrdiff
