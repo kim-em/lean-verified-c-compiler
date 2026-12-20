@@ -468,7 +468,7 @@ theorem a2_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : M
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) := by
   have hv := a2_val hT hu hg hgt hres hb hok hc
   c_exec
-  all_goals (try simp only [valOf, hv, Option.getD_some, Option.isSome_some])
+  all_goals (try simp only [valOf, hv, Option.getD_some])
   all_goals first | exact .done rfl | trivial
 
 
@@ -779,6 +779,33 @@ example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.loca
 rather than applying `exec_ret_auto` with an unprovable side condition. -/
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some stepC)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some stepC)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `return v[0];` for a variable length array `v` is outside `pureVal`
+(`decayPtr` refuses a runtime bound): `c_exec` leaves the goal as it is
+(`decayShape`). So does `return a[0][1];`, whose decay is of `a[0]`, no
+variable. -/
+def tVla : QualType := .mk (.array tInt (.variable "n")) {} none
+def vla0E : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false) tPInt .rvalue (pos 1))
+      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m) := by
+  c_exec
+  exact h
+
+def tArr23 : QualType := .mk (.array tArr3 (.fixed 2)) {} none
+def tPArr3 : QualType := .mk (.pointer tArr3) {} none
+def a01E : Expr :=
+  .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+      (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "a" none)) tArr23 .lvalue (pos 1))
+        false false) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
+      false false) tPInt .rvalue (pos 1))
+      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
   c_exec
   exact h
 

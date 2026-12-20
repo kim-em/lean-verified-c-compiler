@@ -492,7 +492,9 @@ theorem exec_nullForIncDec_auto {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc 
   exec_nullForIncDec (inc_auto hl hb ht hd hacc htk hct hk hc hr) h
 
 /-- The result of a compound assignment's arithmetic as `c_exec` writes
-it, before the conversion back to the variable's type. -/
+it, before the conversion back to the variable's type: `0` where
+`intArith` has none, which the rules using it exclude by their premise
+that it has one (`hr`). -/
 abbrev cpdOf (T : Target) (o : ArithOp) (sg : Bool) (w : Nat) (kc : IntKind) (x y : Int) : Int :=
   (intArith o sg w (convInt T kc x) y).getD 0
 

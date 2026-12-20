@@ -15,7 +15,8 @@ and a pure right operand `e` with value `y` (`pureVal`), against
 `Red.compound`: `x₀` converted to the computation type is combined with
 `y` by `intArith`, which `Cpd` asks to have a result: it has none on
 signed overflow of `+`, `-`, `*`, `/` (C17 6.5p5), a division or
-remainder by zero (6.5.5p5) or a shift count negative or not below the
+remainder by zero (6.5.5p5), a signed `%` whose quotient is not
+representable (`INT_MIN % -1`, 6.5.5p6) or a shift count negative or not below the
 width (6.5.7p3); a signed `<<` whose result is not representable has
 one, GCC's (docs/C-SEMANTICS.md, `c17-137`). The result is converted
 back to `x`'s type and stored. It

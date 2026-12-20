@@ -89,7 +89,8 @@ def load_module(name, path):
 # what its run is given (args, stdin, unset_env, inputs: collect.py uses
 # them only to run the linked program). Anything else (defines, include
 # directories, a driver, a generation step, libraries) would change the
-# unit or the program.
+# unit or the program, unless it is an empty list (`defs = []`), which
+# adds nothing.
 REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness",
              "args", "stdin", "unset_env", "inputs"}
 
@@ -101,7 +102,8 @@ def repo_source(name, p):
     the row is not of that form."""
     srcs = p.get("srcs")
     if (p.get("record") != "repo" or not isinstance(p.get("root"), str) or not isinstance(srcs, list)
-            or len(srcs) != 1 or not isinstance(srcs[0], str) or set(p) - REPO_KEYS):
+            or len(srcs) != 1 or not isinstance(srcs[0], str)
+            or any(p[k] != [] for k in set(p) - REPO_KEYS)):
         raise InputError(f"{name}: not a program of programs.toml built from one bench workload"
                          " or from one source of this repository")
     src = os.path.normpath(os.path.join(p["root"], srcs[0])) if srcs[0] else ""

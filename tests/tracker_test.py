@@ -2276,10 +2276,13 @@ try:
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
-    okr_ = dict(name="rgb", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64], defs=[])
+    bld_ = dict(sources=[dict(unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[], driver=[],
+                driver_calls=None)
+    okr_ = dict(name="rgb", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64], defs=[], build=bld_)
     check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
-          " digest and no defines has its theorem; one with a workload, another record, defines, another"
-          " source or digest, or none recorded, has none",
+          " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record,"
+          " defines, include directories, libraries, a generation step, a driver, another source or digest, or"
+          " none recorded, has none",
           gen.theorem_of(thr_, okr_) is not None
           and gen.theorem_of(thr_, dict(okr_, bench=["rgb"])) is None
           and gen.theorem_of(thr_, dict(okr_, record="zlib")) is None
@@ -2288,6 +2291,11 @@ try:
           and gen.theorem_of(thr_, dict(okr_, units=["c/other.c"])) is None
           and gen.theorem_of(thr_, dict(okr_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "bench"}) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "build"}) is None
+          and all(gen.theorem_of(thr_, dict(okr_, build=dict(bld_, **{f: x}))) is None
+                  for f, x in (("incs", [{"repo": "sdk"}]), ("libs", ["-lm"]), ("gen", [{"repo": "g.sh"}]),
+                               ("flags_str", True), ("driver", [{"repo": "d.c"}]), ("driver_calls", "x"),
+                               ("sources", [dict(unit="c/rgb.c"), dict(unit="c/x.c")])))
           and gen.theorem_of(thf_, dict(okp_, bench=[], record="repo")) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",

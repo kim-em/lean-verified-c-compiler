@@ -918,7 +918,7 @@ theorem red_PE {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {
 
 /-- Two memories in which every read sees the blocks of the variables
 alike (`shapeOf`): what `pureVal` and `ptrVal` read
-(`pureVal_varsAlike`). Revealing addresses keeps it
+(`vals_varsAlike`, whose first part is the equation for `pureVal`). Revealing addresses keeps it
 (`shapeOf_revealMore`), and so does a call that leaves the caller's
 blocks as they were. -/
 def VarsAlike (X : Ctx) (m₁ m : Mem) : Prop := ∀ r b, refBlock X r = some b → shapeOf m₁ b = shapeOf m b

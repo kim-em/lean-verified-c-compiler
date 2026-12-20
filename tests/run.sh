@@ -6044,6 +6044,9 @@ def refused(p):
         return True
     return False
 ok = ta.repo_source("p", base) == "scripts/tracker/classics/p.c"
+# An empty list of build settings adds nothing.
+ok = ok and ta.repo_source("p", dict(base, defs=[], incs=[], repo_incs=[], repo_srcs=[], libs=[], gen=[])) \
+    == "scripts/tracker/classics/p.c"
 # A name beginning with two dots is in the repository.
 ok = ok and ta.repo_source("p", dict(base, root=".", srcs=["..x/p.c"])) == "..x/p.c"
 # What only its run is given does not change the unit: wc's row has stdin.

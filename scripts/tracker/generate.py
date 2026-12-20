@@ -1976,11 +1976,24 @@ def load_theorems(path=THEOREMS, root=REPO):
     return out
 
 
+def repo_recipe(b):
+    """Whether the recorded build `b` (collect.py's `build`) is a
+    repository-source classic's: one source, compiled with nothing but its
+    defines (no include directories, no FLAGS_STR, no generation step, no
+    driver) and linked with no libraries, as theorem-ast.py's repo_source
+    requires of the row. A row whose build was not recorded (its
+    generation failed, or inputs were missing) has none."""
+    return (isinstance(b, dict) and isinstance(b.get("sources"), list) and len(b["sources"]) == 1
+            and not b.get("incs") and not b.get("flags_str") and not b.get("libs") and not b.get("gen")
+            and not b.get("driver") and not b.get("driver_calls"))
+
+
 def theorem_of(thms, p):
     """The theorem of the result program `p`: its name's row, if `p` was
     built from that program's workloads (programs.toml's `bench`), or, for
     a program that is no workload, from this repository's files (`record`
-    "repo", no workloads), and its
+    "repo", no workloads) by a repository-source recipe (`repo_recipe`),
+    and its
     one unit is the source the theorem's module records, not another
     program given the same name (`collect.py --programs`) or a build of
     another source: the result's source digest and defines (collect.py
@@ -1990,8 +2003,10 @@ def theorem_of(thms, p):
     # A row whose program is no workload (theorem-ast.py's repository-source
     # classic) matches a result built from this repository's files with no
     # workload; a workload row only a result of its workloads.
+    b = p.get("build")
     built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
-                               or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"))
+                               or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"
+                                   and repo_recipe(b)))
     ok = (built and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
           and os.path.normpath(units[0]) == t["src"]
