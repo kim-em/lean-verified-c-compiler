@@ -130,7 +130,7 @@ issues = [727]
 
 [[unblocker]]
 id = "functions"
-title = "Further function forms (_Noreturn, unprototyped functions)"
+title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
@@ -490,6 +490,15 @@ unblocker = "varargs-defs"
 [[rule]]
 code = "slice.call"
 unblocker = "unclassified"
+
+# main declared _Noreturn, a constraint violation (C17 6.7.4p4), and a
+# _Noreturn function whose assembler symbol is 'main' (an intake
+# restriction: closedInitA refuses such an entry), refused by
+# design (Slice.checkNoreturn), not further function forms.
+[[rule]]
+code = "slice.function"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+unblocker = "unsupported"
 
 [[rule]]
 code = "slice.function"
@@ -870,6 +879,12 @@ unblocker = "attributes"
 [[rule]]
 code = "slice.placement-attribute"
 unblocker = "attributes"
+
+# A noreturn that GCC ignores (Driver.NoreturnAttr): refused until the
+# frontend records only the effective promise.
+[[rule]]
+code = "slice.noreturn-attribute"
+unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"
