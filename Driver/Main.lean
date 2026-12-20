@@ -152,7 +152,8 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let p := ik.unit
     -- In a PIC compile, the address of a function with external linkage
-    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10).
+    -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10), and in
+    -- a non-PIE one, that of a function the unit only declares (§2).
     if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then die e
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
@@ -720,7 +721,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     for i in cs do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok p =>
-        -- The PIC refusal, as at the compile (`Driver.FnAddr`).
+        -- The PIC and non-PIE refusals, as at the compile (`Driver.FnAddr`).
         if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then
           IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1

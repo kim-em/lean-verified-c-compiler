@@ -211,7 +211,7 @@ for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
 initialiser), function pointers as parameters, results or members
-and conversions between function pointer types (fn-ptr F3b's), a pointer-to-integer conversion
+and conversions between distinct function pointer types (fn-ptr F3b's; an identity cast, `(F)f`, is #808's), a pointer-to-integer conversion
 retained in a static initializer (the other conversions between object
 pointers and integers, C17 6.3.2.3p5-6, are in since #440 PR 3b, *Lifted
 by #440 PR 3b*; those of a function pointer are fn-ptr F5's) and

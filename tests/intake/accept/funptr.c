@@ -1,14 +1,15 @@
 /* In the slice since fn-ptr F3a (original work, Apache-2.0): pointers
    to functions of prototyped, non-variadic types whose parameters and
-   result are integer types or pointers, at any depth, to an integer
-   type or void (a void result too). A function designator decays
+   result are integer types or pointers, at any depth, to an integer,
+   floating type or void (a void result too). A function designator decays
    to a pointer to the function (C17 6.3.2.1p4), which a static
    initialiser may name (6.6p9), and a call through the pointer calls it
    (6.5.2.2p1, the type it is called at being the function's own,
    6.5.2.2p9). A null pointer to a function compares unequal to every
    pointer that designates a function (6.3.2.3p3), two null pointers
    compare equal (6.3.2.3p4), and so do pointers to the same function
-   (6.5.9p6). A call through a pointer passes all six register
+   (6.5.9p6), and a conditional with a null pointer constant as one
+   operand gives either (6.5.15p6). A call through a pointer passes all six register
    arguments, one passes nine, three on the stack (#776; each
    distinct, so a lost or swapped one shows), and one the most an
    indirect call may pass, 22, calls a
@@ -53,6 +54,8 @@ static int neg(int x) { return -x; }
 static int counter;
 static void bump(int by) { counter += by; }
 static int *second(int *a) { return a + 1; }
+/* A pointer to double is a pointer value in a signature (#869). */
+static double *dnext(double *a) { return a + 1; }
 
 int main(void) {
   if (ops[0](3, 4) != 7 || ops[1](3, 4) != -1 || ops[2](3, 4) != 12 || ops[3](7, 4) != 3) return 1;
@@ -77,6 +80,12 @@ int main(void) {
   if (h(2) != -2) return 6;
   h = fp == neg ? neg : twice;
   if (h(2) != 4) return 6;
+  /* A null pointer constant as the other operand (6.5.15p3, p6): the
+     result has the function pointer's type, the callable one or null. */
+  int (*n1)(int) = fp == twice ? fp : (void *)0;
+  int (*n2)(int) = fp == neg ? fp : (void *)0;
+  int (*n3)(int) = fp == neg ? (void *)0 : fp;
+  if (!n1 || n1(4) != 8 || n2 || n2 != 0 || n3(1) != 2) return 16;
   void (*vf)(int) = bump;
   vf(3);
   vf(4);
@@ -84,6 +93,9 @@ int main(void) {
   int arr[2] = {5, 9};
   int *(*pf)(int *) = second;
   if (*pf(arr) != 9) return 12;
+  double darr[2];
+  double *(*dp)(double *) = dnext;
+  if (dp(darr) != darr + 1) return 17;
   int (*cp)(int) = 0;
   __builtin_memcpy(&cp, &fp, sizeof cp);
   if (cp != fp || cp(21) != 42) return 13;

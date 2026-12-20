@@ -1379,7 +1379,9 @@ parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
   static initialiser naming a function (`DataItem.addr`), such as rpn's
   `static long (*const ops[4])(long, long) = {add, sub, mul, mod};`;
 * local, global and array objects of function-pointer type, loaded and
-  stored at `C.Chunk.fnPtr` (the lowering's `LoadKind.fnPtr`);
+  stored at `C.Chunk.fnPtr`: the lowering's load carries the
+  `LoadKind.fnPtr` marker, and its store is a pointer store, whose
+  encoding agrees with the C chunk's (`encode_fnPtr`);
 * a call through a function pointer (6.5.2.2p1): `fp(x)`, `ops[i](a,
   b)`, `(*fp)(x)`, lowered to `Callee.indirect`; its type is the
   pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`: equal as slice types,

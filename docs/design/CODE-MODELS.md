@@ -151,7 +151,11 @@ values, so units take such addresses, and four cases arise:
   the executable's definition is canonical;
 * modelling it as GCC's PIE and PIC code does (`-fPIE`: `movq
   f@GOTPCREL(%rip)`), through a GOT slot holding the function's
-  own address, lifts both (#859); GCC's `-fno-pie` code instead writes
+  own address, lifts the refusal of the address taken in a body (#859),
+  not that of an address word: `static F p = putchar;` forms no address
+  in an instruction, and its word, with its dynamic relocation, stays
+  whatever the body references become, so lifting it needs the loader's
+  write to it modelled and checked (the address word below); GCC's `-fno-pie` code instead writes
   the absolute `movl $f` and relies on the link's canonical PLT entry
   (fa-grab's gcc control), and belongs with the GOT slice that
   follows the first PIC slice (section 10). There, every preemptible

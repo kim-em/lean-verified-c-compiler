@@ -121,8 +121,12 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 `-fvisibility=hidden`, tests/visibility) can still refuse a source that
 `-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
+It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
+given after the file), whatever the checker's default: the verdict
+depends on it, since a non-PIE compile refuses an imported function's
+address (`[driver.fn-addr-nopie]`) and `__PIE__` selects source.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `double` function) with a `[slice.*]`
+reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
@@ -1106,7 +1110,11 @@ by `tests/run.sh`) check:
   lexical check (240 differential programs, with single programs for the
   feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
   frontend, the real slice check (1,320 differential programs, 200 ABI
-  pairs); the opt-in function pointers are rejected by both;
+  pairs); the opt-in function pointers are rejected by the lexical
+  check, and by the real one where a function-pointer parameter is used
+  (medium seed 3: a `[slice.type]` error located at `dt_apply`'s
+  declaration or call), and admitted by the real one as locals called
+  indirectly (medium seed 81);
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the

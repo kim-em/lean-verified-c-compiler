@@ -354,6 +354,16 @@ def run(d):
       harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "in")
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
+    # The check runs in the compiles' code model (harness.CODE_MODEL_CC),
+    # not the checker's default: a checker that defaults to PIE, and
+    # rejects only under -fno-pie (as lean-cc refuses an imported
+    # function's address there, [driver.fn-addr-nopie]), rejects.
+    chk = script(d, "chk-pie-default", 'for a; do [ "$a" = -fno-pie ] && { echo "$2:1:1: error: non-PIE only '
+                 '[slice.type]" >&2; exit 1; }; done\nexit 0\n')
+    t("slice check: the check is in the compiles' code model, not a PIE-default checker's",
+      harness.CODE_MODEL_CC == ["-fno-pie"] and harness.slice_check([chk], good)[0] == "out"
+      and harness.slice_check([chk], good, model=[])[0] == "in"
+      and harness.probe_slice([chk], d)[0] == "broken")
 
     # --- Interpreter outcomes: normal exit statuses and exact bytes.
     t("verdict: a negative exit (a death by signal) is malformed",
@@ -763,14 +773,15 @@ def run(d):
             src_ = os.path.join(d, n_)
             with open(src_, "w") as f:
                 f.write(text_)
-            v_, m_ = harness.slice_check([lcc] + fl_, src_)
+            v_, m_ = harness.slice_check([lcc], src_, model=fl_)
             st_, _, err_ = harness.run([lcc] + fl_ + ["-c", src_, "-o", src_ + ".o"], timeout=300)
             fa_ok = (fa_ok and v_ == "out" and code_ in m_
                      and difftest.compile_refusal(st_, err_.decode(errors="replace"), src_))
             # With a ": " in FILE (a #line name), the located refusal fails closed.
             if code_ != "[driver.hidden-library]":
-                line_ = next(l for l in err_.decode(errors="replace").split("\n") if code_ in l)
-                fa_ok = fa_ok and not harness.subset_reason(line_.replace(src_ + ":", src_ + ": x:", 1), src_)
+                line_ = next((l for l in err_.decode(errors="replace").split("\n") if code_ in l), None)
+                fa_ok = (fa_ok and line_ is not None
+                         and not harness.subset_reason(line_.replace(src_ + ":", src_ + ": x:", 1), src_))
         t("slice check and corpus: the function-address and frontend hidden-library refusals are refusals, "
           "and a located one whose FILE holds ': ' is not", fa_ok)
     else:

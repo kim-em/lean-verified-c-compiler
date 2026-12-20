@@ -968,7 +968,8 @@ shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shar
 # Driver.FnAddr): refused in a PIC compile, each implicit form of it
 # separately (an initialiser '= f', an assignment, a static initialiser
 # naming it, and a function only declared in the unit, defined in
-# another); a direct call, and a static function's address, are not.
+# another); a direct call, a static function's address, and an
+# unevaluated one (sizeof &inc), are not.
 # '&f' and 'return f;' the slice refuses whatever the code model until
 # fn-ptr F3b (tests/intake/reject/fnptr-addr.c, funaddr.c).
 printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
@@ -977,6 +978,9 @@ printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint
 printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
 printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
 printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+# The operand of sizeof is not evaluated (C17 6.5.3.4p2): no address is
+# taken, so a PIC compile admits it (its size checked at translation).
+printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
 for t in init:2 assign:3 static:2 cross:2; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
   if ! scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
@@ -1000,10 +1004,10 @@ done
 for n in init assign static cross; do
   shref "the address of an external function in a -shared compile: fa-$n.c" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-$n.c"
 done
-for n in call local; do
+for n in call local sizeof; do
   rm -f "$shd/fa.o"
   if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
-    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address)"
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address; sizeof &inc)"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
 # A PIE build takes an external function's address (#187): explicitly

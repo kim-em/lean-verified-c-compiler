@@ -34,7 +34,10 @@ LAUNCH_ERROR = "launch-error"
 # The code model of milestone 3 (docs/TESTING.md, *Code model*): non-PIC
 # objects in non-PIE executables. Every compile of the harnesses passes
 # CODE_MODEL_CC (the reference, the compiler under test, the runtime, the
-# sanitizer and init-guard builds) and every link CODE_MODEL_LD (gcc's
+# sanitizer and init-guard builds, and the slice check, whose verdict
+# depends on it: a non-PIE compile refuses an imported function's
+# address, [driver.fn-addr-nopie], and the preprocessor's __PIE__ selects
+# the source) and every link CODE_MODEL_LD (gcc's
 # links and the compiler under test's own), whatever the host gcc's
 # default: a PIE-default gcc would otherwise reject the valid non-PIE
 # objects of the compiler under test (R_X86_64_32). PIE and PIC are later
@@ -185,7 +188,7 @@ def probe_slice(argv, scratch):
         f.write(PROBE_SRC)
     with open(bad, "w") as f:
         f.write(OUT_OF_SLICE_SRC)
-    st, _, err = run(argv + ["-fsyntax-only", good], timeout=120)
+    st, _, err = run(argv + ["-fsyntax-only", good] + CODE_MODEL_CC, timeout=120)
     msg = err.decode(errors="replace").strip()
     if st == LAUNCH_ERROR:
         return "unavailable", msg
@@ -461,7 +464,7 @@ def is_driver_refusal(st, err, path=None):
     return first == len(body) - 1 and subset_reason(body[first], path)
 
 
-def slice_check(argv, path, timeout=120, exempt=()):
+def slice_check(argv, path, timeout=120, exempt=(), model=None):
     """(verdict, diagnostics) of one file under the real slice check.
     verdict is "in" (exit 0), "out" (exit 1 with at least one
     `file:line:col: error:` diagnostic: the frontend or the slice check
@@ -470,8 +473,16 @@ def slice_check(argv, path, timeout=120, exempt=()):
     a timeout, a death by signal, another status, or a failure without a
     diagnostic. A checker error is never a rejection, so it cannot
     silently remove a program from a run. A rejection whose every reason
-    is in `exempt` is "in" (see below)."""
-    st, _, err = run(argv + ["-fsyntax-only", path], timeout=timeout)
+    is in `exempt` is "in" (see below).
+
+    The check runs in the code model of the compiles (`model`, by default
+    CODE_MODEL_CC), whatever the checker's own default: the verdict
+    depends on it (a non-PIE compile refuses an imported function's
+    address, [driver.fn-addr-nopie]; `__PIE__` selects source). The flags
+    follow the path, so a configured checker's own arguments keep their
+    places."""
+    st, _, err = run(argv + ["-fsyntax-only", path] + (CODE_MODEL_CC if model is None else model),
+                     timeout=timeout)
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg

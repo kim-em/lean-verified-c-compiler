@@ -215,7 +215,8 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
   -- The optimisation level is the one given (`o.codegen.optLevel`).
   | .ok p =>
-    -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
+    -- The driver's function-address refusals (`Driver.FnAddr`), as at
+    -- the compile: PIC (fn-addr-pic) and non-PIE (fn-addr-nopie).
     if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
     let tag := uniqueTag used (← canonical path)
     return ((dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
@@ -243,7 +244,8 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   | .ok p =>
-    -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
+    -- The driver's function-address refusals (`Driver.FnAddr`), as at
+    -- the compile: PIC (fn-addr-pic) and non-PIE (fn-addr-nopie).
     if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
     let tag := uniqueTag [] (← canonical path)
     return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
