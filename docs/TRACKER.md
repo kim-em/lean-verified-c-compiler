@@ -899,7 +899,9 @@ or its correctness theorems import depends on it
   `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
   0, is the second colour exactly; for ptrdiff, `Common.Piece '\n' 9
   "9 5"`: line 9 is `9 5`, the index of 9's first occurrence in the
-  table, which `find`'s pointer scan returns as a pointer difference), or, where the
+  table: `find`'s pointer scan returns a pointer to it (or one past the
+  table, for a value not there), and `main` subtracts the table's start
+  from that pointer to get the index), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
