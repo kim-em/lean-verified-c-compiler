@@ -1487,7 +1487,13 @@ read fail, even where such a unit would be allowed. String and section
 offsets are relocated in a relocatable object, with `R_X86_64_32` and
 `R_X86_64_64` against the section they name, read where a field needs
 them. A file with two sections of one name that the reader reads (from
-`ld -r --unique`) is refused.
+`ld -r --unique`) is refused, and so is one with a debug contribution
+it does not read in their place: a GNU link-once section
+(`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which `ld -r`
+keeps apart and a final link merges into `.debug_info`), a GCC LTO copy
+(`.gnu.debuglto_*`), or another section whose name begins `.debug_info`
+or `.debug_line` (`.dwo` ones). Section names are classified by their
+bytes, compression first.
 
 How units are matched: a compilation unit belongs to a C unit when it
 has the C unit's pair (unit name, compilation directory). The unit name
@@ -1523,10 +1529,13 @@ per occurrence):
   unit (`ld -r --gc-sections` may) is refused too: link its objects
   directly.
 - What this establishes is a property of the compilation units with
-  each group's pair: there are at least as many as the group has units
-  (exactly as many in an input of one record), and every one of them
-  has the recorded versions. Every root entry and every line program
-  header a root names must be readable, but in an input with several
+  each group's pair: for a group expecting a compilation unit, there are
+  at least as many as the group has units (exactly as many in an input
+  of one record), and every one of them has the recorded versions; for
+  one expecting none, there are none. The reader must be able to step
+  over every attribute of every root entry, decode the three it reads,
+  and read the version and a prologue length that fits in the unit at
+  each line program offset a root names, but in an input with several
   records, and in an image, only the compilation units with a checked
   pair are compared with records. A unit's assembly assembled otherwise
   there, under another pair, therefore escapes only if enough other

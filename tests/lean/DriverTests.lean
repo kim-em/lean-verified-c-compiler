@@ -5144,6 +5144,11 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 #guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]⟩ 0 with | .error _ => true | _ => false
 #guard match uleb ⟨#[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, 0x00]⟩ 0 with | .error _ => true | _ => false
 #guard match uleb ⟨#[0x80]⟩ 0 with | .error _ => true | _ => false
+-- A string that is not UTF-8 (Latin-1 "café") reads as no string, with
+-- its byte length; the replacement character itself is a string.
+#guard match strAt ⟨#[0x63, 0x61, 0x66, 0xe9, 0x00]⟩ 0 with | .ok (none, 4) => true | _ => false
+#guard match strAt ("\uFFFD".toUTF8.push 0) 0 with | .ok (some s, 3) => s == "\uFFFD" | _ => false
+#guard match strAt ⟨#[0x63, 0x61]⟩ 0 with | .error _ => true | _ => false
 -- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
 #guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
 end DebugVerdict

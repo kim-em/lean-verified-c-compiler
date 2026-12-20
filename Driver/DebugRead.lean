@@ -40,7 +40,10 @@ open Driver.UnitRecord (readLE isElf cstrAt)
 `SHT_NOBITS`, and for a section this reader does not read: only the
 debug sections, relocation sections and symbol tables are copied). -/
 structure Section where
+  /-- The name, or `""` when its bytes are not UTF-8 (`raw` keeps them). -/
   name : String
+  /-- The name's bytes. -/
+  raw : ByteArray := .empty
   type : Nat
   flags : Nat
   link : Nat
@@ -117,13 +120,13 @@ def sections (b : ByteArray) (payloads : Bool := true) : Except String (Array Se
       out := out.push { name := "", type := 0, flags := 0, link := 0, info := 0, entsize := 0, data := .empty }
       continue
     -- A name that is not UTF-8 is none this reader looks for.
-    let name ← match strAt strtab nm with
-      | .ok (n, _) => pure (n.getD "")
+    let (name, raw) ← match strAt strtab nm with
+      | .ok (n, len) => pure (n.getD "", strtab.extract nm (nm + len))
       | .error e => throw s!"section {i}'s name: {e}"
     let data ← if !payloads || ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
       if off + sz > b.size then throw s!"the section {name} is outside the file"
       pure (b.extract off (off + sz))
-    out := out.push { name, type := ty, flags := fl, link := lk, info := inf, entsize := es, data }
+    out := out.push { name, raw, type := ty, flags := fl, link := lk, info := inf, entsize := es, data }
   return out
 
 /-- The unsigned LEB128 at `off` of `d`, at most 64 bits, and the offset
@@ -397,16 +400,38 @@ which a file may hold once (`read`). -/
 def readNames : List String :=
   [".debug_info", ".debug_abbrev", ".debug_str", ".debug_line_str", ".debug_line"]
 
-/-- The debug sections of the ELF file `b` (`Debug`). A file with two
-sections of one name this reader reads (`ld -r --unique`) is refused:
-which one a unit's offsets name would not be known. -/
+/-- Whether the bytes `b` begin with those of `p`. -/
+def bytesStartWith (b : ByteArray) (p : String) : Bool :=
+  let q := p.toUTF8
+  q.size ≤ b.size && (List.range q.size).all fun i => b.get! i == q.get! i
+
+/-- The name prefixes of the section families GNU tools give DWARF:
+`.debug_*`, its zlib-gnu `.zdebug_*`, GNU link-once contributions
+(`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which ld
+merges into `.debug_info` and the others at a final link) and GCC's LTO
+copies (`.gnu.debuglto_*`); classified by the name's bytes. -/
+def debugFamilies : List String := [".debug_", ".zdebug_", ".gnu.linkonce.w", ".gnu.debuglto_"]
+
+/-- The debug sections of the ELF file `b` (`Debug`). A compressed
+section of a debug family is reported (`compressed`) before anything
+else is read. A file with two sections of one name this reader reads
+(`ld -r --unique`) is refused: which one a unit's offsets name would not
+be known. So is one with a debug contribution the reader does not read
+in place of those: a GNU link-once or LTO debug section, or another
+section whose name begins `.debug_info` or `.debug_line` (`.dwo` ones,
+say), whose compilation units or line programs it would miss. -/
 def read (b : ByteArray) : Except String Debug := do
   let secs ← sections b
-  let isDebug (n : String) := n.startsWith ".debug_" || n.startsWith ".zdebug_"
-  let compressed := secs.any fun s => (isDebug s.name && s.flags &&& shfCompressed != 0) || s.name.startsWith ".zdebug_"
+  let isDebug (s : Section) := debugFamilies.any (bytesStartWith s.raw)
+  let compressed := secs.any fun s => (isDebug s && s.flags &&& shfCompressed != 0) || bytesStartWith s.raw ".zdebug_"
   let present := secs.any fun s => s.name == ".debug_info" || s.name == ".debug_line" ||
-    s.name == ".zdebug_info" || s.name == ".zdebug_line"
+    bytesStartWith s.raw ".zdebug_info" || bytesStartWith s.raw ".zdebug_line"
   if compressed then return { present, compressed, units := [] }
+  for s in secs do
+    let other := bytesStartWith s.raw ".gnu.linkonce.w" || bytesStartWith s.raw ".gnu.debuglto_" ||
+      ((bytesStartWith s.raw ".debug_info" || bytesStartWith s.raw ".debug_line") && !readNames.contains s.name)
+    if other then
+      throw s!"a debug section {repr (String.fromUTF8? s.raw |>.getD "(not UTF-8)")} that this reader does not read (it reads .debug_info and .debug_line alone)"
   for n in readNames do
     if (secs.filter (·.name == n)).size > 1 then
       throw s!"two sections named {n}, which this reader does not tell apart"

@@ -667,6 +667,8 @@ printf 'int unused(void) { return 7; }\n' > u.c
 gcc -g -c tls.c -o tls.o 2>> rb.err && gcc -gdwarf64 -gdwarf-3 -c g64.c -o g64.o 2>> rb.err \
   && ld -r tls.o c4.o m4.o -o rT.o 2>> rb.err && ld -r g64.o c4.o m4.o -o rG.o 2>> rb.err \
   && ld -r g64.o c4.o -o rG1.o 2>> rb.err && "$cc" -g -c u.c -o u.o 2>> rb.err \
+  && objcopy --rename-section .debug_info=.gnu.linkonce.wi.g64 g64.o g64w.o 2>> rb.err \
+  && ld -r g64w.o c4.o -o rW.o 2>> rb.err \
   || { echo "SETUP $(head -2 rb.err)"; exit 1; }
 # ctl WHAT ARGS...: a control, which links checked, runs and passes
 # --check-image without a debug note.
@@ -705,14 +707,21 @@ if as --gdwarf-4 lat.s -o lat.o 2> rb.err && ld -r lat.o c4.o m4.o -o rL.o 2>> r
   ctl "an ld -r object with a foreign unit named in Latin-1" rL.o
 else echo "FAIL readback: the Latin-1 unit's setup: $(head -2 rb.err)"; fi
 if command -v clang > /dev/null; then
-  # A foreign clang -g object: its DWARF 5 forms are not read at the
-  # checked link (the output is probed by section headers only).
+  # A foreign clang -g -gdwarf-5 object, whose root has forms the reader
+  # does not read (DW_FORM_strx1): not read at the checked link, whose
+  # output is probed by section headers only; --check-image of the image,
+  # which reads every root, refuses it.
   rm -f rb-app
-  if clang -g -c g64.c -o gcl.o 2> rb.err && "$cc" -fvcc-require-image-check c4.o m4.o gcl.o -o rb-app 2>> rb.err && ./rb-app; then
-    echo "PASS readback: a checked link with a clang -g object"
-  else echo "FAIL readback: a checked link with a clang -g object: $(head -2 rb.err)"; fi
+  if clang -g -gdwarf-5 -c g64.c -o gcl.o 2> rb.err && "$cc" -fvcc-require-image-check c4.o m4.o gcl.o -o rb-app 2>> rb.err && ./rb-app; then
+    echo "PASS readback: a checked link with a clang -g -gdwarf-5 object"
+    if ! "$cc" --check-image=rb-app 2> rb.err && grep -qF "has an attribute of form" rb.err; then
+      echo "PASS readback: --check-image of that image refuses the clang root's form"
+    else echo "FAIL readback: --check-image of the clang image: $(head -2 rb.err)"; fi
+  else echo "FAIL readback: a checked link with a clang -g -gdwarf-5 object: $(head -2 rb.err)"; fi
 else echo "SKIP readback: a checked link with a clang -g object: clang not installed"; fi
 ) > rb.out 2>&1
+rbs=$?
+[ "$rbs" = 0 ] || echo "FAIL readback: the controls' subshell exited $rbs" >> rb.out
 while IFS= read -r l; do
   case $l in
     "PASS "*) pass "${l#PASS }" ;;
@@ -748,6 +757,8 @@ rbref "a -g0 object given a .debug_line section" rb.err "has debug sections, but
 # refused (docs/DRIVER.md, *The debug-section read-back*).
 rbref "an ld -r object of one -g unit and gcc's" rb.err "rG1.o: it has a compilation unit that is not its lean-cc unit's" \
   "$cc" -fvcc-require-image-check rG1.o m4.o -o rb-app
+rbref "an ld -r object of one -g unit and a GNU link-once debug contribution (.gnu.linkonce.wi.*)" rb.err \
+  "a debug section \".gnu.linkonce.wi.g64\" that this reader does not read" "$cc" -fvcc-require-image-check rW.o m4.o -o rb-app
 # --check-image of an image linked otherwise: the --gdwarf-3 unit's.
 rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
 rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 is version 3" "$cc" --check-image=rb-v3

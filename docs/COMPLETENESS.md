@@ -612,8 +612,9 @@ structural comparison of `Ast.Program`).
 link reads the debug sections of its C inputs back, and `--check-image`
 reads the image's. Both compare each C unit's compilation unit and DWARF
 version with its record (`Driver.DebugRead`). Neither decompresses. A
-debug section with `SHF_COMPRESSED` set (`zlib-gabi`), or one named
-`.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
+debug section with `SHF_COMPRESSED` set (`zlib-gabi`; any of the GNU
+debug families: `.debug_*`, `.gnu.linkonce.w*`, `.gnu.debuglto_*`), or
+one named `.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
 compressed", in any C input of the checked link and in any image
 `--check-image` checks against source records. A link under
 `-Wl,--compress-debug-sections` still passes, because its inputs are

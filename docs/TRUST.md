@@ -320,8 +320,8 @@ read from separate headers: the unit's header and its line program's
 header. The rest of the sections is unread. When a unit being checked
 expects a compilation unit, an image without debug sections gets a note,
 not a verdict, and an input of the checked link without them is refused.
-Every root entry and the line program headers they name must be
-readable. Only the compilation units that carry a checked unit's name
+The reader must be able to step over every root entry's attributes
+and read each named line program's version and bounded prologue length. Only the compilation units that carry a checked unit's name
 and directory are compared with records; in an input with several
 records, or in an image, others are not compared. Compressed sections are refused, not read
 (#990). This reader is trusted (docs/DRIVER.md, *The debug-section
