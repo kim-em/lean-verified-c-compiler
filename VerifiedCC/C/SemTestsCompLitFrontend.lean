@@ -455,9 +455,12 @@ the second. The semantics evaluates a literal's values in any order
 value, `convAtWrite`, only as the first pending one), so without a
 guard a store could read the temporary before it is assigned. The
 semantics refuses a literal whose store assigns it (`RangeTemp`,
-`SemTestsCompLit.lit_range_temp_stuck`), the shape checked here, and the
-intake refuses the temporary (`Slice.isRangeTemp`, `slice.range`) for
-literals as for declarations. -/
+`SemTestsCompLit.lit_range_temp_stuck`), and the intake refuses the
+temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
+declarations. Checked here: that the function has such a temporary
+among its locals, and that the literal has two steps, the first a store
+assigning a `__range.` local; the second step's expression (that it
+reads the temporary) is not checked. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do
     match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with
