@@ -903,7 +903,8 @@ and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
 refusal is the only reason a symbol fails), but for `Linked.WF.commons`
 (`commonsOKB`, checked last, and by `coreProblemWith` only when these
-pass). -/
+pass). With `allowTls` it is a diagnostic predicate: it skips
+`Linked.WF.tlsAgree` too, which `symOK` (`allowTls` false) implies. -/
 def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
@@ -934,7 +935,8 @@ def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bo
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless
 `allowTls` (`symOK` refuses them; `coreProblem` asks whether that
-refusal is the only reason a symbol fails). -/
+refusal is the only reason a symbol fails). With `allowTls` it is a
+diagnostic predicate that skips `Linked.WF.tlsAgree` (as `symOKPre`). -/
 def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   symOKPre allowTls KC L s && commonsOKB L s
 

@@ -62,7 +62,9 @@ would be the entry).
   a visibility other than the default only on a symbol a unit defines.
 * A common symbol (`GlobalVar.common`: GCC's `common` attribute, or
   `-fcommon`): resolution keeps the `common` flag (it clears the
-  attributes, as of any entry), but a link with one is resolved (not
+  attributes of the `globals` and `functions` entries, keeping
+  `ownAttrs` and the shared-name entries), but a link with one is
+  resolved (not
   `Linked.plain`), so that resolution's checks apply to it: a non-empty
   assembler template, which may enlarge or define it, is refused
   (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
