@@ -246,7 +246,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -301,7 +301,7 @@ theorem LB_wf_but_noRef
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -498,7 +498,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl

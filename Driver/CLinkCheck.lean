@@ -754,7 +754,9 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   (L.funDecls s).all (fun d => d.2.attrs.visOnly) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
-  (L.objDefs s).all (initOKB L)
+  (L.objDefs s).all (initOKB L) &&
+  (L.objDecls s).all (fun d => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
+    (L.objDecls s).all fun d' => !d'.2.common || decide (d'.2.align = d.2.align)))
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
 refusal of thread-local objects, checked (soundly). -/
@@ -877,12 +879,14 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
-      ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) := by
+      ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
+    (∀ d ∈ L.objDecls s, d.2.common = true →
+      d.2.status = .tentative ∧ d.2.init = none ∧ ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align) := by
   simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
     fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
-    fun d hd => initOKB_sound (h14 d hd)⟩
+    fun d hd => initOKB_sound (h14 d hd), fun d hd hc => ?_⟩
   · simpa [Bool.or_eq_true, List.isEmpty_iff] using h2
   · exact ⟨(h3 d hd d' hd').1, compatTyB_sound (h3 d hd d' hd').2⟩
   · intro d hd hk d' hd' hp
@@ -901,6 +905,14 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     have := hz d hd d' hd'
     rw [hn, hn'] at this
     simpa using this
+  · have := h15 d hd
+    simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none,
+      List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
+    obtain ⟨⟨hs, hi⟩, ha⟩ := this
+    refine ⟨hs, hi, fun d' hd' hc' => ?_⟩
+    rcases ha d' hd' with h | h
+    · rw [hc'] at h; cases h
+    · exact h
 
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
@@ -920,7 +932,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an

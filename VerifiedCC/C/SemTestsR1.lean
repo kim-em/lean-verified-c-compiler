@@ -256,7 +256,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,

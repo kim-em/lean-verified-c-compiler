@@ -356,7 +356,7 @@ theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : (s
   cases ho : (srcL ps).objDefs ⟨some u, sym⟩ with
   | cons x xs =>
     have hx : x ∈ (srcL ps).objDefs ⟨some u, sym⟩ := by rw [ho]; exact List.mem_cons_self
-    obtain ⟨hd, hst⟩ := objDefs_iff.1 hx
+    obtain ⟨hd, hst⟩ := objDefs_mem hx
     obtain ⟨P', hP', hg, hsym⟩ := objDecls_inv hd
     obtain ⟨hl, rfl, rfl⟩ := symOf_some hsym
     rw [hP] at hP'; cases hP'
@@ -759,7 +759,7 @@ theorem dataImagePiece : DataImagePiece := by
       show (u, g) ∈ (srcOf .x86_64_linux units).objDefs s
       rw [hdefs]; exact List.mem_singleton_self _
     have hsm : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hs'
-    obtain ⟨hdd, hst⟩ := objDefs_iff.1 hdm
+    obtain ⟨hdd, hst⟩ := objDefs_mem hdm
     obtain ⟨P, hPu, hg, hsym⟩ := objDecls_inv hdd
     obtain ⟨U, hU, hPU⟩ := lower_get_left hlow hPu
     have hU' := (lower_ok hPU).2.2

@@ -16169,6 +16169,7 @@ MUTATIONS += [
 C_LINK_ATTRS = "VerifiedCCSpec/C/LinkAttrs.lean"
 C_TESTS_LA = "VerifiedCC/C/SemTestsLinkAttrs.lean"
 C_TESTS_LA_FE = "VerifiedCC/C/SemTestsLinkAttrsFrontend.lean"
+C_TESTS_COMMON = "VerifiedCC/C/SemTestsCommon.lean"
 MUTATIONS += [
     dict(id="la-weak-strong",
          what="Linked.overridden: a strong definition in another unit does not override a weak one",
@@ -16429,12 +16430,28 @@ MUTATIONS += [
                  "    f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →\n"
                  "    True")],
          test=(C_TESTS_LA, "inline_copy_inj_refused")),
-    dict(id="la-common",
-         what="ResolveOK.noCommon: a common symbol is accepted",
-         file=C_LINK_ATTRS,
-         hunks=[("  noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = false",
-                 "  noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, True")],
-         test=(C_TESTS_LA, "common_refused")),
+    dict(id="c-common-keep-all",
+         what="Linked.objDefs: every common definition of a name is a definition, not only the first",
+         file=C_PROG,
+         hunks=[("  | d :: ds => d :: if d.2.common then ds.filter (fun e => !e.2.common) else keepFirstCommon ds",
+                 "  | d :: ds => d :: keepFirstCommon ds")],
+         test=(C_TESTS_COMMON, "common_one_def")),
+    dict(id="c-common-align",
+         what="Linked.WF.commons: the common definitions of a name may have different alignments",
+         file=C_PROG,
+         hunks=[("  commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →\n"
+                 "    d.2.status = .tentative ∧ d.2.init = none ∧ ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align",
+                 "  commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →\n"
+                 "    d.2.status = .tentative ∧ d.2.init = none ∧ ∀ d' ∈ L.objDecls s, d'.2.common = true → True")],
+         test=(C_TESTS_COMMON, "common_align_refused")),
+    dict(id="c-common-init",
+         what="Linked.WF.commons: a common definition may have an initialiser",
+         file=C_PROG,
+         hunks=[("  commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →\n"
+                 "    d.2.status = .tentative ∧ d.2.init = none ∧",
+                 "  commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →\n"
+                 "    d.2.status = .tentative ∧ True ∧")],
+         test=(C_TESTS_COMMON, "common_init_refused")),
     dict(id="la-obj-section",
          what="ResolveOK.objSection: an object may be in any section",
          file=C_LINK_ATTRS,

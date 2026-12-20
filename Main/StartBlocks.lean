@@ -33,7 +33,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
   funcsOf_mem_left funcsOf_mem_right cfg_symOfRef_refOf mem_objDecls objDecls_inv mem_funDecls funDecls_inv
-  funDefs_inv objDefs_iff kept_of_def eq_of_nodup_map typed_nodup)
+  funDefs_inv objDefs_mem objDefs_of kept_of_def eq_of_nodup_map typed_nodup)
 
 /-! ### The C side -/
 
@@ -336,13 +336,13 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
         have hone := hwf.localDef s hs (by rw [hsu]; rfl)
         rw [hdefs, List.length_nil, Nat.add_zero] at hone
         obtain ⟨x, hx⟩ := List.exists_mem_of_length_pos (by omega : 0 < ((srcL ps).objDefs s).length)
-        have hx' := (objDefs_iff.1 hx).1
+        have hx' := (objDefs_mem hx).1
         rcases hwf.oneKind _ hs with h | h
         · rw [h] at hx'; cases hx'
         · exact hdecl h
   | @objUnit u g n bs _ hd hsz' _ hsize' hal hk ho _ =>
     have hdef : (u, g) ∈ (srcL ps).objDefs s := hd ▸ List.mem_singleton_self _
-    obtain ⟨hdecl, hst⟩ := objDefs_iff.1 hdef
+    obtain ⟨hdecl, hst⟩ := objDefs_mem hdef
     obtain ⟨P, hP, hg, hgs⟩ := objDecls_inv hdecl
     obtain ⟨G, y, hG, hy, hys, hyal, hyini⟩ := global_low hl hP hg (kept_of_def hst)
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsize']; exact Proof.Lower.objDef_pos hT hdef hsz'), ?_,
