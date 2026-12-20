@@ -30,8 +30,9 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
 - `ParamOK` refuses a K&R `float` parameter passed as a `double`, which C
   converts at entry, and admits a `double` parameter passed as a
   `double`. The intake at the flag refuses a K&R definition with a
-  floating parameter (`slice.function`), so no unit it admits needs that
-  conversion;
+  `float` parameter (`slice.function`), so no unit it admits needs that
+  conversion; it admits a static K&R definition with a `double` one,
+  and a direct call of it;
 - the definitions' facts at the flag are satisfiable: `f` lowers at
   `true`, and every definition of the unit is `DefOKAt true` with its
   lowering (`DefsOKAt true [dblUnit]`), and so is
@@ -167,18 +168,21 @@ chunk of its floating IR type. -/
 example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
     C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
 
-/- The intake at the flag refuses a K&R definition with a floating
-parameter, whose argument C converts at entry (`C.BindParams.consFlt`):
-a static one for that parameter alone (passed as a `double`), an
-external one for its missing prototype too; and admits a prototyped
-`float` parameter, and a static K&R definition with a `double` one,
-which comes in as itself. -/
+/- The intake at the flag refuses a K&R definition with a `float`
+parameter, whose argument C converts at entry (C17 6.9.1p10,
+`C.BindParams.consFlt`): a static one for that parameter alone (passed
+as a `double`), an external one for its missing prototype too; and
+admits a prototyped `float` parameter, and a static K&R definition with
+a `double` one, which comes in as itself, with a direct call passing it
+a `float`, promoted to `double` (6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function", "slice.function"]
 #guard StepAtTests.lowersAt "static int f(x) float x; { return 0; }" = some (false, false)
 #guard StepAtTests.rejectsAt "static int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)
 #guard StepAtTests.lowersAt "static int f(x) double x; { return 0; }" = some (true, false)
+#guard StepAtTests.lowersAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
+  some (true, false)
 
 /-! ### The definitions' facts at the flag -/
 

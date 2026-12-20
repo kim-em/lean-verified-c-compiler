@@ -278,7 +278,8 @@ theorem funBlocks_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} 
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
-/-- **The redex steps** keep live objects of positive size. -/
+/-- **The redex steps** keep `FunBlocks`: every function block stays the
+link definition of its symbol or an environment one. -/
 theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with
   | defer _ _ _ _ _ _ hb₂ _ ih => exact funBlocks_setBytes (ih hp) hb₂ _ _

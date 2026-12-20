@@ -16,11 +16,13 @@ to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 `ArgsOK`). Compatibility alone does not fix the lowered parameter types
 (a type without a prototype is compatible with a prototype without an
 ellipsis whose parameter types are unchanged by the default argument
-promotions and whose result type is compatible, C17 6.7.6.3p15), but
-both types are prototyped here (`Typed.funTypeOk`, and `Typed.func`
-for the definition's), and compatible prototyped function types have
-compatible parameter and result types (C17 6.7.6.3p15), so the same
-lowered signature (`call_sig`, `Common.sigOf?_compatIn`, across units
+promotions and whose result type is compatible, C17 6.7.6.3p15). When
+both types are prototyped (`call_sig`'s explicit premise), compatible
+prototyped function types have compatible parameter and result types
+(C17 6.7.6.3p15), so the same lowered signature; a call without a
+prototype of a static K&R definition instead lowers at the call type,
+compatible with the definition's entry type (`Slice.defType`,
+`Slice.CallDefOK`: `call_sig_def`) (`call_sig`, `Common.sigOf?_compatIn`, across units
 through their enumerated types' tables). It holds at the flag `fl` of
 the floats slice (`sigOf?` and the typing at `fl`): compatible floating
 types are the same floating type.

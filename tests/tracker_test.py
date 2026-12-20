@@ -60,7 +60,7 @@ DEMOS = {
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
-        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
@@ -73,8 +73,9 @@ DEMOS = {
 # regression that refuses one again is seen (times: stack arguments;
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
-# pointer back to a structure pointer, #755 PR 3).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records"]
+# pointer back to a structure pointer, #755 PR 3; gcdkr: static K&R
+# definitions, the functions unblocker's PR B).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "gcdkr"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -280,6 +281,10 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
+check("classify: a call without a prototype outside the slice is functions",
+      gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
+                   "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
+                   "match in number and type is outside the slice", rules) == "functions")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
 # rule (unclassified) says; bounds.params, a refusal, is not one.

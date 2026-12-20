@@ -13,8 +13,8 @@ A direct call of `g` in unit `a.unit` evaluates its callee to the block
 of `g`'s symbol (`AtomR.sym`), and that block, a function block, is the
 block of the definition of that symbol, if any (`FunBlocks`). So the
 definition C enters is the one the unit's own declaration of `g` names,
-when that declaration is a definition (`callTarget_def`), and is
-prototyped when the declaration is not (`callTarget_proto`): a function
+when that declaration is a definition, and is prototyped when the
+declaration is not (both conjuncts of `callTarget`'s first part): a function
 without a prototype is a static definition of its unit
 (`Slice.checkFunction`), which only its unit's own name reaches. Hence
 the definition C enters is one the call's type is checked against

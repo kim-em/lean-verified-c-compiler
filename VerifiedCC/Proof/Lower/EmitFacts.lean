@@ -116,7 +116,8 @@ of that symbol), used by the unit's definitions (`S`), through a type
 `fty` compatible with `d`'s (`Slice.CallDefOK`: both prototyped, or `d`
 a definition entered at a type compatible with the call's), at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
-variadic `fty`, extended by the trailing arguments). -/
+variadic `fty` or one without a prototype, extended by the trailing
+arguments, all of them without a prototype). -/
 def CallGood (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call dst f sig _ => ∃ s ln d fty args, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧

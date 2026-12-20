@@ -2667,7 +2667,9 @@ C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
 not; nor is a call through a prototype `int (char)` of a `char`
 definition without one (`C.funCompat` of the declared types: `char`
 changes under the promotions), or through a type without a prototype
-that has a parameter list (the frontend gives it none). -/
+that has a parameter list (the frontend gives it none), or through a
+type without a prototype of a definition whose type has one (`int f();`
+then `int f(int x) { ... }`, a slice restriction). -/
 theorem unproto_call_checked :
     [unprotoCallOk #[knrFn [intQ]] vaFn unprotoTy #[i0],
       unprotoCallOk #[knrFn [lQ]] vaFn unprotoTy #[l0],
@@ -2678,8 +2680,9 @@ theorem unproto_call_checked :
       unprotoCallOk #[{ knrFn [intQ] with body := none }] vaFn unprotoTy #[i0],
       unprotoCallOk #[] vaFn unprotoTy #[i0],
       unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
-      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0]] =
-    [true, true, true, false, false, false, false, false, false, false] := by
+      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
+    [true, true, true, false, false, false, false, false, false, false, false] := by
   decide +kernel
 
 /-- **A function without a prototype is in the slice only as a static

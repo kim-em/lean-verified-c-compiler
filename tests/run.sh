@@ -4226,6 +4226,23 @@ elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" =
      && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
 else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
+# A static K&R definition and its direct call (Bounds at Slice.defType
+# and Slice.callType): 22 int parameters are within both bounds; 23 get
+# bounds.params at the definition (line 1) and at the call (line 2), and
+# nothing else.
+for k in 22 23; do
+  printf 'static int f(%s) %s{ return p1; }\nint main(void) { return f(%s) != 1; }\n' \
+    "$(seq -s, -f 'p%g' 1 $k)" "$(for i in $(seq 1 $k); do printf 'int p%d; ' "$i"; done)" "$(seq -s, 1 $k)" > "$out/knr-params$k.c"
+done
+if "$cc" -fsyntax-only "$out/knr-params22.c" 2>"$out/s1.err"; then
+  pass "intake: a direct call of a static K&R definition with 22 int parameters is accepted"
+else fail "intake: knr-params22.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; then fail "intake: knr-params23.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'knr-params23\.c:1:12: error: the function .f. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'knr-params23\.c:2:[0-9]+: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
+  pass "intake: a static K&R definition with 23 int parameters gets bounds.params at the definition and at its call"
+else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

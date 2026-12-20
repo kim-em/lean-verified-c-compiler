@@ -9,8 +9,11 @@ import VerifiedCCSpec.Frontend.Slice
 
 The type a call passes its arguments as (the varargs calls slice): its
 result, prototype and named parameters are the call's type's, and it is
-the call's type when that is prototyped and not variadic; it is always
-prototyped.
+the call's type when that is prototyped and not variadic; for a type
+without a prototype, its parameters are the arguments' types (promoted
+by the frontend); it is always prototyped. Also the type a definition is
+entered at (`Slice.defType`), and what a direct call's callee satisfies
+(`Slice.CallDefOK`).
 -/
 
 namespace VerifiedCC.Frontend
@@ -95,7 +98,7 @@ theorem Slice.unprotoCall_compat {fs : Array FunctionDecl} {fty : FunType} {args
     (hd : fs.toList.find? (·.symbol == f) = some d) (hn : ¬ (d.type.prototyped = true ∧ fty.prototyped = true)) :
     (fty.prototyped = true ∨ fty.params = []) ∧ C.funCompat d.type fty = true := by
   simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
-  rcases h with h | ⟨⟨⟨hp, hc⟩, -⟩⟩
+  rcases h with h | ⟨⟨⟨hp, -⟩, hc⟩, -⟩
   · exact absurd h hn
   · refine ⟨?_, hc⟩
     simpa [Bool.or_eq_true, List.isEmpty_iff] using hp

@@ -244,8 +244,12 @@ calls through the type of the function designator, which is its
 declaration's, so this holds of its output. It relates the function
 types: the lowering gives a direct call `sigOf?` of its call type
 (`Slice.callType`), which is the declaration's signature for a
-non-variadic type and extends its parameters, with the same result, for
-a variadic one. -/
+non-variadic prototyped type and extends its parameters, with the same
+result, for a variadic one or one without a prototype (by the
+arguments' promoted types: for a direct call of a static K&R definition
+`f(3)`, `fty.params` is empty and the call type has one `int`
+parameter, which the definition's entry type, `Slice.defType`,
+matches). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with

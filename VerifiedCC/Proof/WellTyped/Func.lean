@@ -17,8 +17,10 @@ slice (`func_of`), and so `Typed` of the unit (`typed_of`):
   them (`Slice.checkLocal`, `Slice.checkCompObj`; `local_ok`);
 * a parameter's type is of the slice and is its prototype's, up to
   typedef names: the judgement makes the type the caller passes
-  compatible with the prototype's and, outside K&R definitions (which the
-  slice refuses), the declared type (`ParamsOK`; `param_slice`);
+  compatible with the prototype's and the declared type (`ParamsOK`;
+  `param_slice`); for a static K&R definition, which the slice keeps
+  only when the promotions leave each parameter's type unchanged, the
+  passed type is the declared one;
 * the body's facts are `stmt_of`'s, `scoped_of`'s, `jumps_of`'s,
   `labelsOk_of`'s and `names_nodup`'s.
 

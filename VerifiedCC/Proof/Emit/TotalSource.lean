@@ -155,10 +155,12 @@ end
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
-through a prototyped type `fty` compatible with `d`'s, with the widths
-of the signature of its call type (`Slice.callType fty args`: `fty`'s
-for a non-variadic `fty`, else its parameters followed by the trailing
-arguments' types), with at most `Slice.maxCallArgs` arguments if
+through a type `fty` compatible with `d`'s (`Slice.CallDefOK`: both
+prototyped, or `d` a definition entered at a type compatible with the
+call's), with the widths of the signature of its call type
+(`Slice.callType fty args`: `fty`'s for a prototyped non-variadic `fty`,
+else its parameters followed by the trailing arguments' types, all of
+them for a type without a prototype), with at most `Slice.maxCallArgs` arguments if
 variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
@@ -194,10 +196,11 @@ variable {p : Ast.Program} {q : Lc.Unit}
 in a lowered unit: as `CallGood`, without the destination, which is no
 reference (selection takes the result's width from the signature,
 `selDst`, so a pass may drop a dead result's destination): a direct call
-of a function `d` the unit declares, through a prototyped function type
-`fty` compatible with `d`'s type, at the signature of
-`Slice.callType fty args` (for a variadic `fty`, its parameters followed
-by the trailing arguments' types), with `Typed.callArity`. -/
+of a function `d` the unit declares, through a function type `fty`
+compatible with `d`'s type (`Slice.CallDefOK`), at the signature of
+`Slice.callType fty args` (for a variadic `fty` or one without a
+prototype, its parameters followed by the trailing arguments' types),
+with `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧

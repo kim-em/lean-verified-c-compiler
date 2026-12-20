@@ -48,8 +48,10 @@ docs/design/SLICES.md).
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`) and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
-  Function types are prototyped, take slice types and return a slice
-  type or `void`; they may be variadic, but a variadic function is only
+  Function types are prototyped (but for a static function the unit
+  defines, whose parameters the default argument promotions leave
+  unchanged, called directly: `checkFunction`, `unprotoCallOk`), take
+  slice types and return a slice type or `void`; they may be variadic, but a variadic function is only
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
@@ -76,7 +78,8 @@ docs/design/SLICES.md).
 * **Functions.** Declared or defined with a slice function type, without
   symbol attributes and not `_Noreturn`. A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
-  the K&R style, without GNU `aligned(N)` on any of its declarations (the
+  the K&R style unless it is static and declared without a prototype,
+  without GNU `aligned(N)` on any of its declarations (the
   slice does not place code at a requested alignment), and its parameters
   and locals have slice types and their natural alignment, and none is an
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
@@ -2938,31 +2941,37 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
 /-- **A call without a prototype** (C17 6.5.2.2p6): a call through a
 function type that is not prototyped, or of a function whose type is not
 (a K&R definition, or `T f() { ... }`). Such a call must be direct, of a
-function the unit defines (`fs`, its functions; the slice keeps an
+function the unit defines without a prototype (`fs`, its functions,
+whose merged type `d.type` is not prototyped; the slice keeps an
 unprototyped function to a static definition of the unit,
-`checkFunction`), and the type it passes its arguments as (`callType`:
-for a type without a prototype, the arguments' types, which the frontend
-has given the default argument promotions) must be compatible
-(`C.funCompat`) with the type the definition is entered at (`defType`:
-for a definition without a prototype, the types its parameters are
-declared with, from its own identifier list, its body's `params`, not
-the type of any earlier `T f()` declaration, which has none). So the
-definition is not variadic, and the call passes as many arguments as the
-definition has parameters, each of a type compatible with its
-parameter's unqualified type (the promotions leave that type unchanged:
-`checkFunction` refuses a parameter passed with another type), and is
-lowered at the definition's signature. A call C17 makes undefined
-(another number of arguments, or a promoted type incompatible with its
-parameter's) or defines by an exception of 6.5.2.2p6 (a signed argument
-for the corresponding unsigned parameter, or the reverse, its value
+`checkFunction`; a call through `int f();` of a later `int f(int x)
+{ ... }`, which C17 defines, is refused, a slice restriction), and the
+type it passes its arguments as (`callType`: for a type without a
+prototype, the arguments' types, which the frontend has given the
+default argument promotions) must be compatible (`C.funCompat`) with the
+type the definition is entered at (`defType`: for a definition without a
+prototype, the types its parameters are declared with, from its own
+identifier list, its body's `params`, not the type of any earlier `T
+f()` declaration, which has none). So the definition is not variadic,
+and the call passes as many arguments as the definition has parameters,
+each of a type compatible with its parameter's unqualified type. C17
+6.5.2.2p6 compares the promoted argument with the *promoted* parameter
+type; the slice keeps only parameters the promotions leave unchanged
+(`checkFunction` refuses a parameter passed with another type, as
+`char x`, whose calls C17 defines: a slice restriction), so the two
+comparisons agree, and the call is lowered at the definition's
+signature. A call C17 makes undefined (another number of arguments, or
+a promoted type incompatible with its promoted parameter's) or defines
+only by an exception of 6.5.2.2p6 (a signed argument for the
+corresponding unsigned parameter, or the reverse, its value
 representable in both; two pointers, each to a character type or to
 `void`, qualified or not, as `char *` for `unsigned char *` or for
-`void *`) is refused, and so is such a call that is not
-direct (`Typed.calleeCompat` asks every call of the slice to be). The
-call's type is also compatible with the callee's declared type
-(`C.funCompat`, as `Typed.calleeCompat` asks), and, without a prototype,
-has no parameter list (as the frontend gives it, docs/AST.md). A call
-through a prototype of a function declared with one is not checked here.
+`void *`) is refused, and so is such a call that is not direct
+(`Typed.calleeCompat` asks every call of the slice to be). The call's
+type is also compatible with the callee's declared type (`C.funCompat`,
+as `Typed.calleeCompat` asks), and, without a prototype, has no
+parameter list (as the frontend gives it, docs/AST.md). A call through
+a prototype of a function declared with one is not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
   match fn with
@@ -2970,7 +2979,7 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
     match fs.toList.find? (·.symbol == f) with
     | some d =>
       d.type.prototyped && fty.prototyped ||
-      (fty.prototyped || fty.params.isEmpty) && C.funCompat d.type fty &&
+      (fty.prototyped || fty.params.isEmpty) && !d.type.prototyped && C.funCompat d.type fty &&
       match d.body with
       | some b => C.funCompat (defType d b) (callType fty args)
       | none => false
@@ -3985,9 +3994,11 @@ environment's violation (`C.Event.callInUncovered`), whatever the
 compiled code does, so the compiler keeps such a definition out. The
 rest of the slice already rejects most of what `DefCovered` excludes
 (structures, unions, enumerated, floating and atomic parameters and
-results, external K&R definitions and variadic definitions); this
-rejects the rest, a
-`va_list` parameter (`C.isVaListParam`). -/
+results, an atomic K&R parameter the promotions change, and variadic
+definitions); this rejects the rest, a `va_list` parameter
+(`C.isVaListParam`). An external K&R definition, which `DefCovered`
+covers, is refused by `checkFunction`, an intake restriction, not by
+this check. -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else

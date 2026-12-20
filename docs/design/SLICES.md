@@ -1286,27 +1286,39 @@ The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
 definition with an identifier list, or a definition `T f() { ... }`,
 6.9.1p7: neither gives a prototype) when it is a static function the unit
 defines, and a call through a type without a prototype when it is a
-direct call of such a definition (`Slice.checkFunction`,
+direct call of such a definition, the function's type (merged over its
+declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`). The call must pass as many
 arguments as the definition has parameters, each of a type (after the
 default argument promotions, which the frontend applies) compatible with
 its parameter's declared type (`C.funCompat` of the call's type,
 `Slice.callType`, with the type the definition is entered at,
-`Slice.defType`: its result and its parameters' declared types), so the
-call is one 6.5.2.2p6 defines without its exceptions. The definition's
-parameters must have types the promotions leave unchanged (a parameter
-"passed with another type" is refused as before: `char`, `short`,
-`float`). The call is typed at the arguments' types (`Typed.node'`,
+`Slice.defType`: its result and its parameters' declared types). The
+definition's parameters must have types the promotions leave unchanged
+(a parameter "passed with another type" is refused as before: `char`,
+`short`, `float`), so the declared type is the promoted one 6.5.2.2p6
+compares with, and the call is one 6.5.2.2p6 defines without its
+exceptions. The call is typed at the arguments' types (`Typed.node'`,
 `Typed.calleeCompat`) and lowered at the definition's signature
 (`Lower.func`, `Lower.sigOf?`). `scripts/tracker/classics/gcdkr.c`
 compiles.
 
 Refused, with their C17 status:
 
-* an external function without a prototype, declared or defined (another
-  unit or the environment can call or define it, and the slice lowers
-  such a call by a prototype): defined by C17, a slice restriction
+* an external function without a prototype, a declaration of a symbol
+  the unit uses or a definition the intake keeps (another unit or the
+  environment can call or define it, and the slice lowers such a call by
+  a prototype; an unused declaration, `int unused();`, is not checked, as
+  every unused declaration): defined by C17, a slice restriction
   (`tests/intake/reject/knr.c`, `unproto.c`);
+* a call through a type without a prototype of a function whose type
+  has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
+  (6.5.2.2p6, the definition's type including a prototype), a slice
+  restriction (`knr-later-proto.c`);
+* a parameter the promotions change (`static int f(x) char x; { ... }`,
+  `short`, `float`): its calls are defined by C17 (6.5.2.2p6 compares
+  with the promoted parameter type, and 6.9.1p10 converts the value on
+  entry), a slice restriction, as before (`knr-char-param.c`);
 * a K&R definition of a function declared with a prototype (`static int
   f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
   composite type, 6.2.7p3), a slice restriction (`knr-proto.c`);
@@ -1314,7 +1326,8 @@ Refused, with their C17 status:
   of a function defined with `()`: undefined (6.5.2.2p6;
   `knr-arity.c`, `knr-empty-args.c`);
 * a call passing a promoted type incompatible with its parameter's:
-  undefined (6.5.2.2p6), except for its two exceptions, which C17
+  undefined (6.5.2.2p6; `knr-long-arg.c`, `f(1L)` for an `int`
+  parameter), except for its two exceptions, which C17
   defines and the slice refuses (a restriction: the C semantics has them,
   `C.ArgsOK`, but the proof does not cover them yet): a signed integer
   type for the corresponding unsigned one or the reverse, the value
@@ -1335,9 +1348,17 @@ every function symbol so that other callers can use it), and
 `Proof/Lower/CallTarget.lean` shows that for a static definition the
 definition the call reaches is the unit's own (`callTarget`), at the
 type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
-and `()` definitions, an `int`, a `long`, a pointer and no parameter,
-run against gcc), the reject fixtures above, and
-`VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` case.
+and `()` definitions, an `int` passed a promoted `signed char`, an
+order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
+run against gcc), the reject fixtures above (`knr-long-arg.c` with the
+call in an initialiser), `tests/run.sh`'s parameter bounds of a K&R
+definition and its call (22 `int` parameters accepted, 23 refused at
+both), `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
+cases (a direct call passing a `float` as a `double` lowers at the
+flag). `scripts/tracker/classics/powkr.c`, with external K&R
+definitions, is the functions unblocker's only-blocker demo now that
+`gcdkr.c` compiles.
 
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
