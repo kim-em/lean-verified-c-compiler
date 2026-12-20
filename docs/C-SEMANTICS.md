@@ -6542,8 +6542,8 @@ activation has none.
   SSE class, `double` and `float`: a `float` read of a units' argument is
   undefined, the argument having arrived as a `double` (the type check
   below, `va_arg_float_of_double_no_step`), but one of an area the environment wrote is a 4-byte load of
-  the slot, part of the foreign-area refinement (c17-55), where GCC
-  emits a trap; the
+  the slot, part of the foreign-area refinement (c17-55,
+  `va_arg_float_env_area`), where GCC emits a trap; the
   frontend gives the node `T` unqualified and without `_Atomic`,
   `unqualNonAtomic`, so the check below sees `int` for
   `va_arg(ap, const int)` and `va_arg(ap, _Atomic int)`, and such a read
@@ -6569,12 +6569,15 @@ activation has none.
   `reg_save_area + fp_offset` and adds 16 to `fp_offset`; otherwise it
   reads at `overflow_arg_area` and moves it past 8 bytes (`va_arg_double_last_reg`; an area of the
   environment's is read without the record's checks,
-  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The rule still
-  decodes `gp_offset` (`VaListGet` reads the whole structure), so a list
-  whose `gp_offset` bytes are indeterminate has no SSE step, although
-  GCC's expansion of a `double` read does not load it; a list that
-  `va_start` or `va_copy` wrote, or that the environment passes, always
-  has it written. The cutoffs are the psABI's (`gp_offset > 48 - 8 w`,
+  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The rules still
+  take `VaListGet`'s reading, which decodes `gp_offset` and the two
+  pointers (not `fp_offset`, which the SSE rules decode themselves), so
+  a list whose `gp_offset` bytes are indeterminate has no SSE step,
+  although GCC's expansion of a `double` read does not load it. A list
+  that `va_start` or `va_copy` in the units wrote has it written; one
+  the environment passes must have it written too, a prerequisite of the
+  model on incoming lists (the environment's writes, `EnvOps.write`,
+  could leave it unwritten, though a psABI `va_start` writes it). The cutoffs are the psABI's (`gp_offset > 48 - 8 w`,
   `fp_offset > 176 - 16`); GCC tests `fp_offset > 175`, which agrees on
   every offset the psABI's layout produces (48 plus a multiple of 16) and
   differs only on one a program writes by hand between 161 and 175,
@@ -6584,8 +6587,12 @@ activation has none.
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
-  * the slot read holds an argument that is not the next one: its cursor
-    is not the `va_list`'s. A one-eightbyte `T` read from the registers
+  * the slot read, in an area of the units' (an area the environment
+    wrote is read as bytes, without these checks, `VaEnvArea`), holds an
+    argument that is not the next one: its recorded cursor is not the
+    `va_list`'s, compared on the selected bank's register offset and
+    `overflow_arg_area` (the other bank's register offset is not
+    compared, c17-165). A one-eightbyte `T` read from the registers
     while the next argument, a `__int128`, is in the overflow area would
     read a later argument (`va_arg_out_of_order_no_step`; GCC returns
     that argument); in order, both are read (`va_arg_in_order`). The
@@ -6714,50 +6721,60 @@ not say how they are sequenced; leaving them out makes no unsequenced use
 of them undefined). <a id="c17-48"></a>*More defined than C17 (7.16.1.1p2, 6.5p2): forbids* discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged).
 
 **Model choices** (refinements: each makes defined what C leaves
-undefined or indeterminate, as GCC does on x86-64). Each forbids treating
+undefined or indeterminate, most as GCC does on x86-64; each says where
+GCC differs). Each forbids treating
 the case as unreachable, and some forbid more, as said:
 
-* the two register banks are read in their own orders: `va_arg` of a
-  `double` while the next argument is an INTEGER one in a register, or
-  of an INTEGER type while the next is a `double` in a vector register,
-  reads the next argument of its own class, skipping the other
-  (`Red.vaArgSse` matches the slot's cursor on `fp_offset` and
+* the two register banks are read in their own orders: a `va_arg` from
+  the registers reads the slot its own bank's offset selects
+  (`Red.vaArgSse` matches the slot's record on `fp_offset` and
   `overflow_arg_area`, `Red.vaArgReg` on `gp_offset` and
-  `overflow_arg_area`, each ignoring the other bank's register offset;
-  `va_arg_double_skips_int`), as GCC's expansion does. C17 makes it
-  undefined: the type is not compatible with the actual next argument's
-  (7.16.1.1p2). Only the register offsets are ignored: the classes share
-  `overflow_arg_area`, and a register slot's record holds the overflow
-  cursor at which it is next, so once a read has advanced
-  `overflow_arg_area` past an argument of the other class, a register
-  argument read before it has no step (with six named `long`s, the
-  variadic `(1.0, 7, 2.0)` read as `int` first, then `double`;
-  `va_arg_double_ovf_moved_no_step`), where GCC's expansion reads both. A read in the overflow area of the wrong
-  class is still undefined (`VaArgOK`) for a slot with a record; one in
-  an area the environment wrote is a byte read (`VaEnvArea`, c17-55). <a id="c17-160"></a>*More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` of one class past an unread argument of the other class in the registers as unreachable, and reordering the two banks' register reads while `overflow_arg_area` stays where it was;
+  `overflow_arg_area`, each ignoring the other bank's register offset),
+  so a `double` read while an earlier INTEGER register argument is
+  unread, or the converse, reads the next register argument of its own
+  class (`va_arg_double_skips_int`), as GCC's expansion does. C17 makes
+  it undefined: the type is not compatible with the actual next
+  argument's (7.16.1.1p2). The condition is that `overflow_arg_area` is
+  the selected slot's recorded overflow cursor, the one at which the
+  argument is next in the call's order. It holds while no argument
+  before it in the call is on the stack, and fails otherwise, even
+  before any stack read: after five named `long`s, the variadic `(6L,
+  7L, 2.5)` put `7L` on the stack, so a first `va_arg(ap, double)` (its
+  record at overflow offset 8, the cursor at 0) has no step; after six
+  named `long`s, `(1.0, 7, 2.0)` read as `int` first moves the cursor
+  past the `7`, so `1.0` then has no step
+  (`va_arg_int_then_double_no_step`, `va_arg_double_ovf_moved_no_step`;
+  an INTEGER read past a read `double`, `va_arg_int_after_double`). GCC's expansion reads all of
+  them. A read in the overflow area of the wrong class is still
+  undefined (`VaArgOK`) for a slot with a record; one in an area the
+  environment wrote is a byte read (`VaEnvArea`, c17-55). <a id="c17-165"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` from the registers of one class past unread register arguments of the other class, when `overflow_arg_area` is the selected slot's recorded overflow cursor; a translation must give each source order of such reads its defined result (it may still reorder them where that is unobservable, 5.1.2.3p6);
 * the `va_list` is the psABI's structure and its areas are ordinary
   memory (*Two views of the arguments*), so what C17 leaves to the
   implementation is defined by that layout: reading or writing
   `gp_offset`, `fp_offset` and the two pointers as the members of
-  `struct __va_list_tag` (after `va_start`, `fp_offset` is
-  `48 + 16 k` for the `k` named parameters given a vector register, at
-  most 8, `fixed_gp`), reading the arguments'
-  bytes through `reg_save_area` and `overflow_arg_area`, and a `va_arg`
-  after the program set the members itself, which reads where the
-  members point as the psABI's algorithm does (still with the slot checks
-  where a slot has a record; on the offsets between 161 and 175 GCC's
-  `fp_offset` test differs, *The macros*). These are guarantees of the
-  model's layout; GCC agrees with them where the structure is
-  materialized at the ABI boundary (passed to a function it cannot see
-  into), but at `-O2` it may keep a `va_list` that does not escape out of
-  memory, so a member read right after `va_start` need not see the
-  stored offsets in GCC's code. C17 gives the representation of a
-  `va_list` no meaning (7.16p3): none of these is specified there. The
-  byte reads of a live `va_list` that C17 does define (6.2.6.1p4) stay
-  defined, so the concrete layout is nowhere less defined than C17's
-  opaque one (the requirement of #489, re-homed here from
-  docs/design/ABI-MATCH.md §8, PR F's abstract cursor, which the layout
-  semantics supersedes). <a id="c17-161"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids* keeping a `va_list`'s state anywhere but the psABI's structure and areas, or a layout other than §3.5.7's, and treating an access to the members or to the areas' bytes, or a `va_arg` after one, as unreachable;
+  `struct __va_list_tag`, as any access is, under the memory rules
+  (after `va_start`, `fp_offset` is `48 + 16 k` for the `k` named
+  parameters given a vector register, at most 8, `fixed_gp`), reading
+  the arguments' bytes through `reg_save_area` and `overflow_arg_area`,
+  and a `va_arg` after the program set the members itself, which reads
+  where the members point as the psABI's algorithm does, under the
+  premises of any `va_arg`: a slot of the units' areas still needs a
+  record that matches the cursor, and the type check (with one `double`
+  argument, setting `fp_offset` to 64 selects a slot with no record,
+  and `va_arg(ap, double)` has no step even if bytes were stored there);
+  an area of the environment's is read as bytes (`VaEnvArea`). On the
+  offsets between 161 and 175 GCC's `fp_offset` test differs (*The
+  macros*). These are guarantees of the model's layout; GCC agrees with
+  them where the structure is materialized at the ABI boundary (passed
+  to a function it cannot see into), but at `-O2` it may keep a
+  `va_list` that does not escape out of memory, so a member read right
+  after `va_start` need not see the stored offsets in GCC's code. C17
+  gives the representation of a `va_list` no meaning (7.16p3): none of
+  these is specified there. The byte reads of a live `va_list` that C17
+  does define (6.2.6.1p4) stay defined, so the concrete layout is
+  nowhere less defined than C17's opaque one (the requirement of #489,
+  re-homed here from docs/design/ABI-MATCH.md §8, PR F's abstract
+  cursor, which the layout semantics supersedes). <a id="c17-166"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids* giving the members or the areas' bytes, wherever the program or the environment can observe them, values other than §3.5.7's layout gives, and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold; a list nothing observes may be kept anywhere (5.1.2.3p6);
 
 * returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-49"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
 * a `va_end` in another function than the `va_start` or `va_copy` it
@@ -6773,8 +6790,10 @@ the case as unreachable, and some forbid more, as said:
   `register`, with an array or function type, or with a type not
   compatible with its type after the default argument promotions
   (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC.
-  (A `float` `parmN` is too: its vector register counts in `fp_offset`
-  as the psABI passes it, and `va_start` does not look at it.) <a id="c17-52"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
+  (A `float` `parmN` is too: it takes a vector register while one is
+  left, counted in `fp_offset`, and otherwise an overflow slot, counted
+  in the initial `overflow_arg_area`, as the psABI passes it; `va_start`
+  does not look at it.) <a id="c17-52"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
 * a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
@@ -12717,6 +12736,8 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Calls](#c17-46) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition; likewise treating as undefined the environment's invocation of a foreign-defined callback a unit passes whose type is incompatible, even where its contract gives one (planned, docs/design/CONCURRENCY.md 2.1, 6.3.2.3p8) |
 | [Variadic functions](#c17-47) | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling |
 | [Variadic functions](#c17-48) | 7.16.1.1p2, 6.5p2 | discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged) |
+| [Variadic functions](#c17-165) | 7.16.1.1p2 | treating as unreachable a `va_arg` from the registers of one class past unread register arguments of the other class, when `overflow_arg_area` is the selected slot's recorded overflow cursor; a translation must give each source order of such reads its defined result |
+| [Variadic functions](#c17-166) | 7.16p3, 7.16.1.1p2 | giving the `va_list` members or the argument areas' bytes, wherever the program or the environment can observe them, values other than the psABI §3.5.7 layout's, and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold |
 | [Variadic functions](#c17-49) | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
 | [Variadic functions](#c17-50) | 7.16.1p1 | treating a `va_end` in another function as unreachable |
 | [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |

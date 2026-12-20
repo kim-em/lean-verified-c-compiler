@@ -972,7 +972,9 @@ The design:
   counts that named SSE argument.
   Variadic definitions stay rejected (`Slice.checkFunction`). The C
   semantics lays out the SSE class in a variadic definition's register
-  save area since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`;
+  save area, and past the eight vector registers in its overflow area,
+  since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`,
+  `Red.vaArgSseOvf`;
   docs/C-SEMANTICS.md, *Variadic functions*), ahead of the compiler.
 
 ## 9. The compiler

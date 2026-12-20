@@ -56,7 +56,9 @@ registers: `gp_offset` is at most this (psABI Figure 3.33). -/
 def vaGpEnd : Nat := 48
 
 /-- The offset in the register save area past the vector registers:
-`fp_offset` is at most this (psABI Figure 3.33), the area's size. -/
+`fp_offset` is at most this (psABI Figure 3.33), the area's size: 48
+plus 16 for each of the eight argument vector registers `%xmm0`–`%xmm7`
+(§3.2.3), as GCC lays it out. -/
 def vaFpEnd : Nat := vaRegSaveSize
 
 /-- The size of the `va_list` structure, `struct __va_list_tag` (psABI

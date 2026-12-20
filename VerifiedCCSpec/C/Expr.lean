@@ -2272,8 +2272,9 @@ format has no rule). -/
   offset 4 of the structure, at most `176 - 16`, the value is read at
   `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (GCC tests
   `fp_offset > 175` instead, which agrees on every offset the layout
-  produces.) `VaListGet` decodes the whole structure, so `gp_offset`
-  must be determinate too, though the read does not use it. The checks
+  produces.) `VaListGet` decodes `gp_offset` and the two pointers, so
+  `gp_offset` must be determinate too, though the read does not use it;
+  `fp_offset` is decoded here. The checks
   are `vaArgReg`'s, with the slot's cursor matched on `fp_offset` and
   `overflow_arg_area`: the other bank's register offset is ignored, so
   a `va_arg` of one class does not ask that the register arguments of
@@ -3668,8 +3669,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   type `va_list` (C17 7.16p3, 7.16.1), so that is an access through a
   non-volatile lvalue (6.7.3p6): `va_start(*(va_list *)&ap, n)`. Only
   where the rules apply (`RedInSlice`: System V's `va_list`, and
-  `va_arg` of a type of the INTEGER class); `va_arg(ap, double)` stays a
-  refusal. -/
+  `va_arg` of a type of the INTEGER or the SSE class);
+  `va_arg(ap, long double)` stays a refusal. -/
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
       RedInSlice X.L.target r → RedUB X r m

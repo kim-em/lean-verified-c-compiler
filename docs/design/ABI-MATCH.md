@@ -496,7 +496,8 @@ inductive AccsMatch (X : Ctx) (xchg : Bool) : List Access → List C.Event → P
 **Forbidden accesses keep the prefix before them** (Codex's fifteenth
 review of PR #230). An instruction can make a matched volatile access and
 then a forbidden one: an unmatched access to a static volatile range, or
-(PR F) our write into a lent `va_list`'s footprint. If the source goes
+(PR F, superseded 2026-12-20 by §8's note, so historical) our write into
+a lent `va_list`'s footprint. If the source goes
 wrong between the two, the event must still chop to a block that extends
 the source's trace, because `HasPrefixBy` stops only inside a matched
 block. Without a block, the theorem would fail for that undefined
@@ -1031,7 +1032,7 @@ semantics keeps the psABI's concrete `va_list` and argument areas
 the SSE class by Q4-1, and the rest of this section is history. #489's
 requirements are re-homed to docs/C-SEMANTICS.md, *Variadic functions*:
 the byte read of a live `va_list` stays defined (the bytes are ordinary
-memory; row `c17-161`), the saved-bound check is `VaShape` (unchanged),
+memory; row `c17-166`), the saved-bound check is `VaShape` (unchanged),
 and the return without `va_end`, the `va_end` in another function, the
 `va_start`/`va_copy` reinitialisation and the list after a call that was
 given it are the model choices there (rows `c17-49` to `c17-51` and
@@ -1294,7 +1295,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | F | Superseded 2026-12-20 (§8's note): not to be done. Was: abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
 A and B can be reviewed while C is in progress. D, E and F are independent
-of each other after C. Hello world with `printf` needs A, B, C and D. PR C is
+of each other after C (F is superseded, §8's note). Hello world with `printf` needs A, B, C and D. PR C is
 L, and lands as C1 and C1′ (the C side, with the inner chain), C2b (`%al`
 before calls and the classifier lemmas, early), C2a (the trusted
 vocabulary of the switch), then C2c (C2 and C2′: the switch, with the
@@ -1420,7 +1421,9 @@ counterparts; see the bullet above).
   - (b) The stack window `[rsp, top)` only. Then `vprintf` with a `va_list`
     outside the stack needs a C-level restriction.
   - **Recommend (a).**
-- **Q4. An environment-started `va_list` passed in.**
+- **Q4. An environment-started `va_list` passed in.** (Historical:
+  settled by the layout semantics, §8's note of 2026-12-20, which keeps
+  `VaEnvArea`.)
   - (a) Restriction for now (envBad via `DefCovered`, which takes
     `SigCovered .in`'s `va_list` exclusion to the body's parameters).
   - (b) Keep `VaEnvArea`-style reading of the environment's bytes, which
