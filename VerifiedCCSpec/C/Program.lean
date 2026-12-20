@@ -753,7 +753,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   `register`-like either), and C17 6.3.2.1p2's `register` case covers
   only objects of automatic storage duration, so a character read of a
   byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
-  dead pointer's fragment is not `.undef`, and reads as `undef`). -/
+  pointer's fragment is not `.undef`, and reads as its address byte,
+  `Mem.intByte`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
 
 /-- Every address in the units' flattened static initialisers is within

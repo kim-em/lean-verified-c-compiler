@@ -296,13 +296,18 @@ theorem expose_ints_done {m} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v 
 
 /-- Once every live block has a recorded address (`AllPlaced`),
 revealing more changes nothing. -/
-theorem revealMore_placed {m m₀} (hp : m.AllPlaced) (h : Mem.RevealMore m m₀) : m₀ = m := by
+theorem revealMore_placed {m m₀} (hp : ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true)
+    (h : Mem.RevealMore m m₀) : m₀ = m := by
   induction h with
   | refl => rfl
   | step hr _ ih =>
     cases hr with
     | known => exact ih hp
-    | fresh hb ha hn => have := hp _ _ hb ha; simp [hn] at this
+    | fresh hb _ hn => have := hp _ _ hb; simp [hn] at this
+  | dead hr _ ih =>
+    cases hr with
+    | fresh hb _ hn _ => have := hp _ _ hb; simp [hn] at this
+    | _ => exact ih hp
 
 /-! ### A nested callback
 
@@ -360,6 +365,10 @@ theorem pqMem_closed : Mem.EnvClosed pqMem := fun _ _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 theorem pqMem_placed : pqMem.AllPlaced := fun _ _ hb _ => by
+  rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- Every block of `pqMem`, live or dead, has an address. -/
+theorem pqMem_addrs : ∀ b blk, pqMem.blocks b = some blk → blk.addr.isSome = true := fun _ _ hb => by
   rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- A snapshot of `pqMem`: its only shared object is `dBlk`, at 96. -/
@@ -515,7 +524,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     cases h
     all_goals first | (refine .inr (.inr (.inl ?_)); simp [EndOK]; done) | skip
     case asmS0 =>
-      obtain rfl := revealMore_placed pqMem_placed ‹Mem.RevealMore _ _›
+      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealMore _ _›
       have hsh := ‹AsmShare _ _ _ _›
       rw [asmMemory_nop] at hsh
       cases hsh with
@@ -523,7 +532,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     case asmS => simp at *
     case asmS0PlaceUB => neg_hyp ⟨pqMem, .refl, pqMem_placed⟩
     case asmS0UB =>
-      obtain rfl := revealMore_placed pqMem_placed ‹Mem.RevealMore _ _›
+      obtain rfl := revealMore_placed pqMem_addrs ‹Mem.RevealMore _ _›
       neg_hyp ⟨pqMem, asmMemory_nop ▸ .memory (expose_ints_done (by simp) pqMem_closed), trivial⟩
   case w1 =>
     cases h

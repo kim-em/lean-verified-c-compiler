@@ -1155,26 +1155,24 @@ each:
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
   directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
-  ends (today it is lost while the byte still holds the fragment, once
-  the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
-  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
-  character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating objects and loads are in the
-  compiler's default intake since #692 S3b, reached through a structure's floating
-  member, so C2 must cover them too (`SemTestsLostFrag.float_dead`,
-  `double_dead`); a resolved `_Bool` byte
-  of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
-  the boundary reads (`Mem.ReadOK`,
-  `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
+  ends. C2 of #267's indeterminate-read fix gives it that value
+  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4: its first PR
+  (C2a) on the character, `_Bool`, wider integer and floating loads
+  (every decode through `Mem.intBytes`, `SemTestsLostFrag.lost_frag_dead`,
+  `wide_dead`, `float_dead`, `double_dead`; a resolved `_Bool` byte of
+  0 or 1 decodes, any other fails `Decode.bool`'s check,
+  `bool_dead_invalid`) and on the boundary reads that expose a byte's
+  fragments first (`Mem.ReadOK`, `Mem.AsmOps.read`,
+  `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`, `AbiBytes`;
+  `bnd_read_only`), its second (C2b) on `Mem.SnapOK` and the shared
+  view (`SharedView.byte`) for a pointee that died with no recorded
+  address (`snap_unplaced_any` pins the gap until then). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load ("unless #267's
   representation read rule applies first"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
   resolves the C2 byte under the run's placement before applying that
   provision's "any byte agreeing with the determinate bits", so that
-  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both.
-  `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
-  until C2;
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
   with `.indet` bits, oracle-readable against genuinely indeterminate
@@ -1275,16 +1273,14 @@ or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
-`float` copied into directly), which loses its value while it still holds the fragment, once
-the fragment's pointer, normalised, is into a dead block), blocked
-on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
-tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
-character read of a pointer object's own byte, while it still holds the
-pointer's fragment, after its pointee's lifetime ends, or of a copy of
-it `__builtin_memcpy` made then, while the copy still holds the
-fragment, once the fragment's pointer, normalised, is into a dead
-block, and a wider scalar read of such a copy that decodes through
-`Decode.indet`), on the same fix. The driver test
+`float` copied into directly), whose value a return's snapshot and the
+shared view still lose when the pointee died with no recorded address,
+and whose reload as a determinate pointer lacks the destination's
+provenance), blocked on C2b of #267's indeterminate-read fix, whose
+result PR 4 keeps, and on #514 (*Deferred to PR 4*); and its sibling
+`c17-144` (the same snapshot and shared-view case for a pointer
+object's own byte, or a copy of it made after the pointee's lifetime
+ends), on C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

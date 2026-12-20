@@ -817,6 +817,13 @@ theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupM
         simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk, Mem.addrBound] at h1 this
         omega
       · simp [dupMem] at hb
+  | dead hr _ ih =>
+    intro he; subst he; apply ih
+    cases hr with
+    | @fresh b _ _ _ hb hal _ _ =>
+      rcases b with _ | _ | b <;> simp [dupMem] at hb <;> subst hb <;>
+        simp [SemTestsDeep.fullBlk, dupBlk, SemTestsDeep.oneBlk] at hal
+    | _ => rfl
 
 theorem dup_not_placed : ¬ ∃ m₀, Mem.RevealMore dupMem m₀ ∧ m₀.AllPlaced := by
   rintro ⟨m₀, hr, hp⟩
@@ -919,6 +926,16 @@ theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
         obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
 
 /-- In every complete placement one pair of the buffer's outputs
 resolves, and its two outputs overlap: at offset 0 where the buffer's

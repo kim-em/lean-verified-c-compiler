@@ -71,6 +71,15 @@ theorem revealMore_vol {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       by_cases hbb : b = b'
       · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
       · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
+  | dead hr _ ih =>
+    intro b blk hb
+    obtain ⟨blk'', h1, h2⟩ := ih hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h1; subst h1; exact ⟨_, hb', h2⟩
+      · exact ⟨blk'', by simpa [Mem.update, hbb] using h1, h2⟩
+    | _ => exact ⟨_, h1, h2⟩
 
 /-- No block of `mem` holds a volatile byte, and an operand `lv t` names
 no object of `L` (no unit): no access touches, with more addresses revealed, a volatile object
@@ -190,6 +199,16 @@ theorem revealMore_keep {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
       split
       · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
       · exact hb
+  | dead hr _ ih =>
+    intro b blk hb ha
+    apply ih _ ha
+    cases hr with
+    | fresh hb' _ hn _ =>
+      simp only [Mem.update]
+      split
+      · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
+      · exact hb
+    | _ => exact hb
 
 /-- Two outputs at different positions make two outputs. -/
 theorem two_outputs : ∀ (items : List AsmItem) (i j : Nat) (it jt : AsmItem), i ≠ j → items[i]? = some it →
@@ -1470,6 +1489,16 @@ theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
         have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
         exact h1
       · exact ih (by simp [Mem.update, hbb, hb])
+  | dead hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | @fresh b' _ _ _ hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        have h1 := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact h1
+      · exact ih (by simp [Mem.update, hbb, hb])
+    | _ => exact ih hb
 
 /-- Killing dead bytes keeps every block, and whether it is alive. -/
 theorem kill_blocks {m : Mem} {b : BlockId} {blk : Block} (rs : List AsmRegion) (h : m.blocks b = some blk) :

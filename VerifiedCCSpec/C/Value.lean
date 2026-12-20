@@ -1049,10 +1049,12 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   parameter or result object the value initialises, so its padding bytes
   take unspecified values (`PadStore`, C11 6.2.6.1p6, 6.5.2.2p4): a
   padding byte written through a character type need not reach the
-  environment. An indeterminate byte (an uninitialised member, a
-  fragment of a pointer to a dead object) is any byte: passing the
-  value is defined (6.2.6.1p6), and what the environment sees there is
-  unspecified. -/
+  environment. An indeterminate byte (an uninitialised member) is any
+  byte: passing the value is defined (6.2.6.1p6), and what the
+  environment sees there is unspecified. The fragment of a pointer to a
+  dead object is the byte of its address (`ExposeFrags.fragDead`
+  reveals the block, `Mem.intByte`; C17 6.2.6.1p4, 6.5.2.2p4: a byte
+  copied from a pointer while its pointee lived keeps its value, #555). -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
       ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)
