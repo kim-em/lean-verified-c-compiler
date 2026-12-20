@@ -1025,7 +1025,7 @@ design note before its first PR*.
   against it, so S2b claims nothing about it, matching S1b2's scope for
   the static epilogue's `add`. An upper bound for every executed
   restore would need a linked-execution proof; it is a P3 follow-up
-  (#917), not on S2b's path. Tests: the corrupted-mark regression
+  (#937), not on S2b's path. Tests: the corrupted-mark regression
   asserts the upward move, and a callback entry at a compiled restore
   (the open machine's `callIn` may enter any compiled address,
   `OurCode`) pins that the move is still upward.

@@ -2065,7 +2065,7 @@ milestone 11 closes.
   sequences (coordinator ruling, 20 Dec), lifting 7a's refusal once
   S2b is proved; clause 3 is "never downward" (coordinator ruling, 20
   Dec), an upward overshoot from a corrupted mark outside the claim, its
-  upper bound a P3 follow-up (#917). Open: the page-granularity cost, an estimate until measured on
+  upper bound a P3 follow-up (#937). Open: the page-granularity cost, an estimate until measured on
   the VLA corpus once 7b runs.
 * **The indeterminate-bound inventory** (section 3.4, #574): the list
   of VLA spellings (a declarator, parameter or type-name bound, a value
