@@ -863,7 +863,7 @@ design note before its first PR*.
   sequences behind an entry point `emit` does not call: S1a's landed
   `emit_stackProbed` quantifies over every successful `emit` on an
   `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
-  `emit` would falsify it (and S1b2's `emit` corollary) on hand-built
+  `emit` would falsify it on hand-built
   `Mx` before any C source is admitted. S1b2's `compileObj_stackFrontier` (built from
   `compileObj_stackProbed`) becomes false only when the intake admits a
   dynamic form, since until then no compiled output has one. The two
@@ -874,8 +874,11 @@ design note before its first PR*.
   the `alloca` ones included (`emit` takes any `Mx.Unit`), and it adds
   the premises once: the no-dynamic-allocation premise (`¬ hasDynAlloc`)
   to `compileObj_stackProbed` and S1b2's guarantee, and a no-dynamic-frame
-  premise on the `Mx.Unit` to `emit_stackProbed` and S1b2's `emit`
-  corollary (they have no C AST to state `hasDynAlloc` of), with the
+  premise on the `Mx.Unit` to S1a's `emit_stackProbed` (the only
+  landed theorem over every successful `emit`, which has no C AST to
+  state `hasDynAlloc` of; S1b2 shipped the state-local
+  `frontier_of_probed` and the C-level `compileObj_stackFrontier`, and
+  no `emit` corollary), with the
   lowering fact that a unit without a dynamic allocation lowers to one
   without a dynamic frame. Source admission
   changes the trusted intake and is split: 7b admits VLAs (lifting the
@@ -924,7 +927,7 @@ design note before its first PR*.
   from a saved mark) is outside `StackProbed`, so from 7b
   on, S1a's `compileObj_stackProbed` and S1b2's section-wide guarantee carry
   the premise that the unit has no dynamic allocation (`¬ hasDynAlloc`),
-  and `emit_stackProbed` and S1b2's `emit` corollary, which quantify over
+  and S1a's `emit_stackProbed`, which quantifies over
   an `Mx.Unit`, the premise that it has no dynamic frame, connected to
   the first by lowering (S2b keeps both on the section-wide statements
   and covers dynamic units by a separate statement; the premise changes
@@ -932,7 +935,15 @@ design note before its first PR*.
   file under `tests/statement-deps/` and runs the statement-dependency
   check, and S2b adds its new public statement to
   `scripts/main-statements.txt` with its golden file and its
-  `main-proved.txt` row): 7b
+  `main-proved.txt` row; more generally each trusted PR or repin of
+  milestone 9 updates, in itself, the golden files of every statement
+  whose tracked dependencies it changes and runs the check: pre-7b-5's
+  constructor changes reach `StackFrontierStatement` through
+  `Ast.Program` before 7b's premise; pre-7b-4 and the 7b and 7c intake
+  changes reach `TotalWTStatement` through `Slice.check`; 7c-1's
+  `Step.alloca` reaches `RefinesStatement` in either merge order; and
+  likewise whichever dispositions of #319 and #320 change tracked
+  definitions; VLA.md section 10): 7b
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
@@ -1635,7 +1646,7 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's PRs 1, 4a, 4b and 5 (the IR, the flat semantics and the bridge, the `Mx` forms and selection), not the lowering (PRs 2, 3, 7c-2): S2a works on hand-built `Mx` (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `compileObj_stackProbed` and S1b2's guarantee and a no-dynamic-frame premise on `emit_stackProbed` and S1b2's `emit` corollary; its earlier TRUSTED 7a (landed, #879) records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous for every compiled body (#880's `sharedFunctions` case aside) |
+| S2a | milestone 9's PRs 1, 4a, 4b and 5 (the IR, the flat semantics and the bridge, the `Mx` forms and selection), not the lowering (PRs 2, 3, 7c-2): S2a works on hand-built `Mx` (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise (`¬ hasDynAlloc`) on `compileObj_stackProbed` and S1b2's guarantee and a no-dynamic-frame premise on `emit_stackProbed`; its earlier TRUSTED 7a (landed, #879) records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous for every compiled body (#880's `sharedFunctions` case aside) |
 | S2b | S2a, S1b2, milestone 9's VLA admission PR (7b in docs/design/VLA.md); it covers every dynamic `Mx` form, the `alloca` ones included, so it does not wait for the `alloca` admission (7c, which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1676,7 +1687,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` and S1b2's `emit` corollary a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b covers dynamic units by its separate statement and keeps both premises on the section-wide statements |
+| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b covers dynamic units by its separate statement and keeps both premises on the section-wide statements |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
