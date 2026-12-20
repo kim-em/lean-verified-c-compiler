@@ -759,11 +759,12 @@ objects it can reach; the parameters' arguments follow. A call in whose first ar
 otherwise it is impossible) and its operations take place, the
 environment's violation (`EnvViolation`, as for an argument that is no
 value of its parameter's type), an obligation of the environment
-(docs/TRUST.md); when they fail at placement, `EnvRespOK` skips only the
-lookup of the result object: the address and the parameters' arguments
-must still decode (`InArgsDecode`), so an address that no announcement
-could make good (null, or misaligned) is then `Step.envPlaceUB`'s too,
-the placement failure taking precedence. -/
+(docs/TRUST.md). For `Step.envPlaceUB`, whose operations fail at
+placement and have no outcome at all (no `Mem.EnvOps`), `EnvRespOK`
+judges the call in the memory before them and skips only the lookup of
+the result object (`InArgsDecode`): the address and the parameters'
+arguments must still decode, so there even a null or misaligned address
+takes that rule. -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
@@ -779,9 +780,10 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
 /-- **The arguments of a call in decode** in memory `m`: `InArgs`
 without its check of the result object, which the environment may
 announce (`EnvOp.alloc`) in the call in's own operations. It is what
-`EnvRespOK` asks of a call in, whose operations fail at placement
-(`Step.envPlaceUB`) and so give no memory where the object could be
-looked for. -/
+`EnvRespOK` asks of a call in whose operations fail at placement and
+have no outcome (`Step.envPlaceUB`: `Mem.EnvPlaceFail` and no
+`Mem.EnvOps`), so give no memory where the object could be looked
+for. -/
 def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (args : List AbiVal) : Prop :=
   if retInMem L.target (L.comps u) d.type.ret.ty then
     ∃ a args' m₀ p m₂ vs, args = a :: args' ∧ OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) ∧
@@ -2245,7 +2247,10 @@ inductive Step : State → Option Event → State → Prop
   pointer: exposing its block), then the activation's objects die and
   what the environment can reach is shared, the value's pointers
   included (`ExposeClosure`), as for `retOut`, whose event this is. The
-  snapshot shows the stored bytes. -/
+  snapshot agrees with the final memory (`Mem.SnapOK`): it shows the
+  stored bytes where their integer value is defined there (`intByte`; a
+  fragment whose pointee died with the activation's objects may be any
+  byte, docs/C-SEMANTICS.md `c17-143`). -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →

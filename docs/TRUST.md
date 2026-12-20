@@ -1485,7 +1485,9 @@ assumes of the other code in the process:
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
 - **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** (Sketch; the definitions are normative: `C.retInMem` in `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs` (`mem`), `C.InArgsDecode`, `C.inShapes`, `C.CallInShape`, `C.EnvRespOK`, `C.Step.retOutMem`, `retOutMemMissing`, `retOutMemShareUB` and `retOutMemGone` in `VerifiedCCSpec/C/Step.lean`.) A
-  call in to a definition whose result is a complete structure of more
+  call in to a covered definition (`C.DefCovered`, whose result part
+  `C.retInMem` satisfies; its parameters must still be scalars of the
+  slice) whose result is a complete structure of more
   than 16 bytes (`C.retInMem`: the part of the psABI's MEMORY class the
   semantics supports; a union of that class, or a structure of at most
   16 bytes the psABI puts there, one with an unaligned member, say, is
@@ -1512,12 +1514,13 @@ assumes of the other code in the process:
   the right shapes (`C.CallInShape`), whose operations take place, and
   whose first argument is no such address is the environment's
   violation (no `InArgs`, `EnvViolation`); one of other shapes is
-  impossible, as any is, and one whose operations fail at placement is
-  `Step.envPlaceUB`'s, which skips only the lookup of the object: the
-  address and the parameters must still decode (`InArgsDecode`), and
-  the target, coverage, shapes and contract are checked as before (so
-  with such operations even a null or misaligned address, which no
-  announcement could make good, is `Step.envPlaceUB`'s).
+  impossible, as any is, and one whose operations fail at placement
+  with no outcome at all (`Mem.EnvPlaceFail` and no `Mem.EnvOps`) is
+  `Step.envPlaceUB`'s, judged in the memory before the operations,
+  which skips only the lookup of the object: the address and the
+  parameters must still decode (`InArgsDecode`), and the target,
+  coverage, shapes and contract are checked as before (so with such
+  operations even a null or misaligned address is `Step.envPlaceUB`'s).
   So is a value's return the environment's violation when that object
   can no longer be stored into: the environment freed it while the
   activation waited for a call out, or it was an alias of memory the
@@ -1545,10 +1548,12 @@ assumes of the other code in the process:
   stores the value there while its objects live, exposing the block of
   every live pointer fragment it stores, as a result in registers does
   (`Mem.ExposeFrags`), and returns the address in `%rax`, an INTEGER
-  result (`Step.retOutMem`; the snapshot shows the stored bytes). The
-  store needs the result type's padding layout (`PadStore`, `LaidOut`):
-  a structure with a member of no layout there (an enumeration, say)
-  has no memory return, which PR C1b must close before the slice admits
+  result (`Step.retOutMem`; the snapshot agrees with the final memory,
+  `Mem.SnapOK`, so shows the stored bytes where their integer value is
+  defined, `c17-143` for a fragment whose pointee died). The store of a
+  return with a value needs the result type's padding layout
+  (`PadStore`, `LaidOut`): with a member of no layout there (an
+  enumeration, say), such a return has no step, which PR C1b must close before the slice admits
   structure results (#972 records the stuck store). The relation is
   unchanged: such a call is one with one more INTEGER argument and an
   INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice admits no such

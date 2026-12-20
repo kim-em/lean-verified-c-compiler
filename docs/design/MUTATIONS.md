@@ -6225,7 +6225,7 @@ first (`InArgs.mem`, `inShapes`), the activation keeps it
 `Step.retOutMemMissing`); `Step.retOut` and its fallbacks require
 `resDest = none`, and one gone by a return with a value is the environment's
 violation (`Step.retOutMemGone`). For a call in whose operations fail
-at placement (`Step.envPlaceUB`), `EnvRespOK` skips only the lookup of
+at placement with no `EnvOps` outcome (`Step.envPlaceUB`), `EnvRespOK` skips only the lookup of
 the result object (`InArgsDecode`; its operations may be what announce
 it): the address and the parameters must still decode, and the target,
 coverage, shapes and contract are checked as before. The twelve

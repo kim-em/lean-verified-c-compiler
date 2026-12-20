@@ -8,12 +8,12 @@ import VerifiedCC.C.SemTestsVarargs
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)
 
-A definition whose result is a structure of more than 16 bytes, on
-x86-64, returns it through an object of the caller's (psABI §3.2.3,
-`retInMem`): the environment passes the object's address as the first
-argument (`InArgs.mem`), the activation keeps it (`Act.resDest`), and
-the return stores the value there and gives the environment the address
-back (`Step.retOutMem`). The fixture is
+A covered definition (`DefCovered`) whose result is a structure of more
+than 16 bytes, on x86-64, returns it through an object of the caller's
+(psABI §3.2.3, `retInMem`): the environment passes the object's address
+as the first argument (`InArgs.mem`), the activation keeps it
+(`Act.resDest`), and a return with a value stores the value there and
+gives the environment the address back (`Step.retOutMem`). The fixture is
 a definition `s` of internal linkage returning `struct t { long a, b,
 c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
 `return;` there, so it is no C source), called in by the environment.
@@ -335,7 +335,8 @@ theorem bindParams_resDest {L : Linked} {a : Act} {m : Mem} {ps : List Param} {v
 
 /-- **A unit-internal call starts an activation with no result object**
 (`CallStep` binds the parameters of `Act.start`), so its return is
-`retInternal` as before, never the memory path. -/
+never the memory path: a normal one is `retInternal`, as before (the
+other outcomes: `internal_ret_steps`). -/
 theorem internal_call_no_dest {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {m : Mem}
     {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem} {bs : List BlockId}
     (h : BindParams L (Act.start u d body) m ps vs a' m' bs) : a'.resDest = none :=

@@ -149,7 +149,10 @@ types have no vector members). The caller provides the space for the
 value and passes its address as if it were the first argument, in
 `%rdi`; the callee stores the value there and returns the address, in
 `%rax`. So the C semantics takes the address as the first argument of a
-call in to such a definition and, at a return with a value, returns
+call in to such a definition, when it is covered (`retInMem` satisfies
+only the result's part of `DefCovered`: a by-value structure parameter,
+say, still leaves it uncovered, a `callInUncovered`), and, at a return
+with a value, returns
 it as an INTEGER result (`Step.callIn`, `InArgs.mem`, `Step.retOutMem`;
 a definition that reaches its `}` returns any INTEGER bits and stores
 nothing, `Step.retOutMemMissing`), and the ABI relation
@@ -158,9 +161,10 @@ supports, not the whole class: a union, and a structure of at most 16
 bytes, are not, though the psABI puts some there (a union of more than
 16 bytes, a structure with an unaligned member); no other type is. They
 are outside the domain (`DefCovered`; the register classification is a
-later step). The return also needs the type's padding layout
+later step). A return with a value also needs the type's padding layout
 (`PadStore`), which a member of no layout there, an enumeration, say,
-lacks (`Step.retOutMem`). AArch64, when AAPCS64 classifies the result as
+lacks (`Step.retOutMem`; #972); a fallthrough does not
+(`Step.retOutMemMissing`). AArch64, when AAPCS64 classifies the result as
 indirect (not, say, a homogeneous aggregate of three `double`s, which
 returns in `v0`–`v2`), passes the address in `x8`, which is no argument
 register: a later branch of its own (docs/design/AARCH64.md). -/
