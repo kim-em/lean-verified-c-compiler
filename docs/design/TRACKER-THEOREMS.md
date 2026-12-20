@@ -192,19 +192,10 @@ zero-parameter definition is `main`) is replaced by the target derived
 from `SymsAt` and the entry address, so a unit with a `static int
 helper(void)` can supply `Top.Facts`. All three rows use that
 interface. Under section 3.5's headroom alternative, a `.main` world with an
-exposure gets a variant of the hosted caller that admits no entry
-allocation (PR 1a), and an `.argv` world keeps its `argc + 1`
-allocations under the rule that they leave the reservation (section 6); the other worlds keep `hostedTopAt`. The selection is by the
-program's exposures, from the linked units `envOf` receives, not by the
-world record, which arena's, fib's and rgb's share (`.main`, no stdin,
-`putchar` only) though arena exposes `arena_words`; the test runs one
-read-free entry allocation in arena's and fib's worlds. Under that
-alternative the hosted proof interface changes too: `Top.Facts.start`
-proves `Pre` from every `InitMem` and every read-free `EnvOps` sequence,
-which, for times, includes the allocation taking `row`'s last interval.
-So `Facts.start` receives the qualified startup and the caller's actual
-entry permission, ordinary and pinned, and `Facts.main` the resulting
-reservation.
+exposure gets a stricter hosted caller, selected by the program's
+exposures rather than by the world record (arena's, fib's and rgb's
+records are alike, and only arena exposes); section 3.5 lists that
+alternative's costs.
 
 **Only the listed contracts are installed.** So a world that lists only
 `putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi and rgb are restated as
@@ -458,35 +449,28 @@ constrains less than all of them: `Says` is about the bytes written up to
 the first failed output call (section 5). A later call's bytes before the
 breach are matched, but the fact says nothing about them.
 
-**The breaching response itself is not covered.** A response that breaks
-its contract can still be matched exactly, its operations included. The
-facts (`Says.envBad`, section 5) are about what was written before it. So
-the guarantee ends before the violating response. Only a response that
-satisfies `C.EnvViolation` does this, together with an unsolicited
-assembly response: while a library call is pending, an `.asmStep []`
-with no pending assembly block takes `Step.asmBad` to `.envWrong`
-(`C.AsmViolation`), which `TrackerTheorems/Logic/Putchar.lean` already
-handles separately, and the proposed waiting lemmas keep that case. That
-case is a source step only: no `AbiMatch` constructor matches an
-`.asmStep`, so no machine run is cut off there, and it never witnesses
-the corollary's `envBad` arm (`HasPrefixBy` through the breaching
-event), nor `SameBy`. A machine run that faults earlier, after a prefix
-the source shares, can still be matched with a source behaviour that
-continues to this step, through the fault arm (`bs.HasPrefix tr`), and
-the corollary's proof keeps that case. A
-response with no source step at all is not a violation: one of the wrong
-ABI shape (`RetShape`; a call-in's shape, checked as rule 1 of section
-4.1 says), one whose read disagrees with memory before any violating
-operation whatever placements its exposures take, or a read whose
-pointer fragment has no `ExposeFrags` outcome on any execution of the
-operations before it: a refused response whose exposure finds no
-placement, or, whatever the contract, a fragment whose offset is past
-its block (`PtrToInt.blk` needs `off ≤ size`, and `EnvPlaceFail`'s
-`FragsInBlock` then fails too, so not even an accepting contract gives
-`envPlaceUB`). Rule 1 of section 4.1 states the quantifier. `EnvViolation`'s design makes it impossible rather
-than `envBad`, so that the source cannot pick a response that says
-nothing about the machine's values. So it ends no guarantee: the
-matching relation still has to cover the machine run there.
+**The breaching response itself is not covered.** This part is a
+labelled sketch: the exact conditions are settled by PRs 3 and 4 under
+their own review. A response that breaks its contract can still be
+matched exactly, its operations included. The facts (`Says.envBad`,
+section 5) are about what was written before it, so the guarantee ends
+before the violating response. Which responses do this, and which have
+no source step at all, follows `C.EnvViolation` and `C.AsmViolation`
+exactly, and nothing in this note restates or narrows them (section 4.1,
+rule 1). Two consequences the proofs keep:
+
+- An unsolicited assembly response at a pending library call (an
+  `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
+  through `AsmViolation`, as `TrackerTheorems/Logic/Putchar.lean`
+  already handles. No `AbiMatch` constructor matches it, so it never
+  witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
+  faults earlier, after a shared prefix, can still be matched through
+  the fault arm.
+- A response with no source step (`EnvViolation` false and no ordinary
+  step) is impossible rather than `envBad`, so the source cannot pick a
+  response that says nothing about the machine's values. It ends no
+  guarantee: the matching relation still has to cover the machine run
+  there.
 
 After a stack fault, the corollary says nothing more. A fault before the
 first `printf` leaves no printed line, and the corollary allows that
@@ -518,43 +502,40 @@ case; docs/design/RESOURCE-FAULT.md, `Mem.Placement`, #313). It is
 undefined behaviour, so `Safe` is false for those executions, whatever the
 fact. Two repairs are implementable:
 
-- **A premise that excludes them.** A startup headroom condition alone
-  is not enough, since later allocations consume the space. The premise
-  must bound everything the environment may allocate:
-  - the startup's blocks;
-  - the top-level caller's allocations. `hostedTopAt` and `hostedTopS`,
-    like `hostedTop`, admit read-free allocations in the entry, which
-    could take the last interval a later exposure (times' `row`) needs.
-    So under this alternative the `.main` caller of a world that needs
-    the reservation (a row with an exposure) admits no allocation in the
-    entry, a separate caller variant (an `.argv` caller keeps its
-    argument allocations, which must leave the reservation, below); other worlds, fib's, hanoi's and rgb's
-    among them, keep `hostedTopAt` with its entry allocations, so their
-    admitted executions do not change. And
-    the `argv` and library callers' allocations must leave the reserved
-    intervals. The tests include a startup that passes the initial check
-    followed by an entry allocation that takes the last eligible interval
-    (refused by the caller);
-  - the allocations that succeed later, a contracted allocator's
-    responses and the program's own.
-
-  The premise reserves aligned intervals for the exposures only, not for
-  every allocation the program may ask for: with `A` covering all memory,
-  listsort's first `malloc` has no compliant response at all (section
-  3.3), so no reservation for its 20000 nodes can be discharged. It is
-  conditional on the allocations that succeed: each admitted placement
-  must leave the intervals the later exposures need. Free bytes in
-  aggregate are not enough, since an allocation could take the only
-  interval an exposure needs (section 8.4 states the capacity predicate
-  for a library call). Its preservation is proved through the admitted
-  operations and the program's own allocations. Whether the machine
-  statement's existing premise (an image area `A` covering the
-  footprint) implies it is not settled: it constrains where the
-  environment's successful allocations land, which `A ⊇ footprint` does
-  not. If it does not, the machine form for rows under this alternative
-  gains a premise relating `A` and the image's layout to the reserved
-  intervals, a change to the statement shape of section 3.3 and to
-  section 8.4's `R`, which goes with this alternative's other costs.
+- **A premise that excludes them (the headroom alternative).** This
+  bullet is a labelled sketch: the exact premise and its invariant are
+  settled by the PR that implements this answer to Q5, under its own
+  review. Its known costs, all of which that PR carries:
+  - **an exposure-only reservation, conditional on the allocations that
+    succeed.** The premise reserves aligned intervals for the program's
+    exposures (times' `row`), not for every allocation it may ask for:
+    with `A` covering all memory, listsort's first `malloc` has no
+    compliant response (section 3.3), so a reservation for its 20000
+    nodes could not be discharged. Each admitted placement (the
+    startup's blocks, the top-level caller's allocations, a contracted
+    allocator's responses, the program's own) must leave the intervals
+    the later exposures need; free bytes in aggregate are not enough;
+  - **a stricter hosted caller for rows that expose.** `hostedTopAt` and
+    `hostedTopS` admit read-free entry allocations, which could take the
+    last interval; a `.main` world with an exposure gets a TRUSTED
+    caller variant in `Libc.lean` that admits none, while an `.argv`
+    caller keeps its argument allocations, which must leave the
+    reservation, and every other world (fib's, hanoi's, rgb's) keeps
+    `hostedTopAt`, so their admitted executions do not change (section
+    3.1, PR 1a). The hosted proof interface (`Top.Facts.start` and
+    `Facts.main`) then takes the qualified startup and the caller's
+    entry permission;
+  - **a trusted extension of the call-in bridge** for the library rows:
+    an entry predicate for `CImplementsFrom` apart from its handoff
+    invariant, in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4), its
+    own TRUSTED PR;
+  - **possibly a machine-statement premise.** Whether the machine
+    statement's existing premise (an image area `A` covering the
+    footprint) implies the reservation is not settled, since it does not
+    constrain where the environment's successful allocations land. If it
+    does not, the machine form for rows under this alternative gains a
+    premise relating `A` and the image's layout to the reserved
+    intervals, a change to section 3.3's statement shape.
 - **A semantics change.** Treat a placement failure at an exposure as a
   resource outcome, in `Safe`'s definition and in the behaviours, as
   the corollary's stack fault is on the machine side. This is a trusted
@@ -847,65 +828,30 @@ The rules every contract follows:
      source step, below); at a breach the guarantee ends before the
      response, with `Says` still holding of the output before it and
      `Leaves` of a completed return (sections 3.4, 8.2). The verdict
-     follows `C.EnvViolation`'s two arms, event by event, used
-     throughout this note ("rule 1's order"). Write `m` for the memory
-     before the response's operations and `m₁` for the one after them.
-     - In every event below, "bad" means `EnvBadOps` in `m` (a bad
-       operation before any read that disagrees with memory), and
-       "complete" means `EnvOps` from `m` to `m₁`. `ContractOK` is
-       judged in `m` for these four events (so a return allowed when a
-       shared byte is 0, whose operations write 1 there, is accepted).
-     - `extRet`: a return of the wrong shape (`RetShape`) has no source
-       step. Otherwise a breach when its operations are bad, or complete
-       and one of these holds: no external call is pending; the contract
-       refuses it; its value is no value of its type in `m₁`; or
-       `RetBreach` in `m₁`.
-     - `envStep`: a breach when bad, or complete and either no external
-       call is pending or the contract refuses it. `RetBreach` is no
-       condition here: a permitted output step with a live announcement
-       in `[lo, sp)` is accepted, and the breach comes at the return
-       (tested in one trace, since `Says.envBad` drops the breaching
-       event's output).
-     - `exit`, `abort`: a breach when bad, or complete and refused.
-     - `callIn`: a breach when its shape (`CallInShape`) holds in `m`
-       and its operations are bad in `m`; or when they complete, its
-       shape holds in `m₁` (whose reads may share the target), and in
-       `m₁` the contract refuses it, the target is bad, the arguments
-       are no values, or `EnvMeets`.
-     - `callInUncovered`: a breach when a callable definition outside the
-       ABI relation's domain is at the target in `m` and the operations
-       are bad, or when they complete and one is at the target in `m₁`
-       (reads can make it callable). A bad write naming a covered
-       function is no breach.
+     follows `C.EnvViolation` (and, for assembly events,
+     `C.AsmViolation`) exactly, event by event ("rule 1's order"); this
+     is a labelled sketch, and the exact conditions are settled by PRs 3
+     and 4 under their own review. The implementing PRs test each class
+     of verdict against the definition, at least:
+     - the memory each condition is judged in (the memory before the
+       operations or after them), with a contract whose verdict differs
+       between the two;
+     - per event kind: an unsolicited `extRet` or `envStep` with no
+       pending call under an accepting top contract; `RetBreach` at a
+       return and not at an earlier permitted `envStep`; `callIn` and
+       `callInUncovered`, including reads that make the target callable;
+     - the order of a bad operation and a disagreeing read, in both
+       orders;
+     - the quantifier over placements: a response that disagrees on one
+       placement and is a bad read on another is a breach;
+     - the responses with no source step: a read that disagrees with
+       memory, a read whose exposure finds no placement
+       (`VerifiedCC/C/SemTestsDeep.lean`'s read at `Mem.addrBound - 8`),
+       and a fragment past its block (`mOob_no_expose`,
+       `env_read_oob_not_ub`), each refused and accepted by the
+       contract.
 
-     The tests include a contract whose verdict differs between `m` and
-     `m₁`, an `.envStep []` with no pending call under an accepting top
-     contract, and `callInUncovered` in both directions.
-
-     Anything else has no source step through `envBad`. Both arms are
-     existential over the placements a read's exposure can choose, so a
-     response has no `envBad` step only when no outcome witnesses either
-     arm: one disagreeing read on one placement is not enough. A first
-     read that exposes its target at `0x1000` or at `0x2000`, then
-     `read 0x1000 1`, disagrees on the first placement and is a bad read
-     on the second, so a refused response of that form steps to
-     `envBad` (a fixture with both placements). With that, the no-step
-     cases are judged per execution of the operation prefix, and each
-     execution may fail for its own reason: a read that disagrees with
-     memory before any bad operation; a read whose exposure finds no
-     placement (`Step.envPlaceUB` applies only to a response the
-     contract accepts); or a read of a fragment whose offset is past its
-     block, which has no `ExposeFrags` outcome and is no bad-address
-     read, and which no contract turns into `envPlaceUB`
-     (`VerifiedCC/C/SemTestsDeep.lean`'s `mOob_no_expose`,
-     `env_read_oob_not_ub`). The no-step verdict holds when every
-     execution fails in one of these ways. A call in whose
-     reads make a private zero-parameter function callable, passing it
-     one argument, is no breach (`VerifiedCC/C/SemTestsCallInVis.lean`).
-     The tests take the same two operations, a bad write and a
-     disagreeing read, in both orders, and a refused read whose
-     exposure has no placement (`VerifiedCC/C/SemTestsDeep.lean`'s read
-     at `Mem.addrBound - 8`) (section 3.4). So each
+     So each
      excluded response is either impossible for glibc under the stated
      premises, or a named premise (section 4.9).
 2. **Reads are permitted, and writes are listed.**
@@ -1014,8 +960,7 @@ The rules every contract follows:
    second named premise, by rule 1: a real call does its work before it
    returns, and the reads and writes are listed with the return. A run
    whose environment reports part of the effect in an earlier `envStep`
-   is `envBad` there when rule 1's arms make it a breach (a bad
-   operation first, or operations that complete). The tests include a correct partial write in an
+   is `envBad` there when `C.EnvViolation` makes it a breach (rule 1). The tests include a correct partial write in an
    `envStep` (refused, by this premise) and a wrong byte at the return
    (refused, by the contract).
 
@@ -1025,12 +970,10 @@ The rules every contract follows:
    return. C17 7.21.3p3 does not fix how a call's work is grouped into
    responses, and the reads are optional, so a real run that blocks after
    reading is described by the behaviour that omits them. A run whose
-   environment reports a read-only response anyway is `envBad` there when
-   its reads complete (`EnvOps`) on some outcome, and the guarantee ends
-   before it; when every execution of its operations fails in one of
-   rule 1's no-step ways (a disagreeing read, an exposure with no
-   placement, a fragment past its block), it has no source step. The tests
-   include all three.
+   environment reports a read-only response anyway is `envBad` there
+   when `C.EnvViolation` makes it a breach, and the guarantee ends
+   before it; otherwise it has no source step (rule 1). The tests
+   include both.
 
 ### 4.2 `putchar`, and `stdout` as an object
 
@@ -1933,46 +1876,18 @@ calls. So `Inv` is:
   the definition, so the invariant is the disjunction, preserved through
   the body, as `Logic/PutcharCall.lean` does for `putchar`.
 
-The placement capacity of section 3.5's premise alternative is not part
-of `Inv`. `StartupEstablishes` quantifies over every `InitMem` with
-`StartupOK`, with no headroom, so an invariant with a capacity component
-could not be established. Nor can a separate startup lemma discharge
-it: `CImplementsFrom` quantifies over arbitrary admitted waiting memories,
-including ones with the right bindings and tables but no interval left
-for the hash context the body exposes to `memcpy`, and its safety
-exception covers an environment response's placement fallback, not a
-unit's failure to expose a call argument. Nor can `spec.pre` hold it:
-`CallEntry.mem` is a `SharedView`, and two memories with the same shared
-blocks, bytes, arguments and operations can differ in private blocks and
-placement constraints. And `CImplementsFrom` quantifies over every
-waiting memory with `Inv`, so a hypothesis `R` at the bridge's use would
-not establish it. Nor does a conjunct of the invariant: `CImplementsFrom`
-and `KeepsInv` take one `Mem → Prop`, with no invocation or phase, so a
-capacity conjunct `R` that asks for free intervals for the call's
-exposures fails at the `memcpy` yield once the `Md5Context` has taken
-the last one (`KeepsInv.yield` asks for the same predicate there), and
-one that credits an already placed context-shaped block would also
-credit a stale block in a fresh entry's memory. So, under the headroom
-alternative, the bridge needs an entry predicate apart from its handoff
-invariant: `Inv` at handoffs, with no capacity, and a capacity `R` that
-holds at each admitted entry, which the body's proof uses from its
-entry, indexed by its own progress (it knows which exposures it has
-made). `CImplementsFrom` is in `VerifiedCCSpec/C/CallSpec.lean`, so that
-is a trusted extension of the bridge, part of this alternative's cost
-(Q5). The fixtures are the last-eligible-interval entry with its
-successful `memcpy` yield, and a fresh entry whose memory holds a stale
-context-shaped block, which gets no credit. `StartupEstablishes` gives
-`Inv`; for `R`, the generic lemma takes instead a proof that it holds
-at every entry admitted from a startup that satisfies the world's
-headroom premise:
-
-- that is proved from qualified startups, ordinary and pinned (`Main.pin`
-  changes the constraint list), as two lemmas;
-- it holds after every placement `callTop` admits, not after one
-  favourable placement: the headroom premise bounds the descriptor's
-  buffers together with the call's exposures (a hash context passed to
-  `memcpy`), in aligned intervals, so whatever intervals the buffers
-  take, the exposures still fit. Free bytes in aggregate are not enough.
+The placement capacity of section 3.5's headroom alternative is not part
+of `Inv`, and is a labelled sketch here, settled by that alternative's
+PR. `StartupEstablishes` has no headroom, so `Inv` cannot carry it; nor
+can `spec.pre`, whose `SharedView` does not see private blocks or
+placement constraints; nor can a conjunct of `Inv`, since
+`CImplementsFrom` and `KeepsInv` take one `Mem → Prop` with no invocation
+or phase, and a capacity that holds at entry fails at the `memcpy` yield
+once the `Md5Context` has taken the last interval. So under that
+alternative the bridge needs an entry predicate apart from its handoff
+invariant, which the body's proof uses from its entry. `CImplementsFrom`
+is in `VerifiedCCSpec/C/CallSpec.lean`, so that is a TRUSTED extension of
+the bridge, part of the alternative's cost (Q5).
 
 `Inv` must hold of every outcome of the entry's operations, so:
 
