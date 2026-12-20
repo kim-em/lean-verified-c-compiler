@@ -1176,7 +1176,9 @@ names another, and that PR may refine, merge or replace them.
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
   runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
-  the stack's top, below) while it is suspended. Space that a completed internal helper used below that
+  the stack's top, below) while it is suspended. (That is the D4
+  draft's machine-side geometry; the shipped source rule, for a C state
+  with no stack pointer, is `C.ActiveCall.Holds`.) Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
@@ -1187,33 +1189,41 @@ names another, and that PR may refine, merge or replace them.
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.Mem.EnvOps.alloc`). `Mem.EnvOps.alloc` always
-  creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify.
-  The R3 premise (docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a) states which: while an announcement
-  is live, no byte in its range belongs to an object or subobject whose
-  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
-  6.7.3). For example, a caller's `volatile int x` passed as
-  `(int *)&x` is not announced: the export would get an unqualified
-  writable block, and a read through a non-volatile lvalue, which C17
-  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
-  no type, so the source events cannot tell a qualified announcement
-  from an unqualified one; the premise restricts which real executions
-  the guarantee covers instead of being a source-level `envBad` case.
-  (#645's Q2 made a breach of a caller-side premise the environment's
-  violation, `envBad`; for qualified objects ruling R3(a) keeps the
-  premise instead. The stack-ownership violations are a different case,
-  `envBad`: summary; the exact rules are the held-stack note of
-  `VerifiedCCSpec/C/Env.lean`.)
-  Carrying source-level qualifiers in the announcement is the later
-  alternative, through Kim's review with the D4 text. Once announced,
+  creates a writable source block with no volatile bytes, also when
+  the announced storage is a host object defined `const` or `volatile`
+  (a caller's initialised `volatile int x = 1` passed as `(int *)&x`,
+  announced with `EnvOp.write`s of its bytes, say). The source is then
+  more defined than C17 6.7.3p7 makes it: the original qualifiers alone
+  make no otherwise permitted access undefined, so a store through a
+  non-`const` lvalue to a `const` object, or an access to `x` through a
+  non-volatile lvalue, is defined; the ordinary access and sequencing
+  rules still apply (docs/C-SEMANTICS.md, row c17-60 and restriction 8
+  (a)). That is sound: the erased qualifier adds no volatile-range
+  obligation, and refinement relates the observable behaviour under the
+  environment's contract as for any announced block. An announcement
+  of the image's read-only data is refused (`Open.Ops.alloc`), and an
+  announcement of other physically read-only storage is outside the
+  guarantee by the premise that announcements are of storage the
+  process can write (docs/TRUST.md); changes outside the modelled
+  steps are outside it too (docs/TRUST.md, *Volatile objects*). The R3
+  premise #645's PR C2a added for this case was removed (ledger
+  173 B), as no proof or soundness argument used it. (#645's Q2 made
+  breaches of the caller-side stack-ownership premises the
+  environment's violation, `envBad`; the exact rules are the held-stack
+  note of `VerifiedCCSpec/C/Env.lean`. The writability premise is not
+  one of them: it is a premise on the concrete environment,
+  docs/TRUST.md.)
+  A read-only announcement, so that a unit can dereference read-only
+  foreign storage that needs an announcement to get a block, is
+  restriction 8 (a)'s TODO (#926). Once announced,
   a stack buffer is a shared object. It must keep its contents between
   calls except for listed writes, and it must stay mapped with the
   access the contract grants it (read and write) until the
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
-  permits fault on the machine, and that is the environment's contract
-  violation too. Before PR C1, at the top level, `Open.bound` was
+  permits fault on the machine; that host breaks the ongoing premise
+  that announcements are of storage the process can write
+  (docs/TRUST.md). Before PR C1, at the top level, `Open.bound` was
   the fixed stack top, `Open.Scribble` allowed unlisted changes below
   it, and `Open.EnvMem` ran it again after the listed operations. The
   draft therefore keeps `Scribble` off every live announced range, as
@@ -1221,8 +1231,7 @@ names another, and that PR may refine, merge or replace them.
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
-  later one. Before PR C2a, `Mem.EnvOps.alloc` tested the fixed address
-  predicate `C.EnvSpec.imageArea` on every transition: reserving the
+  later one, so no fixed address predicate serves: reserving the
   address refuses the later buffer, and leaving it unreserved does not
   protect the earlier frame. Since PR C2a the step rules pass the
   source's `C.EnvSpec.area log` to the operation rules instead: the
@@ -1276,9 +1285,13 @@ names another, and that PR may refine, merge or replace them.
   a live recorded allocation covers it): the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
-  outside the witnessed ranges, reads the witness. The source semantics
-  admits any witness (PR C may confine it to the stack), and the simulation fixes it to the
-  machine's, as it fixes other compiler-chosen addresses. Two runs with
+  outside the witnessed ranges, reads the witness. A source step takes
+  its witness as a free choice (at a call in the environment's; at a
+  call out the source does not know the stack), and the simulation
+  fixes it to the machine's, as it fixes other compiler-chosen
+  addresses. Since PR C2a the source's ownership checks read it
+  (`C.EnvViolation`, below), so the choice can decide whether a
+  response is the environment's violation. Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. In the
   draft the machine checks frame ranges too, its `alloc` and `Scribble`
@@ -1302,16 +1315,17 @@ names another, and that PR may refine, merge or replace them.
   source run could pick another call-out bound, treat a valid caller
   buffer's announcement as `envBad`, and so permit any target
   behaviour. With matching witnesses, lifetimes and memory permissions
-  agree in both directions. This is part of the proposed shape for
-  Kim, not settled text.
+  agree in both directions. The machine-side guards and the simulation
+  are part of the proposed shape for Kim, not settled text; what has
+  shipped is below.
   Since #645's PR B the events carry the witness: a call out's is
   `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `lo` and
   `top` (`lo`, the stack's bottom, since PR C1: the caller-side premises
   need it to tell a stack buffer from a heap one at a lower address).
   `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
   argument window's end cut at the top as `Open.envBound` is, and
-  `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
-  witness, and every rule that consults a contract gives it the erased
+  `Abi.inWitness`, the callee's `rsp + 8`), the source's steps take any
+  witness (PR C2a's ownership checks, below, then read it), and every rule that consults a contract gives it the erased
   events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
   each `pre`, `allowed` and `trap`). Until PR C2a, no source step or
   memory-ownership check read the witness apart from `Abi.AbiMatch`;
@@ -1359,9 +1373,12 @@ names another, and that PR may refine, merge or replace them.
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
   every live announced buffer. An announcement valid when made could
-  otherwise overlap the next callback's frame. A boundary test tells an
-  overlap with a live buffer, refused, from reuse of the same addresses
-  after the buffer's lifetime ends, accepted. A live announcement could
+  otherwise overlap the next callback's frame. Source tests: a call in
+  whose stack meets a live buffer is refused, and entered with its top
+  at the buffer's start (`callIn_callable_envWrong`); a freed buffer no
+  longer meets the range (`callIn_dead_ok`); the combined
+  machine-level fixture, a callback then reuse of the same addresses,
+  is planned. A live announcement could
   also miss the return slot but overlap the frame that the first
   prologue reserves, and the call would then be stuck with no
   stack-exhaustion fault. The caller-side premise therefore excludes
@@ -1396,7 +1413,8 @@ names another, and that PR may refine, merge or replace them.
   use between calls, and the return address and the callee's frame
   take that memory. A call that breaks the
   premise is a contract violation by the environment, outside the
-  guarantee, not a stuck state of ours. The boundary fixture exercises
+  guarantee, not a stuck state of ours. A planned boundary fixture
+  (not in the tests yet) exercises
   an overlap inside the caller's red zone, below an otherwise valid
   return slot.
 
@@ -1427,8 +1445,9 @@ names another, and that PR may refine, merge or replace them.
   code neither overwrites a live announcement nor gets stuck on one
   without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
-  resumed export calls deeper over the same addresses. Another has the
-  host function announce bytes of the export's outgoing stack argument
+  resumed export calls deeper over the same addresses. Source tests
+  cover the return's two sides (`ret_leak_only_envWrong`,
+  `ret_free_step`). A planned machine-level fixture has the host function announce bytes of the export's outgoing stack argument
   (in `[rsp + 8, envBound)` of the pending call out), call back while
   the announcement is live, and then end it before the return, which is
   allowed, or leave it live at the return, which is refused: the case
@@ -1445,7 +1464,7 @@ names another, and that PR may refine, merge or replace them.
   caller's buffer, one buffer to two exports, the reentrant callback
   with a host-local buffer, and the host function that passes a local
   buffer and returns before deeper calls) are run tests of
-  `tests/run.sh`, a gcc host calling a library from the checked
+  `tests/run.sh` (#806, PR D), a gcc host calling a library from the checked
   `-shared` link: they check the outputs the machine gives. Their
   coverage by the theorem comes with #645's PR C.
   PR C2b-i proves the refinements below the C level over the
@@ -1493,13 +1512,20 @@ names another, and that PR may refine, merge or replace them.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
+The GOT and PLT cases below are for default-visibility symbols. An
+ordinary data reference to a hidden symbol is direct (`movl h(%rip)`),
+defined in the unit or not (an undefined weak one still uses the GOT;
+weak symbols are outside the slice).
+
 * A global object of the unit's own is read through the GOT (`movq
   g@GOTPCREL(%rip)`). An executable may hold a copy relocation of it,
   and the copy is then the object.
 * An undefined object is read through the GOT too.
 * A `static` object is reached directly (`lea s(%rip)`).
-* A call to one of the unit's own global functions goes through the PLT
-  (`call f@PLT`), so it is interposable. With
+* An ordinary call of another of the unit's own global functions goes
+  through the PLT (`call g@PLT`), so it is interposable; GCC binds some
+  calls locally itself, such as a recursive one (`call g.localalias`;
+  docs/DRIVER.md, `semanticInterposition`). With
   `-fno-semantic-interposition` it is `call f.localalias` instead, with
   `.set f.localalias,f`: it binds locally, with no linker flag.
 
@@ -1530,8 +1556,9 @@ emitted program, is what PLAN.md's code-model criterion counts. The bridge from
 that call to the boundary is the PIE one (section 2). `ld` routes the
 call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 `jmp *G(%rip)` through its checked `R_X86_64_JUMP_SLOT` slot, and
-`Open`'s `extCall` intercepts the call at the entry with the import's
-contract. That is the first slice's exit criterion for the lowering
+the machine's call at the entry, outside our code, is a call out
+(`Open.Step.callOut`), which `Abi.AbiMatch` relates to the source's
+`extCall` of the import. That is the first slice's exit criterion for the lowering
 theorem: PR 3's call lowering theorem over the `SimCall` proof, the
 PLT-entry bridge, and the data-address lowering, with no GOT lowering
 and no PLT-specific change to `Open`. (D4's stack-ownership work
@@ -1542,14 +1569,12 @@ today by `wp_lea` (`VerifiedCC/Proof/Emit/Access.lean`) with
 rebases it like the PIE's: `PieTransfer.checkFile_nil_at` runs the
 model as `L.rebase β` (section 5), so a PC-relative address computed
 in the rebased image is the rebased object address. The library's
-transfer is that same theorem (PIC PR 4b), so it keeps this property. It holds for
-either boundary. With today's `Open`, the machine's `extCall` at the
-PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
-emits an address-based `callOut` at that entry instead, and `AbiMatch`
-relates it to the source's `extCall` through `Ctx.addr`, whose address
-for an import in a PIE or a library is its PLT entry
-(docs/design/ABI-MATCH.md). Neither version needs a PLT-specific
-exception or keeps the old interception rule alive.
+transfer is that same theorem (PIC PR 4b), so it keeps this property.
+At the PLT entry the machine emits an address-based `callOut`, and
+`AbiMatch` relates it to the source's `extCall` through `Abi.Ctx.addr`,
+the symbol's resolved address (`Open.addrNat`; for an import with a PLT
+symbol, `Elf.File.pltSymbols`, its PLT entry). This needs no
+PLT-specific exception.
 
 ### Decisions
 
@@ -2115,14 +2140,15 @@ Each PR is reported before it starts.
    `Image.visible`, and no listed write (an update to an announced
    buffer) may touch them either, so a trace that changes them, by a
    listed write or an unlisted one, is outside the guarantee. They are
-   reserved against announcements too, on both sides of the allocation
-   contract. The source's `C.Mem.EnvOps.alloc` and the machine's
-   `Mem.EnvOps.alloc` refuse an announced buffer that meets them, as
-   they refuse one in our image. Otherwise a host could announce the
-   bytes of a read-only `.dynsym` outside RELRO, which
-   `Elf.File.rawSections` omits and `Image.readOnly` does not reserve,
-   and pass them to an export as writable storage. Then the source
-   would have writable storage where the real page is read-only.
+   reserved against announcements too, as a premise on the concrete
+   environment; it is not one of the allocation guards
+   (`C.Mem.EnvOps.alloc` over `C.EnvSpec.area`, and `Open.Ops.alloc`).
+   Where those guards hold, both models admit an announcement of the
+   bytes of a `.dynsym` outside RELRO, which `Elf.File.rawSections`
+   omits and `Image.readOnly` does not reserve; this premise excludes
+   it, and so, for a physically read-only page, does the general
+   premise that announcements are of storage the process can write
+   (docs/TRUST.md).
 
    The compiled image itself is covered the same way, with one
    distinction. Throughout the run, our pieces stay mapped and keep the

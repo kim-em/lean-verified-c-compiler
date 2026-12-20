@@ -506,10 +506,13 @@ end ForDecl
 C17 6.2.7p1 makes two structure or union types of two units compatible
 only if, where one member is declared with an alignment specifier, the
 corresponding member is declared with an equivalent one. The frontend
-keeps only a member's effective alignment (`Ast.Member.align`), which the
-intake requires to be the member type's own (`Slice.memberOk`), so
+records a member's alignment requests (`Ast.Member.alignas`,
+`Ast.Member.gnuAligned`) apart from its effective alignment
+(`Ast.Member.align`), but the intake checks only the effective one
+(`Slice.memberOk`) and the link check none of them (`C.CompMatch`,
+through `C.memberMatch`), so
 `_Alignas(4) int x` and `int x` look alike to the intake and to the link
-check (`C.CompMatch`). The driver therefore refuses any alignment
+check. The driver therefore refuses any alignment
 specifier, or `aligned` attribute, written inside the braces of a
 structure or union definition, on the syntax tree before it is
 elaborated: each declaration is printed (`Syntax.Print.externalDecl`)
