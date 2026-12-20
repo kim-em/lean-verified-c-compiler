@@ -315,11 +315,14 @@ def selftest():
             with open(p, "rb") as f:
                 return f.read()
 
+        last_err = [""]
+
         def run(base, ours, theirs, extra=()):
             """The driver's status, its result (bytes), and whether it said it fell back."""
             ps = [put("O", base), put("A", ours), put("B", theirs)]
             r = subprocess.run([sys.executable, "-I", me] + ps + list(extra), env=env, cwd=tmp,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            last_err[0] = r.stderr
             return r.returncode, get(ps[1]), "using git merge-file" in r.stderr
 
         def text_merge(base, ours, theirs, size=7):
@@ -428,6 +431,8 @@ def selftest():
                lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======", "T statement %s M" % ("2" * 64),
                      ">>>>>>> theirs", r("a.x", "def", "1"), r("a.y", "def", "5"), "<<<<<<< ours", r("a.z", "def", "6"),
                      "=======", r("a.z", "def", "7"), ">>>>>>> theirs", r("b.a", "def", "9")))
+        check("their count is said on stderr (2 lines, the statement's and a constant's)",
+              "2 line(s), the statement's or constants', changed differently" in last_err[0])
         e1, e2 = base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)")
         trc, want = text_merge(base, e1, e2, 11)
         rc, got, fell = run(base, e1, e2, ["11"])
@@ -563,9 +568,15 @@ def selftest():
                       named and c == 0 and m == t)
                 parsed += 1
             except Malformed as e:
+                # git merge-file merges it with itself to itself (exit 0), or
+                # refuses it as binary (a NUL near its start), and the driver
+                # then keeps ours as it is (exit 1).
                 rc, got, fell = run(t, t, t)
-                check("%s does not parse (%s); the driver falls back on it and gives it back byte for byte (exit 0), "
-                      "and its header names its file" % (n, e), named and rc == 0 and got == b(t) and fell)
+                trc, _ = text_merge(t, t, t)
+                rc_want = 0 if trc == 0 else 1 if not 0 <= trc <= 127 else None
+                check("%s does not parse (%s); the driver falls back on it and gives it back byte for byte "
+                      "(exit %s), and its header names its file" % (n, e, rc_want),
+                      named and rc_want is not None and rc == rc_want and got == b(t) and fell)
         check("the driver parses goldens of the tree (%d of %d)" % (parsed, len(names)), parsed > 0)
         # The goldens statement-deps.sh writes: its two lists, read by its
         # own parser, each with mt_list set explicitly.
