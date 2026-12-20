@@ -8,8 +8,10 @@
    object's bytes, read through character views of the structures (the
    pinned profile's byte copy, docs/PROFILE.md; C17 6.2.6.1p4 lets the
    bytes be read so), a negative zero and a quiet NaN of a nondefault
-   payload included; the numeric members compare equal to the values
-   stored, and the NaN unequal to itself (original work, Apache-2.0). */
+   payload included (a float array's elements are compared through these
+   views alone, as no expression reaches one); the scalar members compare
+   equal to the values stored, and the NaN unequal to itself (original
+   work, Apache-2.0). */
 int putchar(int c);
 
 typedef float vec3_t[3];
@@ -22,6 +24,7 @@ struct one { float f; };
 struct vert g[4];
 struct fvert fv[3];
 struct rec ra, rb;
+struct rec r0 = { 0.1875, { { { 0.25f, 4.0f, -1.0f }, { 5.0f, 6.0f, 7.0f } } }, { -6.5, 1e300 }, 42 };
 struct one o1, o2;
 struct pt t1, t2;
 
@@ -50,7 +53,7 @@ int main(void) {
   for (i = 1; i < 4; i++) g[i] = g[i - 1];
   copy(&w, &g[3]);
   putchar(same((unsigned char *)&w, (unsigned char *)&v, (int)sizeof v) ? 'b' : '?');
-  putchar(w.pos[0] == 0.5f && w.pos[1] == -2.0f && w.pos[2] == 3.25f ? 'c' : '?');
+  putchar(same((unsigned char *)&w, (unsigned char *)&zv, 12) ? 'c' : '?');
   putchar(w.p.x == 1.5f ? 'd' : '?');
   putchar(w.p.y == 0.0f && 1.0f / w.p.y < 0.0f ? 'e' : '?');
   putchar(w.p.z != w.p.z ? 'f' : '?');
@@ -60,12 +63,13 @@ int main(void) {
   putchar(same((unsigned char *)&fv[2], (unsigned char *)&fv[0], (int)sizeof fv[0]) ? 'g' : '?');
   putchar(fv[2].v[5] == 7 && fv[2].flags == 3 && fv[2].reserved == 2.375f ? 'h' : '?');
   putchar('\n');
-  ra.w = 0.1875; ra.v[0] = zv; ra.v[1] = w; ra.dv[0] = -6.5; ra.dv[1] = 1e300; ra.n = 42;
+  ra = r0; ra.v[1] = w;
   rb = ra;
   putchar(same((unsigned char *)&rb, (unsigned char *)&ra, (int)sizeof ra) ? 'i' : '?');
   ra.v[1].p.x = 9.0f;
-  putchar(rb.w == 0.1875 && rb.v[0].pos[2] == 3.25f && rb.v[1].p.x == 1.5f ? 'j' : '?');
-  putchar(rb.dv[0] == -6.5 && rb.dv[1] == 1e300 && rb.n == 42 ? 'k' : '?');
+  putchar(rb.w == 0.1875 && rb.v[0].p.z == 7.0f && rb.v[1].p.x == 1.5f && rb.n == 42 ? 'j' : '?');
+  putchar(same((unsigned char *)&rb.v[0], (unsigned char *)&r0.v[0], (int)sizeof r0.v[0]) &&
+          same((unsigned char *)&rb + 56, (unsigned char *)&r0 + 56, 16) ? 'k' : '?'); /* dv, at byte 56 */
   putchar('\n');
   o1.f = -0.75f;
   o2 = o1;
