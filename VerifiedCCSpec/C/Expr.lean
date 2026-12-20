@@ -1649,9 +1649,23 @@ format has no rule). -/
   first pending step's), and is then
   held (`Red.litEval`, `Red.litHold`); the writes are made one at a
   time, the first pending step's first (`Red.litStore`, `Red.litZero`,
-  ...), each once its value is held. A GNU range designator's stores,
-  which share one value expression, hold the value of one evaluation
-  (`litHold`), as GCC evaluates a range's value once.
+  ...), each once its value is held. A pending store whose expression
+  term equals the one just evaluated, source positions included, holds
+  that value too (`litHold`): the model's sharing rule, which is how a GNU
+  range designator's replicated value is evaluated once. Which stores
+  carry such terms is the frontend's elaboration: it gives an expression
+  its conservative classifier deems effectful (`++i`, `next()`, a
+  statement expression), in a range over more than one element, a
+  temporary instead, each such expression its own, and a literal with a
+  retained store assigning one does not start (`RangeTemp`, for
+  `litStart` and `litStartAgg`), so none of its terms is evaluated.
+  Terms the frontend synthesizes at the default position, such as the
+  remaining characters of two overridden string members, can be equal
+  without a range and are shared too, with no change in value. GCC's
+  documentation promises only that, when the range's value is
+  evaluated, its side effects are not repeated for each element (an overridden one's may be omitted altogether: GCC 11.5 makes no call of `bump` for `int a[2] = {[0 ... 1] = bump(), [0] = 0, [1] = 1};`, as C17 6.7.9p19's footnote allows),
+  and GCC can compute a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
+  computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).
 
   `.op (.compoundLit x pending) ty (k :: hs)` holds the steps not yet
   written, in order, one slot `hs[i]` for each (`litOpen` while the value
@@ -1739,9 +1753,13 @@ format has no rule). -/
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
         (.op (.compoundLit x ⟨[.store path e]⟩) ty [.val v (fp ++ fp')]) m
   /-- Hold the value just evaluated for its store, and for every pending
-  store with the same value expression (`litHold`: a GNU range
-  designator's, whose value GCC evaluates once; two expressions written
-  separately differ in their source positions). No evaluation is then in
+  store with the same expression term, source positions included
+  (`litHold`, the model's sharing rule: a GNU range designator's
+  replicated value, where GCC promises only that the value's side
+  effects, when it is evaluated, are not repeated for each element;
+  expressions written separately differ in their source positions,
+  though terms the frontend synthesizes at the default position can be
+  equal). No evaluation is then in
   progress. -/
   | litHold {x steps ty path e v fp hs m} :
       LitSlots x ty hs →

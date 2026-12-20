@@ -12,19 +12,24 @@ import VerifiedCCSpec.Target.X64.Open
 A GCC unit's `int count; int next(void) { return ++count; }`, linked with
 a unit of ours that calls `next` and declares no `count`: the real call
 changes `count`'s bytes. The source semantics has no block for `count`
-(no unit declares it, `Main.ImageMem`), so the change cannot be a listed
+(no unit declares and uses it, `Main.ImageMem`), so the change cannot be a listed
 operation: a listed write there is the environment's contract violation
 (`listed_envBad`). Since the sixth review it is an unlisted change of a
-byte private to the environment (`Open.Private`: `Open.image` makes only
-the objects the interface declares visible, `Iface.declares`), so the
+byte private to the environment (`Open.Private`: of the foreign
+objects, `Open.image` makes visible only the extents of those the
+interface selects, `Iface.declares`: objects some unit declares and some
+unit uses; our units' own pieces are visible as well), so the
 real execution is a target behaviour with no operation in its trace
 (`next_writes_count`), and the source's return with no operation is not
 a violation (`unlisted_not_envBad`). Before, every object symbol was
 visible, so the target environment could not change `count` unlisted.
 
 * `c_links`: the fixture links; `count_private`: `count`'s bytes are
-  private; `count_declared_visible`: had the units declared `count` (in
-  `F.objs`), they would not be; `count_footprint`: they are still in the
+  private; `count_declared_visible`: with an interface entry for `count`
+  in `F.objs` (`cFdecl`, built directly: what a unit's declaration and
+  use of `count` would give, while a declaration with no use in any unit
+  gives none, `C.usedSyms`), its first byte is not private;
+  `count_footprint`: they are still in the
   loaded image's footprint, which the environment never allocates over;
 * `next_writes_count`: the return of `next` with no listed operation,
   with `count` incremented, is a step of the open target semantics;
@@ -79,7 +84,8 @@ abbrev cI : Open.Image := Open.image cL LinkTests.st cF
 theorem count_private : ∀ k, k < 4 → Open.Private cI [] (0x403000 + k) := by
   unfold Open.Private Open.InRanges; decide +kernel
 
-/-- Had our unit declared `count`, its bytes would be visible, not
+/-- With an interface entry for `count` (`cFdecl`, as a unit's declaration
+and use of it would give), the first byte of `count` is visible, not
 private. -/
 theorem count_declared_visible : ¬ Open.Private (Open.image cL LinkTests.st cFdecl) [] 0x403000 := by
   unfold Open.Private Open.InRanges; decide +kernel
