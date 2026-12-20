@@ -149,6 +149,7 @@ theorem termExtra_map (hT : ∀ t (x : Temp t), k t (.temp x) = .temp x) {t : Cf
   | branch c tE fE =>
     simp only [mapTerm, mapEdge, termExtra, Bool.and_eq_true] at h ⊢
     exact ⟨ha _ h.1, ha _ h.2⟩
+  | ret v first => simpa [mapTerm, termExtra] using h
   | _ => rfl
 
 end

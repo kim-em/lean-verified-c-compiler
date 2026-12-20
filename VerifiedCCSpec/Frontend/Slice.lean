@@ -174,7 +174,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
   before, #358; `checkAggPlaced`), of a structure
   of 1 to `maxCopySize` bytes with no padding byte whose members at any
-  depth are only of integer, pointer, nonempty array or such structure
+  depth are only of integer, pointer, `float`, `double`, nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
   conversion of a designator of the same type.
   Not: another assignment or lvalue conversion of a structure or union
@@ -235,7 +235,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   formats), assignment, compound assignment and `++`/`--` at a
   floating computation type, and the element reads and writes of the
   floating arrays below. Not: qualified ones, the floating builtins, a file-scope
-  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). `check`, the intake of the
+  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). A structure assignment the
+  slice admits copies a fixed, nonempty array member of `float` or
+  `double` whole, whatever the flag (`copyTyOk`, since #949; not of
+  `long double`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 
@@ -2354,10 +2357,27 @@ def initNames : Stmt → List String
   | .case _ _ s | .default s | .label _ s => initNames s
   | _ => []
 
+/-- The objects a block item declares (`init`, with or without steps,
+possibly labelled): those whose declaration, in the block, is at it. -/
+def declNames : Stmt → List String
+  | .init x _ => [x]
+  | .case _ _ s | .default s | .label _ s => declNames s
+  | _ => []
+
+/-- The objects a block item declares without an initialiser (`init`
+with no steps, possibly labelled): those whose declaration makes them
+indeterminate each time it is reached (C17 6.8p3, `C.Step.initIndet`). -/
+def uninitNames : Stmt → List String
+  | .init x steps => if steps.isEmpty then [x] else []
+  | .case _ _ s | .default s | .label _ s => uninitNames s
+  | _ => []
+
 /-- A label (`isLabel`) or a `goto` of a function body, in source order
 (`pos`), with the objects initialised before it in the blocks around it
-(`inits`: it is in their scope, past their initialisation), the blocks
-around it that have an object with no initialisation among their items
+(`inits`: it is in their scope, past their initialisation), the objects
+declared without an initialiser before it in the blocks around it
+(`uninits`: it is in their scope, past their declaration), the blocks
+around it that have an object with no declaration among their items
 (`blocks`, numbered in source order), and the objects of the blocks
 around it (`scope`). -/
 structure JumpSite where
@@ -2365,6 +2385,7 @@ structure JumpSite where
   isLabel : Bool
   pos : Nat
   inits : List String
+  uninits : List String
   blocks : List Nat
   scope : List String
   deriving Repr, Inhabited
@@ -2372,38 +2393,41 @@ structure JumpSite where
 mutual
 /-- The labels and `goto`s of a statement, numbered from `n` (the
 statement's labels, `goto`s and blocks share the numbering), in the
-blocks `blks` with the objects `inits` initialised before it, among the
-objects `scope` of the blocks around it; and the next number. A label is found everywhere, inside loops, `if` arms and
-nested `switch`es, as a `goto` finds it (6.2.1p3). -/
-def sites (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) : Stmt → Nat × List JumpSite
+blocks `blks` with the objects `inits` initialised and the objects
+`uninits` declared without an initialiser before it, among the objects
+`scope` of the blocks around it; and the next number. A label is found
+everywhere, inside loops, `if` arms and nested `switch`es, as a `goto`
+finds it (6.2.1p3). -/
+def sites (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+    Stmt → Nat × List JumpSite
   | .label l s =>
-    let r := sites inits blks scope (n + 1) s
-    (r.1, ⟨l, true, n, inits, blks, scope⟩ :: r.2)
-  | .goto l => (n + 1, [⟨l, false, n, inits, blks, scope⟩])
-  | .case _ _ s | .default s => sites inits blks scope n s
+    let r := sites inits uninits blks scope (n + 1) s
+    (r.1, ⟨l, true, n, inits, uninits, blks, scope⟩ :: r.2)
+  | .goto l => (n + 1, [⟨l, false, n, inits, uninits, blks, scope⟩])
+  | .case _ _ s | .default s => sites inits uninits blks scope n s
   | .block xs body =>
-    let uninit := xs.toList.any fun x => !(body.toList.any fun s => x ∈ initNames s)
-    sitesArr inits (if uninit then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
+    let undeclared := xs.toList.any fun x => !(body.toList.any fun s => x ∈ declNames s)
+    sitesArr inits uninits (if undeclared then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
   | .ite _ t e =>
-    let a := sites inits blks scope n t
-    let b := sites inits blks scope a.1 e
+    let a := sites inits uninits blks scope n t
+    let b := sites inits uninits blks scope a.1 e
     (b.1, a.2 ++ b.2)
-  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits blks scope n b
-  | .vlaExit _ j => sites inits blks scope n j
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits uninits blks scope n b
+  | .vlaExit _ j => sites inits uninits blks scope n j
   -- A `goto *` is refused (`slice.computed-goto`); it has no named target.
   | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => (n, [])
 
-def sitesArr (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesArr (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     Array Stmt → Nat × List JumpSite
-  | ⟨ss⟩ => sitesList inits blks scope n ss
+  | ⟨ss⟩ => sitesList inits uninits blks scope n ss
 
-def sitesList (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesList (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     List Stmt → Nat × List JumpSite
   | [] => (n, [])
   | s :: ss =>
-    let a := sites inits blks scope n s
-    let b := sitesList (inits ++ initNames s) blks scope a.1 ss
+    let a := sites inits uninits blks scope n s
+    let b := sitesList (inits ++ initNames s) (uninits ++ uninitNames s) blks scope a.1 ss
     (b.1, a.2 ++ b.2)
 end
 
@@ -2412,12 +2436,16 @@ end
 the slice relies on it), the jump enters the scope of an object past its
 initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
-back (its label at or before it) while a block around both has an object
-declared without an initialiser, which C makes indeterminate again when
-the jump reaches its declaration again (6.8p3; the semantics does too,
-`C.Step.initIndet`, but the slice has not been checked against it, so it
-keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
-declaration reached again*; coarse: where the declaration is is not used); or it goes back over the
+back, in source order, across the declaration of an object declared
+without an initialiser whose block stays (declared before the `goto`,
+not before the label, and the object's block encloses the label), which
+C makes indeterminate again if the jump then reaches its declaration
+again (6.8p3; the semantics does
+too, `C.Step.initIndet`, but the slice has not been checked against it,
+so it keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
+declaration reached again*), or goes back (its label at or before it)
+while a block around both has an object with no declaration among its
+items (`init`, `declNames`), whose place is not known; or it goes back over the
 initialisation of an aggregate `agg` (a structure, union or array) whose
 block stays (initialised before the `goto`, not before the label, and in
 scope at the label), which would run again on the same object
@@ -2431,9 +2459,15 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
     (if l.inits.all (· ∈ g.inits) then ok else
       reject "slice.jump-init" loc
         s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the slice") ++
-    (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
-      reject "slice.goto-back" loc
-        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+    (if l.pos < g.pos then
+      match g.uninits.find? (fun x => x ∉ l.uninits && x ∈ l.scope) with
+      | some x => reject "slice.goto-back" loc
+          s!"'goto {g.name}' jumps back to before the declaration of '{x}', declared without an initialiser, in a block it stays in, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+      | none =>
+        if l.blocks.any (· ∈ g.blocks) then
+          reject "slice.goto-back" loc
+            s!"'goto {g.name}' jumps back inside a block with an object that has no declaration among its items, outside the slice"
+        else ok
      else ok) ++
     (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
       reject "slice.goto-reinit" loc
@@ -2469,7 +2503,7 @@ checks too). A body with no label and no `goto` (`hasJumps`) has
 nothing to check, and the jump sites are not built (issue #78). -/
 def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
   if !hasJumps body then ok else
-  let ss := (sites [] [] [] 0 body).2
+  let ss := (sites [] [] [] [] 0 body).2
   let labels := ss.filter (·.isLabel)
   (if (labels.map (·.name)).Nodup then ok else
     reject "slice.goto" loc "a label is defined twice in this function") ++
@@ -3135,7 +3169,9 @@ def maxCopySize : Nat := 4096
 
 /-- A type whose objects have no padding byte and no volatile part, and
 whose layout is known (`C.LaidOut`), for a structure assignment
-(`copyOk`): an integer or pointer type; an array of a fixed, nonzero
+(`copyOk`): an integer, pointer, `float` or `double` type (no
+`long double`, whose bytes past its format's ten are padding,
+`C.PadAt.flt`); an array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
@@ -3151,10 +3187,10 @@ well-formed table (acyclic in by-value containment, the only edges
 `copyTyOk` follows, as every table the frontend builds is: a structure
 cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
-so no such table exhausts it. Floating, enumerated, complex and atomic
-members, and nested unions, are refused. -/
+so no such table exhausts it. `long double`, enumerated, complex and
+atomic members, and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) : Nat → CType → Bool
-  | _, .int _ | _, .pointer _ => true
+  | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
   | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs fuel t
   | fuel + 1, .composite c =>
     match cs[c]? with
@@ -3188,7 +3224,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, float, double, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
