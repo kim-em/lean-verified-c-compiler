@@ -7766,6 +7766,35 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
 
+## The classification of a frozen unit's files (issue #731)
+
+`VerifiedCC.Frontend.SystemFiles` (`Frontend/SystemFiles.lean`) is the
+trusted definition of the files a frozen unit's intake may prune
+(docs/TRUST.md, *The classification of a frozen unit's files*). Its
+named tests are kernel reductions (`decide +kernel`) on records written
+by hand (tests/lean/SystemFilesTests.lean, which imports no
+command-defining module, as a named test's module must not).
+tests/lean/FrozenKernelTests.lean reduces the classification and the
+intake on an `include_c` literal; it imports `include_c`'s module, so it
+names no mutation's test, and `intake` (`Slice.intake` with `isSystem`)
+has no mutation here. tests/lean/FrozenTests.lean checks the rules by
+evaluation (`#guard`) on more records, through the driver's sorted
+`FrozenIntake.systemFiles`. The two are complementary. The
+first-observation precedence and the lookup-spelling identity fallback
+(a path with no identity observation is its own identity) are checked
+only in SystemFilesTests, as supplementary kernel checks that no
+registered mutation names.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sf-close-none` | Frontend/SystemFiles | systemFiles: the fixed points stop at their seeds | tests/lean/SystemFilesTests `beside_chain_system` | FrozenKernelTests `kernel_system_files`, FrozenTests' `#guard`s on beside hits; not measured |
+| `sf-reached-seed` | Frontend/SystemFiles | systemFiles: the reachability pass is seeded from entries already excluded (user entries), so it has no seed | tests/lean/SystemFilesTests `beside_chain_system` | FrozenKernelTests `kernel_system_files`; not measured |
+| `sf-veto-identity` | Frontend/SystemFiles | systemFiles: no veto by a user file's identity | tests/lean/SystemFilesTests `main_identity_veto` | not measured |
+| `sf-veto-bytes` | Frontend/SystemFiles | systemFiles: no veto by the primary file's bytes | tests/lean/SystemFilesTests `main_bytes_veto` | not measured |
+| `sf-beside-any` | Frontend/SystemFiles | roleOf: every search with a recorded includer directory is a beside hit, also a quoted search that fell back to the search list | tests/lean/SystemFilesTests `quoted_fallback_system` | not measured |
+| `sf-user-role` | Frontend/SystemFiles | systemFiles: an unplaced (user) role does not seed the user files | tests/lean/SystemFilesTests `conflicting_user_role` | not measured |
+| `sf-dirof-slash` | Frontend/SystemFiles | dirOf: no final `/`, which changes the directories that match a beside hit's | tests/lean/SystemFilesTests `dirOf_cases` | FrozenTests' `dirOf` comparison; not measured |
+
 ## The stack frontier (milestone 11, S1b2)
 
 Run once, on the PR (2026-12-19, 3/3 killed). The named tests are in

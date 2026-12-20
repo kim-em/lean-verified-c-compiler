@@ -7835,6 +7835,9 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
+    ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
+        "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
+        "and throws if one is; adds nothing",
     ("tests/lean/LogicTests.lean", 1357, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
@@ -22089,6 +22092,52 @@ MUTATIONS += [
          test=(C_TESTS_CB, "g_cb_progress")),
 ]
 
+# The classification of a frozen unit's files (VerifiedCCSpec/Frontend/
+# SystemFiles.lean, issue #731), against the kernel-reduced named tests
+# of tests/lean/SystemFilesTests.lean (docs/design/MUTATIONS.md, *The
+# classification of a frozen unit's files*).
+SYSFILES = "VerifiedCCSpec/Frontend/SystemFiles.lean"
+SYSFILES_TESTS = "tests/lean/SystemFilesTests.lean"
+MUTATIONS += [
+    dict(id="sf-close-none",
+         what="SystemFiles.systemFiles: the fixed points stop at their seeds, so a file found beside a system header is not system",
+         file=SYSFILES,
+         hunks=[("      | next => some (s ++ next.map (·.1))) n seed", "      | _ => none) n seed")],
+         test=(SYSFILES_TESTS, "beside_chain_system")),
+    dict(id="sf-reached-seed",
+         what="SystemFiles.systemFiles: the reachability pass is seeded from entries already excluded from its candidates (user entries), so it has no seed and no file is system",
+         file=SYSFILES,
+         hunks=[("close ((cand.filter (·.2.contains (.entry true))).map (·.1)) cand",
+                 "close ((cand.filter (·.2.contains (.entry false))).map (·.1)) cand")],
+         test=(SYSFILES_TESTS, "beside_chain_system")),
+    dict(id="sf-veto-identity",
+         what="SystemFiles.systemFiles: a system file with a user file's identity (the primary file's) is not vetoed",
+         file=SYSFILES,
+         hunks=[("s.contains p && (userIds.contains (idOf p) ||", "s.contains p && (false ||")],
+         test=(SYSFILES_TESTS, "main_identity_veto")),
+    dict(id="sf-veto-bytes",
+         what="SystemFiles.systemFiles: a system file with the primary file's bytes, and no identity to tell them apart, is not vetoed",
+         file=SYSFILES,
+         hunks=[("           | some a, some b => a == b", "           | some _, some _ => false")],
+         test=(SYSFILES_TESTS, "main_bytes_veto")),
+    dict(id="sf-beside-any",
+         what="SystemFiles.roleOf: every search with a recorded includer directory is taken as found beside its includer, also a quoted search that fell back to the search list",
+         file=SYSFILES,
+         hunks=[("  | some d => if InternalCpp.joinPath d n == f then .beside d else fromEntries",
+                 "  | some d => .beside d")],
+         test=(SYSFILES_TESTS, "quoted_fallback_system")),
+    dict(id="sf-user-role",
+         what="SystemFiles.systemFiles: a role the record cannot place (user) does not make the file a possible user one",
+         file=SYSFILES,
+         hunks=[("        | .user => true).map (·.1)) rs", "        | .user => false).map (·.1)) rs")],
+         test=(SYSFILES_TESTS, "conflicting_user_role")),
+    dict(id="sf-dirof-slash",
+         what="SystemFiles.dirOf: the directory loses its final /, which changes the directories that match a beside hit's",
+         file=SYSFILES,
+         hunks=[("  String.ofList (path.toList.reverse.dropWhile (· != '/')).reverse",
+                 "  String.ofList ((path.toList.reverse.dropWhile (· != '/')).drop 1).reverse")],
+         test=(SYSFILES_TESTS, "dirOf_cases")),
+]
 
 # Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
 # #709; docs/design/SLICES.md, *Arrays of arrays and pointers to arrays*).
