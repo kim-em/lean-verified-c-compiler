@@ -1030,7 +1030,10 @@ design note before its first PR*.
   `Compile.Opts` (TRUSTED, in `VerifiedCCSpec/Compile/Error.lean`;
   the changed `Compile.Opts.mk` is in every `VerifiedCC.Main`
   statement's tracked dependencies, so S2b updates all their golden
-  files, with no `Correctness.lean` text edit) and carries it through emission, every
+  files, with no `Correctness.lean` text edit; the audited driver equations of
+  `scripts/main-compiler.txt` and their statement shapes are updated
+  with it, so the audit still checks that the recorded flag reaches the
+  compiled object) and carries it through emission, every
   replay path and certificate reconstruction, so that a recorded flag
   selects the protected sequences.
 
