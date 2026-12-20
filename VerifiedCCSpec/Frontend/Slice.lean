@@ -653,6 +653,14 @@ is). -/
 def fnOkNote (q : QualType) : String :=
   if CType.fnPtrHeld q.ty then ", though its function type is the slice's" else ""
 
+/-- An expression whose value may be a function call's result: a call,
+or a comma or conditional with such an operand giving the value. -/
+def Expr.callValued : Expr → Bool
+  | .mk (.call ..) _ _ _ => true
+  | .mk (.comma _ b) _ _ _ => Expr.callValued b
+  | .mk (.cond _ a b) _ _ _ => Expr.callValued a || Expr.callValued b
+  | _ => false
+
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
 def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
@@ -1853,9 +1861,20 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- Of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
   -- F3b-i): its operand is no object, so it is checked as a designator,
   -- as a decay's is, and the result is a pointer to its type.
+  -- Not `&*E` for a call `E` (or a comma or conditional whose value may
+  -- be one's, `Expr.callValued`): the model evaluates the `*` that C17
+  -- 6.5.3.2p3 cancels, so a call reaching its closing brace, defined when
+  -- the value is discarded (6.9.1p12), has no value to dereference
+  -- (c17-162, #908, for the object-pointer flavour, which is admitted).
   | .addrOf e, fl =>
     match e.ty.ty with
     | .function _ =>
+      (match e.node with
+       | .deref p _ =>
+         if Expr.callValued p then
+           reject "slice.expr" loc "'&*' of a function call's result, a pointer to a function, is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)"
+         else ok
+       | _ => ok) ++
       (match QualType.slice? ty with
        | some (.ptr (.fn r ps)) =>
          if CType.slice? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
@@ -3211,11 +3230,13 @@ def memberAlign (cs : Array Composite) : CType → Option Nat
 
 /-- A member type holding a pointer to a function (`CType.fnPtrHeld`)
 is an object type of the slice (`QualType.object?`: a pointer of the
-slice, to a function of the slice or to such a pointer at any depth, or
-a one-dimensional array of one; fn-ptr F3b-i), so that its accesses are
-the slice's. One holding a pointer to a function type outside the slice
-(such as a variadic one, or one taking a pointer to a structure, fn-ptr
-F3b-ii's) is not, nor a multi-dimensional array. -/
+slice, to a function of the slice, to such a pointer or to an array of
+them of fixed, positive lengths, at any depth, or an array of one of
+fixed, positive lengths in every dimension, C17 6.7.6.2p3; fn-ptr F3b-i),
+so that its accesses are the slice's. One holding a pointer to a
+function type outside the slice (such as a variadic one, or one taking a
+pointer to a structure, fn-ptr F3b-ii's) is not, nor a pointer to an
+array of them of unknown length. -/
 def fnPtrMemberOk (q : QualType) : Bool := !CType.fnPtrHeld q.ty || (QualType.object? q).isSome
 
 /-- A member of `d` the slice admits: not `const` (C11 6.7.3p6: storing
@@ -3267,7 +3288,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside) is outside the slice"
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice"
 
 /-- `t` with each pointer to a function type outside the slice it holds,
 through pointers and arrays (`CType.fnTyOut`), made a pointer to
@@ -3368,7 +3389,7 @@ is outside the slice (`compOk`). -/
 def compObjMsg (cs : Array Composite) (c : Nat) (what : String) (q : QualType) : String :=
   compWhy cs c
     s!"{what} has the type '{QualType.show q}' of a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c}"
-    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside)"
+    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)"
 
 /-- An object of type `q`, of alignment `align`: if it is a structure or
 union, or an array of them, the structure or union is of the slice
@@ -3400,7 +3421,7 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
     if compOk cs c then ok else
       reject "slice.type" loc (compWhy cs c
         s!"pointer arithmetic on a pointer to a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c} is outside the slice"
-        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside)")
+        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)")
   | _ => ok
 
 /- A conversion to a pointer to a structure or union of a stricter

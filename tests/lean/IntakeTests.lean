@@ -2732,6 +2732,14 @@ theorem fnptr_call_bounds :
 #guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard ids? "int (*g(int (*f)(int)))(int) { return &*f; }" == some []
+-- `&*` of a call returning a function pointer, or of a comma or
+-- conditional whose value may be one's, is refused (c17-162, #908); of a
+-- call returning an object pointer it is admitted (c17-162's recorded
+-- flavour).
+#guard ids? "typedef int (*F)(int); static F make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
+#guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : make()); (void)&*(0, make()); return 0; }" == some ["slice.expr", "slice.expr"]
+#guard ids? "typedef int (*F)(int); F g; static F make(void) { return g; } int h(int c) { (void)&*(c ? g : g); (void)&*(make(), g); return 0; }" == some []
+#guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some []
 #guard ids? "int f(int); int (*g(void))(int) { return (int (*)(int))(long (*)(long))f; }" == some []
 
 /-- `&f` is checked at the pointer to the function's type (C17 6.5.3.2p3):

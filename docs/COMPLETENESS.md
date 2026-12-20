@@ -648,8 +648,13 @@ for a null pointer alone (6.3.2.3p4); of any other value it is no C17
 conversion (6.3.2.3p1, p8; J.5.7 lists it as a common extension, routed
 to gnu-ext), so it stays refused whatever the value, as every
 conversion between a function pointer and an object pointer is; its
-message suggests `&fp` (an explicit `(void *)fp` operand gets the
-cast's own J.5.7 message, without the suggestion)
+message suggests `&fp` when the operand's outermost conversion,
+implicit or explicit, is from the function pointer
+(`__builtin_memcpy(b, fp, 8)`, `__builtin_memcpy((void *)fp, b, 8)`,
+`__builtin_memcpy(b, (const void *)fp, 8)`); when the function
+pointer's conversion is inside another, as `(void *)fp` as the source
+is, which the frontend converts again to `const void *`, the inner cast
+gets its own J.5.7 message, without the suggestion
 (`fnptr-memcpy.c`;
 a copy of a function pointer object's bytes through `unsigned char`
 storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`

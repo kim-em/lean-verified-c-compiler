@@ -1548,8 +1548,9 @@ exception or keeps the old interception rule alive.
   external linkage, in its own unit or another (fn-ptr F3a, #752,
   `Driver.FnAddr`). That covers the implicit conversion of a function
   designator to a pointer (C17 6.3.2.1p4: `return f;`, an initialiser
-  `= f`; explicit `&f` is refused by the slice until F3b), but not a
-  direct call `f()`. Tests cover each implicit form separately from an
+  `= f`; and explicit `&f`, which the slice admits since fn-ptr F3b-i,
+  the PIC driver refusing it in the same way for a function of external
+  linkage), but not a direct call `f()`. Tests cover each implicit form separately from an
   allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal depends

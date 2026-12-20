@@ -60,6 +60,10 @@ indeterminate byte:
   `indet_addr_deref_no_step` and `indet_fnptr_conv_no_step`: nor the
   `*p` of `&*p`, nor `(G)p` (both admitted since fn-ptr F3b-i). fn-ptr
   F5 flips them (#839).
+
+c17-162 (#908), `&*` of a call reaching its closing brace:
+`void_deref_no_step`. An imported function's body address (c17-151,
+#859): `no_block_addr`.
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -408,5 +412,40 @@ theorem exposed_whole_only {m' : Mem} {v : Val} (h : Mem.Decode eMem .fnPtr aByt
   | fnInts h => rw [hw] at h; cases h
   | fnIndet h => rw [hw] at h; cases h
   | indet _ h => exact absurd rfl h
+
+/-! c17-162 (docs/C-SEMANTICS.md, #908): `(void)&*make()` for a `make`
+reaching its closing brace. C17 6.5.3.2p3 cancels `&*`, so the
+statement is `(void)make();`, defined by 6.9.1p12 (the value is
+discarded); the model evaluates the `*`, and the call's value is `.void`
+(`Step.nullStop`, `Step.retInternal`). The intake admits the
+object-pointer flavour and refuses the function-pointer one (`Slice`'s
+`.addrOf` arm, `Expr.callValued`); `Red.deref` is the same for both. -/
+
+/-- **`*` of a call's missing value has no step** (c17-162): the
+dereference needs a pointer (`Red.deref`). #908's cancellation of `&*`
+before the dereference flips it for `&*make()`. -/
+theorem void_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
+    ¬ ∃ r m', Red X (.op (.deref e sb) ty [.val .void f]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => first | contradiction | simp_all
+
+/-! c17-151 (docs/C-SEMANTICS.md, *A call to an anonymous function of the
+environment*), an imported function's body address: a PIE unit that
+calls a library's `inc` directly has `inc`'s block at its PLT stub, and
+receiving `inc`'s address from the library (a result, an argument of a
+callback, or shared storage) gives the body address, where no function
+block is (#859's GOT model resolves it). -/
+
+/-- **An address with no exposed function block decodes with empty
+provenance** (`Mem.IntToFunPtr`, which `OfAbi.funPtr` uses for a value
+from the environment): so a call through it goes `wrong`
+(`anon_call_wrong`). -/
+theorem no_block_addr {m : Mem} {v : BitVec 64} {p : Ptr} (h : ∀ b, ¬ Mem.FunCand m v.toNat b)
+    (hp : m.IntToFunPtr v p) : p = .addr v := by
+  cases hp with
+  | none _ => rfl
+  | one hb _ => exact absurd hb (h _)
 
 end VerifiedCC.C.SemTestsFnPtr

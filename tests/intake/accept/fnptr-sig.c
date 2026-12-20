@@ -39,10 +39,14 @@ static void put(int v) {
   putchar('\n');
 }
 
-/* `&*cpick()` evaluates the call once (6.5.3.2p3); `npick` is read in
-   the next full expression, after the call (6.5.2.2p10). */
+/* `&*r` is `r` (6.5.3.2p3); `npick`, counting cpick's one call, is read
+   in the next full expression (6.8p4, 5.1.2.3p4). `&*` of a call itself
+   is refused (#908, reject/fnptr-addr-deref-call.c). `none` returns a
+   null pointer to a function, and a null one converts to a null one of
+   another function pointer type (6.3.2.3p4, p8). */
 static int npick;
 static unop cpick(void) { npick = npick + 1; return dbl; }
+static unop none(void) { return 0; }
 
 /* Arrays of arrays of function pointers and a pointer to a row of them
    (in the slice with the arrays of arrays, Slice.Ty.arr), one as a
@@ -81,8 +85,10 @@ int main(void) {
   put(u.f(4) + su.f(6));
   u.f = &neg;
   put(u.f(4) + apply(u.f, 1));
-  r = &*cpick();
+  r = cpick();
+  r = &*r;
   put((r == dbl) + 10 * npick);
+  put((none() == 0) + ((long (*)(long))none() == 0) + 10 * ((long (*)(long))z == 0) + 100 * ((unop)(long (*)(long))z == r));
   put(grid[0][1](3) + grid[1][1](3) + rowcall(grid + 1, 0, 4) + rowcall(&grid[0], 0, 9));
   return 0;
 }

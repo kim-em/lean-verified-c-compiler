@@ -1090,9 +1090,9 @@ for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
 done
 # And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
 rm -f "$shd/fa-apply-pie"
-if fp -pie scc "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
+if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
    && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | grep -q "Type: *DYN" && "$shd/fa-apply-pie"; then
-  pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, linked and run"
+  pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
 # records replayed, or the unit given), and -fsyntax-only -fno-pie.

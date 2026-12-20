@@ -280,7 +280,7 @@ theorem res_addrOf (hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat}
       rename_i hfun
       clear hfun
       simp only [rej_append, isEmpty_append] at hn
-      obtain ⟨hk, hd⟩ := hn
+      obtain ⟨⟨-, hk⟩, hd⟩ := hn
       have hT' : Typed.qIsFnPtr ty = true ∧ Slice.QualType.slice? ty = Slice.CType.slice? (.pointer x.ty) := by
         split at hk
         · rename_i r ps hr

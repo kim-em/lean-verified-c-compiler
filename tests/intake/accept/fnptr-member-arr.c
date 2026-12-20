@@ -5,5 +5,6 @@
 typedef int (*F)(int);
 struct S { F handlers[2]; };
 static int inc(int x) { return x + 1; }
-static struct S s = { { inc, inc } };
-int main(void) { struct S *q = &s; return q->handlers[1](1) == 2 ? 0 : 1; }
+static int dbl(int x) { return 2 * x; }
+static struct S s = { { inc, dbl } };
+int main(void) { struct S *q = &s; return q->handlers[1](5) == 10 && q->handlers[0](5) == 6 ? 0 : 1; }
