@@ -1732,11 +1732,14 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
     "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
     "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
-    "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
     "sizeof (({ 1L; __attribute__((unused)); typedef int T; }))",
     "sizeof (({ 1L; typedef int T; __attribute__(()); }))",
     "sizeof (({ 1L; __attribute__(()); typedef int T; }))",
-    "sizeof (({ 1L; typedef int T; __attribute__((unused(fallthrough))); }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; typedef int T; __attribute__((assume(1))); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))",
+    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))"] (some "stmt-expr-decl")) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1760,9 +1763,7 @@ operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC 14: `void`;
 the pinned frontend: the expression's type) is refused; with the
 attribute statement first, with no attribute statement, or with a
 declaration or a compound statement before the attribute statement (both
-`void`), it is not, and a statement expression ending in a declaration
-after an attribute statement is not refused as `driver.stmt-expr-decl`
-either. Each value was compared with GCC 14's. An ignored attribute
+`void`), it is not. Each value was compared with GCC 14's. An ignored attribute
 (`unused`), a `char` expression and a labelled attribute statement are
 right but refused. -/
 theorem gnu_fold_stmt_expr_attr : True := by
@@ -1783,11 +1784,8 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "__alignof__ *({ &x; __attribute__((fallthrough)); })",
     "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
-    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
-    "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; int x; __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; typedef int T; __attribute__((unused, fallthrough)); }))"] none) true
+    "sizeof (({ 1L; { } __attribute__((fallthrough)); }))"] none) true
   -- Not in an observer's operand.
   run_tac expectEq (gnuFoldAll "long x;" ["sizeof x * ({ 1L; __attribute__((fallthrough)); })"] none) true
   run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; __attribute__((fallthrough)); }))") (some (some ("stmt-expr-attr", 2, 33)))

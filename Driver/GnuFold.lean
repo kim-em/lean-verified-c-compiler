@@ -106,10 +106,11 @@ the frontend fixes its case.
   (char)1; typedef int T; }))`; a generic selection on it is wrong), a
   parenthesised object declarator (`int (x);`), a labelled null
   statement (taken as a null statement), and a statement expression in
-  an unselected generic association. A `fallthrough` or `assume`
-  attribute statement after the expression statement ends the search
-  (GCC's value is `void` there too); another attribute statement, which
-  GCC may ignore, is taken as a null statement. Outside those operands the frontend refuses such a
+  an unselected generic association, and a `fallthrough` attribute
+  statement between the expression statement and the declaration (`({
+  1L; __attribute__((fallthrough)); typedef int T; })`: `void` for
+  both), since an attribute statement, which GCC may ignore, is taken as
+  a null statement. Outside those operands the frontend refuses such a
   statement expression used as a value, and its type is otherwise
   observed only by `__builtin_constant_p` of a conditional with it in an
   arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
@@ -131,9 +132,10 @@ the frontend fixes its case.
   size (`({ (char)1; __attribute__((fallthrough)); })`), and an
   attribute statement after a label or `__extension__` (`L:
   __attribute__((fallthrough));`, which the frontend also types `void`),
-  and a last expression statement that may be a declaration through a
-  typedef name (`T *p;` with `typedef long T;`, which a local object
-  named `T` would make a multiplication). Both statement-expression
+  and a last item that starts with a typedef name not followed by a name
+  (`T *p;`, `T *p = 0;`, `T *const p;`, `T (p) = 0;` with `typedef long
+  T;`), which the scan takes as a possible expression statement (a
+  local object named `T` would make `T *p;` a multiplication). Both statement-expression
   scans reach an operand through unary prefix operators (`sizeof *({
   ... })`).
 
@@ -633,11 +635,6 @@ structure ItemKind where
   /-- A null statement with an attribute (`__attribute__((fallthrough));`,
   `[[...]];`): an attribute statement, which GCC does not skip. -/
   attr : Bool := false
-  /-- An attribute statement whose GNU `__attribute__((...))` list names
-  `fallthrough` or `assume` (either spelling), which GCC 14 keeps as a
-  statement; another attribute may be one GCC ignores, leaving a null
-  statement. -/
-  eff : Bool := false
   deriving Inhabited
 
 /-- The kind of the block item `[a, e)`. -/
@@ -648,21 +645,7 @@ def itemKind (s : Scan) (a e : Nat) : ItemKind :=
   | .punct .semi =>
     -- An attribute before the `;`, past labels and `__extension__`.
     let ks := (List.range (i - a)).map fun k => s.kind (a + k)
-    -- `eff`: an attribute name of a GNU `__attribute__((...))` list (at
-    -- depth 2 in its parentheses, not an argument), with no `[[...]]`
-    -- (C23 syntax, whose namespaces GCC tells apart).
-    let effName : TokKind → Bool
-      | .ident n => n == "fallthrough" || n == "__fallthrough__" || n == "assume" || n == "__assume__"
-      | _ => false
-    let (eff, _) := ks.foldl (init := (false, 0)) fun (e, d) k =>
-      match k with
-      | .kw .attribute => (e, 0)
-      | .punct .lparen => (e, d + 1)
-      | .punct .rparen => (e, d - 1)
-      | k => (e || (d == 2 && effName k), d)
-    { null := true,
-      attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket,
-      eff := eff && !ks.any (· == .punct .lbracket) }
+    { null := true, attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket }
   | .pragma _ | .kw .staticAssert => { null := true }
   | .kw k =>
     if declKw k then { pd := s.mayDeclareNoObject i e }
@@ -713,15 +696,13 @@ item that may be a declaration GCC skips, after items GCC skips, after
 an expression statement (the module docstring). -/
 def declLast (s : Scan) (o : Nat) : Bool := Id.run do
   let its := (s.items o).map fun (a, e) => s.itemKind a e
-  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null || its[k]!.eff)
-    | return false
+  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null) | return false
   if !its[l]!.pd then return false
   for k in (List.range l).reverse do
     let it := its[k]!
-    -- After a `fallthrough` or `assume` statement GCC's value is `void`,
-    -- as the frontend's is after the declaration; another attribute may
-    -- be one GCC ignores, taken as a null statement.
-    if it.eff then return false
+    -- An attribute statement is taken as a null statement: GCC may
+    -- ignore it (`unused`; and `assume` before GCC 13), and then skips
+    -- it.
     if it.null then continue
     if it.pe then return true
     if !it.pd then return false

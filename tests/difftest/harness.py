@@ -322,13 +322,13 @@ STMT_EXPR_DECL_MSG = (
     "where GCC gives it the type of that expression, and the scan cannot rule that out here "
     "(issue #980; refused until lean-c-frontend fixes it) [driver.stmt-expr-decl]")
 STMT_EXPR_ATTR_MSG = (
-    "this statement expression, whose last block item, past null statements and static "
-    "assertions, is an attribute statement (__attribute__((fallthrough)); or another) after an expression statement, in the operand of "
-    "sizeof, an alignof, typeof or _Generic, is outside the verified subset: the pinned frontend "
-    "takes the attribute statement for a null statement and gives the statement expression the "
-    "type of that expression, where GCC gives it the type void after a fallthrough or assume "
-    "attribute statement, and the scan cannot rule that out here (issue #997; refused until "
-    "lean-c-frontend fixes it) [driver.stmt-expr-attr]")
+    "this statement expression, whose last block item, past null statements, static assertions "
+    "and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what "
+    "may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is "
+    "outside the verified subset: the pinned frontend may take the attribute statement for a null "
+    "statement and give the statement expression the type of that expression, where GCC 14 gives "
+    "it the type void after a fallthrough or assume attribute statement, and the scan cannot rule "
+    "that out here (issue #997; refused until lean-c-frontend fixes it) [driver.stmt-expr-attr]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
