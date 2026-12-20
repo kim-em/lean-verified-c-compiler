@@ -1233,7 +1233,7 @@ def libcY (size off : Nat) : Component :=
 
 def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
 def yIface : Open.Iface := { extNames := [], objs := [("y", 4, 4)], objAligns := [], vols := [] }
@@ -1259,7 +1259,7 @@ def libcObj : Component := { libc with defs := [{ name := "helper", size := 8, f
 
 def objL : Linked := match link [unitA, libcObj] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The fixture's library with `helper` at the end of its first `.text`
 piece, which is where a second foreign `.text` piece starts: `helper`'s
@@ -1269,7 +1269,7 @@ def libcEnd : Component :=
 
 def endL : Linked := match link [unitA, libcEnd] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our units declare and use `ghost`, which the link gives no address
 (dead code alone names it). -/
@@ -1331,7 +1331,7 @@ def libcYZ (size : Nat) : Component :=
 
 def yzL : Linked := match link [unitA, libcYZ 4] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- #558's first review: the image check names each failing clause's
 objects on its own. A misaligned `y` is named beside an unaddressed
@@ -1364,7 +1364,7 @@ def libcAlias : Component :=
 
 def aliasL : Linked := match link [unitA, libcAlias] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 def boundaryNames (L : Linked) : List Label :=
   (boundaryProblems L image).filterMap fun | .boundary g _ => some g | _ => none
@@ -1494,7 +1494,7 @@ def sandwichL : Linked :=
   match link [{ unitA with pieces := unitA.pieces ++
       [{ foreign := false, kind := .rodata, base := 0x400000, dirs := [⟨.byteArray ⟨#[0x00]⟩, 1⟩] }] }, libc] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The other direction of `LinkTests.check_code_mapped_ro` (#490's
 seventh review): with code between two read-only pieces, the model's
@@ -1527,7 +1527,7 @@ def libcMainAlias : Component :=
 
 def aliasedL : Linked := match link [aliasedA, libcMainAlias] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem export_erased_alias : True := by
   run_tac expectEq aliasedL.exported ["main"]
@@ -1572,7 +1572,7 @@ def libcDataHelper : Component :=
 
 def dataHelperL : Linked := match link [libcDataHelper, weakHelperA] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- Our direct branches reach a declared foreign function or an
 instruction of ours: the fixture's `call helper` (an external) passes, and
@@ -1663,7 +1663,7 @@ def unitWith (ins : Instr) : Component :=
 
 def linkedWith (ins : Instr) : Linked := match link [unitWith ins, libc] envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 /-- The fixture with `call helper@PLT` for its `call helper` (not linked:
 `Linked.wfErrors` would refuse the modifier). -/
@@ -1698,7 +1698,7 @@ theorem call_dest : True := by
 label `f{i}` and a `call f{(7i + 3) % n}`, then a `call f0+1` (inside
 `f0`'s `call`) and a `call nosuch` (no address). -/
 def manyCalls (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
@@ -1713,7 +1713,7 @@ def manyCallsWant (n : Nat) : List Problem :=
 /-- `n` labels `a{i}` at `0x401000`, then a `call a{n-1}` there and a
 `ret`: two runs of directives at one address (issue #95). -/
 def aliased (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).map fun i => ⟨.label s!"a{i}", 0⟩) ++
       [⟨.instr (ImageUnits.callTo s!"a{n - 1}"), 5⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
     externs := [], exported := [], envRet := "" }
@@ -1721,7 +1721,7 @@ def aliased (n : Nat) : Linked :=
 /-- `main: ret` of ours, and a foreign `.rodata` piece of `n` labels: no
 direct branch (issue #95). -/
 def noBranch (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
       { foreign := true, kind := .rodata, base := 0x402000, dirs := (List.range n).map fun i => ⟨.label s!"d{i}", 0⟩ }]
     externs := [], exported := [], envRet := "" }
 
@@ -1773,7 +1773,7 @@ theorem call_target_index : True := by
 /-- `n` functions of ours, the `i`th a label `f{i}` and a
 `call f{(7i + 3) % n}`, then a `ret`. -/
 def callChain (n : Nat) : Linked :=
-  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], profile := .exe, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr ImageUnits.retI, 1⟩] }]
@@ -1873,7 +1873,7 @@ theorem check_fast : True := by
 
 /-- `n` pieces of ours, each a label and a `ret`, one after another. -/
 def manyPieces (n : Nat) : Linked :=
-  { relro := [], pieces := (List.range n).map fun i =>
+  { relro := [], profile := .exe, pieces := (List.range n).map fun i =>
       { foreign := false, kind := .text, base := 0x401000 + 2 * i, dirs := [⟨.label s!"p{i}", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }
     externs := [], exported := [], envRet := "" }
 

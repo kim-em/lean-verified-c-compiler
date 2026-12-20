@@ -857,7 +857,7 @@ theorem fcompound_bool_back_total
   | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
-    | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn
+    | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ (.ofBits 0)) rfl⟩ hn
   | volObj hacc _ _ _ _ hb ht =>
     simp only [accessed] at hacc
     obtain ⟨rfl, rfl, rfl⟩ := hacc

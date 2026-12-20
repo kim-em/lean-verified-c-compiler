@@ -494,8 +494,9 @@ the target of its simulation).
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
   environment never allocates, contains `Owned` (the 16 bytes below the
   stack, the units' initialized objects and their functions) and the
-  extents of the symbols they declare; the linked footprint today also
-  reserves the whole stack),
+  extents of the symbols they declare; an executable's linked footprint
+  also reserves the whole stack, a shared object's, of the stack, only
+  the 16 bytes below it, `Open.footprint`),
   for units with `ProgOk gs`, `FuncSymsUnique gs` and
   `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
@@ -1015,13 +1016,15 @@ configuration.
 `E` of all three statements (decision 12, option a: `∀ x,
 Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
 x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
-the stack with the 16 bytes below it, the `.text` hull, our pieces of
+the stack with the 16 bytes below it (for a shared object,
+`Link.Linked.profile`, the 16 bytes alone), the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our
 image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
-it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
-symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
+it (`Main.imageAreaOK_of_footprint`: the 16 bytes below the stack, in
+either profile's footprint, and the units' symbols, by
+`Proof.Emit.symsInFootprint_of`, from the link's placement
 and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** (Proved, as Theorem 2, for

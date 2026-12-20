@@ -1782,7 +1782,7 @@ steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
 the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
 `X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
 `X86Float.Consumer.toU64Seq_of_toInt?` and
-`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+`X86Float.SSE.cvtt_of_toInt?_some`. `simAt_flt`
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.
@@ -1939,7 +1939,7 @@ excludes.
 | `lower` refines C for float expressions | `Proof/Lower` | the relational `fbin` steps choose the same `r` as the source; conversions match the C semantics clause for clause |
 | linearisation, block→flat bridge | unchanged in shape; new chunk cases | integer-byte lemmas reused (F11) |
 | `select`: each Mx float rule produces a result the Cfg step permits | `Proof/Select` | `Double/Single.x86_permitted`, `BinOp.eval_permitted`, `convertEval_permitted` (between formats; a same-format cast is the identity), `UnOp.eval_permitted` (`lean-hardware-float`'s `X86Float/C/Permitted.lean` at the current pin) |
-| comparison flags | `Proof/Select` or `Proof/Emit` | `Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `Cmp.rflags_*`, `cmp_swap`, `lt_iff`, `le_iff`; plus a short bridge from the API's `F64.cmpRflags a b = BitVec.ofNat 64 (cmp a b).rflags` to the `Bits` statements (to write here) |
+| comparison flags | `Proof/Select` or `Proof/Emit` | `X86Float/Theory/Compare.lean`: `ucomi_zf`, `ucomi_pf`, `ucomi_cf`, `X86Float.SSE.rflags_zf`, `rflags_pf`, `rflags_cf`, `lt_iff`, `le_iff`, and `IEEEFloat/Theory/Compare.lean`: `cmp_swap`; plus a short bridge from the API's `F64.cmpRflags a b = UInt64.ofNat (X86Float.SSE.rflags (cmp a b))` (a `UInt64` since lean-hardware-float's value-type API) to the `Bits` statements, through `.toBitVec` (`VerifiedCC.Proof.Emit.nc_ofRflags`, in `Proof/Emit/SeqFlt.lean`, is one such step) |
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
@@ -2276,7 +2276,7 @@ gets stuck on finite rational arithmetic).
    agrees with it.
 9. **`lean-hardware-float` provides everything for `float` and
    `double`** except 128-bit integer conversions (R4; the C semantics
-   now has them: to a floating type through `X86Float.Spec.ofInt`). The C view,
+   now has them: to a floating type through `IEEEFloat.Spec.ofInt X86Float.x86Policy`). The C view,
    `Permitted` with its evaluation and congruence theorems, the
    comparison-flag theory, the truncation theorems and the consumer
    sequences are all at `6e4f0bc5`, the commit Kraken pins.
