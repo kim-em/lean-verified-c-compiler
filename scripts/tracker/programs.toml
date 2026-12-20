@@ -793,7 +793,6 @@ root = "scripts/tracker/classics"
 srcs = ["revcast.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "rgb"
