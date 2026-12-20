@@ -46,6 +46,15 @@ def tyConstFree : DeclTy → Bool
   | .declared O => objConstFree O
   | .untyped | .unknown => true
 
+/-- `t` has no `const` part in a unit of composites `cs` (`objConstFree`
+of its declared type, which reads no other field). -/
+def constFreeIn (cs : Array Composite) (t : QualType) : Bool :=
+  qtNoConst t && (!qtReachesComp t || cs.all fun d => d.members.all fun mb => qtNoConst mb.type)
+
+theorem tyConstFree_of_constFreeIn {T : Target} {u : Nat} {cs : Array Composite} {es : Array EnumInfo}
+    {t : QualType} (h : constFreeIn cs t = true) :
+    tyConstFree (.declared { target := T, unit := u, comps := cs, enums := es, type := t }) = true := h
+
 /-- A type with no `const` at any array depth and no structure or union
 is `const`-free in any unit (`Linked.declTy`'s type). -/
 theorem tyConstFree_declared {T : Target} {u : Nat} {cs : Array Composite} {es : Array EnumInfo}

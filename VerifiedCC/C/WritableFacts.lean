@@ -148,10 +148,9 @@ theorem Block.writableBytes_of_constFree {blk : Block} (hw : blk.isWritable = tr
 
 /-- A pointer into writable storage with no `const` part is a valid
 destination for an access of no bytes (`Mem.ZeroDst`'s block check). -/
-theorem Block.zeroDst_of_constFree {blk : Block} (hw : blk.isWritable = true) (h : blk.constFree = true)
-    (p : Ptr) (b : BlockId) :
-    blk.isWritable = true ∧ ∀ off, p = .blk b off → ¬ (off < blk.size ∧ ∀ k < 8, blk.ConstAt off k) :=
-  ⟨hw, fun off _ hc => Block.not_constAt_of_constFree h off 0 (hc.2 0 (by decide))⟩
+theorem Block.zeroDst_of_constFree {blk : Block} (hw : blk.isWritable = true) (h : blk.constFree = true) :
+    blk.isWritable = true ∧ ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k) :=
+  ⟨hw, fun ⟨hs, hc⟩ => Block.not_constAt_of_constFree h 0 0 (hc 0 hs 0 (by decide))⟩
 
 /-! ### `const` scalars -/
 
@@ -280,7 +279,7 @@ macro "writable_bytes" : tactic =>
 /-- Closes `Mem.ZeroDst`'s block check for a concrete block of writable
 storage with no `const` part (`Block.zeroDst_of_constFree`). -/
 macro "zero_dst" : tactic =>
-  `(tactic| exact VerifiedCC.C.Block.zeroDst_of_constFree (by decide) (by decide +kernel) _ _)
+  `(tactic| exact VerifiedCC.C.Block.zeroDst_of_constFree (by decide) (by decide +kernel))
 
 /-- Closes `blk.BFWritable bf o` for a concrete block of writable storage
 with no `const` part (`Block.writableAt_of_constFree`). -/

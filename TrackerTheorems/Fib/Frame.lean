@@ -62,7 +62,7 @@ theorem entry_consBelow (h : ConsBelow m m.next) (v : Int) : ConsBelow (entryMem
 theorem entry_cellAt (hT : L.target = Target.x86_64_linux) :
     CellAt (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 m.next 4 4 := by
   simp only [paramAlloc, fibParam_type, fibParam_align, volRanges_int hT]
-  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 
 theorem entry_cell (hT : L.target = Target.x86_64_linux) {v : Int} (h0 : -2 ^ 31 ≤ v) (h1 : v < 2 ^ 31) :
     cellVal (entryMem L u m v) m.next 4 true 4 = some v := by

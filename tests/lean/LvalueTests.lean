@@ -322,10 +322,10 @@ def a4 : Act := { unit := 0, fn := default, body := fBody4, locals := fun _ => n
 example (cs : Array Composite) : localAlign .x86_64_linux cs lvW = 16 := rfl
 
 theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvW 32 16 :=
-  ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
+  ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvI 4 4 :=
-  ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
+  ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
 
 theorem w_locals : ∀ x ∈ ["w", "i"], ∃ lv n al, a4.localVar x = some lv ∧
     LocalObj L3.target (L3.comps a4.unit) lv n al := by

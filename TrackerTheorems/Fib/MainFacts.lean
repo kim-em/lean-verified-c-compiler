@@ -43,7 +43,7 @@ include hT
 theorem localAlign_i : localAlign L.target (L.comps u) mainLV = 4 := by rw [hT]; rfl
 
 theorem iAlloc_eq (m : Mem) : iAlloc L u m = m.alloc 4 4 (L.declTy u mainLV.type) [] (.object true) .unit (regLikeIn mainBody mainLV) := by
-  simp only [iAlloc, localAlign_i hT, mainLV_type, volRanges_int hT]; rfl
+  simp only [iAlloc, localAlign_i hT, mainLV_type, volRanges_int hT]
 
 theorem allocLocals_main {m : Mem} (hpl : ∃ pl, Consistent (iAlloc L u m).1 pl) :
     AllocLocals L (Act.start u mainDecl mainBody) m ["i"] (mainAct u m.next) (iAlloc L u m).1 [m.next] := by
@@ -53,7 +53,7 @@ theorem allocLocals_main {m : Mem} (hpl : ∃ pl, Consistent (iAlloc L u m).1 pl
   rwa [iAlloc_snd] at h
 
 theorem iAlloc_cellAt (m : Mem) : CellAt (iAlloc L u m).1 m.next 4 4 := by
-  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 end
 
 /-! ### The loop's memory -/

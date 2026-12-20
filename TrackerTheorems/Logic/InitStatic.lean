@@ -155,6 +155,19 @@ theorem init_obj (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar
     exact ⟨hsz', hal', hk, ho, hc, by rw [hvol, hv], hal, hdied⟩
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
 
+/-- **The declared type of a unit's object's startup block** (as
+`init_obj`): `g`'s, of its unit. -/
+theorem init_obj_ty (hm : InitMem L m) {b : Nat} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block}
+    (hs : L.syms[b]? = some s) (hd : L.objDefs s = [(u, g)]) (hf : L.funDecls s = []) (hb : m.blocks b = some blk) :
+    blk.ty = L.declTy u g.type := by
+  obtain ⟨blk', hblk, hi, -⟩ := hm.blocks b s hs
+  rw [hb] at hblk; cases hblk
+  cases hi with
+  | fnUnit hf' => simp [Linked.funDefs, hf] at hf'
+  | fnEnv hf' => exact absurd hf hf'
+  | objUnit hd' _ _ _ _ _ _ _ _ hty => rw [hd] at hd'; cases hd'; exact hty
+  | objEnv _ hd' => rw [hd] at hd'; cases hd'
+
 /-- The first byte of a pointer stored whole. -/
 theorem wholePtr_head {blk : Block} {i : Nat} {p : Ptr} (hp : Mem.wholePtr (Mem.getBytes blk i 8) = some p) :
     blk.contents i = .frag p 0 := by

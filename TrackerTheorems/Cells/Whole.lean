@@ -380,9 +380,9 @@ with `EnvOps`' other premises. -/
 theorem poolBlock_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : PoolBlock 0 m₁ := by
-  obtain ⟨blk, hb, hi, hk, hal, hsh, -⟩ := init_pool hm
+  obtain ⟨blk, hb, hi, hk, hal, hsh, -, hcf⟩ := init_pool hm
   exact ⟨blk, Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp),
-    ⟨hi.alive, hk, hi.size, hal, hi.vol, hsh⟩⟩
+    ⟨hi.alive, hk, hi.size, hal, hi.vol, hsh, hcf⟩⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
 startup memory before the call in leave `main`'s precondition. -/

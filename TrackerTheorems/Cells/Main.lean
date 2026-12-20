@@ -84,7 +84,7 @@ theorem main_spec : MainSpecOK := by
       blk.shared = false := by
     rw [lAlloc_eq hT]; simp [Mem.alloc, Mem.update]
   have hcellA : CellAt (lAlloc L u m₀).1 m₀.next 4 4 := by
-    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u m₀).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT, alloc_blocks_ne (by bomega)]
   have hext₂ : (lAlloc L u m₀).1.extDefs = m₀.extDefs := by rw [lAlloc_eq hT]; rfl

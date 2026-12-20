@@ -125,7 +125,7 @@ object with no `const` part. -/
 theorem zd {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)
     (hs : off ≤ blk.size) (hw : blk.isWritable = true) (hc : blk.constFree = true) :
     Mem.ZeroPick m (Mem.ZeroDst m) (.blk b off) b m :=
-  .blk ⟨.blk hb ha ho hs, blk, hb, Block.zeroDst_of_constFree hw hc _ _⟩
+  .blk ⟨.blk hb ha ho hs, blk, hb, Block.zeroDst_of_constFree hw hc⟩
 
 /-- An empty copy's source pick on a block pointer. -/
 theorem zs {m : Mem} {b off blk} (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true)

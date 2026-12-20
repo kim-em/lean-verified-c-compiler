@@ -671,7 +671,7 @@ theorem CallSlot.pushPtr (h : CallSlot m pl X) (ty : DeclTy) (q : Ptr) :
 
 /-- A pushed pointer parameter's block is a cell of 8 bytes, aligned to 8. -/
 theorem pushPtr_cellAt (m : Mem) (ty : DeclTy) (q : Ptr)
-    (hty : tyConstFree ty = true := by exact tyConstFree_declared (by decide) (by decide)) :
+    (hty : tyConstFree ty = true := by exact tyConstFree_declared rfl rfl) :
     CellAt (pushPtr m ty q) m.next 8 8 :=
   cellAt_storePtrMem (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide) hty)
 
@@ -908,7 +908,7 @@ theorem allocLocals_objs : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
 composite table is `cs`: of `n` bytes, its block aligned to `al` (its
 `localAlign`: for an array of at least 16 bytes at least 16, System V
 AMD64 ABI §3.1.2), an alignment that divides 8 or that 8 divides,
-writable (so not `const`), with no volatile bytes (so not `volatile`),
+writable with no `const` part (`constFreeIn`), with no volatile bytes (so not `volatile`),
 and fitting the address space. A scalar of `ObjVar` (`n` bytes already
 aligned to `n`: not, say, an `_Alignas(8) unsigned`) is one
 (`ObjVar.local`), and so is a fixed-size array of them meeting these
@@ -919,8 +919,7 @@ structure LocalObj (T : Target) (cs : Array Composite) (lv : LocalVar) (n al : N
   size : objSize T cs lv.type.ty = some n
   align : localAlign T cs lv = al
   vol : volRanges T cs n lv.type = []
-  noConst : qtNoConst lv.type = true
-  noComp : qtReachesComp lv.type = false
+  cf : constFreeIn cs lv.type = true
   pos : 0 < n
   alPos : 0 < al
   dvd8 : al ∣ 8 ∨ 8 ∣ al
@@ -933,8 +932,7 @@ theorem ObjVar.local {T : Target} {lv : LocalVar} {n : Nat} (h : ObjVar T lv n) 
   size := h.objSize cs
   align := h.align_eq cs
   vol := h.vol cs
-  noConst := h.noConst
-  noComp := h.noComp
+  cf := by simp [constFreeIn, h.noConst, h.noComp]
   pos := h.pos
   alPos := h.pos
   dvd8 := .inl (Nat.dvd_of_mod_eq_zero h.dvd)
@@ -990,7 +988,7 @@ theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Blo
         rw [hlv] at hlv'; cases hlv'
         obtain ⟨rfl, rfl⟩ := hi''.unique hi
         obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (ty := L.declTy a.unit lv.type) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
-          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos (tyConstFree_declared hi.noConst hi.noComp)
+          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos (tyConstFree_of_constFreeIn hi.cf)
         exact ⟨blk, by rw [Nat.add_zero, hp'.old _ (by rw [alloc_next]; bomega), hblk], hok⟩
       | succ i =>
         simp only [List.getElem_cons_succ] at hlv'
@@ -1032,7 +1030,7 @@ theorem allocLocals_memOK : ∀ {xs : List String} {a : Act} {m : Mem},
         rw [hlv] at hlv'; cases hlv'
         obtain ⟨rfl, rfl⟩ := hi''.unique hi
         obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (ty := L.declTy a.unit lv.type) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
-          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos (tyConstFree_declared hi.noConst hi.noComp)
+          (Nat.le_refl _) (Nat.dvd_refl _) hi.alPos (tyConstFree_of_constFreeIn hi.cf)
         exact ⟨blk, by rw [Nat.add_zero, hp'.old _ (by rw [alloc_next]; bomega), hblk], hok⟩
       | succ i =>
         simp only [List.getElem_cons_succ] at hlv'

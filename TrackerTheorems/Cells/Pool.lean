@@ -54,6 +54,7 @@ structure PoolOK (blk : Block) : Prop where
   align : blk.align = 16
   vol : blk.volatile = []
   shared : blk.shared = false
+  cf : blockConstFree blk = true
 
 /-- **`pool`'s block** `bp` in `m` (module documentation). -/
 def PoolBlock (bp : BlockId) (m : Mem) : Prop := ∃ blk, m.blocks bp = some blk ∧ PoolOK blk
@@ -69,8 +70,8 @@ theorem PoolOK.isObject {blk : Block} (h : PoolOK blk) : blk.isObject = true := 
 
 theorem PoolOK.setBytes {blk : Block} (h : PoolOK blk) (off : Nat) (bs : List AByte) :
     PoolOK (Mem.setBytes blk off bs) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, by simpa [blockConstFree, Mem.setBytes] using h7⟩
 
 /-- A write into the pool's block keeps it a pool. -/
 theorem PoolBlock.setMem (h : PoolBlock bp m) (b : BlockId) (off : Nat) (bs : List AByte) :
@@ -93,7 +94,7 @@ theorem PoolBlock.slot (h : PoolBlock bp m) {off n al : Nat} (hn : 0 < n) (hal :
     (hal0 : 0 < al) (hle : off + n ≤ 1024) : SlotAt m bp off n al := by
   obtain ⟨blk, hb, hok⟩ := h
   exact ⟨blk, hb, ⟨hn, hok.alive, hok.isObject, by rw [hok.size]; exact hle, by rw [hok.align]; exact hal, hoff,
-    hal0, hok.vol⟩, by simp [Block.isWritable, hok.kind]⟩
+    hal0, hok.vol⟩, writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.kind]) hok.cf _ _⟩
 
 theorem PoolBlock.isAlive (h : PoolBlock bp m) : m.isAlive bp := by
   obtain ⟨blk, hb, hok⟩ := h; exact ⟨blk, hb, hok.alive⟩

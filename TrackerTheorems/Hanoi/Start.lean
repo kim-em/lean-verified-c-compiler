@@ -68,6 +68,7 @@ structure StaticBlk (blk : Block) : Prop where
   vol : blk.volatile = []
   alive : blk.alive = true
   died : blk.died = none
+  cf : blockConstFree blk = true
 
 section
 variable {o : Compile.Opts} {m : Mem}
@@ -101,12 +102,13 @@ theorem init_static (hm : InitMem (linked o) m) {b : Nat} (hb : b < 2) :
   cases hi with
   | fnUnit hf => rw [hf0] at hf; cases hf
   | fnEnv hf => exact absurd hfd hf
-  | objUnit hd' hsz hbs hsz' hal' hk ho hc hv =>
+  | objUnit hd' hsz hbs hsz' hal' hk ho hc hv hty =>
     rw [hd] at hd'; cases hd'
     rw [objSize_static o _ hn] at hsz; cases hsz
     rw [initBytes_static o _ hn] at hbs; cases hbs
+    have hcf : blockConstFree blk = true := by unfold blockConstFree; rw [hty]; split <;> rfl
     refine ⟨hsz', by rw [hal', staticDef_align _ hn], hk, ho, ?_,
-      by rw [hv, volRanges_static o _ hn], hal, hdied⟩
+      by rw [hv, volRanges_static o _ hn], hal, hdied, hcf⟩
     intro i
     rw [hc i]
     rw [List.getD_eq_getElem?_getD, List.getElem?_replicate]
