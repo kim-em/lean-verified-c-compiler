@@ -735,6 +735,57 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
 
 
+/-! ### Pointer cells and statements
+
+A memory with an `int t[4]` (block 0) and an `int *p` (block 1) holding
+`&t[0]`: the pointer's cell reads back what was stored, a store
+elsewhere keeps it, and `p++` (`exec_ptrIncDecStmt`) on it, with its
+premises met concretely, leaves `&t[1]` in the cell. -/
+
+def tIntPtr : QualType := .mk (.pointer tInt) {} none
+def lvP : LocalVar := { name := "p", source := "p", type := tIntPtr, align := 8, loc := pos 1 }
+def aP : Act := { unit := 0, fn := default, body := { params := #[], locals := #[lvP], body := .null },
+                  locals := fun x => if x = "p" then some 1 else none, va := none }
+/-- `t`, then `p`'s cell, its bytes not yet set. -/
+def mP₀ : Mem := ((Mem.empty.alloc 16 4 []).1.alloc 8 8 []).1
+/-- `p = &t[0]`. -/
+def mP : Mem := storePtrMem mP₀ 1 0 (.blk 0 0)
+
+theorem mP₀_slot : SlotAt mP₀ 1 0 8 8 :=
+  slotAt_of_cellAt (cellAt_alloc (m := (Mem.empty.alloc 16 4 []).1) (size := 8) (align := 8) (owner := .unit)
+    (rl := false) (n := 8) (al := 8) (by decide) (by decide) (by decide) (by decide))
+
+/-- A stored pointer reads back. -/
+theorem mP_cell : ptrCellAt mP 1 0 8 = some (.blk 0 0) := ptrCellAt_storePtrMem mP₀_slot _
+
+/-- A store into another block keeps the pointer's cell. -/
+example (n : Nat) (v : Int) : ptrCellAt (storeMem mP 0 n v) 1 0 8 = some (.blk 0 0) := by
+  rw [ptrCellAt_storeMem_ne (by decide)]; exact mP_cell
+
+/-- `p++` moves `p` by one `int`, within `t`. -/
+theorem mP_add : addPtr mP (.blk 0 0) (incBy true 4) = some (.blk 0 4) := by decide
+
+/-- `p++;` on `p`, its premises met: every execution stores `&t[1]`, which
+then reads back. -/
+example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
+    Exec LW E log (fun st => st = .stmt .null k aP stk (storePtrMem mP 1 0 (.blk 0 4)) ∧
+        ptrCellAt (storePtrMem mP 1 0 (.blk 0 4)) 1 0 8 = some (.blk 0 4))
+      (.stmt (.expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tIntPtr .lvalue (pos 1)) 4) tIntPtr .rvalue
+        (pos 2))) k aP stk mP) := by
+  have hslot : SlotAt mP 1 0 8 8 := by unfold mP; exact slotAt_storePtrMem mP₀_slot
+  refine exec_ptrIncDecStmt (pre := false) ⟨⟨.local "p", tIntPtr, pos 1, rfl, rfl, by decide, rfl, rfl⟩, mP_cell, hslot,
+    mP_add⟩ (.done ⟨rfl, ptrCellAt_storePtrMem hslot _⟩)
+
+/-- `int *e = <pure pointer>;` stores the pointer: its cell then reads it. -/
+example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
+    {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} (hb : a.locals "e" = some b) (hlv : a.localVar "e" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hc : SlotAt m b 0 8 8) (hv : ptrVal ⟨L, a⟩ m e = some q) :
+    Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q)
+      (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
+  exec_initPtr hb hlv hcomp hbf hacc hvol hc hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc q⟩)
+
 /-! ### `c_exec` at its edges -/
 
 section Edges

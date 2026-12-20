@@ -13,7 +13,9 @@ import VerifiedCCLogic.PtrCells
   does for an integer one.
 * `exec_initPtr`: a declaration of a pointer object with a pure pointer
   initialiser, `int *end = table + 12;`: the object's cell then holds the
-  pointer (`storePtrMem`).
+  pointer (`storePtrMem`). It is made of `exec_initEnter`, the start of
+  the evaluation of any initialiser of a scalar, and `exec_initValPtr`,
+  its value stored (`exec_initValInt` for an integer).
 * `exec_retPtr`: `return e;` of a pure pointer expression.
 * `exec_ptrIncDec`: `p++`, `p--`, `++p` and `--p` on a non-volatile
   pointer variable (C11 6.5.2.4, 6.5.3.1, 6.5.6p8), against
@@ -81,14 +83,13 @@ theorem exec_retPtr {e : Ast.Expr} {k a stk m} {q : Ptr} (hv : ptrVal ⟨L, a⟩
   rw [hv] at hq'; cases hq'
   exact only_retPtr.exec h
 
-/-- **A declaration of a pointer object with a pure initialiser**,
-`int *end = table + 12;`: its cell holds the pointer. -/
-theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {al : Nat} {q : Ptr}
+/-- **A declaration with one initialiser, entered**: `T x = e;` for a
+scalar object `x` starts evaluating `e` for the object's store
+(`Step.initS`, `Step.initStore`). -/
+theorem exec_initEnter {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
     (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
-    (hc : SlotAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
-    (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
+    (h : Exec L E log Q (.expr (.src e) (.init b 0 lv.type) (.initRest b lv.type [] k) a stk m)) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
   have hbf' : bfSubobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = none := hbf
   refine Exec.det (.initS hb hlv (.inl hcomp)) ?_ ?_
@@ -99,14 +100,40 @@ theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv :
   have hsub : subobject L.target (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
   have hnc : ∀ c, lv.type.ty = .composite c → volAbove (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = false := by
     intro c hc'; simp [hc', holdsComp] at hcomp
-  refine Exec.det (.initStore hsub hnc) ?_ ?_
+  refine Exec.det (.initStore hsub hnc) ?_ h
+  intro l st hs
+  cases hs with
+  | initStore hs' => rw [hsub] at hs'; cases hs'; exact ⟨rfl, rfl⟩
+  | initStoreBF hs' => rw [hbf'] at hs'; cases hs'
+
+/-- **An integer initialiser's value stored**: the object's cell then
+holds it (`Step.initV`), and the declaration is done. -/
+theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s : Bool} {al : Nat} {v : Int}
+    {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
+    (hvol : ty.quals.volatile = false) (hc : CellAt m b n al)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n v))) :
+    Exec L E log Q (.expr (.val (.int v) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
+  have hinit := initialise_cell (s := s) hc v
+  refine Exec.det (.initV hacc hvol hinit) ?_ ?_
   · intro l st hs
-    cases hs with
-    | initStore hs' => rw [hsub] at hs'; cases hs'; exact ⟨rfl, rfl⟩
-    | initStoreBF hs' => rw [hbf'] at hs'; cases hs'
-  refine (exec_ptr notAsm_init (by simp [hv])).bind ?_
-  rintro _ ⟨q', fp, hq', -, rfl⟩
-  rw [hv] at hq'; cases hq'
+    cases hs
+    all_goals first | (exfalso; val_generic) | skip
+    case initV =>
+      rename_i c' al' m'' hacc' _ hin
+      rw [hacc] at hacc'; cases hacc'
+      exact ⟨rfl, by rw [initialise_cell_inv hc hin]⟩
+    all_goals exfalso
+    case initAggUB => simp_all [holdsComp]
+    all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
+  exact Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) h
+
+/-- **A pointer initialiser's value stored**: the object's cell then
+holds it (`Step.initV`, `storePtrMem`), and the declaration is done. -/
+theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q : Ptr} {fp : Footprint}
+    (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.ptr, al))
+    (hvol : ty.quals.volatile = false) (hc : SlotAt m b 0 8 al)
+    (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
+    Exec L E log Q (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
   have hinit := initialise_ptrCell hc q
   refine Exec.det (.initV hacc hvol hinit) ?_ ?_
   · intro l st hs
@@ -118,8 +145,22 @@ theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv :
       exact ⟨rfl, by rw [initialise_ptrCell_inv hc hin]⟩
     all_goals exfalso
     case initAggUB => simp_all [holdsComp]
-    all_goals (have hnp : lv.type.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
-  refine Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) h
+    all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
+  exact Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) h
+
+/-- **A declaration of a pointer object with a pure initialiser**,
+`int *end = table + 12;`: its cell holds the pointer. -/
+theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {al : Nat} {q : Ptr}
+    (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hacc : accessOf L.target lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
+    (hc : SlotAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
+    (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
+    Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
+  refine exec_initEnter hb hlv hcomp hbf ((exec_ptr notAsm_init (by simp [hv])).bind ?_)
+  rintro _ ⟨q', fp, hq', -, rfl⟩
+  rw [hv] at hq'; cases hq'
+  exact exec_initValPtr hcomp hacc hvol hc h
 end
 
 /-! ### `++` and `--` on a pointer variable -/
