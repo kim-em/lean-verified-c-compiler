@@ -10487,7 +10487,7 @@ MUTATIONS += [
                  "  | output {m m' fd v ops} : False → AsmOps A mem rs m ops m' → AsmOps A mem rs m (.output fd v :: ops) m'")],
          test=(ASM_TESTS, "asm_output_io_ok")),
     dict(id="asm-outw-eager",
-         what="AsmArgs.outW: a register output's object must be writable when the block starts",
+         what="AsmArgs.outW: a register output's object must be writable storage (its kind) when the block starts",
          file=C_ASM,
          hunks=[("      m.Resolve (m.norm p) c.size al b off →\n      AsmArgs T cs es (m.commit p true) items",
                  "      m.Resolve (m.norm p) c.size al b off → (m.blocks b).any (·.isWritable) = true →\n"

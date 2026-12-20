@@ -3969,7 +3969,7 @@ Each was run once with
 | `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
 | `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |
 | `asm-output-io` | C/Asm | Mem.AsmOps.output: a block may not write to a file | VerifiedCC/C/SemTestsAsm `asm_output_io_ok` | not measured |
-| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
+| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable storage (its kind) when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
 | `asm-outrw-ins` | C/Asm | AsmArgs.outRW: a read-write output's current value is not received | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
 | `asm-outmem-writable` | C/Asm | AsmArgs.outMem: a memory output may be read-only | VerifiedCC/C/SemTestsAsm `asm_readonly_output_ub` | not measured |
 | `asm-inmem-region` | C/Asm | AsmArgs.inMem: a memory input's object is not the block's to read | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
