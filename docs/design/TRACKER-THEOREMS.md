@@ -1324,8 +1324,9 @@ exposed block ends at `d`, the returned pointer can be ambiguous though
 result. C17 fixes the copy, not
   the stores' order (p2–3).
 
-A copied pointer becomes integer bytes. A later load of them as a pointer
-recovers the provenance of an exposed pointee (`Mem.Decode.ptrInts`,
+A copied pointer becomes integer bytes. A later load of them through an
+object-pointer type (a function-pointer load goes through
+`Mem.Decode.fnInts` and `IntToFunPtr` instead, C17 6.3.2.3) recovers the provenance of an exposed pointee (`Mem.Decode.ptrInts`,
 `Mem.IntToPtr`). When another exposed block ends where the pointee
 starts, the load gives an ambiguous pointer (`.amb`). An access,
 arithmetic or comparison then resolves it under the semantics' rules,
