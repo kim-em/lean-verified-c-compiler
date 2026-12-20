@@ -600,22 +600,56 @@ def BodyOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : FunctionD
       (RetOK a' (recordEv stk (.callIn fa args ops lo top)) n (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top)))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃)
 
+/-- `BodyOK` relative to an entry condition `Pre` and an exit condition
+`Post`, both of memories: from every admitted entry whose outcomes meet
+`Pre` (besides `EnvClosed`), every execution of the body reaches a
+`RetOK` return whose memories after the sharing closure meet `Post`
+(besides the specification). `BodyOK` is the case of no conditions
+(`BodyOK.withTrue`). -/
+def BodyOKWith (Pre Post : Mem → Prop) (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : FunctionDecl)
+    (body : FunctionBody) (n : Nat) : Prop :=
+  ∀ (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
+    (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId), CallerStack stk → MInv m → MInv m₁ →
+    m₁.EnvClosed → Pre m₁ →
+    (∀ m₁', m.EnvOps (E.area log) ops m₁' → m₁'.EnvClosed ∧ Pre m₁') → TargetIn L E m ops fa u d body →
+    m.EnvOps (E.area log) ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
+    spec.pre (entryOf m log args ops) → CallAdmits L E m fa args ops →
+    OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
+    BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
+    Exec L E (log ++ [.callIn fa args ops lo top])
+      (RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
+        (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf))
+      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃)
+
+theorem RetOK.mono {a₀ : Act} {stk : List Frame} {n : Nat} {P P' : AbiVal → Mem → Prop} {st : State}
+    (h : RetOK a₀ stk n P st) (hp : ∀ r m, P r m → P' r m) : RetOK a₀ stk n P' st := by
+  obtain ⟨x, k, a, m, he, hfn, hw, hx, hP⟩ := h
+  exact ⟨x, k, a, m, he, hfn, hw, hx, fun m₃ h => hp _ _ (hP m₃ h)⟩
+
+theorem BodyOK.withTrue {spec : CallSpec} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+    (hB : BodyOK L E spec u d body n) : BodyOKWith (fun _ => True) (fun _ => True) L E spec u d body n :=
+  fun stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ hc _ hinv hta hops hcon ht hp had hd hb =>
+    (hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ hc (fun m₁' h => (hinv m₁' h).1) hta hops hcon ht hp
+      had hd hb).mono fun _ h => h.mono fun _ _ h => ⟨h, trivial⟩
+
 /-- The executions of a call in, from a waiting state: the entry's
 violation or placement fallback, or the body's executions after the
 entry (`body_cases`). -/
-theorem call_cases {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+theorem call_cases {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} {n : Nat}
     (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
-    (hB : BodyOK L E spec u d body n)
+    (hB : BodyOKWith Pre Post L E spec u d body n)
     {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv m)
-    (hinv : ∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed) (hsa : SymAddr L E m ops sym fa)
+    (hinv : ∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed ∧ Pre m₁) (hsa : SymAddr L E m ops sym fa)
     (hp : spec.pre (entryOf m log args ops)) (had : CallAdmits L E m fa args ops)
     {t c} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c) :
     (t = [] ∧ (c.1 = .envWrong ∨ c.1 = .wrong)) ∨
       ∃ a', RetFacts L a' n ∧
         ((t = [] ∧ c.2 = log ++ [.callIn fa args ops lo top] ∧ Exec L E (log ++ [.callIn fa args ops lo top])
-          (RetOK a' (recordEv stk (.callIn fa args ops lo top)) n (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top))) c.1) ∨
+          (RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
+            (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf)) c.1) ∨
         ∃ (x : Int) (m₃ : Mem) (sn : Snapshot) (t' : List Event), t = .retOut (some (abiInt n x)) sn :: t' ∧
-          m₃.SnapOK sn ∧ PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) m₃ ∧
+          m₃.SnapOK sn ∧ (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) m₃ ∧ Post m₃) ∧
           Star (openLTS L E) (retWait (recordEv stk (.callIn fa args ops lo top)) (abiInt n x) sn m₃,
             log ++ [.callIn fa args ops lo top] ++ [.retOut (some (abiInt n x)) sn]) t' c) := by
   obtain ⟨s₁, h1, hrest⟩ := wait_first h
@@ -624,25 +658,21 @@ theorem call_cases {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {b
   · subst he; obtain ⟨rfl, rfl⟩ := dead_star hrest (.inr (.inr (.inr rfl))); exact .inl ⟨rfl, .inr rfl⟩
   · subst he
     have hw₁ := (VerifiedCC.Proof.CStep.envOps_pres hops hw).1
-    have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops) hinv
+    have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ (hinv _ hops).1 (hinv _ hops).2 hinv
       (targetIn_of_symAddr hdefs hsa) hops hcon ht hp had hd hb
     obtain ⟨hfn, hun⟩ := bindParams_act hb
     have hf' : RetFacts L a' n := by unfold RetFacts; rw [hfn]; exact hf
     exact .inr ⟨a', hf', body_cases (callerStack_recordEv hs _) hf' hE hrest⟩
 
-/-- **The call-in bridge.** For a function `sym` with one definition
-`(u, d, body)` in `L`, in the ABI relation's domain (`DefCovered`, which
-the proof does not use: without it no call in enters the body, and the
-conclusion would cover no call), no volatile parameter, not `_Noreturn`,
-and an integer result of `n` bytes, an `Exec` proof of its body (`BodyOK`: from
-the frame after `BindParams`, every execution returns an integer to the
-environment, in a well-formed, closed memory once the activation's
-scopes are freed, meeting `spec.post`) proves `CImplements`. -/
-theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
-    (hdefs : L.funDefs sym = [(u, d, body)]) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
-    (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n) (hB : BodyOK L E spec u d body n) :
-    CImplements L E sym spec := by
-  refine VerifiedCC.Proof.CallSpec.cImplements_of_total fun stk m log fa args ops lo top hs hw hinv hsa _ hp had => ?_
+/-- The totality half of the call-in bridge, for `BodyOKWith`. -/
+theorem callInTotal_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} {n : Nat}
+    (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
+    (hB : BodyOKWith Pre Post L E spec u d body n)
+    {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv m)
+    (hinv : ∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed ∧ Pre m₁) (hsa : SymAddr L E m ops sym fa)
+    (hp : spec.pre (entryOf m log args ops)) (had : CallAdmits L E m fa args ops) :
+    CallInTotal L E spec stk m log fa args ops lo top := by
   have cases := fun {t c} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c) =>
     call_cases hdefs hvol hf hB hs hw hinv hsa hp had h
   have hs' := callerStack_recordEv hs (.callIn fa args ops lo top)
@@ -673,7 +703,7 @@ theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : Functio
       · rw [he] at h1; exact (no_step_wrong h1).elim
       · rw [hlog] at h1
         by_cases hq : RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
-            (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top)) c₀.1
+            (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf) c₀.1
         · obtain ⟨x, k, a'', m', he, hfn, -, hx, -⟩ := hq
           rw [he] at h1
           obtain ⟨_, _, -, -, -, hs''⟩ := ret_step hs' (hf'.of_fn hfn) hx h1
@@ -690,7 +720,7 @@ theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : Functio
     · exact hst.2.2.2.1 (by simp [openLTS, he])
     · exact hst.2.1 (by simp [openLTS, he])
     · by_cases hq : RetOK a' (recordEv stk (.callIn fa args ops lo top)) n
-          (PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top)) c.1
+          (fun r mf => PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) r mf ∧ Post mf) c.1
       · obtain ⟨x, k, a'', m', he, hfn, hw', hx, -⟩ := hq
         obtain ⟨l, s', hst'⟩ := ret_has_step (E := E) (log := c.2) (x := x) hs' (hf'.of_fn hfn) hw' hx
         exact hst.2.2.2.2.2 l (s', c.2 ++ l.toList) ⟨by rw [he]; exact hst', rfl⟩
@@ -711,7 +741,7 @@ theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : Functio
         rcases wait_silent hrest rfl rfl with h' | h' <;> rw [hc] at h'
         · cases h'
           rw [List.nil_append]
-          exact hpost sn hsn
+          exact hpost.1 sn hsn
         · cases h'
       | cons y t =>
         obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
@@ -749,6 +779,75 @@ theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : Functio
       obtain ⟨sn, _, hl, -⟩ := ret_step hs' (hf'.of_fn hfn) hx hj
       exact absurd (hin (j + 1)) (by rw [x.traceUpTo_succ, htr, hl]; exact not_inCall_ret)
     · simp at ht
+
+/-- **The call-in bridge.** For a function `sym` with one definition
+`(u, d, body)` in `L`, in the ABI relation's domain (`DefCovered`, which
+the proof does not use: without it no call in enters the body, and the
+conclusion would cover no call), no volatile parameter, not `_Noreturn`,
+and an integer result of `n` bytes, an `Exec` proof of its body (`BodyOK`: from
+the frame after `BindParams`, every execution returns an integer to the
+environment, in a well-formed, closed memory once the activation's
+scopes are freed, meeting `spec.post`) proves `CImplements`. -/
+theorem cImplements_of_exec {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+    (hdefs : L.funDefs sym = [(u, d, body)]) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n) (hB : BodyOK L E spec u d body n) :
+    CImplements L E sym spec :=
+  VerifiedCC.Proof.CallSpec.cImplements_of_total fun _ _ _ _ _ _ _ _ hs hw hinv hsa _ hp had =>
+    callInTotal_of_exec hdefs hvol hf hB.withTrue hs hw (fun m₁ h => ⟨hinv m₁ h, trivial⟩) hsa hp had
+
+/-- **`KeepsInv` of the exit condition**: a body whose every return
+leaves `Post` (`BodyOKWith`) re-establishes `Inv` where `Post` gives it
+once the return's mask is recorded (its only boundary: the body yields
+nowhere before it returns). -/
+theorem keepsInv_of_exec {Pre Post Inv : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} {n : Nat}
+    (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
+    (hB : BodyOKWith Pre Post L E spec u d body n) (hI : ∀ m, Post m → Inv m.recordRet)
+    {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv m)
+    (hinv : ∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed ∧ Pre m₁) (hsa : SymAddr L E m ops sym fa)
+    (hp : spec.pre (entryOf m log args ops)) (had : CallAdmits L E m fa args ops) :
+    KeepsInv L E Inv stk m log fa args ops lo top := by
+  have cases := fun {t c} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c) =>
+    call_cases hdefs hvol hf hB hs hw hinv hsa hp had h
+  refine ⟨fun t ev c stk' m' h hin hy hc => ?_, fun t r sn c stk' m' h hd hc => ?_⟩
+  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, -⟩⟩
+    · simp at ht
+    · simp at ht
+    · cases t with
+      | nil =>
+        obtain ⟨rfl, -⟩ := List.cons.inj ht
+        simp [Yields] at hy
+      | cons y t =>
+        obtain ⟨rfl, -⟩ := List.cons.inj ht
+        exact absurd hin not_inCall_ret
+  · rcases cases h with ⟨ht, -⟩ | ⟨a', -, ⟨ht, -⟩ | ⟨x, m₃, sn', t', ht, hsn, hpost, hrest⟩⟩
+    · simp at ht
+    · simp at ht
+    · cases t with
+      | nil =>
+        obtain ⟨-, rfl⟩ := List.cons.inj ht
+        rcases wait_silent hrest rfl rfl with h' | h' <;> rw [hc] at h'
+        · cases h'
+          exact hI _ hpost.2
+        · cases h'
+      | cons y t =>
+        obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
+
+/-- **The call-in bridge, relative to an entry condition**: a body that
+meets `BodyOKWith Pre Post`, where `Post` gives `Pre` once the return's
+mask is recorded, proves `CImplementsFrom` with the invariant
+`EnvClosed ∧ Pre`. -/
+theorem cImplementsFrom_of_exec {Pre Post : Mem → Prop} {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl}
+    {body : FunctionBody} {n : Nat}
+    (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
+    (hB : BodyOKWith Pre Post L E spec u d body n) (hI : ∀ m, Post m → Pre m.recordRet) :
+    CImplementsFrom L E (fun m => m.EnvClosed ∧ Pre m) sym spec := by
+  intro stk m log fa args ops lo top hs hw hinv hsa _ hp had
+  have hk := VerifiedCC.Proof.CallSpec.keepsInv_envClosed (L := L) (E := E) stk m log fa args ops lo top
+  have hk' := keepsInv_of_exec hdefs hvol hf hB hI hs hw hinv hsa hp had (lo := lo) (top := top)
+  exact ⟨callInTotal_of_exec hdefs hvol hf hB hs hw hinv hsa hp had,
+    ⟨fun t ev c stk' m' h hin hy hc => ⟨hk.yield t ev c stk' m' h hin hy hc, hk'.yield t ev c stk' m' h hin hy hc⟩,
+     fun t r sn c stk' m' h hd hc => ⟨hk.ret t r sn c stk' m' h hd hc, hk'.ret t r sn c stk' m' h hd hc⟩⟩⟩
 
 /-! ### Bodies that return in the memory they start in -/
 

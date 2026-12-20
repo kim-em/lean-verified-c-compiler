@@ -240,6 +240,8 @@ theorem AllocLocals.va {L a m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) :
   induction h <;> va_close
 theorem Enter.va {L a m fs k a' m' k'} (h : Enter L a m fs k a' m' k') : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close [AllocLocals.va]
+theorem BindParams.va {L a m ps vs a' m' bs} (h : BindParams L a m ps vs a' m' bs) : m'.vaSlots = m.vaSlots := by
+  induction h <;> va_close
 theorem ToAbiRet.va {L cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [ToAbi.va]
 theorem OfAbiRet.va {L cs es m t a m' v} (h : OfAbiRet L cs es m t a m' v) : m'.vaSlots = m.vaSlots := by
