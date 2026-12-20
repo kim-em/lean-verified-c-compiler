@@ -183,8 +183,8 @@ theorem isFnPtr_noFn {t : CType} (h : Slice.CType.fnPtrHeld t = false) : isFnPtr
   · simp [Slice.CType.fnPtrHeld] at h
   · rfl
 
-/-- An object pointer of the typing (`Typed.qIsPtr`): a pointer slice
-type whose pointee is no function (fn-ptr F3a). -/
+/-- An object or `void` pointer of the typing (`Typed.qIsPtr`): a pointer
+slice type whose pointee is no function (fn-ptr F3a). -/
 theorem qIsPtr_inv {q : QualType} (h : Typed.qIsPtr q = true) :
     ∃ τ, Slice.QualType.slice? q = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps := by
   unfold Typed.qIsPtr at h

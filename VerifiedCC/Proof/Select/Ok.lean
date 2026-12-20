@@ -343,11 +343,13 @@ def scaleOkB : IR.Instr → Bool
   | _ => true
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
-scale is in range, and a call agrees with its signature (`Instr.sigOk`:
+scale is in range, a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
-type). -/
+type), and the instruction is no volatile access (`Cfg.isVol`: until
+volatile part (c)'s selection, its tile is `load`'s or `store`'s, which
+makes no event). -/
 def instExtra : Cfg.Inst → Bool
-  | .op i => scaleOkB i && i.sigOk
+  | .op i => scaleOkB i && i.sigOk && !Cfg.isVol i
   | .alloc _ | .free _ => true
 
 /-- A branch passes only temporaries to its blocks' parameters: both

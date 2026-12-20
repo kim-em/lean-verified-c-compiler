@@ -103,18 +103,20 @@ def load_unblockers(path):
         if not isinstance(uid, str) or uid in ubs:
             raise DataError(f"{path}: bad or repeated unblocker id {uid!r}")
         for k in ("prs", "issues", "frontend_issues"):
-            if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in u.get(k, [])):
-                raise DataError(f"{path}: {uid}: {k} must be positive integers")
+            v = u.get(k, [])
+            if not (isinstance(v, list) and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in v)):
+                raise DataError(f"{path}: {uid}: {k} must be a list of positive integers")
         if not isinstance(u.get("order"), int):
             raise DataError(f"{path}: {uid}: order must be an integer")
         if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
             raise DataError(f"{path}: {uid}: no_demo must be a reason")
-        if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
+        # (An empty plan is none.)
+        if "plan" in u and not (isinstance(u["plan"], str) and re.fullmatch(r"[a-z0-9-]*", u["plan"])):
             raise DataError(f"{path}: {uid}: plan must be a heading slug")
         ubs[uid] = u
     rules = []
     for r in t.get("rule", []):
-        if r.get("unblocker") not in ubs:
+        if not isinstance(r.get("unblocker"), str) or r["unblocker"] not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
         if "also" in r and r["also"] is not True:
             raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
@@ -126,9 +128,20 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
         if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
             raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
-        rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
-                          quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          type=re.compile(r["type"]) if r.get("type") else None,
+        # A pattern given is a string, compiled even when empty (an empty
+        # `quoted` or `type` still requires a quoted part or a type).
+        pats = {}
+        for k in ("match", "quoted", "type"):
+            if k not in r:
+                pats[k] = None
+                continue
+            if not isinstance(r[k], str):
+                raise DataError(f"{path}: rule for {code!r}: {k} must be a regular expression (a string)")
+            try:
+                pats[k] = re.compile(r[k])
+            except (re.error, OverflowError, RecursionError) as e:
+                raise DataError(f"{path}: rule for {code!r}: bad {k} pattern: {e}") from None
+        rules.append(dict(code=code, **pats,
                           unblocker=r["unblocker"], also=r.get("also") is True,
                           alone=r.get("alone") is True))
     if "unclassified" not in ubs:
@@ -1505,6 +1518,21 @@ def runtimes_html(results, repo, ctx):
 
 
 KIND_LABEL = {"benchmark": "benchmark", "software": "software", "classic": "classic"}
+# The first group of program_groups, the index's Compiles table; the
+# others are the Refused table's (its "not collected, or failed
+# otherwise" group included).
+COMPILES = "Compiles"
+COMPILES_ID = "compiles"
+REFUSED_ID = "refused"
+
+
+def name_cell(p):
+    return f'<td class="name"><a href="p/{esc(p["name"])}.html">{esc(p.get("title", p["name"]))}</a></td>'
+
+
+def kind_cell(p):
+    return f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>'
+
 KIND_ORDER = {"benchmark": 0, "software": 1, "classic": 2}
 
 
@@ -1523,7 +1551,7 @@ def program_groups(progs, per_prog, ubs):
         us = per_prog.get(p["name"], {})
         latest = max((ubs[u]["order"] for u in us), default=0)
         return (latest, len(us), pos[p["name"]])
-    groups = [("Compiles", sorted(ok, key=lambda p: pos[p["name"]])),
+    groups = [(COMPILES, sorted(ok, key=lambda p: pos[p["name"]])),
               ("Refused, ordered by observed blockers", sorted(refused, key=when)),
               ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
     return [(label, g) for label, g in groups if g]
@@ -1571,11 +1599,16 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                "its own first refusing stage, and a program's reasons are its units' together; more "
                "may appear once those are removed.</li></ul></details>")
 
-    # Programs table. The benchmark runtime columns appear once there is a
-    # lean-cc benchmark results file to compare (code sizes are on the
-    # program pages); until then a note says so.
+    # The programs, in two tables (Kim, 2026-12-19): those lean-cc
+    # compiles, with their theorems and the ratios to gcc and clang; then
+    # the rest, with what blocks them. The benchmark runtime columns
+    # appear once there is a lean-cc benchmark results file to compare
+    # (code sizes are on the program pages); until then a note says so.
     perf = any(k[0] == "lean-cc" for k in bench)
-    out.append("<h2>Programs</h2>")
+    groups = program_groups(progs, per_prog, ubs)
+    compiles = [g for label, g in groups if label == COMPILES]
+    rest = [(label, g) for label, g in groups if label != COMPILES]
+    out.append(f'<h2 id="{COMPILES_ID}">Compiles</h2>')
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
                    "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
@@ -1583,49 +1616,62 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
                    f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, are "
-                   + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
+                   + ("in the runtime columns (for the programs of this table) and " if perf else "")
+                   + "on the program pages.</p>")
+    # Each table keeps its headings when it has no rows (a collection with
+    # --only), with a row saying so.
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
-    head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
-             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+    head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
+             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
+             " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
     if perf:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">runtime</a> vs</th>'
         head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
-    ncols = 8 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
-    out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
-    for label, group in program_groups(progs, per_prog, ubs):
-        out.append(f'<tbody><tr class="kind-row"><th colspan={ncols}>{esc(label)}</th></tr>')
+    out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>"
+               "<tbody>")
+    ncols = 6 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0) + 1
+    if not compiles:
+        out.append(f'<tr><td colspan={ncols}>None yet.</td></tr>')
+    for p in (compiles[0] if compiles else []):
+        name = p["name"]
+        lc = ctime(p, "lean-cc", "-O1")
+        cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
+                 theorem_cell(theorem_of(thms, p), results, repo),
+                 f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
+                 f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+        # A runtime ratio links to its program page's account of what
+        # was measured (host_measured_html, bench_measured_html).
+        if host:
+            hl = htime(p, "lean-cc", "-O1")
+            for base in ("gcc", "clang"):
+                r = ratio(hl, htime(p, base, "-O1"))
+                cells.append(f'<td class="num">{ratio_link(r, name, HOST_ID)}</td>')
+        if perf:
+            w = bench_workload(p)
+            for base, timed in INDEX_PAIRS:
+                r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
+                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
+        cells.append('<td class="spacer-col"></td>')
+        out.append("<tr>" + "".join(cells) + "</tr>")
+    out.append("</tbody></table></div>")
+    out.append(f'<h2 id="{REFUSED_ID}">Refused</h2>')
+    out.append('<div class="sticky-table"><table class="striped">')
+    out.append("<thead><tr><th>Program</th><th>Kind</th><th>lean-cc</th><th>Blocked by</th>"
+               '<th class="spacer-col"></th></tr></thead>')
+    if not rest:
+        out.append("<tbody><tr><td colspan=5>None.</td></tr></tbody>")
+    for label, group in rest:
+        out.append(f'<tbody><tr class="kind-row"><th colspan=5>{esc(label)}</th></tr>')
         for p in group:
-            name = p["name"]
-            st = program_status(p)
-            lc = ctime(p, "lean-cc", "-O1")
-            rs = per_prog.get(name, {})
+            rs = per_prog.get(p["name"], {})
             tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
                             for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-            cells = [f'<td class="name"><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
-                     f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
-                     status_cell(st),
-                     f'<td class="tags">{tags}</td>',
-                     theorem_cell(theorem_of(thms, p), results, repo),
-                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
-                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
-            # A runtime ratio links to its program page's account of what
-            # was measured (host_measured_html, bench_measured_html).
-            if host:
-                hl = htime(p, "lean-cc", "-O1")
-                for base in ("gcc", "clang"):
-                    r = ratio(hl, htime(p, base, "-O1"))
-                    cells.append(f'<td class="num">{ratio_link(r, name, HOST_ID)}</td>')
-            if perf:
-                w = bench_workload(p)
-                for base, timed in INDEX_PAIRS:
-                    r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                    cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
-            cells.append('<td class="spacer-col"></td>')
-            out.append("<tr>" + "".join(cells) + "</tr>")
+            out.append("<tr>" + name_cell(p) + kind_cell(p) + status_cell(program_status(p))
+                       + f'<td class="tags">{tags}</td><td class="spacer-col"></td></tr>')
         out.append("</tbody>")
     out.append("</table></div>")
     # Shown whenever a page links to it: a runtime column, or a program
@@ -1874,7 +1920,7 @@ def statement_body(text, defline, last):
 
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
-    "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
+    "summary", "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
     Theorems), the lines read from the Lean files of the checkout at
     `root`, whose commit is `rev` if the file and the table at `path` are
     that commit's, `fact` the C statement's source (statement_body), which
@@ -1924,7 +1970,7 @@ def load_theorems(path=THEOREMS, root=REPO):
             defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
-        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
+        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
                      "bench": bench, "src": src, "src_sha": src_sha, "defs": defs}
     return out
@@ -1948,38 +1994,43 @@ def theorem_of(thms, p):
 
 
 def theorem_cell(t, results, repo, page=False):
-    """The Theorem column's cell: the C statement's body (the fact it
-    states), each statement linked to its lines at the revision published,
-    if the lines were read at that revision (no link otherwise, and a note
-    that the table is the generating checkout's, not the published
-    revision's), then the proofs theorems.toml names, or that it names none
-    yet (the page does not check them; tests/run.sh's theorems area does).
-    On a program's page, also what the theorem is about."""
+    """The Theorem column's cell: the row's summary (the fact, in words),
+    linked to the C statement's lines at the revision published, if the
+    lines were read at that revision (no link otherwise, and a note that
+    the table is the generating checkout's, not the published revision's),
+    and, if theorems.toml names no proofs, a note saying so (the page does
+    not check them; tests/run.sh's theorems area does); a dash for a
+    program with no theorem. On a program's page (`page`), also the C
+    statement's text, each statement linked, the proofs named, and what
+    the theorem is about."""
     if t is None:
-        return "<td></td>"
+        return "<td>—</td>"
     rev = results.get("commit")
     link = isinstance(rev, str) and REV.match(rev) and t.get("rev") is not None and t["rev"].startswith(rev)
-    parts = []
-    for n, lo, hi in t["statements"]:
-        if link:
-            parts.append(f'<a href="{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}"><code>{esc(n)}</code></a>')
-        else:
-            parts.append(f"<code>{esc(n)}</code>")
-    fact = f'<code class="fact">{esc(t["fact"])}</code><br>' if t.get("fact") else ""
+
+    def url(lo, hi):
+        return f'{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}'
+    _, lo, hi = t["statements"][0]
+    summary = (f'<a class="summary" href="{url(lo, hi)}">{esc(t["summary"])}</a>' if link
+               else f'<span class="summary">{esc(t["summary"])}</span>')
     other = ""
     if not link:
         at = f'commit {esc(t["rev"][:12])}' if t.get("rev") else "an uncommitted file"
         other = (f' <span class="tag">read from {at} in the checkout that generated this page, not at the'
                  " published revision</span>")
+    if not page:
+        mark = "" if t["proofs"] else ' <span class="tag">no proof named yet</span>'
+        return f'<td class="thm">{summary}{other}{mark}</td>'
+    parts = [f'<a href="{url(lo, hi)}"><code>{esc(n)}</code></a>' if link else f"<code>{esc(n)}</code>"
+             for n, lo, hi in t["statements"]]
+    fact = f'<br><code class="fact">{esc(t["fact"])}</code>' if t.get("fact") else ""
     if t["proofs"]:
         mark = ' <span class="tag">proofs named: ' + ", ".join(esc(n) for n in t["proofs"]) + "</span>"
     else:
         mark = ' <span class="tag">no proof named yet</span>'
-    about = ""
-    if page:
-        about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
-                 " headers it lists), not this page's binaries.")
-    return f'<td class="thm">{fact}{" ".join(parts)}{other}{mark}{about}</td>'
+    about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
+             " headers it lists), not this page's binaries.")
+    return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}</td>'
 
 
 def program_html(p, results, bench, ubs, rs, repo, thm=None):

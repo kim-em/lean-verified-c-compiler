@@ -1035,7 +1035,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     -- A program the intake refuses anyway is refused for the intake's
     -- reasons, which need no trust in the elaboration: the frontend's
     -- checker rejects some forms the slice refuses on its own, as a
-    -- direct call through a pointer to a qualified function type
+    -- call through a pointer to a qualified function type
     -- (`const FT *p; p(1)`, C17 6.7.3p9; fn-ptr F3a's ninth review).
     if let .error (.rejected rs) := VerifiedCC.Compile.sourceCheck (VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p) then
       if !rs.isEmpty then return .error (intakeMessage path (.rejected rs))

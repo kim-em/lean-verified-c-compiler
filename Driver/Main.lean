@@ -1150,9 +1150,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- In a dynamically linked non-PIE executable, the kept units'
           -- addresses of a function none of them defines with external
           -- linkage (`FnAddr.linkNoPieRefusal`): those compiled as PIEs,
-          -- which their compile did not refuse.
-          if !o.shared && CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
-            if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
+          -- which their compile did not refuse. The image is read only when
+          -- a kept unit takes such an address (`FnAddr.firstDeclaredAddr`).
+          if !o.shared && us.any (fun u => (FnAddr.firstDeclaredAddr u.prog).isSome) then
+            if CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
+              if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path

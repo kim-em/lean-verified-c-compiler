@@ -179,7 +179,8 @@ C source, one trusts:
   `emitText` returns assembles to `Object.asm`'s code and data) and its
   encoder's sizes: `Object.Models` makes the model the theorems see
   (`Object.sections`, `Object.defs`) the program's, item by item (CFI
-  directives aside: they have no model directive), with
+  directives and `.loc` line entries aside: they have no model
+  directive), with
   each instruction's size the encoder's near form (`dirSize?`), so what is
   trusted is that the printer and the host assembler encode each Kraken
   directive of `Object.asm` as that directive, in that size;
@@ -333,8 +334,8 @@ is gone: *Totality's link conjunct*, below):
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive has its model directive, in
-    order: a Kraken directive is itself, in
+  - each item other than a CFI directive or a `.loc` line entry has its
+    model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -345,7 +346,15 @@ is gone: *Totality's link conjunct*, below):
     call frame information into `.eh_frame`, a section the model does
     not describe: the execution and link models do not interpret the
     unwind rows, though `Object.checked` still asks that the asm
-    library's checker accept them). A branch whose encoding depends on the
+    library's checker accept them). Likewise a `.loc` line entry
+    (`.loc file line column`) has no model directive and moves no offset:
+    it sets the source position of the instructions that follow, and any
+    line row GNU `as` writes for it goes into `.debug_line` (a `.loc`
+    with no instruction after it in its section gives none), which the
+    model does not describe, and the file table it numbers into
+    (`Program.files`, the `.file` entries) is a field of the program,
+    not an item, so not in the model either. The line rows themselves
+    are unverified metadata. A branch whose encoding depends on the
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer
@@ -460,9 +469,17 @@ would fit:
   say, which C17 6.5.3.2 allows), fails the link premise
   (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
   global objects only, a block-scope `static` included, which the
-  frontend makes a global), as x86-64 Linux's x87 one does; a `long
-  double` automatic local is outside the compiler's intake instead
-  (`Slice`, which refuses the type). A statement instantiated at
+  frontend makes a global), as x86-64 Linux's x87 one does. The link
+  premise covers global objects only: on these targets (x86-64 Linux's
+  x87 format, AArch64's binary128; not `x86_64_linux_ldbl64`, whose
+  `long double` has a size), an automatic `long double` object
+  (`int f(void) { long double x; return &x != 0; }`) never enters
+  `C.Linked.WF.objTypes`. It is excluded by the source semantics
+  instead: entering its block has no step, since allocating it needs a
+  known size (`AllocLocals`) and `Step.blockUB` applies only when every
+  object's size is known, so the program is outside the semantics'
+  domain there; and it is outside the compiler's intake (`Slice`, which
+  refuses the type). A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
@@ -1629,8 +1646,12 @@ assumes of the other code in the process:
   only as the operations of a later event that carries them, and
   top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
-  at the label `main`, with no arguments and an `int` result
-  (`mainEntry`; the closed C semantics boots that form and `int
+  at the label `main`, with no arguments and an `int` result (the
+  driver's freestanding startup contract; the closed target boots at
+  the address of the label `main`, subject to the call-in conditions,
+  and reads no function symbol or signature there, `Open.CStep.boot`, so
+  the form is a premise of the proposed whole-program corollary, not of
+  boot; the closed C semantics boots that form and `int
   main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
   System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
@@ -1650,8 +1671,16 @@ assumes of the other code in the process:
   declarations' alignment, with its declared extent inside one foreign
   non-`.text` piece, disjoint from the declared extents of the other
   `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
-  only by `volsFit`, below, when volatile ranges are selected); an object
-  our units declare and use only as an array of unknown length (`extern
+  only by `volsFit`, below, when volatile ranges are selected). `F.objAligns`
+  has an entry for each unit whose merged declaration of such a used,
+  undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
+  in one unit is one sized declaration) has no size there (`C.objSize`
+  is `none`: for example an array of unknown length, or an object of a
+  structure or union type incomplete in that unit, C17 6.2.5p22, or a
+  complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
+  whether or not another unit's declaration gives the symbol a size,
+  and `declsFit` (d) checks each one's alignment; an object
+  our units declare and use only without a size (`extern
   int a[];` with no complete declaration, in `F.objAligns` alone) is checked
   by `declsFit` and `objsFit` only for an address that is a multiple of
   its declarations' alignment (`declsFit` (d)), so its block's size
@@ -1692,10 +1721,22 @@ assumes of the other code in the process:
   fails it beside any volatile object; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
-  does not check it). An image whose foreign definitions are
-  incompatible with the units' declarations (of the other kind, smaller
-  than declared, less aligned, or overlapping another declared object)
-  is undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  does not check it). Rejecting an image that fails these checks is
+  sound, since the theorems assume them. The checks are the loader
+  model's own restrictions, stated on symbol kinds, sizes and addresses
+  rather than on C types, so a rejection is not by itself evidence of
+  undefined C. Many rejected images are undefined (a definition of the
+  other kind, or of a type incompatible with a declaration, C17 6.2.7p2;
+  declarations with inequivalent alignment specifiers, C17 6.7.5p8), but
+  not all: a matching modelled object symbol of size zero, as a
+  hand-written definition with no recorded size gives, fails `objsFit`
+  when `F.objs` asks a positive size of it (below); an
+  address less aligned than a declaration's alignment does
+  not show which alignment specifiers the definition was written with;
+  and the link's arity gate refuses an assembler-defined foreign
+  function with no arity metadata that our pieces reference
+  (`LinkError.noArity`; an unreferenced one stays in the link) although nothing
+  in its C is undefined. The
   placement `declsFit` also asks (a declared object in a foreign piece
   that is not `.text`, a declared function in a foreign `.text` piece)
   is not C17's: it is a restriction of the loader model, so an image
@@ -1934,19 +1975,26 @@ assumes of the other code in the process:
   change). Proof-level interfaces, such as the bridge's placement
   witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
-  docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
-  table of volatile accesses says which instructions make them, and the
-  target semantics makes each such access its event, from the access
-  Kraken's step asks for (`Target.OutA`). The trust is that the hardware
-  makes exactly the data accesses Kraken's semantics asks for, each once
-  and as one access (an event does not say whether the bus splits a
-  misaligned access); the ranges of the objects with a volatile part come from the
-  source and the link, and an instruction outside the table that would
-  access them, or any instruction that faults after accessing them, has
-  no step, so no unlisted access to volatile storage is allowed. The
-  table is carried by the model link only; the linked-image check does
-  not check it (the compiler lists no access until volatile part (c)).
-  Automatic volatile objects have no range (*Known gaps* there).
+  docs/TARGET-SEMANTICS.md, *Volatile accesses*): since PR C2c every
+  instruction of ours that makes data accesses is one machine event
+  listing them, from the accesses Kraken's step asks for
+  (`Target.OutA`, `Open.memLabel`), and the trusted matcher `AccsMatch`
+  (*Volatile accesses* above, under the ABI matching) decides which of
+  them are the source's volatile events. A volatile event matches an
+  access of its kind, address and bytes (`AccsMatch.vol`), with no test
+  of the ranges, and a memory `xchg`'s read and write of one span match
+  one source volatile write (`AccsMatch.xchg`), the read needing no event
+  of its own. The static volatile ranges, which come from the source
+  and the link, not the compiler, decide the accesses that match no
+  event: one that touches no volatile range is skipped (`skip`), and one
+  that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
+  table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
+  link still carries and the linked-image check does not check (every
+  compiled object's is empty, `compileObj_vols`). The trust is that the
+  hardware makes exactly the data accesses Kraken's semantics asks for,
+  each once and as one access (an event does not say whether the bus
+  splits a misaligned access). Automatic volatile objects have no range
+  (*Known gaps* there).
 - **Distinct foreign definitions** (`C.LinkEnv`,
   `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
   attributes, which gives each symbol the environment defines its own
@@ -1986,14 +2034,14 @@ assumes of the other code in the process:
   `exit` and `abort` carry input and output only); bytes an `asm`
   block's start made indeterminate stay so until written (`C.asmKill`: bytes of a
   write-only memory output that no memory input or read-write memory
-  output covers). Changes outside the modelled steps (C17 6.7.3p7: a
+  output covers). Changes outside the modelled steps (N1570 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
   values it reads**. The initialisation of a static volatile object is
   not in the trace (its bytes are in the startup memory). An access
   through a non-volatile lvalue to an object defined `volatile` is
-  undefined (C17 6.7.3p6, `C.RedUB.volObj`), so a program that makes one,
+  undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`), so a program that makes one,
   `*(int *)&v` say, gets no guarantee. The check covers the storage the
   semantics tracks: the units' objects, automatic and static (those with
   a startup block), and an object foreign code defines that a unit
@@ -2003,7 +2051,7 @@ assumes of the other code in the process:
   object a unit declares but reaches only through a pointer foreign code
   passes, so that it has no symbol in the link) has no volatile bytes,
   though such an object may be defined `volatile`: an access to one
-  through a non-volatile lvalue is not undefined here, as 6.7.3p6 makes
+  through a non-volatile lvalue is not undefined here, as C17 6.7.3p7 (N1570's p6) makes
   it (docs/C-SEMANTICS.md, *Volatile accesses*). The environment's
   allocations (`EnvOp.alloc`) have no volatile bytes for another reason,
   which loses nothing for a genuine allocation: allocated storage has no
@@ -2864,7 +2912,7 @@ executables*) passes the linked-image check when the reader
     may keep one without naming the object in code, `(void)&tab;`; and
     under any name the object has, an alias's too) that covers a
     protected byte is read-only if the declaration is `const`
-    (`C.InitBlock.objEnv`, C17 6.7.3p6); if not, its resolved writable
+    (`C.InitBlock.objEnv`, C17 6.7.3p7 (N1570's p6)); if not, its resolved writable
     extent (`Component.writable`) meets the range, and, when the link
     otherwise succeeds (a writable extent in `.rodata` is refused first,
     `LinkError.readOnlyObject`), the link drops the range
@@ -3644,16 +3692,24 @@ structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
 intake refuses those of the symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
-which is what the program needs. They do not check C17 6.7.5p7, that
+which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent
 and that the definition has one if another declaration does (issue
-#91): the elaborated units keep one effective alignment per object,
-merged over its declarations, and record neither the defining
-declaration's own specifier, nor a specifier equal to the type's
-alignment, nor whether it was `_Alignas` or GNU's `aligned`, a minimum
-that GCC links with a larger one on the definition. So `_Alignas(4)`
-declared against `_Alignas(8)` defined links, although C17 makes it
-undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Driver.isPartialLink`, decided on
+#91). The pinned frontend records, for each declaration, the effective
+nonzero alignment of each kind, its `_Alignas` specifiers' largest apart
+from its GNU `aligned` attributes' (`DeclLoc.alignas`,
+`DeclLoc.gnuAligned`; `_Alignas(4) _Alignas(8)` gives `some 8`,
+`_Alignas(0)` alone `none`; `aligned` is a minimum, which GCC links with
+a larger one on the definition), but the checks read only the effective
+alignment per object, merged over its declarations, and compare no
+specifiers. So an admitted `_Alignas(4)` declaration of `int g[6]`
+against an `_Alignas(16)` definition links (the C link predicate's
+divisibility; a scalar `int` of alignment 8 the intake refuses,
+`slice.align`), although C17 makes it undefined. A check that saw only
+the merged effective alignment could not refuse it without also refusing
+valid GNU C (`aligned(4)` against `aligned(16)`); one comparing the
+recorded `DeclLoc.alignas` could, leaving `DeclLoc.gnuAligned` to its own
+rule. A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
@@ -3862,10 +3918,20 @@ relocations against `.text`. These unwind tables are
 - **Exhaustion is a behaviour only when witnessed.** The only permitted
   fault is a read or write refused by the mapping (`Image.perms`) whose
   first unmapped byte is in the guard (`GuardFault`), made by a stack
-  access (`StackFaultAt`). The rule is in
+  access (`StackFaultAt`); a refused write qualifies only when no byte of
+  its span is read-only (`Image.SpanWritable`), so a write that straddles
+  mapped read-only bytes and the guard is not one and reaches `failHw`.
+  The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
-  `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. Any
-  other fault reaches the failed state `failHw`, an unimplemented
+  `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. In the
+  open semantics, a `ud2` in our code is a fault at the lifting layer
+  (`OutA` gives `.fault .invalidOpcode`) and a trap at the behaviour
+  layer: `Open.Step.trap` takes that outcome to the `.trap` state, the
+  trap of `__builtin_trap()` (`Sem.Beh.trap`), not to `failHw`
+  (`ud2_traps`, `ud2_not_failHw` in `Target/OpenTests.lean`). The
+  spike's `X64.Step`, which `spike_no_stuck` below is about, has no
+  trap branch: there the same invalid-opcode fault reaches `failHw` like
+  any other. Any other fault reaches the failed state `failHw`, an unimplemented
   outcome `unsupported` (both stuck, with the reason recorded; a refused
   fetch is not such a fault, since `hwFault` requires `Fetch`, under which
   execute permission grants every fetch at `pc`); a

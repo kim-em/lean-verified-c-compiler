@@ -57,7 +57,9 @@
 # tests/tracker_test.py checks that every intake code in the Lean sources
 # has a rule without `also`, `match`, `quoted` or `type`.
 #
-# When a PR merges or a new one opens, update `prs` here.
+# When a PR merges or a new one opens, update `prs` here. The tracker
+# workflow warns of a listed PR that is no longer open
+# (scripts/tracker/stale_prs.py).
 
 # --- Intake PRs in flight ---------------------------------------------------
 
@@ -85,7 +87,7 @@ title = "Floating types (float, double) through the compiler"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
-prs = [216]
+prs = []
 issues = [692]
 
 # --- The rest of milestone 4 ------------------------------------------------
@@ -114,7 +116,7 @@ title = "Structures, unions and arrays as values, and their initialisers"
 order = 21
 plan = "milestones"
 milestone = "4 (structs and unions)"
-prs = [212, 220]
+prs = [709, 771]
 issues = []
 
 [[unblocker]]
@@ -150,7 +152,7 @@ title = "volatile"
 order = 24
 plan = "milestones"
 milestone = "4 (volatile)"
-prs = [162]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -159,7 +161,7 @@ title = "The remaining builtins (object size, libc string builtins, __builtin_*)
 order = 25
 plan = "milestones"
 milestone = "4 (the builtins)"
-prs = [168]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -168,7 +170,7 @@ title = "Enumerated types (objects of them and conversions from and to them)"
 order = 26
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [205, 219, 220]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -177,7 +179,7 @@ title = "GNU attributes, linkage attributes and inline-only definitions"
 order = 27
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = [171]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -245,7 +247,7 @@ title = "PIE and PIC (code models)"
 order = 40
 plan = "milestones"
 milestone = "6 (code models)"
-prs = [169, 187]
+prs = []
 issues = [245]
 
 [[unblocker]]
@@ -263,7 +265,7 @@ title = "VLAs and alloca"
 order = 50
 plan = "milestones"
 milestone = "9 (VLAs and alloca)"
-prs = [157]
+prs = []
 issues = [26]
 
 [[unblocker]]
@@ -290,7 +292,7 @@ title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
 plan = "milestones"
 milestone = "9 (atomics); 10 (concurrency)"
-prs = [165, 149]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -308,7 +310,7 @@ title = "float _Complex and double _Complex"
 order = 54
 plan = "milestones"
 milestone = "9 (complex numbers)"
-prs = [167]
+prs = []
 issues = []
 
 # --- Outside the plan -------------------------------------------------------

@@ -1,4 +1,4 @@
-/* Outside the slice (original work, Apache-2.0): a direct call through a
+/* Outside the slice (original work, Apache-2.0): an indirect call through a
    pointer to a qualified function type (C17 6.7.3p9 leaves a qualified
    function type undefined; GCC accepts it with a pedantic warning). The
    frontend's checker rejects the call too (kim-em/lean-c-frontend#384);

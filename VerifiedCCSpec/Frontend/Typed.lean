@@ -106,7 +106,8 @@ def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
 def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
 /-- `e` has a slice pointer type to an object (to a slice type, or to a
-structure or union), not to a function: pointer arithmetic, relational
+structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
+the two apart): pointer arithmetic, relational
 comparisons and the conversions to object pointers and integers are of
 object pointers only (fn-ptr F3a; a conversion between two function
 pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). -/

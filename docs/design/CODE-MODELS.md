@@ -790,7 +790,7 @@ is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A machine store our code emitted into such an
-   object (a write through a cast, undefined under C17 6.7.3p6) is to a
+   object (a write through a cast, undefined under C17 6.7.3p7 (N1570's p6)) is to a
    page that is writable at startup in the checked layout, where the
    same store into GCC's `.data.rel.ro` would fault once the loader has
    protected its `PT_GNU_RELRO` pages (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a

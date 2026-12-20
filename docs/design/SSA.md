@@ -1321,8 +1321,9 @@ structure Rule where
 ```
 
 **Straight-line code.** `Mx.Straight` is the subtype of `Mx.Instr`
-without `call` and `callInd` (terminators are not instructions). So a
-tile, optional or baseline, contains no call, even for a source whose
+without `call`, `callInd` and the volatile accesses `vload` and
+`vstore` (terminators are not instructions). So a tile, optional or
+baseline, contains no call and no volatile access, even for a source whose
 evaluation is undefined. Emission's checks on calls (argument counts)
 can then never refuse a tile, and an optional rule cannot introduce a
 compile-time failure (PLAN.md's totality requirement). Calls are
@@ -1787,7 +1788,7 @@ settled details:
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
   past a value return (`retF`), through both edges of a branch
   (`branchF`), into and past a copy's chunks (`copyF`), and restarted
-  for each function of a unit (`select allU`). A test also checks,
+  for each function of a unit (`selectWith [] allU` and `select allU`). A test also checks,
   on the compiled code, that `selBlock` calls the accumulator version
   of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
   applies only to code compiled after it).
@@ -1848,6 +1849,21 @@ optional rules, in list order:
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
   and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
   (`ptrCmp`) and floating operations match neither swap rule.
+* `set64` (milestone 8, OPT.md B1), `x := e` at a 32-bit integer type
+  (either signedness) whose value's tile gives a register (a temporary,
+  a conversion of one to the same or a narrower width, or a computed
+  value; the side condition `setRegSide`, by `regTiled`, leaves a
+  constant, and a same-width or narrowing conversion of one, to the
+  baseline's one `Mx` `mov` of the immediate): one 64-bit `mov` of that
+  register (`copy64Code`; the baseline: a 32-bit `mov`, which emission
+  writes as a zero-extension, `movl %eax, %eax`, between the moves from
+  and to the homes). When colouring gives `x` and the source one
+  register, the 64-bit copy is a self-move that destruction drops
+  (`Destruct.dropSelf`). Proved at 32 bits: the copy leaves the source's
+  upper half in `x`'s register, and `RegsOn` relates only a register's
+  low bits to its temporary, so nothing selection's proof relies on
+  reads `x` as zero-extended. `char` and `short` keep the baseline
+  (OPT.md section 3.3, *B1*).
 
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
@@ -1865,8 +1881,8 @@ from its home, not from an x86 immediate encoding. On the corpus
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. With `Rules.opt` (every level but `-O0`, where
 `X64.rulesFor` gives no optional rule, since milestone 8's PR 1a), the
-tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
-`binSwap` and `cmpSwap` at each integer type) at every node the tiler
+tiler tries all 92 rules (`ptrAddImm`, `ptrAddLea`, `binSwap` and
+`cmpSwap` at each integer type, and `set64` at each 32-bit one) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and
 terminators included, except a temporary (a leaf), a constant a

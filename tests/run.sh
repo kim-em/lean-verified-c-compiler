@@ -1073,6 +1073,11 @@ done
 # -fno-pie -no-pie consumer gets equal ones (its absolute reference makes
 # ld give inc a canonical PLT entry, a nonzero st_value in .dynsym).
 printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
+# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's
+# tenth review): `F p = 0; grab(&p); return p(41) != inc(41);` in a
+# checked PIE goes `wrong` in the model (the library's own body address
+# has no block; inc's is at the PLT entry). Not run here: the GOT model,
+# #859, gives the call its target and takes this as a regression.
 printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
 if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
    && gcc -fno-pie -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
@@ -1762,6 +1767,16 @@ elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/t
    && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
   pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
 else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
+# ... and its fixed-address diagnostic is not preempted by the non-PIE
+# refusal of an imported function's address (`CheckImage.dynamicNonPie`
+# excludes DF_1_PIE; fn-ptr F3a's tenth review): a static initialiser
+# naming putchar.
+printf 'int putchar(int);\nstatic int (*g)(int) = putchar;\nint main(void) { return g(10) != 10; }\n' > "$out/fakepie/m2.c"
+if "$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; then
+  fail "code model: a -pie link at a fixed address with an imported function's address must be refused"
+elif grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
+  pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
 #     A link -fvcc-require-image-check refuses is refused with nothing
 #     written, and -fsyntax-only, which links nothing, is no refused link
 #     (#187's seventeenth and eighteenth reviews).
@@ -3719,8 +3734,38 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
+# writes nothing and succeeds: identical stale outputs left from before
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
+  rm -f "$out/repro-fail/count"
+  nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
+     reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
 # report_meets REPORT PYTHON-CONDITION: the first line of the time report
@@ -3816,6 +3861,55 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
 done
 [ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
   || fail "constant folding: 6 * 7 not folded as expected"
+#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
+#   at -O0 a 32-bit copy whose source and destination share a register
+#   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
+#   every other level the copy is 64-bit and destruction drops it, so
+#   neither that pattern nor a kept 64-bit self-copy (`movq %rX, %rax;
+#   movq %rax, %rX`) is left. b1.c's f converts a computed 32-bit value;
+#   b1w.c narrows an unsigned long with nonzero upper bits, so the
+#   64-bit copy carries them in the 32-bit temporary's register, and
+#   stores, compares, returns and widens the result. Each program's
+#   result is the same at every level.
+printf 'unsigned f(int a, int b) { unsigned u = (unsigned)(a - b); return u + 1u; }\nint main(void) { return f(5, 3) == 3u && f(0, 1) == 0u ? 0 : 1; }\n' > "$out/b1.c"
+printf 'unsigned long g(unsigned long a) { return (unsigned)a; }\nunsigned h(unsigned long a) { unsigned u = (unsigned)a; return u; }\nint main(void) {\n  unsigned long a = 0x1234567800000001UL;\n  unsigned long w = h(a);\n  return g(a) == 1 && w == 1 && h(a) == 1u ? 0 : 1;\n}\n' > "$out/b1w.c"
+#   b1_count FILE.s KIND [FUNC]: the number of same-register copies
+#   through rax, with the zero-extension between (KIND movl) or without
+#   (KIND movq), in the whole file or in function FUNC's body only.
+b1_count='import re, sys
+L = [l.strip() for l in open(sys.argv[1])]
+if len(sys.argv) > 3:
+    i = L.index(sys.argv[3] + ":")
+    L = L[i:L.index(".cfi_endproc", i)]
+n = 0
+if sys.argv[2] == "movl":
+    for i in range(1, len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i - 1])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and L[i] == "movl %eax, %eax" and a.group(1) == c.group(1))
+else:
+    for i in range(len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and a.group(1) == c.group(1))
+print(n)'
+bok=1
+for p in b1 b1w; do
+  "$cc" -O0 "$out/$p.c" -o "$out/$p-O0" && timeout --kill-after=10 60 "$out/$p-O0" || bok=0
+  for lvl in -O1 -O2 -O3 -Os -Og; do
+    "$cc" $lvl -S "$out/$p.c" -o "$out/$p$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movq)" = 0 ] || bok=0
+    #   g's widening of its 32-bit result is a real zero-extension
+    #   (`movx`), so in b1w.c only h (the narrowing set by the copy) has
+    #   no movl pattern left.
+    if [ $p = b1w ]; then [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl h)" = 0 ] || bok=0
+    else [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0; fi
+    "$cc" $lvl "$out/$p.c" -o "$out/$p$lvl" && timeout --kill-after=10 60 "$out/$p$lvl" || bok=0
+  done
+done
+"$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s" movl)" -gt 0 ] || bok=0
+"$cc" -O0 -S "$out/b1w.c" -o "$out/b1w-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1w-O0.s" movl h)" -gt 0 ] || bok=0
+[ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone, with no 64-bit self-copy left, at -O1, -O2, -O3, -Os and -Og, with the same results (upper bits carried through a narrowing included)" \
+  || fail "32-bit copies: the -O0 copy pattern, its absence (or a kept self-copy) at the other levels, or a result differs"
 # A checked separate link of two objects recompiles both for the image
 # check: each replay is recorded too, with its unit's own counts. Both
 # units are compiled at -O1, and each has code that depends on the level
@@ -6092,7 +6186,7 @@ for r in rows:
     if len(ps) < 2:
         continue
     r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -6116,7 +6210,7 @@ for r in rows:
         sys.exit("theorems: more proved rows than shared modules to misname as their ast")
     m = others.pop(0)
     r = dict(r, ast=f"TrackerTheorems/{m}.lean")
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns, mod = r["namespace"], f"TrackerTheorems.{m}"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -6133,7 +6227,7 @@ for r in rows:
     if len(r.get("proofs", [])) != 2:
         continue
     r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p, t in zip(r["statements"], r["proofs"], templates):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "

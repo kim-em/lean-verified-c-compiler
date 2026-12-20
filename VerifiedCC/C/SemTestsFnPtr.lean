@@ -54,7 +54,7 @@ fn-ptr F5's exposure rule for function pointers (#754) flips
 c17-155 (docs/C-SEMANTICS.md, #839), a function pointer holding an
 indeterminate byte:
 
-* `indet_load`: one `undef` byte and seven zeros load as `mixed`
+* `indet_load`: one `undef` byte and the null pointer's fragments 1 to 7 load as `mixed`
   (`Mem.Decode.fnIndet`);
 * `indet_eq_no_step`: `p == 0` on that value has no step;
   `indet_addr_deref_no_step` and `indet_fnptr_conv_no_step`: nor the

@@ -246,12 +246,15 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
   return err ++ (checkFile b lst units foreign envRet start iface protos).map toString
 
 /-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
-with a dynamic section)? Its C units' addresses of a function none of
-them defines are refused (`FnAddr.linkNoPieRefusal`). An image that does
-not parse is not: the check refuses it. -/
+with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
+function none of them defines are refused (`FnAddr.linkNoPieRefusal`).
+An image that does not parse is not, nor is a PIE GNU ld linked at a
+fixed address (`ET_EXEC` with `DF_1_PIE`, `-pie -Wl,-Ttext-segment=`):
+the check refuses each with its own diagnostic. -/
 def dynamicNonPie (b : ByteArray) : Bool :=
   match VerifiedCC.Target.Elf.parse b with
-  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => false
 
 /-- Is the image `b` a shared object (`Elf.File.isShared`, without
