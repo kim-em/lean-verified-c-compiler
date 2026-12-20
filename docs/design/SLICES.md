@@ -1357,8 +1357,8 @@ its output and its library calls compared with gcc's), the Lean tests
 definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
 (nine SSE arguments), `variadic-long-double.c` and
 `variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
-(`double` and promoted `float` trailing arguments, one to eight, and
-after stack arguments), and the ABI test's varargs calls
+(`double` and promoted `float` trailing arguments: one, two and eight,
+and two after integer stack arguments), and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments, a callee
 that overwrites them, and `double` trailing arguments read back by
 GCC's `va_arg` with `%al` checked, #868). Missing: calls passing more than 22 INTEGER or

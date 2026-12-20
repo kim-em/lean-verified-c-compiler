@@ -386,12 +386,15 @@ def cmd_varargs(a):
     it scribbled their 48 bytes and rereads the values it passed, whose
     addresses escaped, to another unit, before the call. Call 16 passes
     six named parameters, so that every trailing one is on the stack.
+    Calls 17 to 21 pass floating trailing arguments (#868), call 21 through
+    vmixd_al after a named double.
     Calls 9, 12 and 16 are direct, so they have no shim or %al check (call 12 has checks 13
     and 15). Exit 0 if every check passes; 1 if the
     program ran and reported a mismatch (the caller's status names the
-    failing call n: n (1 to 12, 14, 16) a wrong value; for a call through a
-    shim (1 to 8, 10, 11 and 14), 100 + n a %al above 8 and 200 + n a
-    call that missed its shim or entered the other; 13 a value the caller
+    failing call n: n (1 to 12, 14, 16 to 21) a wrong value; for a call through a
+    shim (1 to 8, 10, 11, 14 and 17 to 21), 100 + n a %al above 8 and 200 + n a
+    call that missed its shim or entered another; for calls 17 to 21,
+    150 + n a %al below their number of floating arguments; 13 a value the caller
     passed to vclob changed; 15 vclob scribbled other than 48 bytes); 2
     if a part does not
     build or link, or the program did not run to completion (a crash, a
@@ -433,17 +436,22 @@ def cmd_varargs(a):
         if st == 15:
             print("FAIL varargs: check 15 of caller.c: vclob did not scribble the 48 bytes of its stack arguments")
             return 1
-        if isinstance(st, int) and (1 <= st <= 12 or st in (14, 16)):
+        if isinstance(st, int) and (1 <= st <= 12 or st in (14, 16, 17, 18, 19, 20, 21)):
             got = {8: "vput_seen, the void vput's record,", 9: "vmix2's value (a named short)",
-                   12: "vclob's value", 16: "vmix6's value (six named parameters)"}.get(st, "vmix's value")
+                   12: "vclob's value", 16: "vmix6's value (six named parameters)",
+                   21: "vmixd's value (a named double)"}.get(st, "vmix's value")
             print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
             return 1
-        if isinstance(st, int) and (101 <= st <= 111 and st != 109 or st == 114):
+        if isinstance(st, int) and (101 <= st <= 111 and st != 109 or st == 114 or 117 <= st <= 121):
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
             return 1
-        if isinstance(st, int) and (201 <= st <= 211 and st != 209 or st == 214):
+        if isinstance(st, int) and 167 <= st <= 171:
+            print(f"FAIL varargs: call {st - 150} of caller.c: %al below its number of floating arguments "
+                  "(psABI 3.5.7)")
+            return 1
+        if isinstance(st, int) and (201 <= st <= 211 and st != 209 or st == 214 or 217 <= st <= 221):
             print(f"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, "
-                  "or entered the other one")
+                  "or entered another one")
             return 1
         print(f"abi: varargs: the test did not run to completion (status {st})", file=sys.stderr)
         return 2

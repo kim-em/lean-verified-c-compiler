@@ -318,15 +318,17 @@ floating point beyond the floats slice in the intake (since #692's S3b
 the intake admits unqualified `float` and `double` scalars; `long
 double` values and standalone objects (not a member that only occupies
 storage), arrays of floating types as objects and floating element
-accesses, pointers to floating types, qualified ones, the floating
-builtins and floating variadic trailing arguments stay refused, a
+accesses, pointers to floating types, qualified ones and the floating
+builtins stay refused (a `double` trailing argument of a variadic call
+is in since #868, a `float` one reaching the call promoted to it), a
 structure's or a union's floating array member being admitted as
 storage, defined and initialised (an automatic initialisation through an
 array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
 variadic functions are in the slice, with at most 22 arguments of class
-INTEGER and 8 of class SSE, counted apart, the SSE ones only for named
-parameters, `slice.call`, `Typed.callArity`), volatile objects in the intake
+INTEGER and 8 of class SSE, counted apart, the SSE ones named
+parameters and, since #868, `double` trailing arguments, `slice.call`,
+`Typed.callArity`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), compound literals and
@@ -6774,8 +6776,10 @@ unions only, the argument's ABI value is `ToAbi.f64`'s (`.sse 64`, as
 for a named `double`), and a contract's precondition sees it as
 `ArgView.f64` (`Mem.argView`). The specification gives the `printf`
 family no contract of its own (`EnvSpec.contract` defaults to
-`Contract.any`); an `EnvSpec` whose contract's precondition fails for a
-`double` makes the call undefined (`Step.callPreUB`), not stuck.
+`Contract.any`); where an `EnvSpec`'s contract's precondition fails for a
+`double`, at a placement that the call's exposure and sharing may choose,
+the otherwise eligible call is undefined there (`Step.callPreUB`), not
+stuck.
 
 ## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
 

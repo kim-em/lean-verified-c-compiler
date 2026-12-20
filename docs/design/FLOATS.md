@@ -810,9 +810,10 @@ where the classifier does (docs/design/ABI-MATCH.md):
   parameters would be refused by the foreign arity gate either way); and
   a call out through a foreign variadic prototype that satisfies that
   gate, `int v(double, ...)`, with the `double` named first and 22
-  trailing INTEGER arguments (23 in all; a trailing `double` would be
-  refused as a trailing floating argument, and the fixed parameter's
-  conversion is not the trailing promotion, C17 6.5.2.2p7), which tests
+  trailing INTEGER arguments (23 in all; the fixed parameter's
+  conversion is not the trailing promotion, C17 6.5.2.2p7; when this
+  case was written a trailing `double` was refused, and since #868 it
+  fits both counts too), which tests
   the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
@@ -961,13 +962,13 @@ The design:
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
   Since S2b2b the emitter sets `%al` before every call to the number of
   its SSE arguments (`Frame.alSet`: `xor eax, eax` for none), an exact
-  and so valid bound (psABI 3.5.7, `AlOk`). The shipped slice's calls of
-  variadic functions pass integer and pointer arguments only (floating
-  types are refused, `Slice.checkFunType`, and trailing floating
-  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
-  floats flag the intake admits a variadic call with a floating named
-  argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
-  counts that named SSE argument.
+  and so valid bound (psABI 3.5.7, `AlOk`). With the floats flag, which
+  the shipped intake pins on since S3b, a variadic call may pass a
+  floating named argument (`int g(double, ...)` called as `g(0.25, 1)`)
+  and, since #868, `double` trailing arguments (`printf("%f", x)`; a
+  `float` one reaches the call promoted to `double`,
+  `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
+  counts both.
   Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler

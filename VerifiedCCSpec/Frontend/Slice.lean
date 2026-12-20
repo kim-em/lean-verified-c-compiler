@@ -1737,8 +1737,8 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
 
 /-- The callee of a call: the decayed designator of a named function,
 called through a function type of the slice, with its trailing
-arguments, if it is variadic, of the slice's scalar types
-(`checkVaArgs`). -/
+arguments, if it is variadic, of the slice's scalar types or, with
+`floats`, `double` (`checkVaArgs`, `checkVaArgTy`). -/
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>

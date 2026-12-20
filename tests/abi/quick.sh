@@ -300,7 +300,9 @@ fi
 # trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
 # Each call's value is compared with the fold of the values it passes,
 # and the %al of each call through a shim (all but the direct calls of
-# vmix2 and vclob) must be at most 8 (psABI 3.5.7). Calls of up to 22
+# vmix2, vclob and vmix6) must be at most 8 (psABI 3.5.7), and for the
+# calls passing floating arguments (17 to 21, #868) at least their
+# number. Calls of up to 22
 # arguments put the seventh on the stack, and vclob overwrites its
 # stack arguments, after which the caller's values (their addresses
 # escaped) must be intact. The

@@ -986,7 +986,12 @@ slot and count) stores the same fold in a global; and call 9, of
 seventh on the stack (narrow ones and pointers among them; call 14's
 one stack argument alone in its slot); call 16, of `vmix6`, has six
 named parameters, so that the callee's first `va_arg` reads the overflow
-area; and call 12, of `vclob`, passes
+area; calls 17 to 21 (#868) pass floating trailing arguments, which
+`vmix` reads back by `va_arg` as their 64 bits: one `double`, a `float`
+promoted to `double` and a negative one among integer arguments, eight
+(the most the slice passes), two after eight trailing INTEGER arguments
+(the seventh to ninth INTEGER operands on the stack), and, through
+`vmixd_al`, seven after a named `double` of `vmixd`; and call 12, of `vclob`, passes
 12, which the callee folds and then overwrites in its stack argument
 area (through GCC's `va_list`; check 15: it scribbled their 48 bytes);
 the caller then rereads the values it passed (check 13; their addresses
@@ -998,10 +1003,13 @@ spills, saves and return address are above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null), and, for each call
-through a shim (all but the direct calls 9 and 12, of `vmix2` and
-`vclob`), that `%al` is at most 8 (psABI 3.5.7) and that the call
-entered its own shim once and the other not at all, exiting for the failing call `n` with `n` for a
-wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
+through a shim (all but the direct calls 9, 12 and 16, of `vmix2`,
+`vclob` and `vmix6`), that `%al` is at most 8 (psABI 3.5.7), for calls
+17 to 21 also at least their number of floating arguments, and that the call
+entered its own shim once and the others not at all, exiting for the failing call `n` with `n` for a
+wrong value, `100 + n` for a `%al` above 8, `150 + n` for one below the
+floating count (calls 17 to 21 check `%al` before the value, since a
+callee entered with too low a `%al` also reads wrong values) and `200 + n` for a call
 that missed its shim (13 if a value passed to `vclob` changed, 15 if
 `vclob` did not scribble its 48 bytes).
 That the frontend promotes a narrow trailing
@@ -1014,9 +1022,10 @@ compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
 Floats, aggregates, unions, packed types, the rest of varargs
-(floating and mixed-class arguments, calls of more than 22 arguments,
-and variadic definitions; the varargs test above covers integer and
-pointer arguments, in registers and on the stack) and function pointers
+(`long double` and aggregate arguments, calls of more than 22 INTEGER or
+eight SSE arguments, and variadic definitions; the varargs test above
+covers integer, pointer and `double` arguments, INTEGER ones in
+registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.

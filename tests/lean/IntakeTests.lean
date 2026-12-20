@@ -2909,9 +2909,11 @@ theorem visibility_attrs : True := by
 
 /-! Calls of variadic functions (issue #687): a call is typed at its own
 signature, `callType` (the fixed parameters, then the promoted trailing
-arguments' types), with at most `maxCallArgs` arguments in all, each
-trailing one of the slice's integer or pointer types; a variadic
-definition is refused with its own message (#335). -/
+arguments' types), with at most `maxCallArgs` arguments of class INTEGER
+and `maxSseArgs` of class SSE, counted apart, each trailing one of the
+slice's integer or pointer types or, with the floats flag, `double`
+(#868, `checkVaArgTy`); a variadic definition is refused with its own
+message (#335). -/
 
 /-- `int g(int, ...)`, the callee of the tests below. -/
 private def vaTy : FunType := .mk intQ [intQ] true true

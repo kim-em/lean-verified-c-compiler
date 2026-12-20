@@ -1703,7 +1703,8 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
 at most `Slice.maxCallArgs` arguments of class INTEGER and
 `Slice.maxSseArgs` of class SSE, the trailing ones of slice types or
-`double` (`Slice.checkVaArgTy`). -/
+floating (`Slice.QualType.flt?`; `Slice.checkVaArgTy` admits `double`
+only, but `Typed.argList` needs no more than this). -/
 theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkVaArgs loc name fty args true).rejections.isEmpty = true) (hv : fty.variadic = true) :
     (Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
@@ -2051,7 +2052,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             · simpa using h
             · rw [hv'] at h; cases h
           have hct := callType_params_eq hnv
-          -- The trailing arguments have slice types (`Slice.checkVaArgs`).
+          -- The trailing arguments have slice or floating types (`Slice.checkVaArgs`).
           have htr : ∀ a ∈ args.toList.drop fty.params.length,
               (Slice.QualType.slice? a.ty).isSome = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
             cases hvf : fty.variadic

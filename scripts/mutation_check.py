@@ -3105,7 +3105,7 @@ MUTATIONS += [
          hunks=[("    (args.toList.drop fty.params.length).foldl", "    ([] : List Expr).foldl")],
          test=(INTAKE_TESTS, "variadic_call_checked")),
     dict(id="va-call-float-trailing",
-         what="Slice.checkVaArgTy: a trailing float (or long double) is admitted with floats on (#868)",
+         what="Slice.checkVaArgTy: a trailing float is admitted with floats on (#868)",
          file=SLICE,
          hunks=[("  | true, none, some .double => ok", "  | true, none, some _ => ok")],
          test=(INTAKE_TESTS, "variadic_float_trailing")),
