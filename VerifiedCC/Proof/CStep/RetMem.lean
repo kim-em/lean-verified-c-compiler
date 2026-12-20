@@ -53,9 +53,10 @@ theorem InArgs.scalar_of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionD
       dest = none :=
   h.scalar_of_retInMem (retInMem_of_notComp hc)
 
-/-- Whether or not the result is returned in memory, the parameters'
-arguments are read (`OfAbiList`), after the result object's address if
-there is one. -/
+/-- Whether or not the result is returned in memory, some suffix of the
+arguments is read as the parameters' (`OfAbiList`) from some memory;
+this lemma does not say which suffix or memory (the address, when there
+is one, is the first argument and decodes first, `InArgs.mem`). -/
 theorem InArgs.params {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
     {args : List AbiVal} {m₂ : Mem} {vs : List Val} {dest : Option Ptr} (h : InArgs L m u d body args m₂ vs dest) :
     ∃ m' args', OfAbiList L.target (L.comps u) (L.enums u) m' (body.params.toList.map (·.incoming.ty.nonAtomic))

@@ -5217,7 +5217,7 @@ each batch was run once on its own.
 | `atom-casfail-expected` | C/Atomic | AtomicStep.casFail: expected value in label | C/SemTestsAtomics `cas_failure` | not measured |
 | `atom-promo-atomic` | C/Value | promoChanges: atomic parameter never promotes | C/SemTestsAtomics `atomic_promo` | not measured |
 | `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
-| `atom-callin-nonatomic` | C/Step | InArgs.scalar: atomic parameter type to OfAbiList (Step.callIn, Step.callInVol, EnvViolation.callIn) | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
+| `atom-callin-nonatomic` | C/Step | InArgs.scalar: atomic parameter type to OfAbiList (Step.callIn, Step.callInVol, Step.callInUB, EnvViolation.callIn) | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
 | `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
 | `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
 | `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
@@ -6246,10 +6246,11 @@ shapes or `DefCovered`'s result clause (`c-r2-callin-ub-event`,
 `cv-callinub-before`, `atom-callin-nonatomic` and the eight
 `cs-admits-*`), to `InArgs` and `Act.startIn`, with unchanged tests.
 The three reads of a call in's arguments as the parameters' non-atomic
-types (`Step.callIn`, `Step.callInVol`, `EnvViolation.callIn`) are now,
+types (`Step.callIn`, `Step.callInVol`, `EnvViolation.callIn`; `Step.callInUB`
+needs `InArgs` too) are now,
 for a result not returned in memory, one, `InArgs.scalar`'s (`InArgs.mem`
-reads them too, after the address), so `atom-callin-nonatomic` mutates it for all
-three and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic`, which
+reads them too, after the address), so `atom-callin-nonatomic` mutates it for all of
+them and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic`, which
 mutated the other two, are withdrawn.
 
 | Mutation | File | Change | Killed by | Also rejected by |

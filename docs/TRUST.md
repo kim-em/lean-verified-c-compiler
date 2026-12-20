@@ -1496,9 +1496,11 @@ assumes of the other code in the process:
   `C.inShapes`); the parameters' arguments follow. The environment must
   provide there, for the whole call, an aligned span of the result's
   size inside a live, exposed, writable block (`Mem.Resolve`; the block
-  may be larger), none of the span's bytes volatile (the callee's stores are no volatile accesses, so the
-  caller of `vdst = f()` with a volatile `vdst` must pass a temporary
-  and copy it): one it announced (`EnvOp.alloc`), outside what the
+  may be larger), none of the span's bytes volatile (a restriction of the model on
+  the foreign caller, not one C17 makes: the callee's stores are no
+  volatile accesses, so to comply with the model the caller of
+  `vdst = f()` or `volatile struct S r = f();` must pass a temporary
+  and copy it, where GCC may pass `&r` itself): one it announced (`EnvOp.alloc`), outside what the
   executable's footprint reserves (`Open.footprint`); a block present at
   startup (`InitMem`): on the loaded image's executions (`Correctness`,
   whose startup memory has no block of the environment's own static
@@ -1524,7 +1526,8 @@ assumes of the other code in the process:
   operations even a null or misaligned address is `Step.envPlaceUB`'s).
   So is a value's return the environment's violation when that object
   can no longer be stored into: the environment freed it while the
-  activation waited for a call out, or it was an alias of memory the
+  activation was suspended (a call out, or a permitted memory-accessing
+  `asm`'s `Mem.AsmOps.free`), or it was an alias of memory the
   environment also gave the units, which they freed (`Step.retOutMemGone`,
   `.envWrong`; the space is the caller's, for the result alone). A
   definition that returns no value skips the check of the object at its
@@ -1551,7 +1554,10 @@ assumes of the other code in the process:
   (`Mem.ExposeFrags`), and returns the address in `%rax`, an INTEGER
   result (`Step.retOutMem`; the snapshot agrees with the final memory,
   `Mem.SnapOK`, so shows the stored bytes where their integer value is
-  defined, `c17-143` for a fragment whose pointee died). The store of a
+  defined, `c17-143` for a fragment copied while its pointee lived
+  that has died since, `c17-144` for a pointer-valued member whose own
+  value is indeterminate or a byte first copied from a pointer object
+  after its pointee died). The store of a
   return with a value needs the result type's padding layout
   (`PadStore`, `LaidOut`): with a member of no layout there (an
   enumeration, say), such a return has no step unless a fallback applies

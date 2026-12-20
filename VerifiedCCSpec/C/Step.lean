@@ -743,8 +743,10 @@ the memory after `OfAbi`, whose provenance is only that of exposed
 blocks), writable, none of whose bytes is volatile (`VolHit` of the
 block's recorded volatile ranges, `Block.volatile`, over the object's
 bytes: the callee's stores are no volatile accesses, so a volatile
-object is no space for the result, C17 6.7.3p7, and the caller's
-volatile accesses are its own; a volatile sibling elsewhere in the
+object is no space for the result: a restriction of the model on the
+foreign caller, not one C17 makes, which lets a caller pass a
+volatile object's own address for `volatile struct S r = f();`; the
+caller's volatile accesses are its own; a volatile sibling elsewhere in the
 block does not matter; the semantics sees only the ranges it records,
 from the units' declarations, a foreign object a unit declares
 included, `InitBlock.objEnv`: for an announced object, or foreign
@@ -2252,8 +2254,10 @@ inductive Step : State → Option Event → State → Prop
   included (`ExposeClosure`), as for `retOut`, whose event this is. The
   snapshot agrees with the final memory (`Mem.SnapOK`): it shows the
   stored bytes where their integer value is defined there (`intByte`; a
-  fragment whose pointee died with the activation's objects may be any
-  byte, docs/C-SEMANTICS.md `c17-143`). -/
+  fragment copied while its pointee lived, which has died since, may be
+  any byte, docs/C-SEMANTICS.md `c17-143`; a pointer-valued member
+  whose own value is indeterminate, or a byte first copied from a
+  pointer object after its pointee died, is `c17-144`'s). -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
@@ -2291,7 +2295,8 @@ inductive Step : State → Option Event → State → Prop
   /-- The result object the call in provided is no longer one the value
   can be stored into (`Resolve` fails, or its block is not writable:
   its lifetime ended during the call, the environment freeing what it
-  announced while the activation waited for a call out, or freed
+  announced while the activation was suspended (a call out, or a
+  permitted memory-accessing `asm`'s `Mem.AsmOps.free`), or freed
   through an alias of it the environment also gave the units, when the
   space is the caller's, for the result alone): the environment broke its
   obligation to provide the space for the whole call (psABI §3.2.3;

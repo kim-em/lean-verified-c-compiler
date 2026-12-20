@@ -634,7 +634,7 @@ Notes:
   machine call has to match it. `AbiMatch` cannot tell from the call's
   argument shapes whether the definition is covered. A covered
   `void f(long)` and an uncovered function taking a `long` and returning
-  a 16-byte union look the same (since Quake Q5 PR C1a-i, a function
+  a 16-byte union returned in registers, `union { long x[2]; }`, look the same (since Quake Q5 PR C1a-i, a function
   taking a `long` and returning a structure of more than 16 bytes is
   covered instead, its address an argument of its own, `C.retInMem`;
   with an uncovered parameter it would still be `callInUncovered`). `Ctx` has no signatures, and keeps none
