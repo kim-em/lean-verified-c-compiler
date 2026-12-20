@@ -98,6 +98,10 @@ int main(void) {
   /* The same through <stddef.h>'s NULL (7.19p3), either way round. */
   int (*n6)(int) = NULL;
   if (fp == NULL || NULL == fp || n6 != NULL || !(NULL == n6)) return 20;
+  /* Independently of the (void *)0 spelling: a truth test, and against
+     a pointer initialised from the integer constant 0, both ways round. */
+  int (*z0)(int) = 0;
+  if (n5 || n6 || !(n5 == z0) || !(z0 == n5) || n6 != z0 || z0 != n6) return 22;
   void (*vf)(int) = bump;
   vf(3);
   vf(4);

@@ -1495,7 +1495,8 @@ the cast again, to `const void *`, and the inner cast gets its own J.5.7
 message, without the suggestion).
 The null pointer constant `(void *)0` compared with a function pointer,
 in either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
-`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) is
+`p == NULL` with `<stddef.h>`'s `NULL` as the host's GCC defines it,
+`((void *)0)`, and `(F)(void *)0`; C17 6.3.2.3p3) is
 admitted since the lean-c-frontend pin of #887, which converts it as a
 null pointer constant (`nullToPointer`; tests/intake/accept/funptr.c). An
 earlier frontend gave it as `pointerToPointer` between `void *` and the

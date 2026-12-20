@@ -1149,7 +1149,9 @@ unblocker = "pic"
 
 # The address of a function with external linkage in a PIC compile
 # (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 10): the GOT
-# slice lifts it.
+# slice lifts it, for an address an instruction forms; an address word in
+# our data (static F p = ext;) also needs the loader's write to it
+# modelled and checked (section 2).
 [[rule]]
 code = "driver.fn-addr-pic"
 unblocker = "pic"

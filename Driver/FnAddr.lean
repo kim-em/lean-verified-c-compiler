@@ -20,8 +20,10 @@ of any function with external linkage, defined in the unit or only
 declared there (`picRefusal`). That covers explicit `&f` (in the slice
 since fn-ptr F3b-i) and the implicit
 conversion of a function designator to a pointer (C17 6.3.2.1p4: `= f`,
-`return f;`, an argument `apply(f)`, a static initialiser naming `f`). A
-direct call `f()` does not form the address. The address of a `static`
+`return f;`, an argument `apply(f)`, a static initialiser naming `f`). In
+a direct call `f()` the designator converts too (6.3.2.1p4, 6.5.2.2p1),
+but the call is lowered to a direct one, which forms no address, so the
+scan skips that pattern (a direct callee). The address of a `static`
 function, which no link exports, is unaffected, and so is every PIE or
 non-PIC compile (but see the non-PIE refusal below).
 

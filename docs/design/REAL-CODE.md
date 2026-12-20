@@ -684,8 +684,9 @@ other two stopgaps.
 
 ### 4.3 Configuring under `CC=lean-cc`
 
-Autoconf's own probes are C programs, and four of them fail under
-`lean-cc` today, so a project configured with `CC=lean-cc` is
+Autoconf's own probes are C programs, and four of them failed under
+`lean-cc` before fn-ptr F3a (#752); three still do, and the fourth
+still does outside a PIE compile (its row), so a project configured with `CC=lean-cc` is
 misconfigured or stops:
 
 | Probe | The program's construct | Unblocker | Effect |
@@ -693,7 +694,7 @@ misconfigured or stops:
 | `AC_PROG_CC`'s C99 test (Autoconf 2.71) | `int dynamic_array[ni.number];`, a variable length array, unconditionally | vla (milestone 9) | the compiler is reported as not C99; Expat's `configure` then stops ("Expat requires a C99 compiler"), and others carry on |
 | `AC_C_CONST` | an uninitialised automatic structure | aggregates (PR A, #718) | `const` is defined away, and configure carries on |
 | `AC_CHECK_FUNCS` (Autoconf 2.71) | `char f ();` called as `f ()` | functions (unprototyped declarations) | every function is reported missing, and configure carries on |
-| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) | `configure` stops: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it. Since F3a the slice admits it; a PIE compile (the default) accepts it, while `-fPIC` and `-fno-pie` compiles of a declared-only function still refuse it (`driver.fn-addr-pic`, `driver.fn-addr-nopie`: the driver's address scan is conservative, though no address is emitted) |
+| the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) for a PIE compile; pic (the GOT, #859) otherwise | before F3a, `configure` stopped: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it. Since F3a an explicit PIE compile (`-fPIE`) passes it; a `-fno-pie` compile, or an unflagged one where the host GCC's default is not PIE, gets `[driver.fn-addr-nopie]`, and `-fPIC` gets `[driver.fn-addr-pic]` (`int fclose(void *); int main(void) { (void)fclose; return 0; }`): the driver's address scan is conservative, though no address is emitted |
 
 Expat's row was checked on the current main's `lean-cc`: its configure
 is Autoconf 2.71's, and the first refusal in the decisive check, the
