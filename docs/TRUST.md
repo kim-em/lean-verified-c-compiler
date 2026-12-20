@@ -155,17 +155,29 @@ C source, one trusts:
   to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; `driver.alignof-assign`); and a statement expression
-  whose body ends in a declaration that creates no object has type
-  `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int T;
-  }))`, GCC gives 8, skipping the declaration; a result-type
+  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
+  and a statement expression whose body ends in a declaration that
+  defines no object (a typedef, `extern int x;`, a prototype, a tag) has
+  type `void`, so that its `sizeof` is 1 (`sizeof (({ 1L; typedef int
+  T; }))`, GCC gives 8, skipping the declaration; a result-type
   difference, which also changes `__alignof__` and a `_Generic`
   selection on it; `driver.stmt-expr-decl`). The driver is not trusted
   code: for a unit it admits, this bullet's trust in the frontend's
   elaboration stands as before, and the module's docstring gives the
-  shapes its scans refuse. Reported to
-  lean-c-frontend (PR #978's review, round 1); each refusal is lifted,
-  with its bullet here, when the frontend's fix is pinned;
+  shapes its scans refuse. Reported to lean-c-frontend (PR #978's review,
+  round 1); each refusal is lifted, with its bullet here, when the
+  frontend's fix is pinned. A fourth, new at this pin,
+  GNU `__alignof__` of a comma expression folded from its right operand
+  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
+  refused on the source path (`driver.alignof-comma`). And on
+  `--compile-frozen` only, from a producer that runs the pinned frontend
+  without its VLA refusal: a statement expression the frontend folds
+  away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
+  document has no marked node for the intake to refuse
+  (`(void)({ (sizeof(int (*)[++n]), x); });` keeps no `sizeofType`),
+  though it declares the capability `sizeof-erased-vm`; a frozen unit's
+  theorem is about the AST as given (PR #978's review, round 3; reported
+  to lean-c-frontend);
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,

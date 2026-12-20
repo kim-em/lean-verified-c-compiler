@@ -52,6 +52,12 @@ inductive RefusalCode where
   `typeof`, `_Generic`), which the pinned frontend types `void`
   (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
   | stmtExprDecl
+  /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
+  (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
+  comma expression from its right operand only, where GCC gives another
+  value. A temporary guard, broader than the defect, until the frontend
+  fix lands. -/
+  | alignofComma
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -66,6 +72,7 @@ def RefusalCode.name : RefusalCode → String
   | .alignofFunction => "alignof-function"
   | .alignofAssign => "alignof-assign"
   | .stmtExprDecl => "stmt-expr-decl"
+  | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/
