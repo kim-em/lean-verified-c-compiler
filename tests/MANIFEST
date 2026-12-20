@@ -409,16 +409,16 @@ fetch: 648c7d6acfe856fcf0674032c085a8be88bec197f124ec35deeef70d857dd6fb lib/zlib
 [lean4-compile-bench]
 kind: tool
 upstream: https://github.com/leanprover/lean4
-revision: git 4b0b4e960f459d46bcc702df65fcda065cba602f (tag v4.38.0-rc1, the toolchain lean-toolchain names; tests/tracker_test.py checks the tag)
+revision: git f0762daa887268d43a6198ba4c4eed7f8e3ad59b (tag v4.38.0-rc2, the toolchain lean-toolchain names; tests/tracker_test.py checks the tag)
 licence: Apache-2.0
 licence-evidence: LICENSE at the revision (the Apache License 2.0) and rbmap.lean's header ("Released under Apache 2.0 license as described in the file LICENSE"), read by hand; checksums below
 redistributed: nothing; fetched by "bench/fetch.sh lean4-compile-bench" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml programs "lean-binarytrees", "lean-deriv" and "lean-rbmap" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. Three programs of tests/compile_bench; the tracker's generation step turns each into C with the toolchain's `lean -c` (scripts/tracker/packages/lean/emit.sh), which is compiled against the toolchain's lean.h and linked with its runtime libraries (libInit, libleanrt and what they need), all from the toolchain lean-toolchain names. Their arguments are tests/compile_bench's own (the .init.sh files: 14, 7 and 100000).
-fetch: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/LICENSE
-fetch: d1a18ef9921e82a2dc4773894d6253902184a8f6229719e01ee109829ed4bfe7 tests/compile_bench/binarytrees.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/binarytrees.lean
-fetch: ae625db30cc2db5ce73cad5bda23e9c9744e6a201933c4742d98fee0e350c319 tests/compile_bench/deriv.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/deriv.lean
-fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/compile_bench/rbmap.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/rbmap.lean
+fetch: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/LICENSE
+fetch: d1a18ef9921e82a2dc4773894d6253902184a8f6229719e01ee109829ed4bfe7 tests/compile_bench/binarytrees.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/binarytrees.lean
+fetch: ae625db30cc2db5ce73cad5bda23e9c9744e6a201933c4742d98fee0e350c319 tests/compile_bench/deriv.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/deriv.lean
+fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/compile_bench/rbmap.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/rbmap.lean
 
 [lean-toolchain-v4-37-0]
 kind: tool

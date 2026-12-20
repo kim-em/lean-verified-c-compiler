@@ -3,7 +3,7 @@
 As of 2026-12-20 about 19:30 AEDT, main at `2bb7921f5` (#914, merged 19:26).
 All times are AEDT.
 
-Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
+Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
 lean-c-frontend `92db4912` (Lake package `LeanCFrontend`), lean-verified-asm
 `d905d0e3`, Kraken `35c1bf14`, hardwarefloat `030807f8`. #749 (draft) moves
 all four (lean-c-frontend to `14f507a3`); #887, stacked on #749, then moves
