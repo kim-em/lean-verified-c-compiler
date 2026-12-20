@@ -1708,9 +1708,10 @@ cover (decision 12, `Target/X64/Open.lean`).
 
 ### #645 PR C2b-ii, a shared object's footprint
 
-The stack part of the footprint: a shared object's keeps only the 16
-bytes below the stack, an executable's the whole stack
-(`Link.Linked.profile`, `Target/X64/Open.lean`).
+The stack part of the footprint: an executable's is `[stackLo - 16,
+top)`, the stack and the 16 bytes below it; a shared object's
+`[stackLo - 16, stackLo)`, those 16 bytes alone (`Link.Linked.profile`,
+`Target/X64/Open.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

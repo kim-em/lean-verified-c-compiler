@@ -95,6 +95,12 @@ change it, but never allocates over it. -/
 theorem count_footprint : ∀ k, k < 4 → Open.footprint cL LinkTests.st cF (0x403000 + k) := by
   unfold Open.footprint Open.InRanges; decide +kernel
 
+/-- ... in a shared object's footprint too: a symbol's kept extent counts
+for either profile (`Link.Linked.profile`). -/
+theorem count_footprint_lib :
+    ∀ k, k < 4 → Open.footprint { cL with profile := .lib } LinkTests.st cF (0x403000 + k) := by
+  unfold Open.footprint Open.InRanges; decide +kernel
+
 /-- The machine data at the return of `next`: `count`'s first byte
 `v + 1`, `rsp` above the return slot. -/
 def nextRet (s : MachineState) (v : BitVec 8) : MachineData :=

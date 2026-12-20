@@ -811,9 +811,10 @@ structure EnvSpec where
   different contracts). -/
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
-  is linked and loaded, at which the environment never allocates: the
-  stack (an executable's; of a shared object's, only the 16 bytes below
-  it, `Target.Open.footprint`), and the static storage and code of the image (the units' objects
+  is linked and loaded, at which the environment never allocates. The
+  linked theorems ask it to include the footprint (`Target.Open.footprint`):
+  the stack (an executable's; of a shared object's, only the 16 bytes below
+  it), and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace

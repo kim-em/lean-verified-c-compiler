@@ -8594,9 +8594,12 @@ hold). Choosing the area is not
 observable by the program: the C library never allocates in it, so for
 the real area it removes no behaviour of a correct environment (an area
 larger than the image only ends the guarantee earlier, at more of the
-environment's allocations), with one exception, a known restriction for
-an executable: an object the environment places on its own part of the
-stack and shares (*Restrictions*, 6; lifted for a shared object). The alternatives were weaker or not
+environment's allocations), but for the known restrictions on
+announcing storage the footprint holds: for an executable, an object the
+environment places on its own part of the stack and shares
+(*Restrictions*, 6; lifted for a shared object), and, for either
+profile, foreign storage in the footprint, such as a foreign static
+whose address a foreign function returns (*Restrictions*, 8 (d)). The alternatives were weaker or not
 faithful: excluding every placement some consistent placement could
 give an unrevealed block would make almost every allocation a violation
 (the placement is the implementation's, so the environment's choice
@@ -12743,12 +12746,15 @@ justified*):
    `E.imageArea`, to cover the whole stack (`Open.footprint`), so a
    foreign function's automatic object that it shares with the units
    (passing its address to a callback) ends the guarantee at that
-   allocation, although System V lets the environment use the stack
-   below the stack pointer. For a shared object (`Link.Profile.lib`,
+   allocation, although System V (AMD64 psABI 3.2.2) lets the host use
+   the stack below the suspended unit's stack pointer for its own frames
+   once it reserves them. For a shared object (`Link.Profile.lib`,
    since #645's PR C2b) the footprint keeps only the 16 bytes below the
    stack, which lifts the fixed whole-stack reservation: the caller may
-   announce its own stack's objects outside the ranges our calls in
-   progress hold. The checks on ranges a response itself hands over
+   announce its own stack's objects outside both components of
+   `E.area log`, its chosen `E.imageArea` (which may reserve more than
+   the footprint) and the ranges our calls in progress hold, subject to
+   the operation's other guards. The checks on ranges a response itself hands over
    remain, for a response of an admissible shape (`CallInShape`,
    `RetShape`) whose operations have an outcome: a call in after which
    a live announcement meets the callee's `[lo, top)` (`Mem.EnvMeets`),

@@ -333,8 +333,9 @@ below it (`Target.OpenTests.footprint_lib_stack`); `EnvSpec.any`, whose
 image area is empty, isolates the held-range check at these addresses.
 While the callback waits on its own call out, an announcement over the
 outer call's suspended frames, or over the callback's own, is the
-environment's violation, and has no ordinary step; the byte `0x7b00`
-of the host's stack between the two lies in no held range. -/
+environment's violation, and has no ordinary step; so is one that
+starts in the host's stack between the two (`area_above`) and reaches
+the outer call's held range by one byte, `[0x7bff, 0x7c01)`. -/
 theorem alloc_nested_frames_envBad :
     EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) ∧
       EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7900 16]) ∧
@@ -342,18 +343,21 @@ theorem alloc_nested_frames_envBad :
         (some (.envStep [.alloc 0x7d00 16])) (.wait stk m₁)) ∧
       (∀ m₁ stk, ¬ Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100))
         (some (.envStep [.alloc 0x7900 16])) (.wait stk m₁)) ∧
-      ¬ EnvSpec.any.area nestLog 0x7b00 := by
+      EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7bff 2]) ∧
+      (∀ m₁ stk, ¬ Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100))
+        (some (.envStep [.alloc 0x7bff 2])) (.wait stk m₁)) := by
+  have h7c : EnvSpec.any.area nestLog 0x7c00 :=
+    .inr ⟨⟨0x7000, 0x8000, some 0x7c00⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next], by decide,
+      by decide⟩
   refine ⟨.inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.1⟩))),
     .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.2⟩))), fun m₁ stk h => ?_,
-    fun m₁ stk h => ?_, ?_⟩
+    fun m₁ stk h => ?_, .inl (.allocBad (.inr (.inl ⟨1, by decide, h7c⟩))), fun m₁ stk h => ?_⟩
   · cases h
     case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames_nested.1
   · cases h
     case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames_nested.2
-  · rintro (h | ⟨c, hc, hh⟩)
-    · exact h
-    · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
-      rcases hc with rfl | rfl <;> simp [ActiveCall.Holds] at hh
+  · cases h
+    case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 1 (by decide) h7c
 
 /-- A running call holds its stack from its low end: `0x7100` is held
 before the call out, free during it, and held again after its return

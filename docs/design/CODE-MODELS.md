@@ -1249,8 +1249,10 @@ names another, and that PR may refine, merge or replace them.
   guards testing the same ranges, read off the machine's state at each
   event. As shipped, the source checks announcements against its
   witnessed held ranges; the target bounds the environment's unlisted
-  changes geometrically (`Open.Scribble`, below `Open.envBound`) and
-  spares the live recorded allocations, and its allocation step
+  changes to the stack geometrically (`Open.Scribble`, below
+  `Open.envBound`), lets it change its private bytes elsewhere
+  (`Open.Private`), and spares the live recorded allocations; its
+  allocation step
   (`Open.Ops.alloc`) checks no held range. The
   simulation relates the two through the witness, and it shows that
   the machine's frames stay within the witnessed ranges. The witness
@@ -1285,8 +1287,13 @@ names another, and that PR may refine, merge or replace them.
   operation on the source side (the target's `Open.Ops.alloc` never
   consults the footprint); PR C2 permits announcements in the
   caller-owned ranges of a shared object's stack (PR C2b-ii), under the
-  state-dependent check (a suspended frame of ours stays the units' and
-  cannot be announced).
+  state-dependent check: a call's held interval (`[lo, top)` while it
+  runs, `[witness, top)` while it waits) stays the units' and cannot be
+  announced, while the outgoing argument window below a pending call
+  out's witness, part of the emitted frame, is the environment's (a
+  foreign callee may announce a stack-passed argument there for a
+  callback, and must end the announcement before it returns,
+  `C.RetBreach`).
   PR C2a gives the source that check. `C.activeCalls` reads the calls in
   progress off the trace's witnesses (a call in's `[lo, top)`; while it
   waits for a call out with witness `sp`, `[sp, top)`, a narrowing on the
