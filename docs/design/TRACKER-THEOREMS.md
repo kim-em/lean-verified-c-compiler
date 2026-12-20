@@ -18,9 +18,9 @@ implementing PR checks its row's expectation against its vector.
 
 Nothing here changes `VerifiedCCSpec/Correctness.lean`. The trusted
 additions are contracts and top-level callers in `VerifiedCCSpec/C/Libc.lean`
-(section 12 lists each one), plus, under some answers to section 13's
-Q5, a semantics change, a contract-format change, or an extension of the
-bridge in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4).
+(section 12 lists each one), plus, with Q5 answered (section 13), an
+extension of the bridge in `VerifiedCCSpec/C/CallSpec.lean` (section
+8.4).
 
 ## 1. Prerequisites
 
@@ -230,7 +230,8 @@ contract of the function called, at that call.
 `homeOf S f`, follows the existing rule for a scalar contract: a type
 that refers to no composite has home unit 0, as `Libc.putchar` fixes it,
 and `ExtDefOK` compares that index exactly. A type that refers to a
-composite (`fputs`'s `FILE *`) has as home the first unit whose own
+composite (`fputs`'s `FILE *`) has as home (proposed tie-breaker,
+section 14) the first unit whose own
 tables give the function a prototyped type compatible with glibc's. The
 reference is not taken from a unit: the contract's type comes from
 `<stdio.h>` elaborated on its own, in the library's own type table
@@ -386,7 +387,7 @@ universal conjuncts keep their meaning: every behaviour from every
 startup has the fact, and a run that stops for want of memory is one the
 fact allows.
 
-If Q5 chooses the headroom premise (section 3.5), the universal
+With Q5's answer, the headroom premise (section 3.5), the universal
 conjuncts quantify only over startups that satisfy it, and `Realizable`'s
 witness startup must satisfy the same premise, proved for the witness,
 the group-D witness included. Otherwise the witness's successful run
@@ -461,13 +462,18 @@ rule 1). Two consequences the proofs keep:
 
 - An unsolicited assembly response at a pending library call (an
   `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
-  through `AsmViolation`, as `TrackerTheorems/Logic/Putchar.lean`
-  already handles. No `AbiMatch` constructor matches it, so it never
+  when `AsmViolation` holds, as for `.asmStep []`, which
+  `TrackerTheorems/Logic/Putchar.lean` already handles. Its operations
+  are first judged as the environment's, so one whose read disagrees
+  with memory (`.read a 66` where `a` holds 65) has no step, and an
+  `.asmRet` with an `.unread` output is impossible; the fixtures pair
+  the empty-operation case with these two. No `AbiMatch` constructor
+  matches such a response, so it never
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
   the fault arm.
-- A response with no source step (`EnvViolation` false and no ordinary
-  step) is impossible rather than `envBad`, so the source cannot pick a
+- A response with no source step (`EnvViolation` false, no ordinary
+  step and no `Step.envPlaceUB`) is impossible rather than `envBad`, so the source cannot pick a
   response that says nothing about the machine's values. It ends no
   guarantee: the matching relation still has to cover the machine run
   there.
@@ -520,9 +526,12 @@ fact. Two repairs are implementable:
     last interval; a `.main` world with an exposure gets a TRUSTED
     caller variant in `Libc.lean` that admits none, while an `.argv`
     caller keeps its argument allocations, which must leave the
-    reservation, and every other world (fib's, hanoi's, rgb's) keeps
-    `hostedTopAt`, so their admitted executions do not change (section
-    3.1, PR 1a). The hosted proof interface (`Top.Facts.start` and
+    reservation, and every other `.main` world (fib's, hanoi's, rgb's)
+    keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
+    writes to `stdout`, so their admitted executions do not change
+    (section 3.1, PR 1a). A `.call` world keeps its descriptor caller,
+    `callTop` (section 8.1), whose admitted buffer placements are
+    subject to the reservation like the startup's. The hosted proof interface (`Top.Facts.start` and
     `Facts.main`) then takes the qualified startup and the caller's
     entry permission;
   - **a trusted extension of the call-in bridge** for the library rows:
@@ -531,14 +540,19 @@ fact. Two repairs are implementable:
     own TRUSTED PR;
   - **possibly a machine-statement premise.** Whether the machine
     statement's existing premise (an image area `A` covering the
-    footprint) implies the reservation is not settled, since it does not
-    constrain where the environment's successful allocations land. If it
+    footprint) implies the reservation is not settled: an announcement
+    inside `A` already fails `EnvOps.alloc`, but whether the addresses
+    permitted outside `A` leave suitable intervals for the later
+    exposures is open. If it
     does not, the machine form for rows under this alternative gains a
     premise relating `A` and the image's layout to the reserved
     intervals, a change to section 3.3's statement shape.
 - **A semantics change.** Treat a placement failure at an exposure as a
-  resource outcome, in `Safe`'s definition and in the behaviours, as
-  the corollary's stack fault is on the machine side. This is a trusted
+  resource outcome, in the source transition and the behaviour
+  classification (a `Beh.fault`), as the corollary's stack fault is on
+  the machine side. `Safe` excludes only `Beh.ub`, so its definition
+  would not change; what needs a decision is whether that source fault
+  releases a continuing machine run. This is a trusted
   change to `VerifiedCCSpec`, and it reaches the main statement too:
   `SafeAt` releases a machine continuation only for a source `envBad`,
   and its fault arm is for a target fault. A source resource stop that
@@ -560,7 +574,8 @@ fact. Two repairs are implementable:
   admitted, and a stop after the return keeps `Q` at that return;
   `Exits` holds), and the same case in `Outcome`.
 
-Section 13, Q5 asks which. Exposure also happens inside a unit, at a
+Kim chose the headroom premise (section 13, Q5 a); the semantics change
+is recorded here as the alternative not taken. Exposure also happens inside a unit, at a
 pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
 7.20.1.4): arena converts its private static `arena_words` to
 `uintptr_t`, so arena depends on the answer too, though `putchar` is its
@@ -591,9 +606,12 @@ fact = "fact"                                  # the theorem in `math` (section 
 `summary` included: required, one line, and approved by Kim (ledger 167).
 The negative fixtures carry one too. The new fields are:
 
-- `ast` is a string (one unit) or a list in link order: the row's
-  programs.toml `srcs`, then its `repo_srcs`, then its `gen_srcs` (the
-  generated units), in the order collect.py compiles and links them. Each
+- `ast` is a string (one unit) or a list in link order: the units of
+  collect.py's resolved `Program.srcs` after generation, in the order it
+  compiles and links them. For a `bench` row (fib, hanoi) these are the
+  workload's `srcs` from `bench/run.py`'s `WORKLOADS`; for any other row,
+  its programs.toml `srcs`, then its `repo_srcs`, then its `gen_srcs`
+  (the generated units). Each
   module defines `program`. The page checks each unit's position as well
   as its digest.
 - `world` defines `world : World`.
@@ -792,11 +810,14 @@ rows' `Spec.lean` and proofs, are a separate Lake library,
 where their prerequisites are present (requirement 5).
 
 The program's own modules (statements, models, proofs) are original work,
-and are committed. Section 13, Q4 asks whether to keep this or to seek an
-exception that commits the ASTs with their licences' notices.
+and are committed. Kim kept this rule for third-party sources we do not
+modify (section 13, Q4). A freely licensed third-party source that a row
+wants or needs to modify is vendored instead: committed to the repository
+with its licence's notice, so its AST is committed like rgb's. No row
+planned here modifies one.
 
-If an exception is taken, each record's licence is checked against the
-generated artifact:
+A vendored source's licence is checked against the committed copy and
+its generated artifact; for the records named here:
 
 - Conte's crypto-algorithms, WjCryptLib and branchless-utf8 are
   public-domain dedications;
@@ -845,11 +866,14 @@ The rules every contract follows:
      - the quantifier over placements: a response that disagrees on one
        placement and is a bad read on another is a breach;
      - the responses with no source step: a read that disagrees with
-       memory, a read whose exposure finds no placement
-       (`VerifiedCC/C/SemTestsDeep.lean`'s read at `Mem.addrBound - 8`),
-       and a fragment past its block (`mOob_no_expose`,
+       memory, and a fragment past its block (`mOob_no_expose`,
        `env_read_oob_not_ub`), each refused and accepted by the
-       contract.
+       contract;
+     - a read whose exposure finds no placement
+       (`VerifiedCC/C/SemTestsDeep.lean`'s read at `Mem.addrBound - 8`):
+       refused by the contract it has no source step, and accepted it
+       steps to `.wrong` by `Step.envPlaceUB` (`env_read_place_ub`),
+       which `Safe` excludes (section 3.5).
 
      So each
      excluded response is either impossible for glibc under the stated
@@ -878,7 +902,7 @@ The rules every contract follows:
    the others) in its home unit, `homeOf S f` (section 3.1).
    `ExtDefOK` checks it against every unit's declaration (6.2.7p2). The
    home is unit 0 for a type with no composite, and for `FILE`-typed
-   functions the first unit whose tables give it a compatible prototyped
+   functions the first unit (the proposed tie-breaker) whose tables give it a compatible prototyped
    type over that unit's `FILE` (section 3.1).
 4. **A pointer argument designates its object by provenance.** A string
    or a byte range is read through the argument's `PtrView`. Some block
@@ -1455,8 +1479,8 @@ a pointer's bytes (refused), `strlen` of an empty string whose
 terminator is volatile (refused), and `memcpy(d, s, 0)` with valid
 operands and a pointer fragment or a volatile byte at `s` (accepted),
 beside the same copy of one byte (refused).
-`CallsOK` is in `TrackerTheorems`, and is read with the statement. Section 13, Q5 asks whether to
-keep it or to change the contract format instead.
+`CallsOK` is in `TrackerTheorems`, and is read with the statement. Kim
+chose it over a contract-format change (section 13, Q5 a).
 
 ## 5. The text a fact is about
 
@@ -1494,7 +1518,9 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   | _ => False
 ```
 
-- With no output error, the fact is about exactly what was written.
+- For a terminating run with no output error, the fact is about exactly
+  what was written; a diverging one, or a startup whose trace is empty,
+  gives only a prefix.
 - With an error, what was written up to the first error is a prefix of a
   text with the fact.
 - A breach's own response is not counted (`written p`, with `p` before the
@@ -1533,9 +1559,9 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
 This changes the meaning of the three published statements (fib's,
 hanoi's and rgb's). Today, after a
 failed `putchar`, the later attempts still count; the new form cuts at
-the first failure. Section 13, Q1 asks about it. The alternative keeps
-`Says` for putchar-only programs and adds a second predicate,
-`SaysWritten`, for the others. That gives two fact forms on the page.
+the first failure. Kim chose one written-bytes `Says` for every row
+(section 13, Q1 a); the alternative not taken kept the attempt-based
+`Says` for putchar-only programs beside a second predicate.
 
 **The full description and its pieces.** Two predicates replace `Writes`
 and `Run`:
@@ -1622,35 +1648,50 @@ program's accesses are defined in both cases.
 Strrev's row passes programs.toml's `args` (`["hello", "lean-cc"]`) as
 `rest`. The fact is line 0 = `olleh`.
 
-**The machine-code corollary has a dependency.** The corollary's image
-area covers `[stackLo - 16, top)` (`Open.footprint`). Linux places the
+**The argument area and the corollary.** The corollary's image area
+covers `[stackLo - 16, top)` (`Open.footprint`). Linux places the
 argument strings and the `argv` array on the initial stack, above
-`main`'s frame.
+`main`'s frame. If they fell inside the footprint, the startup's
+announcements there would be `EnvBadOps.allocBad`, the real run's source
+behaviour would be `envBad` at the first event, and the corollary would
+say nothing about it. A live argument block in the entry's
+`[lo, inWitness)` or a nested return's `[lo, outWitness)` would likewise
+be a breach. (The real run's application instantiates
+`A := Open.footprint …`, since `EnvBadOps.allocBad` tests membership in
+`A` itself.)
 
-- If they fall inside the footprint, the startup's allocations there are
-  `EnvBadOps.allocBad`. The real run's source behaviour is then `envBad`
-  at the first event, and the corollary says nothing about it.
-- Whether a loaded state exists whose `st.top` lies below the argument
-  area is a loader question.
-- #645's per-call stack ownership (docs/design/CODE-MODELS.md §10) does
-  not settle it: its C2b drops the stack from the *library* footprint,
-  not from an executable's. Moving the argument area out of the
-  footprint makes its allocations legal, but a live argument block in
-  the entry's `[lo, inWitness)` still breaches the entry check, and one
-  in `[lo, outWitness)` a library return's (`RetBreach`). So the
-  completion condition for strrev is a loader layout or footprint
-  change that establishes all three for the real run: the argument area
-  outside the executable's footprint, and disjoint from the entry's
-  interval and from every nested return's. Either a loader boundary
-  that puts `st.top` below the argument area, or a change to the
-  executable footprint, whose statement text goes to Kim's review. The
-  real run's application instantiates `A := Open.footprint …`, since
-  `EnvBadOps.allocBad` tests membership in `A` itself.
+**Resolution (section 13, Q3).** This is not a real gap. The statements
+quantify over the loader's stack `st`, and `X64.Loaded` already allows
+`st.top` to be the stack pointer at process entry (`stackAlign`'s
+documentation, `VerifiedCCSpec/X64/Machine.lean`; docs/TARGET-SEMANTICS.md).
+A real run of an executable instantiates `st.top` as `%rsp` at `_start`,
+the address of `argc`, and `stackLo` as the lowest page of the stack
+mapping. The psABI puts the `argv` array at `%rsp + 8`, with envp, auxv
+and the strings above it, so the whole argument area is at or above
+`st.top`:
 
-The strrev PR checks this first. It then either states the C theorem
-with the corollary marked as depending on that condition, or waits for
-it.
-Section 13, Q3 asks which.
+- it is outside `Open.footprint`, whose stack part is
+  `[stackLo - 16, top)`, so the startup's announcements of the strings
+  and the array are not `allocBad`;
+- the entry's witness is at most `top` (the machine's call-in requires
+  `rsp + 8 ≤ top`), so no argument block meets `[lo, inWitness)`;
+- every nested return's witness is at most `top`, so none meets
+  `[lo, outWitness)` either (`RetBreach`).
+
+No `Correctness.lean` text and no `VerifiedCCSpec` definition changes.
+Strrev's theorem is published without a dependency flag (ledger 171,
+answered a). The strrev PR (PR 11) does three things first:
+
+- states the instantiation in docs/TRUST.md §3, as this section does:
+  a real run uses `st.top` = `%rsp` at `_start`;
+- adds a Lean test that a call-in announcing blocks at or above `top` is
+  accepted (not `allocBad` against `Open.footprint`) and meets neither
+  witness interval;
+- records one gdb check on the compiled strrev that `argv` equals `%rsp`
+  at `_start` plus 8.
+
+Its proof may add an untrusted lemma stating the same instantiation. If
+either check fails, the PR stops and reports before publishing.
 
 ## 7. Several units (group C)
 
@@ -1855,8 +1896,15 @@ calls. So `Inv` is:
   `ExposeClosure` must share that local too, beyond the reserved
   context. Preservation across allocation is proved (a fresh block
   takes `m.next`, which no stored pointer names), and an
-  arbitrary-entry fixture puts such a pointer in shared storage. This is
-  also what gives the frame proof's `WordsShared` (`CallSlot.of_memOK`);
+  arbitrary-entry fixture puts such a pointer in shared storage. It
+  does not give the frame proof's premises: a shared block holding a
+  whole pointer to a dead, unshared block below `m.next` passes it and
+  `EnvClosed` (`Mem.Reachable` needs a live target), but fails
+  `WordsShared`, and a dead exposed unshared block fails
+  `ExposedShared`;
+- `MemOK`'s `ExposedShared` and `WordsShared` themselves
+  (`TrackerTheorems/Logic/MemOK.lean`), preserved through the body and
+  its yields, so that `CallSlot.of_memOK` applies;
 - the link's function blocks and bindings that the body's calls reach,
   present as `C.InitMem` makes them;
 - every private static object the body reads, an inventory per body
@@ -2052,8 +2100,9 @@ void *vcc_utf8_decode(void *buf, uint32_t *c, int *e) { return utf8_decode(buf, 
 
 The library's code is unchanged, and the tracker then compiles a reachable
 decoder. An unused static function need not be emitted, so today the
-row may compile no decoder code. Section 13, Q4 asks about it, because it
-amends the packaging rule for that row ("nothing else").
+row may compile no decoder code. Kim approved the wrapper (section 13,
+Q4). It amends the packaging rule for that row ("nothing else"), and the
+row's page records it.
 
 The decoder reads four bytes whatever the sequence's length, as
 `utf8.h` documents: its input needs three bytes of zero padding after
@@ -2252,14 +2301,12 @@ The infrastructure adds the following:
   micro suite's, `putchar` only, with a limit of 1000000, printing only
   the longest start and its steps. The tracker's program is not a
   `bench/run.py` workload either, and its `LIMIT` is an unconditional
-  `#define`. The proposal:
-  - guard it as `#ifndef LIMIT` / `#define LIMIT 100000` / `#endif`. The
-    default build's output is unchanged, and so is the row's gcc
-    comparison;
-  - add a programs.toml row `collatz-100`, a copy of `collatz` with
-    `defs = ["-DLIMIT=100"]`, whose run is compared with gcc's like every
-    row;
-  - put the theorem on `collatz-100`.
+  `#define`. Per Kim's answer (section 13, Q4), the collatz PR changes
+  that `#define` in place to 100, keeping neither the old limit, an
+  `#ifndef`, nor a second row. The `collatz` row's output changes, and
+  its run is compared with gcc's like every row's. If 100 proves too
+  small or too costly for the proof, the PR picks another limit (1000,
+  say) and restates the facts below for it.
 
   No benchmark changes.
 
@@ -2319,8 +2366,8 @@ separator (hanoi's published fact uses a space).
 | times | line 6 = ` 7:   7  14  21  28  35  42  49` | printf with widths, exposure (3.5), `Reach.loop` |
 | fizzbuzz | line 14 = `FizzBuzz` | fputs with `stdout` (4.2, 4.5), `Reach.loop` |
 | wc | line 0 = `4 17 90` (17 words) | getchar with the world's stdin (4.6), printf `%ld` |
-| collatz-100 | line 7 = `    27  111` | printf, locals in a loop body, the `collatz-100` row (10.3) |
-| strrev | line 0 = `olleh` | argv (6), strlen, puts; the corollary depends on the argument area being outside the executable's footprint and the entry and return intervals (6) |
+| collatz | line 7 = `    27  111` | printf, locals in a loop body, `LIMIT` set to 100 (10.3) |
+| strrev | line 0 = `olleh` | argv (6), strlen, puts; `st.top` at the entry `%rsp`, with its test and gdb check (6) |
 | listsort | line 10 = `20000 81771241 y`, and `Exits 0` | malloc and free (4.7), pointer arguments (7), `Exits` (9) |
 | bcon-md5 | line 1 = `900150983cd24fb0d6963f7d28e17f72` | several units (7), memset (padding path, not taken on these inputs) |
 | bcon-sha1 | line 1 = `a9993e364706816aba3e25717850c26c9cd0d89d` | several units, memset (padding path, not taken on these inputs) |
@@ -2342,7 +2389,14 @@ The library calls' libc needs are from the candidate list, and each PR
 confirms them against the unit's AST.
 
 The candidate list is as of 20 December 2026. Rows that compile later
-are follow-ups, assigned when they do. One already is: **mandel**
+are follow-ups, assigned when they do. Two already are. **heapsort**
+(`scripts/tracker/classics/heapsort.c`, in `tests/tracker_test.py`'s
+`LEAN_OK` since #771) is a runnable `putchar` row whose `sift` copies
+whole structures (`t = heap[i]`, `heap[i] = heap[c]`), so it needs proof
+rules for structure assignment (C17 6.5.16.1) beyond member reads and
+writes; its committed second line, `12497500 3818171412`, is a
+candidate fact, and its summary waits for Kim's approval (ledger 167).
+The other is **mandel**
 (`scripts/tracker/classics/mandel.c`, compiling since #878, #692's
 S3b), a runnable `putchar` program whose `escape(double, double)` needs
 binary64 arithmetic and comparisons in the proof layer (docs/PROFILE.md's
@@ -2378,13 +2432,17 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      with `says_of_outcome`, so the checker's `Common.Says W …` form and
      `Realizable`'s `¬ OutFailed` exist here. PR 3 extends them to the
      other output functions. This changes fib's, hanoi's and rgb's
-     published `Says`, so PR 2 waits for Q1, and, for the parts the
-     headroom answer to Q5 would change (the hosted caller variant of PR
-     1a, the startup domain and `Top.Facts.start`), lands on the current
-     callers first and is revised by the PR that implements that answer (whose text in section 13
-     names fib and hanoi; rgb, landed since, is affected the same way);
-   - rgb's math module stops importing `TrackerTheorems.Common`, so it
-     passes the import check of section 10.1;
+     published `Says` (Q1 a: one written-bytes `Says` for every row,
+     with fib, hanoi and rgb re-proved under it). For the parts the
+     headroom answer to Q5 changes (the hosted caller variant of PR 1a,
+     the startup domain and `Top.Facts.start`), PR 2 lands on the
+     current callers and the PR that implements the headroom premise
+     revises them;
+   - rgb's math module stops importing `TrackerTheorems.Common`, and
+     fib's `output_line38` and hanoi's `output_first`, with their model
+     dependencies, move out of the proof modules that import
+     `Top.Program` into math modules, so all three pass the import check
+     of section 10.1;
    - every theorem row registered at PR 2's base migrated, with a
      positive fixture each: fib, hanoi and rgb today, and ptrdiff and
      the P3 rows (cells, words, records) once those land first, as
@@ -2415,7 +2473,7 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      the written-text predicates extended to `printf`, `puts` and `fputs`
      (section 5).
 
-   Section 13's Q1, Q2 and Q5 come first.
+   Section 13's Q1, Q2 and Q5 are answered (a, a, a).
 4. **Stdio proof tools.** About 2500 lines:
    - the waiting lemmas and call rules for `printf`, `puts` and `fputs`,
      and for `putcharS` (fizzbuzz's newlines), generalising
@@ -2430,8 +2488,8 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    - `Seg` composition, `Reach.loop`, and locals in a loop body;
    - the exposure question of section 3.5.
 5. **The stdio programs.** **hello** first, as the pilot of PRs 3–4, at
-   about 600 lines. Then **times**, **fizzbuzz**, **collatz-100** (with
-   its row and the `#ifndef`) and **sieve**, at about 1000–2500 each.
+   about 600 lines. Then **times**, **fizzbuzz**, **collatz** (with
+   its `LIMIT` changed to 100) and **sieve**, at about 1000–2500 each.
    Sieve is the largest.
 6. **TRUSTED: getchar with a fixed stdin**, with its tools (about 600),
    then **wc** (about 1000), which also needs PR 4's `printf` rules.
@@ -2474,11 +2532,12 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
     - **wjcrypt-rc4** (no libc);
     - the WjCryptLib hashes and amosnier, each its own implementation
       proof against the shared models, after PR 8;
-    - **branchless-utf8**, after Q4.
+    - **branchless-utf8**, with its wrapper (Q4).
 11. **TRUSTED: `hostedTopArgv`**, then **strrev**, which also needs
     `strlen` and `puts` (PRs 3, 4 and 8) and PR 7's eventful calls with
     write-through arguments (`reverse(argv[i])` writes through its
-    argument and calls `strlen`), once Q3 is settled.
+    argument and calls `strlen`). The strrev PR first lands section 6's
+    TRUST.md §3 sentence, the Lean test and the gdb check.
 
 After PR 2 lands, PRs 3, 6, 7, 8, 10 and 11 can be reviewed in parallel.
 Each program PR waits for the contracts and tools it uses.
@@ -2499,89 +2558,90 @@ below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 - PR 11: `hostedTopArgv`.
 
 `Libc.putchar` and `Libc.hostedTop` are unchanged. Each of these is a
-TRUSTED PR with Codex rounds. If section 3.5's answer is a semantics
-change, that is a further TRUSTED PR in `VerifiedCCSpec/C`; if it is the
-headroom premise, the bridge's entry predicate in
-`VerifiedCCSpec/C/CallSpec.lean` is one (section 8.4); and Q5's
-contract-format alternative would be one too.
+TRUSTED PR with Codex rounds. With Q5's answer (the headroom premise),
+the bridge's entry predicate in `VerifiedCCSpec/C/CallSpec.lean` is a
+further one (section 8.4), and so is the stricter hosted caller (PR 1a).
 
 The statement-dependency golden (docs/TRUST.md) follows the main
 theorems' statements, which quantify over every environment and name
 none of these definitions. So the PRs that add contracts do not change
-it, and each runs the existing check to confirm that. Q5's
-contract-format alternative (changing `Contract.pre`'s type) and section
-3.5's semantics change would change constants the main statements
-already depend on, and those PRs review and regenerate the golden. The sample statements are not
+it, and each runs the existing check to confirm that. The `CallSpec.lean`
+extension changes no constant the main statements depend on if it adds a
+definition beside `CImplementsFrom` rather than changing it; if it
+changes `CImplementsFrom`, that PR reviews and regenerates the golden.
+(Q5's alternatives not taken, a contract-format change and a semantics
+change, would have changed such constants.) The sample statements are not
 tracked there: theorem-proofs.py checks them.
 
 `Statements.lean`, `Common.lean`, `Text.lean`, `CallsOK` and the row
 checks are in `TrackerTheorems` and `scripts/tracker`. They are read as
 part of a sample theorem's statement, and are not trusted spec.
 
-**`Correctness.lean` statement text: none of these PRs changes it.** One
-dependency is flagged. Strrev's machine-code corollary covers the real
-run only once the argument area is outside the executable's footprint
-and disjoint from the entry's and the nested returns' intervals (section
-6): a loader boundary below the argument area, or a change to the executable
-footprint. #645's C2b changes only the library footprint. An executable
-footprint change's statement text goes to Kim's review (section 6, Q3). Section 3.5's semantics-change
-alternative would be a second, if Q5 chose it. Each row's `summary`, the
+**`Correctness.lean` statement text: none of these PRs changes it.**
+Strrev's machine-code corollary covers the real run with `st.top` at the
+entry `%rsp`, which the loader premises already allow (section 6, Q3);
+no footprint change is needed. Each row's `summary`, the
 page's one-line statement of the fact, also needs Kim's approval
 (ledger 167), as for fib and hanoi today. Nothing else in this plan waits
-for Kim, apart from Q1–Q5.
+for Kim: section 13's questions are all answered.
 
 ## 13. Questions, as principles
 
-- **Q1: what a printed fact means when the library fails.**
-  - Section 4.9 keeps output errors inside the contracts, and makes input
-    and allocation failures premises.
-  - Section 5 reads a fact from the bytes written to `stdout`, cut at the
-    first failed output call.
-  - That changes fib's and hanoi's published `Says`: after a failed
-    `putchar`, today's attempts still count, and the new form cuts there.
-  - The alternative keeps the attempt-based `Says` for putchar-only
-    programs, and adds a second, written-bytes predicate for the rest.
+Kim answered Q1, Q2 and Q5 in ledger 168, Q3 and Q4 in ledger 170, and
+the strrev publication in ledger 171 (all 20 December 2026).
 
-  The proposal is one predicate for every row. Do you agree?
+- **Q1: what a printed fact means when the library fails.**
+  **Answered: a.** One written-bytes `Says` for every row (section 5):
+  a fact is read from the bytes written to `stdout`, cut at the first
+  failed output call, and output errors stay inside the contracts while
+  input and allocation failures are premises (section 4.9). Fib's,
+  hanoi's and rgb's published `Says` change meaning (after a failed
+  `putchar`, today's attempts still count; the new form cuts there), and
+  they are re-proved under it. Not taken: the attempt-based `Says` for
+  putchar-only programs beside a second, written-bytes predicate.
 - **Q2: may a sample theorem rest on a premise about library state the
-  program reads?** Fizzbuzz reads `stdout` (section 4.2). The proposal is
-  a variant `putchar` contract for such worlds, with a premise that
+  program reads?** **Answered: a.** Yes, and each such premise is
+  stated on the row's page. Fizzbuzz reads `stdout` (section 4.2): a
+  variant `putchar` contract for such worlds, with a premise that
   `stdout` holds the library's stream. Writes to `stdout` are excluded,
   checked on the environment's side and proved on the units' side. The
   formal executions still include startups where `stdout` holds a
-  non-stream. The alternative refuses the program until a stdio model
-  covers `FILE` objects.
-- **Q3: may a sample theorem's corollary wait on a statement change?**
-  Strrev's corollary is empty for the real run if Linux's argument area
-  is inside the footprint (section 6). Either publish the C theorem and a
-  corollary flagged as depending on #645, or hold strrev until #645
-  lands.
+  non-stream. Not taken: refusing the program until a stdio model covers
+  `FILE` objects.
+- **Q3: does Linux's argument area defeat an argv program's corollary?**
+  **Answered: no gap.** A real run instantiates `st.top` as `%rsp` at
+  `_start`, which the loader premises already allow, so the argument
+  area is at or above `top`: outside `Open.footprint` and both witness
+  intervals (section 6). The strrev PR states this in docs/TRUST.md §3
+  and section 6, adds a Lean test that announcements above `top` are
+  accepted, and checks with gdb that `argv` is `%rsp` at `_start` plus
+  8; its proof may add an untrusted lemma. Strrev's theorem is then
+  published unflagged (ledger 171, a). Not taken: a flagged corollary,
+  holding strrev, or an executable footprint change.
 - **Q4: what a theorem row may change in the tracker and the
-  repository.**
-  - The branchless-utf8 unit gains an exported wrapper (section 8.5), and
-    collatz gains an `#ifndef` and a sibling row (section 10.3). The
-    proposal accepts changes that leave the library's code and the
-    default outputs unchanged, and records each on the row's page.
-  - The third-party ASTs are not committed (section 3.6), so those rows'
-    theorems' proofs are built only where the cache is; elsewhere the
-    committed manifest is checked. The alternative is an
-    exception to PLAN.md's ground rule, which commits them with their
-    licences' notices.
-  - The alternative for branchless-utf8 is a statement inside the unit,
-    with no corollary.
+  repository.** **Answered.**
+  - Freely licensed third-party sources that a row wants or needs to
+    modify are vendored (committed). Third-party sources we do not
+    modify keep the existing rule: fetched, and their ASTs not committed
+    (section 3.6).
+  - collatz changes its `LIMIT` in place to 100 (or whatever limit
+    works), with no `#ifndef`, no kept original and no sibling row
+    (section 10.3).
+  - The branchless-utf8 wrapper `vcc_utf8_decode` is approved (section
+    8.5).
 - **Q5: what a sample theorem does with a C17 condition that neither the
-  contract nor the semantics' safety covers.** There are two:
+  contract nor the semantics' safety covers.** **Answered: a**, for both:
   - **printf's argument types, and volatile operands of the memory
-    functions** (section 4.10). Accepting such a call would make the
-    contract more defined than C17. The proposal is the `CallsOK`
-    conjunct, proved per program. The alternative is a change to the
-    contract format that gives `pre` the call's promoted argument types
-    and volatility, which touches `VerifiedCCSpec/C/Env.lean`.
-  - **The address space for the blocks a call exposes** (section 3.5),
-    if exposure failure is undefined behaviour. The proposal is a premise
-    bounding every allocation the environment may make, with its
-    preservation proved. The alternative is a semantics change that makes
-    such a failure a resource outcome, as the stack fault is.
+    functions** (section 4.10): the proof-side `CallsOK` conjunct,
+    proved per program. Not taken: a contract-format change giving
+    `pre` the call's promoted argument types and volatility.
+  - **The address space for the blocks a call exposes** (section 3.5):
+    the headroom reservation, for exposures only and conditional on the
+    allocations that succeed, with the stricter hosted caller for rows
+    that expose, the trusted `CImplementsFrom` entry-predicate extension
+    in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4), and possibly a
+    machine-statement premise. Not taken: a semantics change making such
+    a failure a resource outcome.
 
 ## 14. Left to the implementing PRs
 
