@@ -297,7 +297,7 @@ compiles; no internal error occurs across the test suite.
 `commonDecls`, `volPartB`), its diagnostic in `coreProblemWith`, and the
 tests `link_commons_vol`, `link_common_vol_alone`, `link_commons_big`
 and the diagnostic guards in `tests/lean/StructsTests.lean`. *Sketch;
-the definitions are normative:* the check decides `C.Linked.WF.commons`,
+the definitions are normative:* the check tests a sufficient condition for `C.Linked.WF.commons`,
 which includes equal volatile bytes (`volRanges`), but compares two or
 more common definitions of a symbol only when none has a volatile part
 at any depth, and otherwise refuses the link. This is a limit of the

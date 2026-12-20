@@ -698,6 +698,15 @@ def atomicComps : Array Composite :=
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
     [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[]])).getD "").splitOn
     "not a tentative definition").length == 2
+-- So is one beside another definition, where `oneDef` fails first.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false, status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
 
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],

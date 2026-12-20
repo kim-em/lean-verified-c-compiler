@@ -799,7 +799,7 @@ theorem sharedWeakFreeB_sound {L : Linked} {d : Nat × GlobalVar} (h : sharedWea
   have := List.all_eq_true.1 h g hg
   simpa [hs] using this
 
-/-- `C.Linked.WF.commons` on the symbol `s`, decided: each common
+/-- `C.Linked.WF.commons` on the symbol `s`, checked soundly (a sufficient condition): each common
 definition is compared with the first (`commonDecls`), whose size and
 volatile ranges are computed once, which gives the pairs. A lone common
 definition computes no volatile ranges. Others are compared only when
@@ -1274,6 +1274,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
         else
           s!"the common definitions of '{s.name}' do not meet C.Linked.WF.commons (sizes or volatile bytes differ)"
+      -- A common entry that is not tentative may fail `oneDef` (in
+      -- `symOKPre`) beside another definition: name the status.
+      else if (commonDecls L s).any (fun (d, _) => decide (d.2.status ≠ .tentative)) then
+        s!"a common entry of '{s.name}' is not a tentative definition (C17 6.9.2p2; C.Linked.WF.commons)"
       -- Different common alignments fail `alignDef` (in `symOKPre`) when
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then
