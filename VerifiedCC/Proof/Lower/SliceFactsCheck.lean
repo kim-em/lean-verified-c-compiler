@@ -68,34 +68,6 @@ theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String
     rw [reject_ne] at this
     cases this
 
-/-- The definitions of an accepted unit pass `checkFunction` and
-`checkCovered`. -/
-theorem check_function' {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
-    (checkFunction f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
-  simp only [check, checkAt, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
-  rw [← Array.foldl_toList] at hfs
-  have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-    (checkFunction f ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
-  simpa [hb, rej_append, isEmpty_append] using h₁
-
-/-- The definitions of an accepted unit pass `checkFunction`. -/
-theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true :=
-  (check_function' h hf hb).1
-
-/-- **The definitions of an accepted unit are in the ABI relation's
-domain** (`slice.abi`): `C.DefCovered` holds of each. -/
-theorem check_covered {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl} {b : FunctionBody}
-    (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true := by
-  have h₁ := (check_function' h hf (by simp [hb])).2
-  simp only [checkCovered, hb] at h₁
-  split at h₁
-  · assumption
-  · exact absurd h₁ (by simp [reject_ne])
-
 /-- The facts of an object of the slice (`checkLocal`): an object of
 scalars of the slice with its alignment, or a structure or union (or an
 array of them), whose facts `checkComps` checks. -/
@@ -185,6 +157,25 @@ theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = 
   split at h₁
   · assumption
   · exact absurd h₁ (by simp [reject_ne])
+
+/-- The definitions of a unit accepted without floats pass `checkFunction`
+and `checkCovered` (`check_functionAt'` at `false`). -/
+theorem check_function' {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
+    (checkFunction f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true :=
+  check_functionAt' h hf hb
+
+/-- The definitions of a unit accepted without floats pass `checkFunction`. -/
+theorem check_function {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true :=
+  check_functionAt h hf hb
+
+/-- The definitions of a unit accepted without floats are in the ABI
+relation's domain (`check_coveredAt` at `false`). -/
+theorem check_covered {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl} {b : FunctionBody}
+    (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
+    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true :=
+  check_coveredAt h hf hb
 
 /-- **The facts of a definition** that `checkFunction` checks, at the
 flag `fl`: with `floats`, a parameter's received type has also the
