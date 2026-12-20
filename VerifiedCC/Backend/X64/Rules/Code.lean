@@ -16,8 +16,10 @@ themselves, with their proofs, are in `Backend/X64/Rules/Baseline.lean`.
 The only change of code is the copy's numbering: a fresh scratch
 register per chunk (`copyPieces`), which `Rule.ScratchSsa` requires.
 
-The fixed lowerings (calls, terminators) are parametric in the expression
-tiler (`ETiler`): `selArgs`, `selDst`, `selEdge`.
+The fixed lowerings (calls, terminators, volatile accesses) are
+parametric in the expression tiler (`ETiler`): `selArgs`, `selDst`,
+`selEdge`, `selAddr` (a volatile access's address: a symbol or slot
+directly, any other pointer in a register).
 
 Owner: lane D.
 -/
@@ -295,6 +297,17 @@ for a floating result, SSE), with the register of the destination `dst`
 if the result is used. -/
 def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Bool × Option Mx.VReg) :=
   r.map fun t => (Mx.width t, t.isFlt, dst.map fun d => tempReg d.2)
+
+/-- A pointer expression as an address, as a rule's `?a` hole is tiled
+(`Select.tileHole`): a symbol or a slot as is, anything else into a
+register. -/
+def selAddr (T : ETiler) (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
+  match p with
+  | .sym g => ([], { base := .sym g }, k)
+  | .slot s => ([], { base := .slot s }, k)
+  | p =>
+    let (is, r, k') := toReg (T .ptr p k)
+    (is, { base := .reg r }, k')
 
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=

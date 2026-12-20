@@ -815,8 +815,15 @@ unblocker = "aggregates"
 # effects (Slice.lean, checkInitOrder): lean-c-frontend gives the list
 # order (lean-c-frontend#166), GCC the layout order; waits for the
 # semantics to adopt GCC's order (decision 43; docs/COMPLETENESS.md). Also
-# a value after the first naming the object, which the frontend evaluates
-# before the stores (checkHoisted, lean-c-frontend 63fa194).
+# a value with a side effect or read naming the object beside a zero or
+# string step, and the self-use refusals: a value naming an object with a
+# structure or union in it that may read or modify an object
+# (compSelfUseAt?; an address that reads nothing, {1, &s.x}, is accepted)
+# and, in an array of scalars, any read of the object, a write other than
+# to subobjects earlier steps stored or later ones store a nonzero
+# constant into, and, after a write or a stored value naming the object,
+# a later value naming it that reads something (selfReadAt?), lifted as
+# docs/COMPLETENESS.md records.
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"
