@@ -1615,11 +1615,10 @@ x86-64 Linux,
 the first error (after `[attr.ignored]` warnings in `lean/mimalloc.h`) is in `<stdatomic.h>`, which `lean.h` includes, on
 `typedef _Atomic _Bool atomic_bool` (C17 7.17.6, 6.7.3); the first atomic declaration written in
 `lean.h` itself is `lean_thunk_object`'s `_Atomic(lean_object *)
-m_value` (6.7.2.4). Independently of the atomic types, the slice
-refuses a `noreturn` function (`LEAN_NORETURN`, GCC's
-`__attribute__((noreturn))`; the milestone-14 plan of #236) that the
-unit references: a call of `lean_internal_panic`, say, though its
-prototype alone is accepted. The subset
+m_value` (6.7.2.4). The slice admits `noreturn` functions
+(`LEAN_NORETURN`, GCC's `__attribute__((noreturn))`; the milestone-14
+plan of #236; docs/design/SLICES.md, *`_Noreturn` functions*), so a call
+of `lean_internal_panic` is no longer refused for that. The subset
 tested is C that takes and returns scalars across the FFI (`UInt32` is
 `uint32_t`), as the test's functions do; helpers of other C types the
 intake takes are not excluded.

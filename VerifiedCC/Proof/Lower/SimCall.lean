@@ -220,7 +220,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
+  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hS.novol hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   have hsusp' : SuspRAt EM ps us fl e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s

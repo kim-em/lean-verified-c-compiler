@@ -268,7 +268,7 @@ noncomputable def entryOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit)
 
 theorem entryOf_spec {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi : Nat}
     (h : ∃ j, FuncAt L os ms al u fi j) : FuncAt L os ms al u fi (entryOf L os ms al u fi) := by
-  unfold entryOf; rw [dif_pos h]; exact Classical.choose_spec h
+  unfold entryOf; rw [dite_eq_left h]; exact Classical.choose_spec h
 
 /-- The function `fi` of unit `u`. -/
 def funcOf (ms : List Mx.Unit) (u fi : Nat) : Option Mx.Func := ms[u]?.bind (·.funcs[fi]?)
@@ -1131,6 +1131,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     have h := emit_unitChecks heo
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
     exact ((h.1.1.1.1.1 f hf).2 lb hlb).2
+  noVols := rfl
 
 /-! ## `EnvAgree` -/
 

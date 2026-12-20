@@ -93,6 +93,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   pos : ObjPos m
   /-- The unit's table of structures and unions is the lowering's. -/
   comps : L.comps a.unit = X.P.composites
+  /-- Every block's volatile range list is empty (`InvAt.novol`), for `Lc`'s accesses (`NoVolHit`). -/
+  novol : NoVolMem m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -354,7 +356,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →
     C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') →
-    Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
+    NoVolMem m → Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
@@ -389,7 +391,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
-    Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
+    NoVolMem m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
 /-- `StepPartsAt` without the floats slice. -/
 abbrev StepParts := StepPartsAt false

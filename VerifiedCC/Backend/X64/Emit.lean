@@ -1336,11 +1336,15 @@ def Emit.frameOfSym (objs : List Obj) (s : C.Sym) : Option Bridge.FrameLayout :=
 
 /-- The flat layout of a linked program built from emitted units: symbols
 at their linked addresses, each function's frame as emission laid it
-out, the loader's stack. -/
+out, the loader's stack, and no volatile bytes: the lowering refuses
+volatile objects of static storage duration, so the units have none;
+volatile part (c), c-1c-iii, takes them from the link
+(`Target.Open.volRangesOf`) when it admits them. -/
 def Emit.layout (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) : Bridge.FlatLayout where
   symAddr s := (Emit.symName objs s).bind fun n => (L.addr n).map (·.toBitVec.toNat)
   frame := Emit.frameOfSym objs
   stackLo := st.stackLo
   top := st.top
+  vols := []
 
 end VerifiedCC.Backend.X64
