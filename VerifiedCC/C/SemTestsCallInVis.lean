@@ -138,14 +138,14 @@ def LF : Linked := { target := Target.x86_64_linux, profile := fun _ => Verified
 /-- `f`'s block, at 64, neither exposed nor shared. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := false, born := 0,
-    died := none, shared := false, kind := .function (some 0) "f", owner := .unit, volatile := [] }
+    died := none, shared := false, kind := .function (some 0) "f", owner := .unit, volatile := [], ty := .untyped }
 /-- A buffer shared with the environment, at 128, holding the bytes of a
 pointer to `f` at stride 2 (a synthetic wait state; see `ReadOK`): no 8
 consecutive bytes are the whole pointer (see `WordReach`). -/
 def bufBlk : Block :=
   { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0) (j / 2) else .int 0,
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
-    kind := .object true, owner := .unit, volatile := [] }
+    kind := .object true, owner := .unit, volatile := [], ty := .untyped }
 def mem (f : Block) : Mem :=
   { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }

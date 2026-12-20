@@ -437,7 +437,7 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       rw [Proof.Lower.statics_lit hsy] at hsb
       obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hsb
       have hlen : (srcL ps).syms.length ≤ b := List.getElem?_eq_none_iff.1 hsy
-      obtain ⟨blk, hb, hS, ha, hbo, hd⟩ := hm.strs _ x hx
+      obtain ⟨blk, hb, hS, ha, hbo, hd, -⟩ := hm.strs _ x hx
       rw [Nat.add_sub_cancel' hlen] at hb
       refine ⟨blk, hb, startBlock_lit hl halign hm (List.mem_of_getElem? hx) hb hS ha hbo hd
         (fun a h => hrev b _ blk a ?_ hb h)⟩

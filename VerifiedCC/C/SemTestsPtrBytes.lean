@@ -104,7 +104,7 @@ open VerifiedCC.C
 /-- `int x = 0`, block 0: revealed at `0x1000`, exposed when `exp`. -/
 def xBlk (exp : Bool) : Block :=
   { size := 4, align := 4, contents := fun _ => .int 0, alive := true, addr := some 0x1000,
-    exposed := exp, born := 0, died := none, volatile := [] }
+    exposed := exp, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 /-- `x` with its address not yet revealed. -/
 def xU : Block := { xBlk false with addr := none }
@@ -112,7 +112,7 @@ def xU : Block := { xBlk false with addr := none }
 /-- `int *p`, block 1, holding the bytes `c`. -/
 def pBlk (c : Nat → AByte) : Block :=
   { size := 8, align := 8, contents := c, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [] }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 /-- The bytes of `p = &x`: the 8 fragments of the pointer. -/
 def pFrags : Nat → AByte := fun i => .frag (.blk 0 0) i
@@ -133,7 +133,7 @@ def pm (x : Block) (c : Nat → AByte) : Mem :=
 /-- `int y[4]`, block 2, exposed at `0x0ff0`, just below `x`. -/
 def yBlk : Block :=
   { size := 16, align := 16, contents := fun _ => .int 0, alive := true, addr := some 0x0ff0,
-    exposed := true, born := 2, died := none, volatile := [] }
+    exposed := true, born := 2, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 /-- `x` (exposed when `ex`), `p` holding `c`, and `y` just below `x`;
 `n` is the next ambiguity identifier. -/
@@ -482,7 +482,7 @@ theorem charcopy_deref_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
 /-- `int a[2] = {0, 1}`, block 0, revealed at `0x1000`, exposed when `ex`. -/
 def aBlk (ex : Bool) : Block :=
   { size := 8, align := 4, contents := fun j => if j = 4 then .int 1 else .int 0, alive := true,
-    addr := some 0x1000, exposed := ex, born := 0, died := none, volatile := [] }
+    addr := some 0x1000, exposed := ex, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 /-- The bytes of `p = &a[1]`. -/
 def aFrags : Nat → AByte := fun i => .frag (.blk 0 4) i

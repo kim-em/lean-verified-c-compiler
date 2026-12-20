@@ -2483,7 +2483,7 @@ theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (
       Step Lx E log (.ret (.c64 one64 two64) k a (.internal (.hole []) c k' a' :: stk) m) none
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) := by
   refine ⟨?_, .retInternal (by simp [Passable, Val.Indet]) .here⟩
-  have hc : Mem.Consistent (Mem.empty.alloc 16 8 [] (localKind cdTy)).1 (fun _ => 16) := by
+  have hc : Mem.Consistent (Mem.empty.alloc 16 8 (Lx.declTy 0 cdTy) [] (localKind cdTy) .unit false).1 (fun _ => 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · by_cases h0 : b = 0
@@ -2569,7 +2569,7 @@ theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     ∃ s k' a' stk', CallStep LVC E log (.op (callFC (exI (.intConst 5))) cdTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk SemTestsVarargs.mF none
         (.stmt s k' a' stk' SemTestsVarargs.mE) ∧ a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
-  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (LVC.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((SemTestsVarargs.mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -2667,7 +2667,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     ∃ a' m', Step LC E log (.expr (.op callC cdTy [.val (.ptr (.blk 0 0)) [], .val (.c64 one64 two64) []])
         c k actC stk mF) none (.stmt cidBody.body (.endBlock [1] .stop) a' (.internal (.hole []) c k actC :: stk) m') ∧
       a'.locals "z" = some 1 := by
-  have hc : Mem.Consistent (mF.alloc 16 8 [] (localKind cdTy)).1 (fun b => if b = 0 then 8 else 16) := by
+  have hc : Mem.Consistent (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1 (fun b => if b = 0 then 8 else 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, mF] at hc⟩
     · by_cases h0 : b = 0
@@ -2681,7 +2681,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
           subst hb
           exact ⟨by decide, by decide, by decide, fun a ha => by cases ha⟩
         · simp [Mem.alloc, Mem.update, mF, h0, h1] at hb
-    · have hb0 : ∀ x bk, (mF.alloc 16 8 [] (localKind cdTy)).1.blocks x = some bk → x = 0 ∨ x = 1 := by
+    · have hb0 : ∀ x bk, (mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1.blocks x = some bk → x = 0 ∨ x = 1 := by
         intro x bk h
         by_cases h0 : x = 0
         · exact .inl h0
@@ -2697,7 +2697,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         simp only [Mem.alloc, Mem.update, mF, show (0 : Nat) ≠ 1 by decide, ↓reduceIte, Option.some.injEq] at hb'
         subst hb'; decide
       · exact absurd rfl hne
-  have hal : ((mF.alloc 16 8 [] (localKind cdTy)).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
+  have hal : ((mF.alloc 16 8 (LC.declTy 0 cdTy) [] (localKind cdTy) .unit false).1).Aligned (.blk 1 0) 8 := fun pl hc' => by
     have h := (hc'.1.1 1 _ rfl).1
     simpa [Mem.locOf] using h
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)

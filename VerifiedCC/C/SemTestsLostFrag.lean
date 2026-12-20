@@ -99,7 +99,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 /-- A live object of `n` bytes and alignment `al` holding `bytes`. -/
 def objN (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [] }
+    died := none, kind := .object true, volatile := [], owner := .unit, ty := .untyped }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef

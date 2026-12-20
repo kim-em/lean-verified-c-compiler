@@ -387,25 +387,25 @@ def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Eve
 indeterminate contents, and some placement must hold
 the memory with each new object (otherwise undefined, the C semantics'
 explicit restriction "object too large to place"). -/
-inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List SlotId →
+inductive AllocSlots (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem → List SlotId →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
-  | nil {σ m} : AllocSlots f σ m [] σ m []
+  | nil {σ m} : AllocSlots f u σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
-      AllocSlots f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
-      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 pl) →
+      AllocSlots f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots f u σ m (s :: ss) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
-inductive BindParams (f : Func) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
+inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem → List (SlotId × Sty) → List Val →
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
-  | nil {σ m} : BindParams f σ m [] [] σ m []
+  | nil {σ m} : BindParams f u σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
-        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
-      BindParams f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 pl) →
+      (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0) v
+        (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 0 m₂ →
+      BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2) m₂ ps vs σ' m' bs →
+      BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
@@ -429,7 +429,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       funcIn gs u sym = some fn → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
+      BindParams fn u (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
         (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
   /-- A call to a function of the environment: the arguments become ABI
@@ -547,12 +547,12 @@ inductive Step : State → Option Event → State → Prop
   | callUB {dst f sig args body term a stk m} : (¬ ∃ l s, CallStep R gs log a dst f sig args body term stk m l s) →
       Step (.run (.op (.call dst f sig args) :: body) term a stk m) none .wrong
   /-- New instances of a scope's slots (C11 6.2.4p6). -/
-  | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.slots m ss σ m' bs →
+  | alloc {ss body term a stk m σ m' bs} : AllocSlots a.fn a.unit a.slots m ss σ m' bs →
       Step (.run (.alloc ss :: body) term a stk m) none
         (.run body term { a with slots := σ, live := bs ++ a.live } stk m')
   /-- Slots that cannot be placed (explicit restriction). -/
   | allocUB {ss body term a stk m} : (∀ s ∈ ss, (a.fn.slotDecl s).isSome) →
-      (¬ ∃ σ m' bs, AllocSlots a.fn a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
+      (¬ ∃ σ m' bs, AllocSlots a.fn a.unit a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
   /-- The end of the lifetimes of the live instances of `ss` (C11
   6.2.4p2); each leaves the live list once (`eraseEach`). -/
   | free {ss body term a stk m} : Step (.run (.free ss :: body) term a stk m) none
@@ -612,13 +612,13 @@ inductive Step : State → Option Event → State → Prop
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
+      BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
         (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops lo w)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   /-- The environment terminates the process, after its operations (as
   the top-level caller's contract allows, when no call is pending). -/

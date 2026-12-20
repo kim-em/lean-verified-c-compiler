@@ -93,7 +93,8 @@ abbrev prAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u prDecl prBod
 
 /-- The memory at `print_rgb`'s entry from the caller's `m`: one
 `unsigned` cell, at `m.next`, holding `v`. -/
-abbrev prEntry (m : Mem) (v : Nat) : Mem := pushArgs m prBody.params.toList [(v : Int)]
+abbrev prEntry (L : Linked) (u : Nat) (m : Mem) (v : Nat) : Mem :=
+  pushArgs (L.declTy u) m prBody.params.toList [(v : Int)]
 
 /-! ### What the proof assumes -/
 
@@ -163,7 +164,7 @@ def PrintSpec (L : Linked) (E : EnvSpec) (u bp bc bh : Nat) : Prop :=
       (∀ evs m₂ (a' : Act), Writes (rgbText v) evs → a'.fn = prDecl → KeepsE m m₂ → MemOK m₂ →
         ExtInv L E u pcFty m₂ → Reach (openLTS L E) (fun c => P c.2) W Q (.ret .void .stop a' stk m₂, log ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.stmt prBody.body (.endBlock (List.range' m.next 1) .stop) (prAct u m.next) stk (prEntry m v), log)
+        (.stmt prBody.body (.endBlock (List.range' m.next 1) .stop) (prAct u m.next) stk (prEntry L u m v), log)
 
 /-- **The hypothesis `main`'s proof takes**: `print_rgb`'s specification
 holds of every link and environment with `PrLink`. -/

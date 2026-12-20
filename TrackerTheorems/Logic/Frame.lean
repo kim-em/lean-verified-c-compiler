@@ -159,7 +159,7 @@ theorem entry (h : IntParam T p n sg) {x : Int} (hx : Fits sg n x) :
 
 /-- The block of the parameter, as `BindParams` allocates it. -/
 theorem alloc (h : IntParam T p n sg) (L : Linked) (a : Act) (m : Mem) (hT : L.target = T) :
-    paramAlloc L a m p n = m.alloc n n [] (.object true) := by
+    paramAlloc L a m p n = m.alloc n n (L.declTy a.unit p.var.type) [] (.object true) .unit false := by
   subst hT
   simp only [paramAlloc, h.var.align, h.var.vol, h.var.kind_eq]
 
@@ -167,13 +167,16 @@ end IntParam
 
 /-! ### Pushed cells -/
 
-/-- An integer cell of `n` bytes pushed, holding `x`. -/
-abbrev pushCell (m : Mem) (n : Nat) (x : Int) : Mem := storeMem (m.alloc n n [] (.object true)).1 m.next n x
+/-- An integer cell of `n` bytes, of declared type `ty`, pushed, holding `x`. -/
+abbrev pushCell (m : Mem) (n : Nat) (ty : DeclTy) (x : Int) : Mem :=
+  storeMem (m.alloc n n ty [] (.object true) .unit false).1 m.next n x
 
 /-- **The entry memory of a call**: a cell per parameter, of its size,
-holding its argument, pushed in turn. -/
-def pushArgs : Mem → List Param → List Int → Mem
-  | m, p :: ps, x :: xs => pushArgs (pushCell m p.var.align x) ps xs
+holding its argument, pushed in turn, each of the declared type `dt`
+gives its parameter's type (`Linked.declTy` of the callee's unit, as
+`BindParams` gives it). -/
+def pushArgs (dt : QualType → DeclTy) : Mem → List Param → List Int → Mem
+  | m, p :: ps, x :: xs => pushArgs dt (pushCell m p.var.align (dt p.var.type) x) ps xs
   | m, _, _ => m
 
 /-- The activation `a` with the names `xs` given the blocks `b`, `b + 1`, … -/
@@ -187,15 +190,15 @@ inductive IntArgs (T : Target) : List Param → List Int → Prop
   | nil : IntArgs T [] []
   | cons {p ps x xs n sg} : IntParam T p n sg → Fits sg n x → IntArgs T ps xs → IntArgs T (p :: ps) (x :: xs)
 
-theorem pushCell_next (m : Mem) (n : Nat) (x : Int) : (pushCell m n x).next = m.next + 1 := by
+theorem pushCell_next (m : Mem) (n : Nat) (ty : DeclTy) (x : Int) : (pushCell m n ty x).next = m.next + 1 := by
   simp [pushCell, storeMem_next]
 
-theorem pushCell_blocks_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (n : Nat) (x : Int) :
-    (pushCell m n x).blocks b = m.blocks b := by
+theorem pushCell_blocks_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (n : Nat) (ty : DeclTy) (x : Int) :
+    (pushCell m n ty x).blocks b = m.blocks b := by
   simp [pushCell, storeMem_blocks_ne hb, alloc_blocks_ne hb]
 
 section
-variable {T : Target} {ps : List Param} {xs : List Int}
+variable {T : Target} {ps : List Param} {xs : List Int} {dt : QualType → DeclTy}
 
 theorem IntArgs.length (h : IntArgs T ps xs) : xs.length = ps.length := by
   induction h with
@@ -214,35 +217,35 @@ theorem IntArgs.of_all {n : Nat} {sg : Bool} :
   | _ :: _, [], _, _, hl => by simp at hl
 
 theorem pushArgs_pushed' (h : IntArgs T ps xs) :
-    ∀ {m₀ m : Mem} {k : Nat}, Pushed m₀ m k → Pushed m₀ (pushArgs m ps xs) (k + xs.length) := by
+    ∀ {m₀ m : Mem} {k : Nat}, Pushed m₀ m k → Pushed m₀ (pushArgs dt m ps xs) (k + xs.length) := by
   induction h with
   | nil => intro m₀ m k hp; exact hp
   | @cons p ps x xs n sg hp' _ _ ih =>
     intro m₀ m k hp
-    have := ih (hp.push n n [] (.object true) n x)
+    have := ih (hp.push n n (dt p.var.type) [] (.object true) n x)
     simp only [pushArgs, hp'.var.align, List.length_cons]
     rwa [show k + 1 + xs.length = k + (xs.length + 1) by omega] at this
 
 /-- **The entry memory is the caller's with a block per parameter
 pushed.** -/
-theorem pushArgs_pushed (h : IntArgs T ps xs) (m : Mem) : Pushed m (pushArgs m ps xs) xs.length := by
-  have := pushArgs_pushed' h (Pushed.refl m); rwa [Nat.zero_add] at this
+theorem pushArgs_pushed (h : IntArgs T ps xs) (m : Mem) : Pushed m (pushArgs dt m ps xs) xs.length := by
+  have := pushArgs_pushed' (dt := dt) h (Pushed.refl m); rwa [Nat.zero_add] at this
 
-theorem pushArgs_next (h : IntArgs T ps xs) (m : Mem) : (pushArgs m ps xs).next = m.next + xs.length :=
+theorem pushArgs_next (h : IntArgs T ps xs) (m : Mem) : (pushArgs dt m ps xs).next = m.next + xs.length :=
   (pushArgs_pushed h m).next
 
 theorem pushArgs_blocks_lt (h : IntArgs T ps xs) {m : Mem} {b : BlockId} (hb : b < m.next) :
-    (pushArgs m ps xs).blocks b = m.blocks b :=
+    (pushArgs dt m ps xs).blocks b = m.blocks b :=
   (pushArgs_pushed h m).old b hb
 
 theorem pushArgs_cellVal_lt (h : IntArgs T ps xs) {m : Mem} {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool)
-    (al : Nat) : cellVal (pushArgs m ps xs) b n s al = cellVal m b n s al := by
+    (al : Nat) : cellVal (pushArgs dt m ps xs) b n s al = cellVal m b n s al := by
   simp only [cellVal, pushArgs_blocks_lt h hb]
 
 /-- **The parameters' cells hold the arguments.** -/
 theorem pushArgs_cell (h : IntArgs T ps xs) :
     ∀ (m : Mem) (i : Nat) (hi : i < xs.length) {n : Nat} {sg : Bool}, IntParam T (ps[i]'(h.length ▸ hi)) n sg →
-      cellVal (pushArgs m ps xs) (m.next + i) n sg n = some xs[i] := by
+      cellVal (pushArgs dt m ps xs) (m.next + i) n sg n = some xs[i] := by
   induction h with
   | nil => intro m i hi; simp at hi
   | @cons p ps x xs n₀ sg₀ hp hx hr ih =>
@@ -255,7 +258,7 @@ theorem pushArgs_cell (h : IntArgs T ps xs) :
         cellVal_storeMem' (cellAt_alloc hp.var.pos (Nat.le_refl _) (Nat.dvd_refl _) hp.var.pos), hp.var.wrap hx]
     | succ i =>
       simp only [pushArgs, List.getElem_cons_succ]
-      rw [show m.next + (i + 1) = (pushCell m p.var.align x).next + i by rw [pushCell_next]; bomega]
+      rw [show m.next + (i + 1) = (pushCell m p.var.align (dt p.var.type) x).next + i by rw [pushCell_next]; bomega]
       exact ih _ i (by simp at hi; omega) hpi
 end
 
@@ -355,12 +358,12 @@ section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
 /-- An allocation of an integer object of `n` bytes, placed at `X`. -/
-theorem CallSlot.alloc (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n = 0) (o : Owner) (rl : Bool) :
-    CallSlot (m.alloc n n [] (.object true) o rl).1 (plAt m pl X) (X + 8) := by
+theorem CallSlot.alloc (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n = 0) (ty : DeclTy) (o : Owner) (rl : Bool) :
+    CallSlot (m.alloc n n ty [] (.object true) o rl).1 (plAt m pl X) (X + 8) := by
   have hle : n ≤ 8 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h8)
   have hXn : X % n = 0 := Nat.mod_eq_zero_of_dvd
     (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h8) (Nat.dvd_of_mod_eq_zero h.align))
-  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := n) (k := .object true) (vr := []) (o := o) (rl := rl)
+  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := n) (ty := ty) (k := .object true) (vr := []) (o := o) (rl := rl)
     h.cons h.fresh h.clocked h.below h.consBelow (Nat.le_refl _) hXn h.pos (by unfold addrBound; omega)
   exact ⟨hc, fresh_alloc h.fresh, clocked_alloc h.clocked, below_mono hb (by omega),
     (consBelow_alloc h.consBelow).mono (by rw [alloc_next]; bomega), by have := h.align; omega, by omega⟩
@@ -369,20 +372,20 @@ theorem CallSlot.store (h : CallSlot m pl X) (b : BlockId) (n : Nat) (v : Int) :
   ⟨consistent_storeMem h.cons _ _ _, fresh_storeMem h.fresh _ _ _, clocked_storeMem h.clocked _ _ _,
     below_storeMem h.below _ _ _, by rw [storeMem_next]; exact consBelow_storeMem h.consBelow _ _ _, h.align, h.pos⟩
 
-theorem CallSlot.push (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n = 0) (x : Int) :
-    CallSlot (pushCell m n x) (plAt m pl X) (X + 8) :=
-  (h.alloc hn h8 .unit false).store _ _ _
+theorem CallSlot.push (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n = 0) (ty : DeclTy) (x : Int) :
+    CallSlot (pushCell m n ty x) (plAt m pl X) (X + 8) :=
+  (h.alloc hn h8 ty .unit false).store _ _ _
 
 /-- **The entry memory's slot**, 8 bytes per parameter on, its placement
 agreeing with `pl` below `m.next`. -/
-theorem CallSlot.pushArgs {T : Target} {ps : List Param} {xs : List Int} (hargs : IntArgs T ps xs) :
+theorem CallSlot.pushArgs {T : Target} {ps : List Param} {xs : List Int} {dt : QualType → DeclTy} (hargs : IntArgs T ps xs) :
     ∀ {m : Mem} {pl : BlockId → Nat} {X : Nat}, CallSlot m pl X →
-      ∃ pl', CallSlot (VerifiedCC.Logic.pushArgs m ps xs) pl' (X + 8 * xs.length) ∧ ∀ b, b < m.next → pl' b = pl b := by
+      ∃ pl', CallSlot (VerifiedCC.Logic.pushArgs dt m ps xs) pl' (X + 8 * xs.length) ∧ ∀ b, b < m.next → pl' b = pl b := by
   induction hargs with
   | nil => intro m pl X h; exact ⟨pl, by simpa [VerifiedCC.Logic.pushArgs] using h, fun _ _ => rfl⟩
   | @cons p ps x xs n sg hp _ _ ih =>
     intro m pl X h
-    obtain ⟨pl', h', hag⟩ := ih (h.push hp.var.pos hp.var.dvd x)
+    obtain ⟨pl', h', hag⟩ := ih (h.push hp.var.pos hp.var.dvd (dt p.var.type) x)
     refine ⟨pl', ?_, fun b hb => ?_⟩
     · simp only [VerifiedCC.Logic.pushArgs, hp.var.align, List.length_cons]
       rwa [show X + 8 * (xs.length + 1) = X + 8 + 8 * xs.length by omega]
@@ -398,24 +401,24 @@ variable {L : Linked}
 argument, at the next blocks. -/
 theorem bindParams_ints {ps : List Param} {xs : List Int} (h : IntArgs L.target ps xs) :
     ∀ {a : Act} {m : Mem} {pl : BlockId → Nat} {X : Nat}, CallSlot m pl X →
-      BindParams L a m ps (xs.map .int) (bindFrom a (ps.map (·.var.name)) m.next) (pushArgs m ps xs)
+      BindParams L a m ps (xs.map .int) (bindFrom a (ps.map (·.var.name)) m.next) (pushArgs (L.declTy a.unit) m ps xs)
         (List.range' m.next xs.length) := by
   induction h with
   | nil => intro a m pl X _; exact .nil
   | @cons p ps x xs n sg hp hx _ ih =>
     intro a m pl X hs
-    have hrest := ih (a := a.bind p.var.name m.next) (hs.push hp.var.pos hp.var.dvd x)
+    have hrest := ih (a := a.bind p.var.name m.next) (hs.push hp.var.pos hp.var.dvd (L.declTy a.unit p.var.type) x)
     rw [pushCell_next] at hrest
     simp only [List.map_cons, pushArgs, bindFrom, List.length_cons, List.range'_succ, hp.var.align]
     refine bindParams_cons_int_exists hp.var.size hp.var.access (hp.entry hx) ?_ ?_ ?_
     · rw [hp.alloc L a m rfl]; exact cellAt_alloc hp.var.pos (Nat.le_refl _) (Nat.dvd_refl _) hp.var.pos
-    · rw [hp.alloc L a m rfl]; exact ⟨_, (hs.alloc hp.var.pos hp.var.dvd .unit false).cons⟩
+    · rw [hp.alloc L a m rfl]; exact ⟨_, (hs.alloc hp.var.pos hp.var.dvd _ .unit false).cons⟩
     · rw [hp.alloc L a m rfl]; exact hrest
 
 /-- **The only binding of integer parameters** is `bindParams_ints`'s. -/
 theorem bindParams_ints_inv {ps : List Param} {xs : List Int} (h : IntArgs L.target ps xs) :
     ∀ {a : Act} {m : Mem} {a' : Act} {m' : Mem} {bs : List BlockId}, BindParams L a m ps (xs.map .int) a' m' bs →
-      bs = List.range' m.next xs.length ∧ a' = bindFrom a (ps.map (·.var.name)) m.next ∧ m' = pushArgs m ps xs := by
+      bs = List.range' m.next xs.length ∧ a' = bindFrom a (ps.map (·.var.name)) m.next ∧ m' = pushArgs (L.declTy a.unit) m ps xs := by
   induction h with
   | nil => intro a m a' m' bs hb; cases hb; exact ⟨rfl, rfl, rfl⟩
   | @cons p ps x xs n sg hp hx _ ih =>
@@ -433,8 +436,8 @@ namespace Pushed
 
 /-- One more block allocated, of any kind, owner and register-likeness
 (a local's). -/
-theorem alloc {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (vr : List (Nat × Nat)) (kd : BlockKind)
-    (o : Owner) (rl : Bool) : Pushed m (m'.alloc size align vr kd o rl).1 (k + 1) where
+theorem alloc {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind)
+    (o : Owner) (rl : Bool) : Pushed m (m'.alloc size align ty vr kd o rl).1 (k + 1) where
   next := by rw [alloc_next, h.next]; bomega
   clock := by simp only [Mem.alloc, Mem.update, h.clock]; bomega
   old b hb := by
@@ -513,18 +516,18 @@ theorem allocLocals_ints : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
   | [], a, m, pl, X, _, hs => ⟨m, .nil, Pushed.refl m, fun i hi => by simp at hi, pl, by simpa using hs, fun _ _ => rfl⟩
   | x :: xs, a, m, pl, X, hx, hs => by
     obtain ⟨lv, n, sg, hlv, hi⟩ := hx x (by simp)
-    have hal : m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type)
-        (localKind lv.type) (regLike := regLikeIn a.body lv) =
-        m.alloc n n [] (.object true) .unit (regLikeIn a.body lv) := by
+    have hal : m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type)
+        (localKind lv.type) .unit (regLikeIn a.body lv) =
+        m.alloc n n (L.declTy a.unit lv.type) [] (.object true) .unit (regLikeIn a.body lv) := by
       rw [hi.align_eq, hi.vol, hi.kind_eq]
-    have hs₁ := hs.alloc hi.pos hi.dvd .unit (regLikeIn a.body lv)
+    have hs₁ := hs.alloc hi.pos hi.dvd (L.declTy a.unit lv.type) .unit (regLikeIn a.body lv)
     obtain ⟨m', hal', hp', hc', pl', hs', hag'⟩ := allocLocals_ints (xs := xs) (a := a.bind x m.next)
       (fun y hy => by simpa using hx y (by simp [hy])) hs₁
     refine ⟨m', ?_, ?_, fun i hi' lv' n' sg' hlv' hi'' => ?_, pl', ?_, fun b hb => ?_⟩
     · show AllocLocals L a m (x :: xs) _ m' (m.next :: List.range' (m.next + 1) xs.length)
       refine AllocLocals.cons hlv (hi.objSize _) (by rw [hal]; exact ⟨_, hs₁.cons⟩) ?_
       rw [hal]; exact hal'
-    · have := (Pushed.refl m).alloc n n [] (.object true) .unit (regLikeIn a.body lv)
+    · have := (Pushed.refl m).alloc n n (L.declTy a.unit lv.type) [] (.object true) .unit (regLikeIn a.body lv)
       have := this.trans hp'
       rwa [Nat.zero_add, Nat.add_comm] at this
     · cases i with
@@ -532,7 +535,7 @@ theorem allocLocals_ints : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
         simp only [List.getElem_cons_zero] at hlv'
         rw [hlv] at hlv'; cases hlv'
         obtain ⟨rfl, -⟩ := hi''.unique hi
-        obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
+        obtain ⟨blk, hblk, hok⟩ := cellAt_alloc (m := m) (ty := L.declTy a.unit lv.type) (owner := .unit) (rl := regLikeIn a.body lv) hi.pos
           (Nat.le_refl _) (Nat.dvd_refl _) hi.pos
         exact ⟨blk, by rw [Nat.add_zero, hp'.old _ (by rw [alloc_next]; bomega), hblk], hok⟩
       | succ i =>

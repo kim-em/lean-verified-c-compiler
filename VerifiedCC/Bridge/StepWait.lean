@@ -668,8 +668,8 @@ theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
 
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
-theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind)
-    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al vol kind owner rl).1 :=
+theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (ty : DeclTy) (vol : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al ty vol kind owner rl).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
@@ -731,10 +731,10 @@ theorem mod_sub {a b k : Nat} (ha : a % k = 0) (hb : b % k = 0) (_hle : b ≤ a)
 
 /-- **Binding parameters**: the source's allocations and stores of the
 parameters are the flat machine's writes to the frame's slots. -/
-theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
+theorem bindParams_sim {u : Nat} (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
     (hbase : FL.stackLo + fl.size ≤ base) (hb16 : base % 16 = 0) (htop : base ≤ FL.top) (h64 : FL.top ≤ Mem.addrBound)
     (hlo : 16 ≤ FL.stackLo) :
-    ∀ {σ m ps svs σ' m' bs}, BindParams fn σ m ps svs σ' m' bs →
+    ∀ {σ m ps svs σ' m' bs}, BindParams fn u σ m ps svs σ' m' bs →
       ∀ {ta : TA} {f : FMem} {fvs : List FVal} {f' : FMem}, MemInv ta m f → StackMapped FL f →
         (ps.map (·.1)).Nodup →
         (∀ p ∈ ps, ∀ d o, fn.slotDecl p.1 = some d → fl.slotOff p.1 = some o →
@@ -783,15 +783,15 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (ty := fn.tables.declTy u d.type) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
-      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit (rl := false)
-      have hblk₀ : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := false)
+      have hk₀ := Kept.alloc hI d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := false)
+      have hblk₀ : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 (.blk m.next 0) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align d.volatile (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -807,7 +807,7 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         by_cases hbb : b = m.next
         · exact .inl hbb
         · refine .inr ⟨hbb, ?_⟩
-          cases ha : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks b with
+          cases ha : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.blocks b with
           | none => rw [hkS.gone b ha] at h; cases h
           | some blka =>
             obtain ⟨blk', h', f1, -, f3, -, -, -⟩ := hkS.kept b blka ha
@@ -1487,7 +1487,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inl ⟨u, fn, hct, h⟩))⟩)
   have hbr : ¬ m₁.EnvMeets lo top := fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inr h))⟩)
   obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs
   · obtain ⟨σ, m₃, bs, hB⟩ := hB
     exact .inr ⟨_, .inr (.inl rfl), plus1 (.callIn hc hct hops hoal hB heb hbr)⟩
   · exact .inr ⟨_, .inr (.inl rfl), plus1 (.callInUB hc hct hops hoal hB hbr)⟩
@@ -1534,7 +1534,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
   obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim (ts := fn.abiParams) hI₁ (by rw [Cfg.Func.abiParams_ty]; exact hargs)
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params svs σ m₃ bs
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params svs σ m₃ bs
   case neg =>
     refine .inr ⟨_, .inl ?_, plus1 (.callInUB hc hct hops hoal hB hbr)⟩
     exact ⟨_, .refl _, .inl trivial⟩

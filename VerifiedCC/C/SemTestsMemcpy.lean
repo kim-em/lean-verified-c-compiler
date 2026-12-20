@@ -93,7 +93,7 @@ def srcBytes (j : Nat) : AByte := if j < 8 then .frag (.blk 2 0) j else if j = 8
 /-- A live object of 16 bytes holding `bytes`, writable or not. -/
 def obj16 (bytes : Nat → AByte) (w : Bool := true) (vol : List (Nat × Nat) := []) : Block :=
   { size := 16, align := 8, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object w, volatile := vol }
+    died := none, kind := .object w, volatile := vol, owner := .unit, ty := .untyped }
 
 /-- Block 0 the source, block 1 the destination (zeros), block 2 the
 object the copied pointer points to (writable when `upW`). -/

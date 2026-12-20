@@ -85,6 +85,9 @@ structure Func where
   name : SymRef
   sig : Sig
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
   /-- At entry the parameter slots are allocated and hold the arguments,
   as for `Lc`. -/
   params : List (SlotId × Sty)

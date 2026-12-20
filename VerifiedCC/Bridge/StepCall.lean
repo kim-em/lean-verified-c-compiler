@@ -100,7 +100,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
-    (hbp : BindParams fn (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
+    (hbp : BindParams fn u (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
     (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
       (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)

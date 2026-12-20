@@ -260,6 +260,9 @@ structure Func where
   sig : Sig
   /-- Every automatic object: parameters and block-scope objects. -/
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
   /-- The parameters' slots, in order, with their types. -/
   params : List (SlotId × Sty)
   body : Stmt

@@ -101,11 +101,11 @@ theorem consistent_free {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) 
 def plAt (m : Mem) (pl : BlockId → Nat) (X : Nat) : BlockId → Nat := fun b => if b = m.next then X else pl b
 
 /-- **An allocation at `X`**, above the live blocks. -/
-theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size align : Nat} {vr : List (Nat × Nat)}
+theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)}
     {k : BlockKind} {o : Owner} {rl : Bool} (hc : Consistent m pl) (hf : Mem.Fresh m) (hcl : Clocked m)
     (hbl : Below m pl X) (hcons : ConsBelow m N) (hN : N ≤ m.next) (hX : X % align = 0) (hX0 : 0 < X)
     (hfit : align + size ≤ addrBound) :
-    Consistent (m.alloc size align vr k o rl).1 (plAt m pl X) ∧ Below (m.alloc size align vr k o rl).1 (plAt m pl X) (X + size) := by
+    Consistent (m.alloc size align ty vr k o rl).1 (plAt m pl X) ∧ Below (m.alloc size align ty vr k o rl).1 (plAt m pl X) (X + size) := by
   refine ⟨TrackerTheorems.Place.alloc_consistent_at hc hf hX hX0 hfit (fun b blk hb ho => ?_) (fun c hcm x => ?_), ?_⟩
   · rcases ho with hd | ⟨d, hd, hlt⟩
     · exact .inr (hbl b blk hb hd)
@@ -120,8 +120,8 @@ theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size al
 
 /-! ### What steps keep -/
 
-theorem clocked_alloc {m : Mem} (h : Clocked m) {size align vr k o rl} :
-    Clocked (m.alloc size align vr k o rl).1 := by
+theorem clocked_alloc {m : Mem} (h : Clocked m) {size align ty vr k o rl} :
+    Clocked (m.alloc size align ty vr k o rl).1 := by
   intro b blk d hb hd
   simp only [Mem.alloc, Mem.update] at hb ⊢
   split at hb
@@ -146,7 +146,7 @@ theorem clocked_free {m : Mem} (h : Clocked m) {b : BlockId} {blk : Block} : Clo
   · cases hb; cases hd; omega
   · have := h b' blk' d hb hd; omega
 
-theorem fresh_alloc {m : Mem} (h : Mem.Fresh m) {size align vr k o rl} : Mem.Fresh (m.alloc size align vr k o rl).1 := by
+theorem fresh_alloc {m : Mem} (h : Mem.Fresh m) {size align ty vr k o rl} : Mem.Fresh (m.alloc size align ty vr k o rl).1 := by
   intro b hb
   simp only [Mem.alloc, Mem.update] at hb ⊢
   rw [ite_eq_right_iff.mpr (fun e => absurd e (by bomega))]; exact h b (by bomega)
@@ -165,8 +165,8 @@ theorem fresh_storeMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (n : Nat) (v : 
   rw [storeMem_next] at hb
   exact storeMem_blocks_eq m b n v (h b' hb)
 
-theorem consBelow_alloc {m : Mem} {N : Nat} (h : ConsBelow m N) {size align vr k o rl} :
-    ConsBelow (m.alloc size align vr k o rl).1 N := fun c hc => h c (by simpa [Mem.alloc, Mem.update] using hc)
+theorem consBelow_alloc {m : Mem} {N : Nat} (h : ConsBelow m N) {size align ty vr k o rl} :
+    ConsBelow (m.alloc size align ty vr k o rl).1 N := fun c hc => h c (by simpa [Mem.alloc, Mem.update] using hc)
 
 theorem consBelow_storeMem {m : Mem} {N : Nat} (h : ConsBelow m N) (b : BlockId) (n : Nat) (v : Int) :
     ConsBelow (storeMem m b n v) N := by
@@ -212,12 +212,12 @@ theorem Keeps.below {m m₂ : Mem} {pl pl₂ : BlockId → Nat} {X : Nat} (hk : 
 
 /-- The callee's parameter block dies at the return, keeping a consistent
 placement. -/
-theorem Keeps.call_consistent {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat}
-    {x : Int} {pl : BlockId → Nat} (h : Keeps (storeMem (m.alloc size align vr kd).1 m.next n x) m₂)
+theorem Keeps.call_consistent {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat}
+    {x : Int} {pl : BlockId → Nat} (h : Keeps (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x) m₂)
     (hc : Consistent m₂ pl) : Consistent (m₂.freeAll [m.next]) pl := by
-  have hn₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).next = m.next + 1 := by
+  have hn₁ : (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).next = m.next + 1 := by
     simp [storeMem, Mem.alloc, Mem.update]
-  obtain ⟨blk, hblk, hdn⟩ : ∃ blk, (storeMem (m.alloc size align vr kd).1 m.next n x).blocks m.next = some blk ∧
+  obtain ⟨blk, hblk, hdn⟩ : ∃ blk, (storeMem (m.alloc size align ty vr kd .unit false).1 m.next n x).blocks m.next = some blk ∧
       blk.died = none := by
     simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes]
   have hb₂ : m₂.blocks m.next = some blk := by rw [h.old _ (by rw [hn₁]; bomega)]; exact hblk

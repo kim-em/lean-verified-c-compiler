@@ -127,11 +127,11 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           NewIn.trans (NewIn.none_of hk.gone) hp hle hn, fun gs FL H hg hH => hH' gs FL H hg (hH.keeps hk)⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 [] (.object true) .envHeap).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 [] (.object true) .envHeap) := by
+    let m₀ := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown [] (.object true) .envHeap false) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       have hclear : Clear ta m x (x + n) := by
@@ -158,19 +158,19 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) (rl := false) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 [] (.object true) .envHeap (rl := false)
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) Q := by
+      have hext₀ := hI.memExt_alloc x n 1 .unknown [] (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) Q := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
         · simp [exposeM, m₀, alloc_blocks, hbb] at h
           simp [extTa, hbb] at hta
           exact hc b blk a h hal hadd hta i hi
-      have hp₁ : Persist m (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true) :=
+      have hp₁ : Persist m (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) :=
         ⟨fun b blk hb => by
           have hne := hI.ne_next hb
           exact ⟨blk, by simp [exposeM, m₀, alloc_blocks, hne, hb], rfl, rfl, rfl, rfl, id, fun _ => rfl⟩⟩
-      have hn₁ : NewIn (extTa ta m.next x) m (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true)
+      have hn₁ : NewIn (extTa ta m.next x) m (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true)
           (fun x => O x ∨ A x) := by
         intro b blk' hnb h'
         by_cases hbb : b = m.next
@@ -180,10 +180,10 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           have hi' : i < n := by simpa [newBlock] using hi
           exact fun h => h.elim (hfree i hi').1 (hnA i hi')
         · simp [exposeM, m₀, alloc_blocks, hbb, hnb] at h'
-      have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 [] (.object true) .envHeap).flags (some x) true true)
+      have hext₁ := hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown [] (.object true) .envHeap false).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))
       have hH₁ : ∀ (gs : List IR.Cfg.Unit) (FL : FlatLayout) (H : Heap), (∀ y, InSym gs FL y → A y) → HeapInv gs FL ta m H →
-          HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 [] (.object true) .envHeap) x true)
+          HeapInv gs FL (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true)
           ((x, x + n) :: H) := by
         intro gs FL H hg hH
         refine ⟨fun b blk' x' hb hal hown hta => ?_, fun b blk' x' hb hal ho hown hta i hi => ?_,

@@ -3257,7 +3257,7 @@ initialiser, shared at `0x1000`. -/
 def pBlk : Block :=
   { size := 8, align := 8, contents := fun i => (List.replicate 8 (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [] }
+    owner := .unit, volatile := [], ty := LP'.declTy 0 pW.type }
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -3270,12 +3270,12 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
     · cases h
-      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide), rfl, rfl, rfl⟩
+      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢
@@ -3283,6 +3283,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h
     rcases b with _ | b <;> simp [mP] at h
     subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
@@ -3509,7 +3510,7 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true,
     addr := if s.unit.isNone then some (4096 * (b + 1)) else none, exposed := s.unit.isNone, born := 0,
     died := none, shared := s.unit.isNone, kind := .function ((L.funDefs s).head?.map (·.1)) s.name, owner := .unit,
-    volatile := [] }
+    volatile := [], ty := .untyped }
 
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=
@@ -3530,10 +3531,10 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
-    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; simp [startMem, hstr] at h1 h2; omega
   · intro b h; simp only [startMem] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h
@@ -3556,6 +3557,7 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     simp only [symBlk]; cases s.unit <;> rfl
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
 
 theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
     (hn : m.next < 1000) (hs : n ≤ 4096) (ha : 4096 % al = 0) (hA : a = 4096 * (m.next + 1)) :

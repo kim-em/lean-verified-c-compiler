@@ -61,27 +61,27 @@ block live and private. -/
 structure PrInv (L : Linked) (E : EnvSpec) (u : Nat) (m : Mem) (v j : Nat) (M : Mem) : Prop where
   ok : MemOK M
   ext : ExtInv L E u pcFty M
-  pe : PushedE (prEntry m v) M 1
+  pe : PushedE (prEntry L u m v) M 1
   ci : cellVal M (m.next + 1) 4 true 4 = some (20 - 4 * (j : Int))
   iblk : ∃ blk, M.blocks (m.next + 1) = some blk ∧ blk.alive = true ∧ blk.shared = false
 
 /-- The facts of the entry memory the proof uses. -/
-structure PrEntryOK (m : Mem) (v : Nat) : Prop where
-  pushed : Pushed m (prEntry m v) 1
-  cv : cellVal (prEntry m v) m.next 4 false 4 = some (v : Int)
-  vblk : ∃ blk, (prEntry m v).blocks m.next = some blk ∧ blk.alive = true
+structure PrEntryOK (L : Linked) (u : Nat) (m : Mem) (v : Nat) : Prop where
+  pushed : Pushed m (prEntry L u m v) 1
+  cv : cellVal (prEntry L u m v) m.next 4 false 4 = some (v : Int)
+  vblk : ∃ blk, (prEntry L u m v).blocks m.next = some blk ∧ blk.alive = true
 
 section
 variable {L : Linked} {E : EnvSpec} {u : Nat} {m : Mem} {v j : Nat} {M : Mem}
 
-theorem PrInv.old (h : PrInv L E u m v j M) (he : PrEntryOK m v) {b : BlockId} (hb : b < m.next) :
+theorem PrInv.old (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) {b : BlockId} (hb : b < m.next) :
     M.blocks b = m.blocks b := by
   rw [h.pe.old (b := b) (by rw [he.pushed.next]; bomega), he.pushed.old b hb]
 
-theorem PrInv.cv (h : PrInv L E u m v j M) (he : PrEntryOK m v) : cellVal M m.next 4 false 4 = some (v : Int) := by
+theorem PrInv.cv (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) : cellVal M m.next 4 false 4 = some (v : Int) := by
   rw [← he.cv]; simp only [cellVal, h.pe.old (b := m.next) (by rw [he.pushed.next]; bomega)]
 
-theorem PrInv.blocks (h : PrInv L E u m v j M) (he : PrEntryOK m v) (hf : VerifiedCC.Logic.Mem.Fresh m)
+theorem PrInv.blocks (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) (hf : VerifiedCC.Logic.Mem.Fresh m)
     {bp bc bh : Nat} (hb : PrBlocks u bp bc bh m) : PrBlocks u bp bc bh M := by
   have hlt : ∀ {b blk}, m.blocks b = some blk → b < m.next := fun hb =>
     Nat.lt_of_not_le fun h' => by rw [hf _ h'] at hb; cases hb
@@ -91,7 +91,7 @@ theorem PrInv.blocks (h : PrInv L E u m v j M) (he : PrEntryOK m v) (hf : Verifi
 
 /-- **A pass**: the call of `putchar`, whose definition it may fix, then
 `i -= 4`. -/
-theorem PrInv.step (h : PrInv L E u m v j M) (he : PrEntryOK m v) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
+theorem PrInv.step (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int x] hh t knr) (hj : j ≤ 5) :
     PrInv L E u m v (j + 1) (storeMem (M.bindExt "putchar" hh t knr) (m.next + 1) 4 (20 - 4 * ((j + 1 : Nat) : Int)))
     where
@@ -119,7 +119,7 @@ variable {L : Linked} {E : EnvSpec} {u bp bc bh : Nat} {P : List Event → Prop}
 `putchar` for the rest of `rgbText v`, or the environment idles or
 breaks its contract during one; then the continuation `hk` goes on. -/
 theorem loop_spec (hL : PrLink L E u bp bc bh) (hW : ∀ c, PutW c → W c) {m : Mem} {v : Nat}
-    (hf : VerifiedCC.Logic.Mem.Fresh m) (he : PrEntryOK m v) (hb : PrBlocks u bp bc bh m) {stk : List Frame}
+    (hf : VerifiedCC.Logic.Mem.Fresh m) (he : PrEntryOK L u m v) (hb : PrBlocks u bp bc bh m) {stk : List Frame}
     {K : Cont} {gnT gT : QualType} {lc ls ld : List SrcPos} {d e f : SrcPos} (log : List Event)
     (hP : ∀ p, WritesPre (rgbText v) p → P (log ++ p))
     (hk : ∀ evs M, Writes (rgbText v) evs → PrInv L E u m v 6 M →
@@ -195,15 +195,15 @@ end
 section
 variable {L : Linked} {E : EnvSpec} {u bp bc bh : Nat}
 
-theorem prEntryOK {m : Mem} {v : Nat} (hT : L.target = Target.x86_64_linux) (hv : v < 2 ^ 32) : PrEntryOK m v := by
+theorem prEntryOK {m : Mem} {v : Nat} (hT : L.target = Target.x86_64_linux) (hv : v < 2 ^ 32) : PrEntryOK L u m v := by
   have hargs : IntArgs L.target prBody.params.toList [(v : Int)] := by
     rw [prBody_params]; exact .cons (prParam_int hT) (fits_unsigned (by simpa using hv)) .nil
   refine ⟨pushArgs_pushed hargs m, ?_, ?_⟩
-  · have := pushArgs_cell hargs m 0 (by simp) (n := 4) (sg := false) (prParam_int hT)
+  · have := pushArgs_cell (dt := L.declTy u) hargs m 0 (by simp) (n := 4) (sg := false) (prParam_int hT)
     simpa using this
   · simp [prEntry, prBody_params, pushArgs, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
-theorem prEntry_eq (m : Mem) (v : Nat) : prEntry m v = pushCell m 4 (v : Int) := by
+theorem prEntry_eq (m : Mem) (v : Nat) : prEntry L u m v = pushCell m 4 (L.declTy u prParam.var.type) (v : Int) := by
   simp only [prEntry, prBody_params, pushArgs]; rfl
 
 /-- **`print_rgb`'s body makes the calls of `putchar` for `rgbText v`**
@@ -215,16 +215,16 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
   obtain ⟨d₀, hd₀⟩ := hL.d₀
   obtain ⟨fnT, pT, gnT, gT, lc, ls, ld, a, b, c, d, e, f, p, q, r, w, hbody⟩ := prBody_body
   rw [hbody]
-  have he := prEntryOK (L := L) (m := m) hT hv
-  have hnE : (prEntry m v).next = m.next + 1 := by rw [he.pushed.next]
-  have hokE : MemOK (prEntry m v) := by
+  have he := prEntryOK (L := L) (u := u) (m := m) hT hv
+  have hnE : (prEntry L u m v).next = m.next + 1 := by rw [he.pushed.next]
+  have hokE : MemOK (prEntry L u m v) := by
     rw [prEntry_eq]
     exact (hok.alloc (by decide) (by decide)).storeMem (fun blk hb => by
       simp [Mem.alloc, Mem.update] at hb; rw [← hb]) 4 _
-  have hextE : ExtInv L E u pcFty (prEntry m v) := hext.of_ext he.pushed.ext
+  have hextE : ExtInv L E u pcFty (prEntry L u m v) := hext.of_ext he.pushed.ext
   have hP₀ : P log := by simpa using hP [] ⟨[], rgbText v, [], rfl, .nil, .inl rfl⟩
   -- The block: `i` allocated.
-  have hok₁ : MemOK (iAlloc L u (prEntry m v)).1 := by
+  have hok₁ : MemOK (iAlloc L u (prEntry L u m v)).1 := by
     rw [iAlloc_eq hT]; exact hokE.alloc (by decide) (by decide)
   refine reach_of_rule (exec_block (allocLocals_pr hT (b := m.next) hok₁.minv.consistent)) hP₀ ?_
   rw [hnE]
@@ -233,10 +233,10 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
   refine Exec.reach (exec_initNone_post (prBodyAct_i u m.next) (prBodyAct_localVar u m.next)
     (by rw [prLV_type]; rfl) (by rw [prLV_type, hT]; rfl)) hP₀ ?_
   rintro _ ⟨M₂, hr, rfl⟩
-  have hpe₁ : PushedE (prEntry m v) (iAlloc L u (prEntry m v)).1 1 := by
-    rw [iAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _)
-  have hpe₂ : PushedE (prEntry m v) M₂ 1 := hpe₁.resetOf (by rw [hnE]; exact Nat.le_refl _) hr
-  have hblk₁ : ∃ blk, (iAlloc L u (prEntry m v)).1.blocks (m.next + 1) = some blk ∧ blk.alive = true ∧
+  have hpe₁ : PushedE (prEntry L u m v) (iAlloc L u (prEntry L u m v)).1 1 := by
+    rw [iAlloc_eq hT]; exact PushedE.of_pushed ((Pushed.refl _).alloc _ _ _ _ _ _ _)
+  have hpe₂ : PushedE (prEntry L u m v) M₂ 1 := hpe₁.resetOf (by rw [hnE]; exact Nat.le_refl _) hr
+  have hblk₁ : ∃ blk, (iAlloc L u (prEntry L u m v)).1.blocks (m.next + 1) = some blk ∧ blk.alive = true ∧
       blk.shared = false := by
     rw [iAlloc_eq hT, ← hnE]; simp [Mem.alloc, Mem.update]
   obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := hblk₁

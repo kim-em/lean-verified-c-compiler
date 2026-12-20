@@ -809,9 +809,9 @@ theorem mXA_update (xb xb' : Block) : (mXA xb).update 0 xb' = mXA xb' := by
 
 /-- After allocating and assigning `add`'s parameters. -/
 def m1X (xb : Block) : Mem :=
-  ((mXA xb).alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+  ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 def m2X (xb : Block) : Mem :=
-  ((m1X xb).alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+  ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` with its operands evaluated. -/
 def callE : RExpr := .op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
@@ -850,13 +850,13 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
     ∃ a' m' bs, Step L2 E log (.expr (.op plusNode intTy [k₀, callE]) c k actA stk (mXA xb)) none
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op plusNode intTy [k₀, .hole []]) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
-  have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
+  have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (plus_call_no_conflict k₀ hk₀) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add")
@@ -882,13 +882,13 @@ theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame
     ∃ a' m' bs, Step L2 E log (.expr (.pend st (.op plusNode intTy [k₀, callE])) c k actA stk (mXA xb)) none
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.pend st (.op plusNode intTy [k₀, .hole []])) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
-  have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have h₁ := small_alloc (mXA xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
+  have h₂ := small_alloc (m1X xb) 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 (L2.declTy 1 (VerifiedCC.C.SemTests.param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (fun ⟨_, _, _, _, _, hp, hc⟩ => by

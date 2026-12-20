@@ -278,7 +278,7 @@ theorem initMem_died (hm : InitMem L m) {b : Nat} {blk : Block} (hb : m.blocks b
   · obtain ⟨blk₀, hb₀, -, -, -, hd⟩ := hm.blocks b _ (List.getElem?_eq_getElem h1)
     rw [hb] at hb₀; cases hb₀; exact hd
   by_cases h2 : b < L.syms.length + L.strs.length
-  · obtain ⟨blk₀, hb₀, -, -, -, hd⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
+  · obtain ⟨blk₀, hb₀, -, -, -, hd, -⟩ := hm.strs (b - L.syms.length) _ (List.getElem?_eq_getElem (by omega))
     rw [show L.syms.length + (b - L.syms.length) = b by omega, hb] at hb₀; cases hb₀; exact hd
   have hlt : b < m.next := Nat.lt_of_not_le fun h => by rw [hm.noOther b h] at hb; cases hb
   obtain ⟨blk₀, hb₀, hst⟩ := hm.envStatic b (by omega) hlt

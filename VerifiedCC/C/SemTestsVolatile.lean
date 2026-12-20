@@ -42,7 +42,7 @@ exposed or shared), with the bytes `contents`: a volatile object
 (`Block.volatile`). -/
 def blk (size : Nat) (contents : Nat → AByte := zeros) : Block :=
   { size, align := 4, contents, alive := true, addr := some 16, exposed := false, born := 0,
-    died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit }
+    died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit, ty := .untyped }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
   { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -190,11 +190,11 @@ def vptrTy : QualType := .mk (.pointer intTy) { volatile := true } none
 
 def blkP : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk 1 0) i, alive := true, addr := some 16,
-    exposed := false, born := 0, died := none, volatile := [] }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 def blkX : Block :=
   { size := 4, align := 4, contents := zeros, alive := true, addr := some 32, exposed := false, born := 0,
-    died := none, volatile := [] }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 def memP : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -442,10 +442,10 @@ def vboolTy : QualType := .mk (.int .bool) { volatile := true } none
 
 def bBlk0 : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 16, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 def bBlk1 : Block :=
-  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
+  { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 def bmem : Mem :=
   { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1179,7 +1179,7 @@ def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `g`'s block, shared with the environment, at 64. -/
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
-    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, volatile := [] }
+    died := none, shared := true, kind := .function (some 0) "g", owner := .unit, volatile := [], ty := .untyped }
 def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def plK : BlockId → Nat := fun b => if b = 1 then 128 else 64
 
@@ -2442,8 +2442,8 @@ theorem vol_obj_overflow_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven) :=
 /-- **A volatile local's block records its volatile bytes**
 (`AllocLocals`, `volRanges`), and a plain local's none. -/
 theorem alloc_vol_local (m : Mem) :
-    ((m.alloc 4 4 (volRanges T #[] 4 vintTy) (localKind vintTy)).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
-      ((m.alloc 4 4 (volRanges T #[] 4 intTy) (localKind intTy)).1.blocks m.next).map (·.volatile) = some [] := by
+    ((m.alloc 4 4 .untyped (volRanges T #[] 4 vintTy) (localKind vintTy) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
+      ((m.alloc 4 4 .untyped (volRanges T #[] 4 intTy) (localKind intTy) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
   simp [Mem.alloc, Mem.update, volRanges_scalar.1, volRanges_scalar.2]
 
 /-- **A startup block's mask is its type's** (`InitBlock`): a unit's
@@ -2510,7 +2510,7 @@ theorem initBlock_env_volatile {L' : Linked} {s : Sym} {b : Block} (hd : L'.objD
 
 /-- **The environment's own static storage is not volatile**
 (`EnvStatic`). -/
-theorem envStatic_not_volatile {blk : Block} (h : EnvStatic blk) : blk.volatile = [] := h.2.2.2.2.2.2
+theorem envStatic_not_volatile {blk : Block} (h : EnvStatic blk) : blk.volatile = [] := h.2.2.2.2.2.2.1
 
 /-- **Nor is an object the environment allocates** (`EnvOp.alloc`). -/
 theorem envOps_alloc_not_volatile {A : Nat → Prop} {m m' : Mem} {a n : Nat} (h : Mem.EnvOps A m [.alloc a n] m') :

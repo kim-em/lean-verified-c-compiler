@@ -74,7 +74,7 @@ def voidSig : Sig := { params := [], ret := none }
 
 /-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
-  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 2 ^ 64, 1, true, [], false⟩], params := [], entry := 0, blocks }
+  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, [], false, .mk .void {} none⟩, ⟨1, 4, 4, true, [], false, .mk .void {} none⟩, ⟨2, 2 ^ 64, 1, true, [], false, .mk .void {} none⟩], params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
 
@@ -120,7 +120,7 @@ theorem edge_simultaneous (E : EnvSpec) (m : Mem) :
 /-! ### Slots -/
 
 /-- The memory with one 4-byte object, block 0. -/
-def mem1 : Mem := (Mem.empty.alloc 4 4 []).1
+def mem1 : Mem := (Mem.empty.alloc 4 4 (({} : ObjTables).declTy 0 (.mk .void {} none)) [] (.object true) .unit false).1
 
 theorem mem1_consistent : Mem.Consistent mem1 (fun _ => 16) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mem1, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -190,7 +190,7 @@ theorem ret_none_nonvoid_defined (E : EnvSpec) (m : Mem) (x : BitVec 32) :
 /-- Block 0 of `mem1`, revealed at 16 and exposed. -/
 def blkE : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 16, exposed := true, born := 0,
-    died := none, volatile := [] }
+    died := none, volatile := [], kind := .object true, owner := .unit, ty := .untyped }
 
 def exposedObj : Mem := mem1.update 0 blkE
 
@@ -228,7 +228,7 @@ def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g
 
 /-- The memory with `h` (block 0, the environment's) and `g` (block 1,
 unit 0's), as in the startup state. -/
-def memGH : Mem := ((Mem.empty.alloc 1 1 [] (.function none "h") .env).1.alloc 1 1 [] (.function (some 0) "g")).1
+def memGH : Mem := ((Mem.empty.alloc 1 1 .untyped [] (.function none "h") .env false).1.alloc 1 1 .untyped [] (.function (some 0) "g") .unit false).1
 
 theorem syms_GH : syms [unitG] = [⟨none, "h"⟩, ⟨none, "g"⟩] := by decide
 

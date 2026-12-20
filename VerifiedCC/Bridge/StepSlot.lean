@@ -208,7 +208,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     obtain ⟨hf, hn⟩ := hgeo
     obtain ⟨hcd, hstk⟩ := hcode
     have hdecl := hcd.slotDecl hok
-    by_cases hex : ∃ σ m' bs, Cfg.AllocSlots a.fn a.slots m ss σ m' bs
+    by_cases hex : ∃ σ m' bs, Cfg.AllocSlots a.fn a.unit a.slots m ss σ m' bs
     rotate_left
     · refine .inl ⟨_, Star.single (l := none) (cstep (Step.allocUB (fun sl hsl => ?_) hex)), Or.inl trivial⟩
       obtain ⟨d, hd⟩ := hdecl sl hsl; rw [hd]; rfl

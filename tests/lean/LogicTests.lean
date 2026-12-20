@@ -146,7 +146,7 @@ theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target 
       subst hi
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rd, var, pureVal, hrS, hcs]
-  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (volRanges L.target (L.comps a.unit) 4 lvS.type)
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type) (volRanges L.target (L.comps a.unit) 4 lvS.type)
         (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
       cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
@@ -175,7 +175,7 @@ theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.targe
   have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
-  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (volRanges L.target (L.comps a.unit) 4 lvS.type)
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type) (volRanges L.target (L.comps a.unit) 4 lvS.type)
       (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
   c_exec using loop "loop" (inv := Inv bn m.next N) (variant := Var bn)
@@ -232,11 +232,11 @@ def LW : Linked := { target := .x86_64_linux, units := [], profile := fun _ => P
 def aW : Act := { unit := 0, fn := default, body := twiceBody, locals := fun x => if x = "n" then some 0 else none,
                   va := none }
 /-- Block 0 is `n`, holding 3. -/
-def mW : Mem := storeMem (Mem.empty.alloc 4 4 []).1 0 4 3
+def mW : Mem := storeMem (Mem.empty.alloc 4 4 .untyped [] (.object true) .unit false).1 0 4 3
 
 theorem mW_n : cellVal mW 0 4 true 4 = some 3 := by
   have h := cellVal_storeMem' (s := true)
-    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (owner := .unit) (rl := false) (n := 4) (al := 4)
+    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (ty := .untyped) (owner := .unit) (rl := false) (n := 4) (al := 4)
       (by decide) (by decide) (by decide) (by decide)) 3
   rw [wrap4 (by decide) (by decide)] at h
   exact h
@@ -554,7 +554,7 @@ theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = T
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rdF, varF, pureVal, hrS, hcs]
   · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
-        (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+        (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
         m.next 4 4 :=
       cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
@@ -586,7 +586,7 @@ theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
   have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
-      (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+      (L.declTy a.unit lvSF.type) (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
       m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
   c_exec using loop "for" (inv := Inv bn m.next N) (variant := Var bn)
@@ -683,7 +683,7 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
   have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
   have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSC)
-      (volRanges L.target (L.comps a.unit) 4 lvSC.type) (localKind lvSC.type) Owner.unit (regLikeIn a.body lvSC)).1
+      (L.declTy a.unit lvSC.type) (volRanges L.target (L.comps a.unit) 4 lvSC.type) (localKind lvSC.type) Owner.unit (regLikeIn a.body lvSC)).1
       m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
   c_exec using loop "for" (inv := InvC bn m.next N) (variant := Var bn)

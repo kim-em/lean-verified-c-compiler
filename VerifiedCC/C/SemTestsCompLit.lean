@@ -1344,7 +1344,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
-def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 [] (localKind intTy)).1
+def nextMem : Mem := (((litMem).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (localKind intTy) .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
 next iteration's entry into the body can place the literal's object, it
@@ -1530,7 +1530,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (localKind intTy) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
@@ -1706,10 +1706,10 @@ which still gives the value `3`. -/
 def yBody : List Stmt := [.block #["y"] #[.label "L" sx], .goto "L"]
 
 theorem stmt_expr_goto_into_block (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)
-    (m : Mem) (hc : ∃ pl, (SemTestsJump.mY m).Consistent pl) :
+    (m : Mem) (hc : ∃ pl, (SemTestsJump.mY m LS).Consistent pl) :
     Step LS E log (.stmt (.goto "L") (.seq [] (.stmtExpr [] (some three) yBody e c kOuter)) actF stk m) none
       (.stmt (.label "L" sx) (.seq [] (.endBlock [m.next] (.seq [.goto "L"]
-        (.stmtExpr [] (some three) yBody e c kOuter)))) (actF.bind "y" m.next) stk (SemTestsJump.mY m)) :=
+        (.stmtExpr [] (some three) yBody e c kOuter)))) (actF.bind "y" m.next) stk (SemTestsJump.mY m LS)) :=
   .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb)
     (.block (.cons (lv := SemTestsJump.lvy) rfl rfl hc .nil) (.seq .nil))
 
@@ -1756,8 +1756,8 @@ def actBig : Act :=
 /-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
 of `block_alloc_ub`, `stmt_expr_alloc_ub` and
 `stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
-theorem big_unplaceable (m : Mem) (al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al vr k).1 pl := by
+theorem big_unplaceable (m : Mem) (al : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al ty vr k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
   simp only [Mem.addrBound] at hal hle

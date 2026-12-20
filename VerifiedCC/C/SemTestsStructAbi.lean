@@ -1421,7 +1421,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
         ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0 0)) s := by
-  have hcons : (gMem.alloc 4 4 [] (localKind uTy)).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
+  have hcons : (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (localKind uTy) .unit false).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
     · by_cases h0 : b = 0
@@ -1431,7 +1431,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         · subst h1; simp [Mem.alloc, Mem.update, gMem, mem1] at hb; subst hb
           exact ⟨by decide, by decide, by decide, fun _ h => by cases h⟩
         · simp [Mem.alloc, Mem.update, gMem, mem1, h0, h1] at hb
-    · have hb01 : ∀ x, (gMem.alloc 4 4 [] (localKind uTy)).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
+    · have hb01 : ∀ x, (gMem.alloc 4 4 (L2u.declTy 1 uTy) [] (localKind uTy) .unit false).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
         intro x hx; by_cases h0 : x = 0
         · exact .inl h0
         · by_cases h1 : x = 1
@@ -1657,15 +1657,15 @@ def ptVar : LocalVar := { name := "p", type := ptTy, align := 8, loc := default 
 def ptParam : Param := { var := ptVar, incoming := ptTy }
 
 /-- The block `Mem.alloc` makes in the empty memory. -/
-def allocBlk (n al : Nat) (k : BlockKind) : Block :=
+def allocBlk (n al : Nat) (k : BlockKind) (ty : DeclTy) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := k, owner := .unit, volatile := [] }
+    died := none, kind := k, owner := .unit, volatile := [], ty }
 
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/
 theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' bs) :
     bs = [0] ∧ ∃ ws, PadStore T cs2 ptTy.ty ones ws ∧
-      m'.blocks 0 = some (Mem.setBytes (allocBlk 16 8 (localKind ptTy)) 0 ws) := by
+      m'.blocks 0 = some (Mem.setBytes (allocBlk 16 8 (localKind ptTy) (L.declTy X.act.unit ptTy)) 0 ws) := by
   cases h with
   | cons _ hacc =>
     have e : accessOf L.target ptParam.var.type = none := rfl
@@ -1683,8 +1683,8 @@ theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams
       exact ⟨rfl, _, hps, by simp [Mem.update, Mem.commit, Mem.alloc, Mem.empty]; rfl⟩
 
 /-- The placement at 4096 of one block allocated in the empty memory. -/
-theorem consistent_alloc (n al : Nat) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
-    (Mem.empty.alloc n al [] k).1.Consistent (fun _ => 4096) := by
+theorem consistent_alloc (n al : Nat) (ty : DeclTy) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
+    (Mem.empty.alloc n al ty [] k .unit false).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
     subst hb; exact Block.placed_of_le hal (by show 0 < 4096; decide) hn fun _ h => by cases h
@@ -1694,7 +1694,7 @@ theorem consistent_alloc (n al : Nat) (k : BlockKind) (hal : 4096 % al = 0) (hn 
 /-- Binding a `struct pt` argument to its parameter is defined: the
 parameter is allocated (block 0) and holds the argument's bytes. -/
 theorem bind_agg_param_ok : ∃ a' m', BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' [0] :=
-  ⟨_, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, consistent_alloc 16 8 _ rfl (by decide)⟩
+  ⟨_, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, consistent_alloc 16 8 _ _ rfl (by decide)⟩
     (padStore_refl (laidOut_flat rfl rfl) ones_def) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => by
       have := (hc.1.1 0 _ rfl).1; simpa [Mem.locOf, Mem.alloc, Mem.empty] using this) rfl rfl) .nil⟩
 
@@ -2052,7 +2052,7 @@ theorem call_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     split at hb
     · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
     · cases hb
-  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 hs (by decide) (by decide) (by decide)
+  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 (Lh.declTy 0 ptTy) hs (by decide) (by decide) (by decide)
   refine ⟨_, _, .call (VerifiedCC.C.SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "h") .here rfl
       (VerifiedCC.C.SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl rfl rfl rfl rfl
@@ -2091,7 +2091,7 @@ theorem call_va_named_agg_out :
     split at hb
     · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
     · cases hb
-  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 hs (by decide) (by decide) (by decide)
+  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 (Lv.declTy 0 ptTy) hs (by decide) (by decide) (by decide)
   refine ⟨_, _, _, 0, _, 0, "h", vgF, vgBody, rfl, VerifiedCC.C.SemTestsR1.noConflict_empty [[], [], []] (by simp),
     rfl, rfl, rfl, ?_, rfl, rfl, rfl, lv_compat (by decide), .cons (.inl (lv_compat (by decide))) (.extra rfl),
     ⟨_, _, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
@@ -2407,7 +2407,7 @@ theorem call_agg_t123 (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont)
     split at hb
     · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
     · cases hb
-  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 hs (by decide) (by decide) (by decide)
+  have h₁ := VerifiedCC.C.SemTestsR1.small_alloc hMem 16 8 (Lh.declTy 0 ptTy) hs (by decide) (by decide) (by decide)
   refine ⟨_, _, _, .call (VerifiedCC.C.SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "h") .here rfl
       (VerifiedCC.C.SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl rfl rfl rfl rfl

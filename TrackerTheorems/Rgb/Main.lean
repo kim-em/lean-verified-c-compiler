@@ -28,15 +28,15 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (volRanges L.target (L.comps u) 4 (mLV x).type)
-    (localKind (mLV x).type) (regLike := regLikeIn mainBody (mLV x))
+  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type) (volRanges L.target (L.comps u) 4 (mLV x).type)
+    (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} (hx : x = "a" ∨ x = "sum") (M : Mem) :
-    lAlloc L u x M = M.alloc 4 4 [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    lAlloc L u x M = M.alloc 4 4 (L.declTy u (mLV x).type) [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   simp only [lAlloc, mLV_type hx]
   rw [hT]; rcases hx with rfl | rfl <;> rfl
 

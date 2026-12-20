@@ -255,7 +255,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       exact hno ⟨_, _, (callStep_fwd hall h hcs _ _).choose_spec⟩
     | alloc ha =>
       obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
-      rw [h.same.fn, h.same.slots] at ha
+      rw [h.same.fn, h.same.slots, h.same.unit] at ha
       have ha' := allocSlots_congr (func_slotDecl _) ha
       refine .inl ⟨_, 0, .alloc ha', .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
       exact ⟨h.same.unit, rfl, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
@@ -263,7 +263,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
       refine .inl ⟨_, 0, .allocUB (fun s hs' => by have := hsome s hs'; rwa [h.same.fn] at this) ?_, .wrong⟩
       rintro ⟨σ, m', bs, ha⟩
-      exact hno ⟨σ, m', bs, by rw [h.same.fn, h.same.slots]; exact allocSlots_congr (func_slotDecl _).symm ha⟩
+      exact hno ⟨σ, m', bs, by rw [h.same.fn, h.same.slots, h.same.unit]; exact allocSlots_congr (func_slotDecl _).symm ha⟩
     | free =>
       obtain ⟨rest, rfl, rfl⟩ := h.free_inv
       refine .inl ⟨_, 0, .free, ?_⟩
