@@ -85,8 +85,9 @@ summarised here, not re-argued.
 | File | Defines |
 |---|---|
 | `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
+| `Layout.lean` (in `VerifiedCCSpec/C/`) | the layout of object types: the floating formats (`FFmt`, `fltFmt`, `cplxFmt`), sizes and alignments (`scalarSize`, `objSize`, `objAlign`, `compSize`), padding (`layoutSize`, `PadAt`, `LaidOut`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
-| `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `Float.lean` | floating point: ABI formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `Complex.lean` | the complex types: values, negation, equality, truth values, GCC's multiplication and division as nondeterministic floating computations (`FComp`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
@@ -2248,7 +2249,7 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   the embedder (`Builtin.embedder`) have no meaning known to the
   frontend, and stay refused.
 
-## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
+## Structures and unions (`Layout.lean`, `Red.member`, milestone 4)
 
 The layout is the frontend's: each unit carries a composite table
 (lean-c-frontend `docs/AST.md`, *The composite table*), one entry per
@@ -2533,7 +2534,7 @@ cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
 
-## Arrays of arrays (`Value.lean`, `objSize`)
+## Arrays of arrays (`Layout.lean`, `objSize`)
 
 An array's element type may itself be an array type, to any depth (C17
 6.7.6.2p3; 6.5.2.1p4's example `int x[3][5]` is "an array of three
