@@ -1537,7 +1537,8 @@ instructions are proved against Kraken once, in emission.
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
 expression, but by the three cases of the address lowering before the
-rules (`Select.selAddr`), kept as they are: a
+rules (`Select.tileHoleR`; the volatile accesses' fixed rules use the
+same cases, `Rules.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1558,10 +1559,12 @@ already contain, under `Legal` (`ShapeExtra`, as today: the pipeline
 checks it, `checkLinearised`). Coverage is likewise over the legal
 signatures, so the baseline has no gap for a legal program. Rules are only for code that `Mx.exec` runs:
 `Rule.code` is a list of `Mx` instructions, and `RuleSound` is stated
-over `Mx.exec`. **Calls and terminators are outside the rule table.** A
-call's `Mx` instruction is a step of its own (`Mx.Step.callInt` and
-`callExt` suspend the frame; `exec` is stuck on it), and a terminator is
-an `Mx.Term`, a transfer of control. Their lowering stays the tiler's
+over `Mx.exec`. **Calls, terminators and volatile accesses are outside
+the rule table.** A call's `Mx` instruction is a step of its own
+(`Mx.Step.callInt` and `callExt` suspend the frame; `exec` is stuck on
+it), a terminator is an `Mx.Term`, a transfer of control, and a
+volatile access is a step labelled with its event (`Mx.Step.vol`; `exec`
+is stuck on it). Their lowering stays the tiler's
 fixed, proved lowering (today's `selInstr` call case and `selTerm`),
 with `Select.correct`'s existing lemmas; only their operand expressions
 are tiled by rules.
@@ -1610,14 +1613,15 @@ its event, run by `Mx.vexec`: none is a straight-line `Mx.exec`
 run, so `RuleSound` cannot state them): `item_call`, proved for every
 argument list (stated over `List`, as `Select.correct`'s are today), the
 terminators' `item_*`, and `item_vol`, for any address and stored value. The baseline is
-`Rules.baseline` together with `Rules.fixed : List FixedRule`, and
+`Rules.baseline` together with `Rules.fixed : List AFixed` (`AFixed`
+is `Σ s, FixedRule s`), and
 `fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
 checks the second kind as `coverage` checks the first. The selector
-lowers these operations only through `Rules.fixedFor : FixedSig →
-FixedRule`, defined by exhaustive matching, with `fixedFor_mem :
-fixedFor s ∈ Rules.fixed` and `(fixedFor s).covers s`. These are the
+lowers these operations only through `Rules.fixedFor : (s : FSig) →
+FixedRule s`, defined by exhaustive matching, with `fixedFor_mem :
+s ∈ Sigs.fixed → ⟨s, fixedFor s⟩ ∈ Rules.fixed`. These are the
 same checked link that `baselineFor` gives the table. A call, a
-terminator or a lifetime erasure is therefore lowered by the very
+terminator, a lifetime erasure or a volatile access is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
 = Sigs.table.map .table ++ Sigs.fixed.map .fixed`, the two theorems give every IR operation

@@ -1068,7 +1068,7 @@ none is a straight-line `Mx.execs` run): `item_call`
 (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`, `item_ret`,
 `item_trap` (`Proof/Select/Terms.lean`), `item_vol`
 (`Proof/Select/Vol.lean`), and the erasure of `alloc` and `free`
-(`Proof/Select/Correct.lean`, `run_cases`). -/
+(`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`). -/
 
 /-- An expression tiler: what the fixed rules lower operands with. -/
 abbrev ETiler := (t : Sty) → Expr t → Nat → Tile

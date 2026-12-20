@@ -165,6 +165,15 @@ theorem vol_accepted :
     ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = true := by
   decide
 
+/-- A volatile access's slots are checked: an undeclared slot (9) as a
+load's address, a store's address, or a store's pointer value is
+refused. -/
+theorem vol_slot_refused :
+    ShapeExtra.check (unitOf (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 9) 4 .plain)] ret0)) = false ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 9) (.const (s := true) (w := .b32) 1) 4)] ret0)) = false ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 0) (.slot 9) 8)] ret0)) = false := by
+  decide
+
 /-- `r f(p x) { return x; }` in `Mx`. -/
 def mxId (p r : Sty) : Mx.Func :=
   { name := ⟨"f", false⟩, sig := { params := [p], ret := some r }, slots := [], params := [(.b64, ⟨0⟩)],

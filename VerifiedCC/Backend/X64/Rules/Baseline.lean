@@ -501,9 +501,10 @@ def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ k => (([], 
 
 /-- A volatile load (volatile part (c)): its address (`selAddr`, as
 `load`'s `?a` hole is tiled), then one `vload` of the type's width into
-the destination's register. The access is an instruction of its own,
-not a rule's code, so no tile fuses it into another instruction's memory
-operand, merges it with another access or drops it. -/
+the destination's register. A table rule's code (`Rule.code`, of
+`Mx.Straight`) cannot contain a volatile access, so no tile fuses it
+into another instruction's memory operand, merges it with another access
+or drops it. -/
 def vloadRule (t : Sty) : FixedRule (.vload t) where
   name := "vload"
   lower := fun T (x, p) k =>
