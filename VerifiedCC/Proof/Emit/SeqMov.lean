@@ -834,6 +834,38 @@ def OpMemAv (c : SCtx) (I : Image) (Av : DataAccess → Prop) (s : MachineData) 
   | .mem a => ∀ A, AddrVal c I s a A → NatAv Av A.toNat (kw w).bytes
   | _ => True
 
+theorem HomeVal.unique {c : FCtx} {d : MachineData} {v : Mx.VReg} {x y : BitVec 64}
+    (h1 : HomeVal c d v x) (h2 : HomeVal c d v y) : x = y := by
+  unfold HomeVal at h1 h2
+  cases hl : c.a.loc v with
+  | reg S => rw [hl] at h1 h2; exact h1.symm.trans h2
+  | spill k => rw [hl] at h1 h2; exact Option.some.inj (h1.symm.trans h2)
+
+/-- An address has at most one value. -/
+theorem AddrVal.unique {c : SCtx} {I : Image} {s : MachineData} {a : Mx.Addr} {A B : BitVec 64}
+    (h1 : AddrVal c I s a A) (h2 : AddrVal c I s a B) : A = B := by
+  obtain ⟨b1, i1, hb1, hi1, rfl⟩ := h1
+  obtain ⟨b2, i2, hb2, hi2, rfl⟩ := h2
+  have hb : b1 = b2 := by
+    cases hx : a.base with
+    | reg v => rw [hx] at hb1 hb2; exact HomeVal.unique hb1 hb2
+    | slot sl => rw [hx] at hb1 hb2; exact hb1.trans hb2.symm
+    | sym g =>
+      rw [hx] at hb1 hb2
+      obtain ⟨x1, e1, rfl⟩ := hb1
+      obtain ⟨x2, e2, rfl⟩ := hb2
+      rw [e1] at e2; cases e2; rfl
+  have hi : i1 = i2 := by
+    cases hx : a.index with
+    | none => rw [hx] at hi1 hi2; exact hi1.trans hi2.symm
+    | some p =>
+      obtain ⟨v, sc⟩ := p
+      rw [hx] at hi1 hi2
+      obtain ⟨y1, e1, rfl⟩ := hi1
+      obtain ⟨y2, e2, rfl⟩ := hi2
+      rw [HomeVal.unique e1 e2]
+  rw [hb, hi]
+
 theorem addrAv_of {c : SCtx} {s : MachineData} {a : Mx.Addr}
     (h : ∀ v ∈ a.vregs, HomeAv c.toFCtx Av s v) : AddrAv c Av s a := by
   refine ⟨?_, ?_⟩
