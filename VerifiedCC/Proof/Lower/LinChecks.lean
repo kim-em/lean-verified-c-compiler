@@ -446,8 +446,8 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 @[simp] theorem iOk_callIndirect (d : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr) :
     IOk N (.call d (.indirect p) sig args) ↔ SlotsLt N p ∧ sigFltFree sig = true ∧ ∀ a ∈ args, SlotsLt N a.2 := by
   rw [← argsSlots_lt]
-  simp only [IOk, scaleOkB, instrSlots, instrFltFree, calleeFltFree, true_and, Bool.and_eq_true, SlotsLt,
-    List.mem_append, or_imp, forall_and]
+  simp only [IOk, Cfg.isVol, scaleOkB, instrSlots, instrFltFree, calleeFltFree, true_and, and_true, Bool.and_eq_true,
+    SlotsLt, List.mem_append, or_imp, forall_and]
   constructor
   · rintro ⟨⟨h1, h2⟩, ⟨h3, h4⟩, h5⟩; exact ⟨⟨h1, h3⟩, h4, h2, h5⟩
   · rintro ⟨⟨h1, h3⟩, h4, h2, h5⟩; exact ⟨⟨h1, h2⟩, ⟨h3, h4⟩, h5⟩
