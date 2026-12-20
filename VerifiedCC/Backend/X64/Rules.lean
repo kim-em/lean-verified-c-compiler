@@ -957,8 +957,8 @@ instance : HasSig Cfg.Term where
   sigOf
     | .jump _ => .fixed .jump
     | .branch (w := w) (s := s) .. => .fixed (.branch w s)
-    | .ret none => .fixed (.ret none)
-    | .ret (some e) => .fixed (.ret (some e.1))
+    | .ret none _ => .fixed (.ret none)
+    | .ret (some e) _ => .fixed (.ret (some e.1))
     | .trap => .fixed .trap
 
 /-- Every integer and pointer type. -/

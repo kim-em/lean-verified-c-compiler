@@ -432,8 +432,8 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
-are only of integer, pointer, array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, floating,
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
@@ -453,7 +453,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);

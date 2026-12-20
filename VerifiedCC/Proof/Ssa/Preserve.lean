@@ -124,7 +124,7 @@ theorem termExtra_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t
 theorem retTypedB_rwTerm (fn : Func) (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : Term) :
     retTypedB fn (rwTerm N phi σ t) = retTypedB fn t := by
   cases t with
-  | ret v => rcases v with _ | _ <;> rfl
+  | ret v _ => rcases v with _ | _ <;> rfl
   | _ => rfl
 
 /-! ### `Ssa.pre` -/

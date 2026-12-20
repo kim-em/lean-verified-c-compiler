@@ -170,7 +170,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
   before, #358; `checkAggPlaced`), of a structure
   of 1 to `maxCopySize` bytes with no padding byte whose members at any
-  depth are only of integer, pointer, nonempty array or such structure
+  depth are only of integer, pointer, `float`, `double`, nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
   conversion of a designator of the same type.
   Not: another assignment or lvalue conversion of a structure or union
@@ -231,7 +231,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   formats), assignment, compound assignment and `++`/`--` at a
   floating computation type, and the element reads and writes of the
   floating arrays below. Not: qualified ones, the floating builtins, a file-scope
-  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). `check`, the intake of the
+  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). A structure assignment the
+  slice admits copies a fixed, nonempty array member of `float` or
+  `double` whole, whatever the flag (`copyTyOk`, since #949; not of
+  `long double`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 
@@ -3098,7 +3101,9 @@ def maxCopySize : Nat := 4096
 
 /-- A type whose objects have no padding byte and no volatile part, and
 whose layout is known (`C.LaidOut`), for a structure assignment
-(`copyOk`): an integer or pointer type; an array of a fixed, nonzero
+(`copyOk`): an integer, pointer, `float` or `double` type (no
+`long double`, whose bytes past its format's ten are padding,
+`C.PadAt.flt`); an array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
@@ -3114,10 +3119,10 @@ well-formed table (acyclic in by-value containment, the only edges
 `copyTyOk` follows, as every table the frontend builds is: a structure
 cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
-so no such table exhausts it. Floating, enumerated, complex and atomic
-members, and nested unions, are refused. -/
+so no such table exhausts it. `long double`, enumerated, complex and
+atomic members, and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) : Nat → CType → Bool
-  | _, .int _ | _, .pointer _ => true
+  | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
   | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs fuel t
   | fuel + 1, .composite c =>
     match cs[c]? with
@@ -3151,7 +3156,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, float, double, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

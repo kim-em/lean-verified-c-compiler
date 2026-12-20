@@ -80,7 +80,20 @@ theorem copyTyOk_noPad {cs : Array Composite} {t : CType} {o : Nat}
     obtain ⟨t, qs, a⟩ := q
     obtain ⟨_, -, -, h⟩ := copyTyOk_arr h
     exact ih h
-  | flt => intro fuel h; simp [Slice.copyTyOk] at h
+  | @flt k o h₁ h₂ =>
+    -- A `float` or `double` fills its storage with its format's bytes;
+    -- `long double` is no type of `copyTyOk`.
+    intro fuel h
+    cases k with
+    | longDouble => simp [Slice.copyTyOk] at h
+    | float =>
+      have : fmtBytes (Target.x86_64_linux.floatFormat .float) =
+          (Target.x86_64_linux.floatLayout .float).size := by decide
+      omega
+    | double =>
+      have : fmtBytes (Target.x86_64_linux.floatFormat .double) =
+          (Target.x86_64_linux.floatLayout .double).size := by decide
+      omega
   | cplx => intro fuel h; simp [Slice.copyTyOk] at h
   | @fam q o =>
     intro fuel h
@@ -93,6 +106,7 @@ theorem copyTyOk_laidOut {cs : Array Composite} :
     ∀ (fuel : Nat) (t : CType), Slice.copyTyOk cs fuel t = true → LaidOut Target.x86_64_linux cs t
   | fuel, .int _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   | fuel, .pointer _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
+  | fuel, .float _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   | fuel, .array (.mk t q a) n, h => by
     obtain ⟨k, rfl, -, h⟩ := copyTyOk_arr h
     exact .elem (copyTyOk_laidOut fuel t h)
@@ -101,7 +115,7 @@ theorem copyTyOk_laidOut {cs : Array Composite} :
     obtain ⟨d, hd, -, -, -, hm, -⟩ := copyTyOk_comp h
     exact .comp hd (fun mb hmb _ _ => (hm mb hmb).2.2.1)
       (fun mb hmb _ => copyTyOk_laidOut fuel mb.type.ty (hm mb hmb).2.2.2)
-  | _, .void, h | _, .enum _, h | _, .float _, h | _, .complex _, h | _, .function _, h | _, .nullptr, h
+  | _, .void, h | _, .enum _, h | _, .complex _, h | _, .function _, h | _, .nullptr, h
   | _, .atomic .., h => by simp [Slice.copyTyOk] at h
 termination_by fuel t => (fuel, sizeOf t)
 decreasing_by
