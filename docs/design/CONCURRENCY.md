@@ -4874,8 +4874,8 @@ statements are stated the same way, over thread-tagged events:
   committing access; a retry loop's sample load or failed attempt is
   7.1's separate retry obligation), and so never an access to another
   object, is a **simulation obligation** of the per-thread proof (7.2),
-  which relates each inline atomic instruction to its source atomic
-  step and their spans (5.2),
+  which relates each committing inline atomic instruction to its
+  source atomic step and their spans (5.2),
   so the matcher checks the PC, the span's width and the access kind
   against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s

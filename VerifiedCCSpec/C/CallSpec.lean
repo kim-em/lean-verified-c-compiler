@@ -106,9 +106,10 @@ trace (`E.area log`, as the `callIn` steps take them); `SymAddr`'s and
 include them. A permitted outcome whose layout witness a live
 announcement meets after the operations (`Mem.EnvMeets`) takes no
 `callIn` rule: it is the environment's violation (`envBad`, by the
-`.callIn` arm of `EnvViolation`) when the response has the callee's
-shapes in that outcome (`CallInShape`), which `CallInTotal` excuses,
-and otherwise no step takes the event through it. It quantifies over every
+`.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
+in that outcome (at the target `SymAddr` gives: a covered definition,
+`DefCovered`, and its parameters' argument shapes), which `CallInTotal`
+excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
 from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
@@ -472,7 +473,8 @@ the contract does not permit can only be the environment's violation
 guarantee is about the executions through the permitted outcomes, and
 holds as soon as one exists. A permitted outcome whose layout witness
 a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
-when the response has the callee's shapes there (`CallInShape`, the
+when the response meets `CallInShape` there (at the target: a covered
+definition, `DefCovered`, and its parameters' argument shapes; the
 `.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
 the totality obligations about executions through it hold vacuously.
 `Inv` and `CallAdmits` remain obligations

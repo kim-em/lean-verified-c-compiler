@@ -3805,10 +3805,14 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source
-(after the link, for each note the output carries; a frozen unit's is
-replayed from its AST record instead, `-fvcc-frozen-record=`, and a
+(after the link, once for each distinct record the output carries
+that the invocation did not compile, `CheckImage.recordCounts`; a
+frozen unit's is replayed from its AST record instead,
+`-fvcc-frozen-record=`: once the output carries a frozen note, every
+record given so is replayed, and a failing one refuses the link, and a
 checked final link is refused unless each frozen note the output
-carries has an AST record whose replay gives that note; below),
+carries has an AST record whose replay gives that note; docs/DRIVER.md,
+*Frozen units*),
 and checks the image against those of them the link kept (a unit a
 `--gc-sections` link discarded whole is listed and not compared; *Units
 the link discarded* in docs/DRIVER.md). The records are never trusted

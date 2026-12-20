@@ -60,17 +60,13 @@ order from the access's base) is in the stack guard, `[guardLo, stackLo)`,
 by a stack access (`StackFaultAt`), so
 that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
-instruction at `pc` is a stack operation (`StackOp`: it accesses memory
-only at its implicit stack access and its memory operands, at least one
-access, every memory operand based on `rsp` with no segment override, so
-that an instruction with an `fs:[rsp]` operand is not one) each of whose
-memory operands addresses the stack slot it names (`StackInstrAt`, `StackAddr`:
-the address Kraken computes, at the instruction's address size, is
-`rsp + disp` at the 64-bit address size; so `[esp - 8]` is the stack slot
-`[rsp - 8]` exactly when the truncation does not move it, or, for a bit
-test with a register bit index, exactly when its word offset and the
-truncation together do not, and `[rsp + rcx*8 - 8]` exactly when the
-index and any bit-test word offset together contribute nothing); or
+instruction at `pc` accesses memory only at its implicit stack access
+and through memory operands based on `rsp` with no segment override,
+each addressing the stack slot it names (`StackInstrAt`: its regular
+arm through `StackOp`, its AVX arm directly; the slot by `StackAddr`,
+with the registers Kraken uses, `Operation.accessRegs`, and a bit
+test's word offset added at the address size before zero extension,
+`opAddrOff`); or
 when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a

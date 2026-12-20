@@ -5456,8 +5456,9 @@ typedef that sets no bound (*Excluded* below).
   leaving that VLA's scope. As a call, the builtin is a sequence point
   (6.5.2.2p10): the result carries the operand's accesses, settled
   (`alloca_allocates`, for an operand footprint of at most one access;
-  `alloca_settles_comma`, where the step settles a comma's earlier
-  write; `alloca_settles` computes that settled footprint).
+  `alloca_settles_comma`, where the allocation's return marks a
+  comma's earlier write `byCall`, `PlugRet.seqd`; `alloca_settles`
+  computes that footprint, `Footprint.settleCall`).
 * **`alloca(0)`** gives a block of its own of one byte (`vlaBytes`,
   `alloca_zero_unique`). **Model choice:** the pointer is unique, not null,
   with its own provenance and an address no other live object of positive
@@ -9316,8 +9317,9 @@ block for: the startup memory of the main statements has only the
 static objects' blocks (`Main.ImageMem`, `C.Linked.statics`: the source
 link model's symbols, not the ELF symbol table's, and the string
 literals), not the blocks of the environment's own storage that
-`C.InitMem` alone allows (`EnvStatic`), one of which a return of `&x`
-could rebuild with no announcement. The private static is, in the case this
+`C.InitMem` alone allows (`EnvStatic`): with such a block for `x`, a
+return of `&x` could reconstruct a pointer to that block with no
+announcement. The private static is, in the case this
 paragraph describes, no symbol of the link model, so it contributes no
 extent to `objRanges` under its own name. That does not put it outside
 the footprint (between two `.text` pieces it lies in the `.text` hull,
@@ -9361,11 +9363,15 @@ behaviour of the units, so the safe-program corollary can apply.
 `unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
 `announce_target`. Under `Contract.any` (or any contract allowing the
 return without the announcement), a return that takes `Step.extRet`
-gives a pointer rebuilt from the blocks exposed after its operations
-(`C.OfAbi.ptr`, `Mem.IntToPtr`), not `x`'s. With no candidate
-(`unannounced_no_provenance`), an access through it is undefined in the
-model although valid in C (6.2.4p2, 6.5.3.2p4): restriction 8 (d) ends
-the guarantee at that access, not at the return. What
+gives a pointer rebuilt from the blocks live and exposed after its
+operations (`C.OfAbi.ptr`, `Mem.IntToPtr`): `x`'s, if an earlier
+response (an `envStep` of the pending call, say) announced it, and
+otherwise not. With no candidate (`unannounced_no_provenance`, from an
+empty memory), an access through it is undefined in the model although
+valid in C (6.2.4p2, 6.5.3.2p4): restriction 8 (d) ends the guarantee
+at that access, not at the return. This is the model's loss of
+provenance, apart from the example contract's requirement that the
+first return carry the announcement. What
 an announcement cannot describe is restriction 8.
 
 **The checking functions** (`__memcpy_chk` and the others) have the
@@ -12401,7 +12407,10 @@ undefined). Model choices are marked *(choice)*.
   environment defines the function: a return from it that its contract
   allows and that `Step.extRet` would take is undefined after its event
   (`Step.extRetNoreturnUB`, `noreturn_ext_ret_ub`); which bad returns
-  are the environment's fault or impossible is `EnvViolation`'s to say.
+  are the environment's fault is `EnvViolation`'s to say, which are
+  undefined by a placement failure `Step.envPlaceUB`'s
+  (`env_ret_place_ub`), and a wrong-shaped one (`RetShape`) has no
+  step.
   C11 makes it so for a function declared `_Noreturn` (and C23 for
   one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
   return"), so the semantics treats the three alike *(choice)*. The
@@ -14109,8 +14118,9 @@ representations of a static initialiser, the flattened data items
 (`GlobalInit.flat`) and the typed initialiser (`GlobalInit.typed`), in
 which `C.InitExprsOK` looks for reachable undefined behaviour. The
 frontend keeps pointer arithmetic in the typed part where a scalar's
-value is a pointer as `foldPtrConds` leaves it: a pointer initialiser
-(`int *p = (a + 3) - 2;` keeps both additions, `static_init_ops_ub`),
+value is a pointer as `StaticInit.foldPtrConds` leaves it: a pointer
+initialiser (`int *p = (a + 3) - 2;` keeps both additions, whose
+6.5.6p8 verdict on the retained form is `static_init_ops_ub`),
 and, since kim-em/lean-c-frontend#68, a top-level conversion of a
 pointer to `_Bool` or a pointer-width one to an integer. The
 subexpressions it folds to values (`StaticInit.evalArith`, and those
@@ -14118,13 +14128,14 @@ subexpressions it folds to values (`StaticInit.evalArith`, and those
 (6.5.6p8), in both representations. So `int a[2]; _Bool f = a + 100;` keeps
 `(_Bool)(a + 100)`, whose violation `InitExprsOK` sees, while `int x =
 (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
-(_Bool)(a + 100) ? a + 1 : a;` would hide it. A kept operand is
+(_Bool)(a + 100) ? a + 1 : a;` would hide it (the elaborated program
+has the folded value, not the 6.5.6p8 violation). A kept operand is
 checked only where its symbols have blocks: `C.usedSyms` counts the
 flattened addresses, not the typed initialisers, so with `extern int
 a[2];` defined only by foreign code and named nowhere else the typed
-expression stops at `a` (`Red.globalVar`) and `InitExprsOK` holds
-(TODO: count the typed initialisers' references) (the elaborated
-program has the folded value, not the 6.5.6p8 violation). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
+form keeps `a + 100`, but its evaluation stops at `a`
+(`Red.globalVar`) and `InitExprsOK` holds (TODO: count the typed
+initialisers' references). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`

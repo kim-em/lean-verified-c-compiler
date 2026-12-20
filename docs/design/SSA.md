@@ -1675,8 +1675,8 @@ node and then on every type it records (`table_complete`, and
 
 The tiler is maximal munch over each expression tree (`Select.pick`,
 `Select.munch`): at each node other than a temporary it takes the
-largest matching optional rule whose side condition accepts, else the
-baseline rule, and tiles the
+largest matching optional rule whose side condition accepts, the
+first in list order on a tie (`Select.larger`), else the baseline rule, and tiles the
 holes' subexpressions recursively; a temporary always takes its
 baseline rule.
 
@@ -1732,7 +1732,8 @@ settled details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
   `opt`, takes the largest that matches and accepts at each node other
-  than a temporary (`Select.munch`), and with none `baselineFor` of
+  than a temporary, the first in list order on a tie (`Select.munch`,
+  `Select.larger`), and with none `baselineFor` of
   the node's signature; it is well-founded on the expression's size
   (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
   so its operand is always its own register with no code (a branch's

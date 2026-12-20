@@ -461,11 +461,11 @@ structure Linked.WF (L : Linked) : Prop where
   definition, each compatible with the promoted type of the definition's
   parameter (C11 6.7.6.3p15, 6.2.7p2; `Param.incoming`), whether or not
   any call is made through the prototype. An old-style definition is a
-  K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
-  whose type, the composite of its unit's declarations (C17 6.2.7p3, so
-  `int f(void);` before or after it gives a prototype), has no prototype,
-  with `knr = false`: it has no parameters, so `int f(int);` does not
-  agree with it. A restriction: no
+  K&R one (`FunctionBody.knr`) or one whose final recorded type
+  (`FunctionDecl.type`, the composite of its unit's declarations, C17
+  6.2.7p3, p4) has no prototype: `int f() { ... }` with no `int
+  f(void);` in its unit, before or after it. It has no parameters, so
+  `int f(int);` does not agree with it. A restriction: no
   parameter of such a definition has a recorded incoming type that is
   atomic and that the promotions could change (`promoChanges`: of an
   integer type of rank below `int`, `float` or an enumerated type),

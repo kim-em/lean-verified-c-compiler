@@ -58,8 +58,8 @@ allocations (`Target.Open.FreeStack`; the target may record one there,
 and then, for an executable, the matching source announcement is the
 environment's violation under the statements' premise that
 `E.imageArea` covers `Open.footprint`, the whole stack included,
-`C.Mem.EnvBadOps.allocBad`; a shared object's footprint keeps only the
-16 bytes below the stack), so the compiled code keeps
+`C.Mem.EnvBadOps.allocBad`; the stack term of a shared object's
+footprint keeps only the 16 bytes below the stack), so the compiled code keeps
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
 and the emission proof relates the target's permitted changes there,

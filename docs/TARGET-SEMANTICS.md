@@ -443,7 +443,7 @@ Steps:
   bit index access their operand displaced by the word offset. `lea` and
   `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` and it has no segment
-  override, whatever the segment's base (`X64.OnStack`; any index and
+  override, even one whose segment base is zero (`X64.OnStack`; any index and
   displacement, and `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
@@ -1398,9 +1398,9 @@ new`, the one event of a volatile scalar atomic exchange of the
 non-buffer form (`C.AtomicVolStep.exchange`, whose premises give the
 rest; docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
 the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
-(N1570's p7)), as the step rules define it: the initialisation of an
-automatic volatile structure or union object makes an event only for a
-store to a scalar subobject whose own type is volatile, explicit or
+(N1570's p7)), as the step rules define it: in the initialisation of an
+automatic volatile structure or union object, a write into the object
+makes an event only for a scalar subobject whose own type is volatile, explicit or
 implicit zero (`C.Step.initVol`, `C.Step.initZeroVol`; the other
 initialisation rules include `C.Step.initS`, `initAgg`, `initStore` and
 `initAggV`), and a static object's bytes are in the startup memory

@@ -58,9 +58,12 @@ the volatile accesses (`Abi.AccsMatch`).
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`). `Abi.AbiMatch` matches a call in to
-  `C.Event.callIn` or `C.Event.callInUncovered`; which of the two the
-  source takes, by whether the callee's definition is covered, is
-  `C.DefCovered`'s, in `C.Step` and `C.EnvViolation`; whether the source enters, goes wrong or calls it the environment's
+  `C.Event.callIn` or `C.Event.callInUncovered`; the source has the
+  latter only with an eligible target that is not `C.DefCovered` in the
+  memory the applicable arm of `C.EnvViolation` selects
+  (`C.SemTestsCallInVis.uncovered_after_reads`), and a `C.Event.callIn`
+  with no eligible target is a violation by that event's no-target arm.
+  Whether the source enters, goes wrong or calls it the environment's
   violation is `C.Step`'s (`callIn`, `callInVol`, `callInUB`,
   `envPlaceUB`, and `envBad` with `C.EnvViolation`), each judging the
   call in the memory its rule names, so a call's own read can make its
