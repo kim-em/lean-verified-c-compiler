@@ -25,7 +25,7 @@ A pull request changes a constant's line in every golden that reaches it wheneve
 Any input that is not exactly what the writer produces falls back to `git merge-file`, git's own text merge, with its status. If `git merge-file` refuses the input, as it refuses a NUL byte as binary, the driver leaves ours as it is and reports a conflict. The fallback cases include:
 
 * an empty base, as in an add/add merge;
-* text that is not UTF-8, or that holds a control character;
+* text that is not UTF-8, or that holds a control character (C0, DEL or C1, U+0080 to U+009F);
 * a header that is not the writer's for the statement line below it (the header spells the statement as its list does, so «» quotes may differ), or that differs between the three versions;
 * a kind the writer does not emit, `theorem` among them, since the writer skips theorems;
 * an extra or doubled space;
@@ -34,7 +34,7 @@ Any input that is not exactly what the writer produces falls back to `git merge-
 
 `.gitattributes` sends the goldens (`tests/statement-deps/*.txt`) to the driver. `elided.txt` is hand-written and still merges as text. The same file marks the root import lists `VerifiedCC.lean` and `TrackerTheorems.lean` as `merge=union`, so concurrent additions of `import` lines keep both. A removal can come back under union, and if its module is gone the build fails on it. The specification's root, `VerifiedCCSpec.lean`, keeps the default merge.
 
-**The driver is advisory.** A golden is what `StatementDeps.lean` prints for the merged tree, which need not be the union of two diffs. A fingerprint, module column or statement line can differ, and so can the set of constants. For example, main may drop one path to a constant while a PR adds another path to it. Main's golden then shows the constant's removal. The PR's golden does not mention the constant at all, because the PR already reached it through the old path. The driver takes main's removal, but the merged tree still reaches the constant.
+**The driver is advisory.** A golden is what `StatementDeps.lean` prints for the merged tree, which need not be the union of two diffs. A fingerprint, module column or statement line can differ, and so can the set of constants. For example, main may drop one path to a constant while a PR adds another path to it. Main's golden then shows the constant's removal. The PR's golden diff does not mention the constant at all, because the PR already reached it through the old path. The driver takes main's removal, but the merged tree still reaches the constant.
 
 So when the merge gate requires statement-deps, it regenerates the goldens on the merged tree (`scripts/statement-deps.sh --update`):
 
@@ -45,7 +45,7 @@ The driver never replaces that check. It saves hand resolution of independent li
 
 Replaying the 20 merges with golden conflicts:
 
-* 9 resolve with no conflict.
+* 9 resolve with no conflict in their goldens.
 * The other 11 have constants that both sides changed differently, which are real conflicts. Examples are hub definitions such as `Slice.checkAt` and `Slice.checkNode`, renumbered `match_N` auxiliaries, and the `C.Step` rules of one feature chain.
 * For those 11, the driver leaves conflicts on those constants' lines only.
 
@@ -61,7 +61,8 @@ git runs the driver from the top of the worktree being merged, so the relative p
 The driver's self-test, `python3 -I scripts/golden_merge.py --selftest`, runs in `tests/run.sh`'s `scripts` area. It covers:
 
 * the per-constant cases above, with exact results;
-* each fallback case, against `git merge-file`'s exact status and result;
-* reading every golden on the tree back to itself byte for byte, which shows that its order is the tool's;
-* that `.gitattributes` routes every golden of the two theorem lists to the driver, and leaves `elided.txt`, nearby paths and the specification's root alone;
+* each fallback case, against `git merge-file`'s exact status and result, except a NUL byte, which `git merge-file` refuses, so the driver must leave ours as it is with status 1;
+* a result that cannot be written, on both paths, leaving ours as it is with status 1;
+* merging every golden on the tree with itself, which must give it back byte for byte. A golden the driver parses is merged per constant, which shows that its order is the tool's. One it does not parse (the writer can emit a control character in a «» name, or an unquoted name with a space such as `#two words`) goes through the driver and must take the fallback;
+* that `.gitattributes` routes the golden of every name in `scripts/main-theorems.txt` and `scripts/main-statements.txt` to the driver, sends `elided.txt` back to the text merge, and leaves nearby paths and the specification's root alone;
 * clean and conflicting merges through git itself, in a scratch repository with the configuration above.

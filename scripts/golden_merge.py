@@ -41,7 +41,8 @@ review like any golden change. See docs/design/MERGE-GATE.md.
 Any input that is not such a golden falls back to `git merge-file`, git's
 own text merge, with its exit status (or, when git merge-file refuses
 the input, as it does a NUL byte, OURS as it is and status 1). That covers an empty base (an
-add/add merge), text that is not UTF-8 or holds a control character, a
+add/add merge), text that is not UTF-8 or holds a control character
+(C0, DEL or C1), a
 header that is not the writer's for the statement line below it, a
 kind the writer does not emit (theorem among them), an extra or doubled space, rows out of order, and a name
 listed twice or equal to the statement's.
@@ -66,7 +67,8 @@ import tempfile
 FP_RE = re.compile(r'^[0-9a-f]{64}$')
 # scripts/StatementDeps.lean: kindOf, less "theorem" (depsOf skips theorems), and "elided".
 KINDS = frozenset(("def", "opaque", "axiom", "quot", "inductive", "ctor", "rec", "elided"))
-BAD_CHAR = re.compile(r'[\x00-\x1f\x7f]')
+# C0, DEL and C1 (U+0080 to U+009F).
+BAD_CHAR = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
 class Malformed(Exception):
@@ -114,7 +116,8 @@ def row(line, n):
 
 
 def parse(text):
-    """(statement line, {name: line}) of a golden's TEXT, or Malformed."""
+    """(header lines, statement line, {name: line}) of a golden's TEXT, or
+    Malformed."""
     if not text.endswith("\n"):
         raise Malformed("no final newline")
     lines = text.split("\n")[:-1]
@@ -175,8 +178,10 @@ def merge_text(base, ours, theirs, size=7):
     ho, so, bo = parse(ours)
     ht, st, bt = parse(theirs)
     stmt = fields(so)[0]
-    if fields(sb)[0] != stmt or fields(st)[0] != stmt or hb != ho or ht != ho:
-        raise Malformed("the three versions are of different statements")
+    if fields(sb)[0] != stmt or fields(st)[0] != stmt:
+        raise Malformed("the three versions' statement lines name different statements")
+    if hb != ho or ht != ho:
+        raise Malformed("the three versions' headers differ")
     out = list(ho)
     conflicts = 0
     s = pick(sb, so, st)
@@ -203,7 +208,7 @@ def read(path):
 
 def fallback(base, ours, theirs, size):
     """git's text merge of the three files, into OURS. Its status when it
-    merges (0, or the number of conflicts); when it cannot (`git
+    merges (0, or the number of conflicts, which git caps at 127); when it cannot (`git
     merge-file` refuses binary input, or does not run), OURS is left as it
     is and the status is 1, a conflict for git to report, not a failure of
     the whole merge."""
@@ -443,14 +448,10 @@ def selftest():
         falls_back("an unknown kind", base, golden("0", ("a.x", "deff", "1", "M"), B, C), golden("0", A, y5, C))
         falls_back("a doubled space", base, base.replace("a.x def", "a.x  def"), golden("0", A, y5, C))
         falls_back("an empty last field", base, base.replace(" M\na.y", " \na.y"), golden("0", A, B, z6))
-        falls_back("a tab in the statement line's module field", base,
-                   base.replace("0" * 64 + " M\n", "0" * 64 + " M\t\n", 1), golden("0", A, y5, C))
+        falls_back("a C1 control character (U+0085) in the statement line's module field", base,
+                   base.replace("0" * 64 + " M\n", "0" * 64 + " M\x85\n", 1), golden("0", A, y5, C))
         falls_back("a tab in a row's module field", base, base.replace("1" * 64 + " M\n", "1" * 64 + " M\t\n"),
                    golden("0", A, y5, C))
-        falls_back("the third header line's text changed", base,
-                   base.replace("*Ground rules*", "*Ground rule*"), golden("0", A, y5, C))
-        falls_back("a header that names another statement", base,
-                   base.replace("statement of T depends", "statement of U depends"), golden("0", A, y5, C))
         falls_back("a fifth field", base, base.replace("a.x def " + "1" * 64 + " M", "a.x def " + "1" * 64 + " M extra"),
                    golden("0", A, y5, C))
         falls_back("rows out of order", base, golden("0", B, A, C), golden("0", A, B, z6))
@@ -459,17 +460,29 @@ def selftest():
         falls_back("a constant named as the statement", golden("0", ("Q", "def", "9", "M"), A, B, C),
                    golden("0", ("Q", "def", "9", "M"), ("T", "def", "5", "M"), A, B, C),
                    golden("0", ("Q", "def", "9", "M"), A, y5, C))
-        falls_back("a header that is not the writer's", base, base.replace("(its type)", "(its type, edited)"),
-                   golden("0", A, y5, C))
-        falls_back("a header line missing", base, base.replace("# Changes need human review (PLAN.md, *Ground rules*).\n", ""),
-                   golden("1", A, B, C))
-        falls_back("a statement line that is not the header's statement", base,
-                   base.replace("T statement", "U statement"), golden("0", A, y5, C))
-        falls_back("a fourth line that is not the statement's kind", base,
-                   base.replace("T statement", "T def"), golden("0", A, y5, C))
-        falls_back("ours of another statement than base and theirs", base, golden("0", A, B, C, stmt="U"), golden("0", A, y5, C))
-        falls_back("base of another statement than ours and theirs", golden("0", A, B, C, stmt="U"), ours, theirs)
-        falls_back("theirs of another statement than base and ours", base, ours, golden("0", A, y5, C, stmt="U"))
+        # The writer's header, broken alike in all three versions (each
+        # keeps its own edit), so that each file's own check rejects it.
+        def all3(name, f):
+            falls_back(name + ", in all three versions", f(base), f(ours), f(theirs))
+        all3("the first header line's text changed",
+             lambda t: t.replace("(scripts/StatementDeps.lean)", "(scripts/Other.lean)"))
+        all3("the second header line's text changed", lambda t: t.replace("(its type)", "(its type, edited)"))
+        all3("the third header line's text changed", lambda t: t.replace("*Ground rules*", "*Ground rule*"))
+        all3("a header line missing", lambda t: t.replace("# Changes need human review (PLAN.md, *Ground rules*).\n", ""))
+        all3("a header naming another statement than line 4",
+             lambda t: t.replace("statement of T depends", "statement of U depends"))
+        all3("a fourth line that is not of kind statement", lambda t: t.replace("T statement", "T def"))
+        # Each version is a golden of T, and one comparison across them
+        # fails: a header, or a statement line, spells T as «T» in base
+        # only or in theirs only (ours is the reference).
+        falls_back("base's header spelling the statement «T», the others T",
+                   golden("0", A, B, C, listed="«T»"), ours, theirs)
+        falls_back("theirs' header spelling the statement «T», the others T",
+                   base, ours, golden("0", A, y5, C, listed="«T»"))
+        falls_back("base's statement line spelling it «T», the others T",
+                   golden("0", A, B, C, stmt="«T»", listed="T"), ours, theirs)
+        falls_back("theirs' statement line spelling it «T», the others T",
+                   base, ours, golden("0", A, y5, C, stmt="«T»", listed="T"))
         falls_back("a missing final newline", base, base.rstrip("\n"), golden("0", A, B, z6))
         # Two separated text conflicts: git merge-file's count (2) is the status.
         fill = tuple(("f.%d" % i, "def", "c", "M") for i in range(8))
@@ -493,42 +506,48 @@ def selftest():
         trc, _ = text_merge(base, nul, golden("0", A, y5, C))
         check("a NUL, which git merge-file refuses (exit %d), leaves ours as it is, a conflict (exit 1)" % trc,
               not 0 <= trc <= 127 and rc == 1 and got == b(nul) and fell)
-        # A write that fails leaves ours as it was: the result goes to a
-        # sibling file first, and that cannot be made in a read-only directory.
-        ro = os.path.join(tmp, "ro")
-        os.makedirs(ro)
-        pa = os.path.join(ro, "A")
-        with open(pa, "wb") as f:
-            f.write(b(ours))
-        po, pb = put("O", base), put("B", theirs)
-        os.chmod(ro, 0o500)
-        try:
-            r_ = subprocess.run([sys.executable, "-I", me, po, pa, pb], env=env, cwd=tmp,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            can_write = os.access(ro, os.W_OK)
-        finally:
-            os.chmod(ro, 0o700)
-        check("a result that cannot be written leaves ours as it is, a conflict (exit 1)",
-              can_write or (r_.returncode == 1 and get(pa) == b(ours)))
-        # Every golden of the tree reads back to itself, and merges with
-        # itself to itself: the driver's order is the tool's.
+        # A write that fails leaves ours as it was, a conflict (exit 1), on
+        # the per-constant path and on the fallback: drive() is called here,
+        # with a write() that raises in place of the real one.
+        def no_write(path, data):
+            raise OSError("injected write failure")
+        g_ = globals()
+        for what, o_ in (("a per-constant merge", ours), ("a fallback", ours.replace("(its type)", "(edited)"))):
+            po, pa, pb = put("O", base), put("A", o_), put("B", theirs)
+            real_write, real_err, err_ = g_["write"], sys.stderr, io.StringIO()
+            try:
+                g_["write"], sys.stderr = no_write, err_
+                rc_ = drive(po, pa, pb)
+            finally:
+                g_["write"], sys.stderr = real_write, real_err
+            check("a result that cannot be written leaves ours as it is, a conflict (exit 1), on %s" % what,
+                  rc_ == 1 and get(pa) == b(o_) and "injected write failure" in err_.getvalue()
+                  and ("using git merge-file" in err_.getvalue()) == (what == "a fallback"))
+        # Every golden of the tree, merged with itself, is itself, and its
+        # header names its file. One the driver parses is merged per
+        # constant, which also shows that its order is the tool's. One it
+        # does not parse (the writer can emit a control character in a «»
+        # name, or an unquoted name with a space, as `#two words`) goes
+        # through the driver itself and must take the fallback.
         gdir = os.path.join(root, "tests", "statement-deps")
         names = sorted(n for n in os.listdir(gdir) if n.endswith(".txt") and n != "elided.txt")
         check("the tree has goldens to check (%d)" % len(names), len(names) > 0)
         for n in names:
             try:
                 t = read(os.path.join(gdir, n))
-                m, c = merge_text(t, t, t)
-                ok = c == 0 and m == t and n == HEADER1.match(t.split("\n")[0]).group(1) + ".txt"
-            except Malformed as e:
-                # A name may hold a control character (a tab in «»): such a
-                # golden is the writer's, and merges by the text fallback.
-                ok = "control character" in str(e)
-                out_.write("  %s: %s (falls back to git merge-file)\n" % (n, e))
             except (UnicodeDecodeError, OSError) as e:
-                ok = False
-                out_.write("  %s: %s\n" % (n, e))
-            check("%s parses and is written back byte for byte" % n, ok)
+                check("%s reads as UTF-8 (%s)" % (n, e), False)
+                continue
+            h = HEADER1.match(t.split("\n")[0])
+            named = h is not None and n == h.group(1) + ".txt"
+            try:
+                m, c = merge_text(t, t, t)
+                check("%s parses, merges with itself to itself byte for byte, and its header names its file" % n,
+                      named and c == 0 and m == t)
+            except Malformed as e:
+                rc, got, fell = run(t, t, t)
+                check("%s does not parse (%s); the driver falls back on it and gives it back byte for byte (exit 0), "
+                      "and its header names its file" % (n, e), named and rc == 0 and got == b(t) and fell)
         # The goldens statement-deps.sh writes: its two lists, read by its
         # own parser, each with mt_list set explicitly.
         sh = ('cd "$1" && mt_stmt=0 && mt_list=scripts/main-theorems.txt && . scripts/main-theorems.sh && a=("${mt_names[@]}") && '
@@ -553,15 +572,21 @@ def selftest():
         def git(*a, cwd=rep):
             return subprocess.run(["git"] + list(a), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   universal_newlines=True)
-        setup = [("init", "-q"), ("config", "user.name", "t"), ("config", "user.email", "t@t"),
+
+        def do(*steps):
+            """STEPS in order (git argument tuples, or functions that write
+            a file): None, or the first git command that failed."""
+            for s_ in steps:
+                if callable(s_):
+                    s_()
+                    continue
+                r_ = git(*s_)
+                if r_.returncode:
+                    return "git %s: exit %d: %s" % (" ".join(s_), r_.returncode, r_.stderr.strip())
+            return None
+        err = do(("init", "-q"), ("config", "user.name", "t"), ("config", "user.email", "t@t"),
                  ("config", "commit.gpgsign", "false"), ("config", "core.hooksPath", os.devnull),
-                 ("config", "merge.stmtdeps.driver", "python3 -I scripts/golden_merge.py %O %A %B %L")]
-        err = None
-        for s_ in setup:
-            r_ = git(*s_)
-            if r_.returncode:
-                err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
-                break
+                 ("config", "merge.stmtdeps.driver", "python3 -I scripts/golden_merge.py %O %A %B %L"))
         check("the scratch repository is set up" + ("" if err is None else " (%s)" % err), err is None)
         if err is None:
             # .gitattributes routes every golden statement-deps.sh writes,
@@ -596,26 +621,9 @@ def selftest():
             def put_g(t):
                 with open(g, "w", encoding="utf-8") as f:
                     f.write(t)
-            steps = []
-            put_g(base)
-            steps += [("add", "-A"), ("commit", "-qm", "base"), ("branch", "base")]
-            err = None
-            for s_ in steps:
-                r_ = git(*s_)
-                if r_.returncode:
-                    err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
-                    break
+            err = do(lambda: put_g(base), ("add", "-A"), ("commit", "-qm", "base"), ("branch", "base"))
             for br, t in (("side", theirs), ("side2", golden("0", x5, B, C)), ("ours", ours)):
-                if err is not None:
-                    break
-                for s_ in (("checkout", "-qb", br, "base"),):
-                    r_ = git(*s_)
-                    if r_.returncode:
-                        err = "git %s: %s" % (" ".join(s_), r_.stderr.strip())
-                put_g(t)
-                r_ = git("commit", "-qam", br)
-                if r_.returncode:
-                    err = "git commit %s: %s" % (br, r_.stderr.strip())
+                err = err or do(("checkout", "-qb", br, "base"), lambda t=t: put_g(t), ("commit", "-qam", br))
             check("the scratch branches are set up" + ("" if err is None else " (%s)" % err), err is None)
             if err is None:
                 m1 = git("merge", "-q", "--no-edit", "side", cwd=os.path.join(rep, "sub"))
@@ -624,31 +632,27 @@ def selftest():
                 m2 = git("merge", "-q", "--no-edit", "side2", cwd=os.path.join(rep, "sub"))
                 u = git("diff", "--name-only", "--diff-filter=U")
                 check("through git: a constant changed differently on both sides is a conflict on its line, with %L's markers",
-                      m2.returncode == 1 and u.stdout.strip() == "tests/statement-deps/T.txt"
+                      m2.returncode == 1 and u.returncode == 0 and u.stdout.strip() == "tests/statement-deps/T.txt"
                       and read(g) == lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"),
                                            ">" * 11 + " theirs", r("a.y", "def", "5"), r("a.z", "def", "3")))
-                # An add/add merge: a conflict reaches the index.
-                git("merge", "--abort")
+                # An add/add merge: the driver's fallback, with its labels,
+                # and the conflict reaches the index.
                 gu = os.path.join(rep, "tests", "statement-deps", "U.txt")
-                steps = [("checkout", "-qb", "add1", "base")]
-                err = None
-                for br, t in (("add1", golden("0", A, stmt="U")), ("add2", golden("0", x4, stmt="U"))):
-                    if br == "add2":
-                        r_ = git("checkout", "-qb", "add2", "base")
-                        err = err or (r_.returncode and r_.stderr.strip()) or None
-                    elif git(*steps[0]).returncode:
-                        err = "git checkout add1"
+                u1, u2 = golden("0", A, stmt="U"), golden("0", x4, stmt="U")
+
+                def put_u(t):
                     with open(gu, "w", encoding="utf-8") as f:
                         f.write(t)
-                    r_ = git("add", "-A")
-                    r2 = git("commit", "-qm", br)
-                    err = err or (r_.returncode and r_.stderr.strip()) or (r2.returncode and r2.stderr.strip()) or None
+                err = do(("merge", "--abort"),
+                         ("checkout", "-qb", "add1", "base"), lambda: put_u(u1), ("add", "-A"), ("commit", "-qm", "add1"),
+                         ("checkout", "-qb", "add2", "base"), lambda: put_u(u2), ("add", "-A"), ("commit", "-qm", "add2"))
                 m3 = git("merge", "-q", "--no-edit", "add1") if err is None else None
                 u = git("diff", "--name-only", "--diff-filter=U")
-                check("through git: an add/add of a golden is a conflict in the index"
+                _, want3 = text_merge("", u2, u1)
+                check("through git: an add/add of a golden is the driver's text merge, a conflict in the index"
                       + ("" if err is None else " (%s)" % err),
-                      err is None and m3.returncode == 1 and u.stdout.strip() == "tests/statement-deps/U.txt"
-                      and "<<<<<<< " in read(gu))
+                      err is None and m3.returncode == 1 and u.returncode == 0
+                      and u.stdout.strip() == "tests/statement-deps/U.txt" and get(gu) == want3)
     except OSError as e:
         print("golden_merge: --selftest cannot set up or run a case: %s" % e, file=sys.stderr)
         return 2
