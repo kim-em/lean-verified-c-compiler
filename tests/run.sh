@@ -4269,6 +4269,45 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# knr-later-proto.c's refusal names the merged-prototype restriction.
+e="$out/reject-knr-later-proto.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "knr-later-proto\.c:4:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*\[slice\.call\]$" < "$e" \
+   && ! has -F -- "write the K&R definition in prototype form" < "$e"; then
+  pass "intake: knr-later-proto.c's refusal names the merged prototype"
+else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(head -3 "$e" 2>/dev/null)"; fi
+# With a K&R definition and a later prototype, the advice also asks for
+# the definition in prototype form (declaring the prototype alone would
+# leave slice.function).
+printf 'static int f();\nint main(void) { return f(1) != 1; }\nstatic int f(x) int x; { return x; }\nstatic int f(int);\n' > "$out/knr-merged.c"
+"$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-merged.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
+else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
+# 'unsigned char *'): the advice says a prototype needs a cast there.
+printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
+"$cc" -fsyntax-only "$out/knr-merged-cp.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: knr-merged-cp.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*needs a cast where that assignment is not allowed \(a 'char \*' for an 'unsigned char \*'; .*, and write the K&R definition in prototype form too, its parameters at their promoted types .*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
+else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
+# The advised rewrites: with the prototype first and the definition in
+# prototype form, the character-pointer call needs its cast (without it
+# the frontend refuses the conversion) and the signed-for-unsigned call
+# does not; both rewrites, with the cast where needed, compile and run.
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
+printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
+rm -f "$out/knr-rw"
+if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
+   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
+else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
 for f in "$root"/tests/intake/driver-reject/*.c; do
@@ -4458,6 +4497,65 @@ elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" =
      && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
 else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
+# A static K&R definition and its direct call (Bounds at Slice.defType
+# and Slice.callType): 22 int parameters are within both bounds, and the
+# compiled call passes the seventh and the 22nd (on the stack) where the
+# definition reads them; 23 get bounds.params at the definition (line 1)
+# and at the call (line 2), and nothing else.
+for k in 22 23; do
+  printf 'static int f(%s) %s{ return p7 * 100 + p%d; }\nint main(void) { return f(%s) != 722; }\n' \
+    "$(seq -s, -f 'p%g' 1 $k)" "$(for i in $(seq 1 $k); do printf 'int p%d; ' "$i"; done)" "$k" "$(seq -s, 1 $k)" > "$out/knr-params$k.c"
+done
+rm -f "$out/knr-params22"
+if "$cc" "$out/knr-params22.c" -o "$out/knr-params22" 2>"$out/s1.err" && "$out/knr-params22"; then
+  pass "intake: a direct call of a static K&R definition with 22 int parameters compiles and passes its seventh and 22nd"
+else fail "intake: knr-params22.c: $(head -3 "$out/s1.err")"; fi
+"$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-params23.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-params23.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'knr-params23\.c:1:12: error: the function .f. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'knr-params23\.c:2:[0-9]+: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
+  pass "intake: a static K&R definition with 23 int parameters gets bounds.params at the definition and at its call"
+else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
+# Two units each with a static K&R 'f' (C17 6.2.2p3: separate functions):
+# unit A calls f and unit B's exported cb, which calls B's f; distinct
+# results, so a mix-up of the two targets fails the run.
+printf 'static int f(x) int x; { return x + 1; }\nint cb(int);\nint main(void) { return !(f(1) == 2 && cb(f(2)) == 300); }\n' > "$out/knr-two-a.c"
+printf 'static int f(x) int x; { return x * 100; }\nint cb(int v) { return f(v); }\n' > "$out/knr-two-b.c"
+rm -f "$out/knr-two"
+if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
+  pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
+else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
+# A K&R parameter's refusal names its cause: a volatile int, passed as an
+# int, is a type outside the slice (slice.type, 'volatile int'), not a
+# parameter passed with another type; a float one, passed as a double,
+# is (slice.function), and a double one is admitted (below).
+knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
+  printf '%b' "$2" > "$out/knr-param.c"
+  "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
+  if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
+  elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
+       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
+            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
+    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
+knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+# A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
+# its own promoted type), so the call is defined and runs; the argument
+# 2.5 is not an integer, so an integer-register or truncating pass fails.
+# A float argument is promoted to double (6.5.2.2p6): the second call
+# passes a float local, so a pass that drops the conversion (the float's
+# bits in the low half of %xmm0) fails too.
+printf 'static int f(x) double x; { return x == 2.5 ? 7 : 1; }\nint main(void) { float y = 2.5f; return f(2.5) != 7 || f(y) != 7; }\n' > "$out/knr-dbl.c"
+rm -f "$out/knr-dbl"
+if "$cc" "$out/knr-dbl.c" -o "$out/knr-dbl" 2>"$out/s1.err" && "$out/knr-dbl"; then
+  pass "intake: a K&R double parameter is admitted, a double argument and a promoted float argument reaching it"
+else fail "intake: knr-dbl: $(head -3 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
