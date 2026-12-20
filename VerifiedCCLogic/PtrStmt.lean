@@ -107,8 +107,11 @@ theorem exec_initEnter {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv
   | initStoreBF hs' => rw [hbf'] at hs'; cases hs'
 
 /-- **An integer initialiser's value stored**: the object's cell then
-holds it (`Step.initV`), and the declaration is done. The block may be
-read-only (`ReadAt`): `const long d = …;`. -/
+holds its bytes (`Step.initV`, `storeMem`), and the declaration is done:
+it reads back the value's wrap (`cellValAt_storeMem`), the value itself
+when representable (`cellValAt_storeMem_eq`; a C initialiser is
+converted first, C17 6.7.9p11, 6.3.1.3). The block may be read-only
+(`ReadAt`): `const long d = …;`. -/
 theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s : Bool} {al : Nat} {v : Int}
     {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 n al)

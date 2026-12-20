@@ -17,7 +17,9 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   (`storeMem`) is its case of integer bytes at offset 0
   (`storeMem_eq_setMem`), a pointer store (`storePtrMem`) its case of
   `ptrFrags`. It changes no other block (`setMem_blocks_ne`), nor a
-  block's size, alignment, liveness, kind or volatile bytes, so a read's
+  block's size, alignment, liveness, kind or volatile ranges (the
+  `Block.volatile` field; the bytes written are written, volatile or
+  not: the slot hypotheses keep C's accesses off volatile bytes), so a read's
   checks are as before (`cellAt_setMem`, `slotAt_setMem`); a read of
   another block sees what it saw (`shapeOf_setMem_ne`).
 * `SlotAt m b off n al`: block `b` is a live, writable object holding

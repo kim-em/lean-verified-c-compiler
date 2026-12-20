@@ -49,6 +49,13 @@ it does not prove are left as goals, after the main one.
   inapplicable are left to the caller (as goals, or as an applied rule's
   premises). That is the expected behaviour, not a defect.
 
+  Each check is optional: one that fails, by any error including a
+  runtime one (the recursion depth, which a cycle of observations or an
+  equation that rewrites to itself reaches), is skipped with the state
+  as before it (`CExec.optional`, `tryTac`), and `c_exec` goes on. (The
+  heartbeats are the declaration's: a check that spends them all leaves
+  none for what follows.)
+
   The checks run on the context as it is, then on its *normal form*
   (`CExec.normalize`): `simp only … at *`, so in the goal and in every
   hypothesis nothing else depends on,
@@ -57,7 +64,7 @@ it does not prove are left as goals, after the main one.
     `m'` not `m` (`Observed.condVal_eq` and the like), repeatedly: along
     chains of observations and to a common origin; a memory with two
     observations is taken back along one of them, and a cycle of
-    observations defeats the normal form;
+    observations defeats the normal form (it is skipped);
   - a condition value becomes the pure value where `condPure` is decided
     true (`condVal_eq_pureVal`, `cvalOf_eq_valOf`), and a pure value
     becomes `none` (`valOf` 0) where it is decided false
@@ -112,7 +119,11 @@ it does not prove are left as goals, after the main one.
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
-  and the other `h₂ : valOf … = 0`; with a condition inside the first
+  and the other `h₂ : valOf … = 0` for a pure test (`exec_ite_auto`,
+  `exec_while_auto`, `exec_for_auto`), `h₁ : cvalOf … ≠ 0` and
+  `h₂ : cvalOf … = 0` for a condition (`exec_iteC_auto`,
+  `exec_whileC_auto`, `exec_forC_auto`, each branch first in an observed
+  memory, its two binders inaccessible); with a condition inside the first
   branch, that branch's sub-branches take `h₂` and `h₃`, and the second
   branch of the outer condition `h₄`. A branch closed as decided uses
   its name too. Unnamed ones, and the binders of a successor memory
@@ -170,17 +181,28 @@ def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId))
   let saved ← saveState
   let msgs := (← getThe Core.State).messages
   let errs₀ := (msgs.toList.filter (·.severity == .error)).length
-  try
-    let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic tac)))
-    let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
-    if errs == errs₀ then return some gs
+  tryCatchRuntimeEx (do
+      let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic tac)))
+      let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
+      if errs == errs₀ then return some gs
+      saved.restore
+      modifyThe Core.State fun s => { s with messages := msgs }
+      return none)
+    fun _ => do
+      saved.restore
+      modifyThe Core.State fun s => { s with messages := msgs }
+      return none
+
+/-- Run an optional check: its result, or `dflt` with the state restored
+if it fails in any way, a runtime error (the recursion depth, the
+heartbeats) included. -/
+def optional {α : Type} (dflt : α) (x : TacticM α) : TacticM α := do
+  let saved ← saveState
+  let msgs := (← getThe Core.State).messages
+  tryCatchRuntimeEx x fun _ => do
     saved.restore
     modifyThe Core.State fun s => { s with messages := msgs }
-    return none
-  catch _ =>
-    saved.restore
-    modifyThe Core.State fun s => { s with messages := msgs }
-    return none
+    return dflt
 
 /-- `e` with every subterm of an AST type (`Expr`, `ExprNode`, `QualType`,
 `CType`) unfolded to its constructors, so that `simp` can run `pureVal`
@@ -249,33 +271,25 @@ def evalPrep (g : MVarId) (h : Option FVarId) (target : Bool) :
   return (g, ls ++ base.toArray ++ red.toArray ++ #[ite])
 
 /-- `False` from `h` by evaluation (`evalPrep`). Nothing is kept if not. -/
-def evalRefutes (g : MVarId) (h : FVarId) : TacticM Bool := do
+def evalRefutes (g : MVarId) (h : FVarId) : TacticM Bool := optional false do
   let saved ← saveState
-  try
-    let (g, lemmas) ← evalPrep g (some h) false
-    let hid := mkIdent (← g.withContext h.getUserName)
-    if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [$lemmas,*] at $hid:ident;
-          first | done | contradiction | omega))) then
-      return true
-    saved.restore
-    return false
-  catch _ =>
-    saved.restore
-    return false
+  let (g, lemmas) ← evalPrep g (some h) false
+  let hid := mkIdent (← g.withContext h.getUserName)
+  if let some [] ← tryTac g (← `(tactic|
+      (simp (config := { decide := true }) only [$lemmas,*] at $hid:ident;
+        first | done | contradiction | omega))) then
+    return true
+  saved.restore
+  return false
 
 /-- The goal `g` by evaluation (`evalPrep`). Nothing is kept if not. -/
-def evalCloses (g : MVarId) : TacticM Bool := do
+def evalCloses (g : MVarId) : TacticM Bool := optional false do
   let saved ← saveState
-  try
-    let (g, lemmas) ← evalPrep g none true
-    if let some [] ← tryTac g (← `(tactic| (simp (config := { decide := true }) only [$lemmas,*]; done))) then
-      return true
-    saved.restore
-    return false
-  catch _ =>
-    saved.restore
-    return false
+  let (g, lemmas) ← evalPrep g none true
+  if let some [] ← tryTac g (← `(tactic| (simp (config := { decide := true }) only [$lemmas,*]; done))) then
+    return true
+  saved.restore
+  return false
 
 /-- The rewrites the context's observations give: for each `Observed m
 m'` (`m'` not `m` itself), a condition's and a pure expression's value
@@ -321,11 +335,10 @@ def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   let errs₀ := (msgs.toList.filter (·.severity == .error)).length
   let attempt (g : MVarId) : TacticM Bool := do
     let saved ← saveState
-    let ok ← try
+    let ok ← optional false do
         let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic cfg.disch)))
         let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
         pure (gs.isEmpty && errs == errs₀)
-      catch _ => pure false
     if ok then return true
     saved.restore
     modifyThe Core.State fun s => { s with messages := msgs }
@@ -714,7 +727,7 @@ def refuteIn (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
 /-- Try to close a branch whose hypothesis `h`, the condition's value, is
 decided the other way (`refuteIn`), in the context as it is or in its
 normal form (`normalize`): true if it is closed, else nothing is kept. -/
-def refute (g : MVarId) (h : FVarId) : TacticM Bool := do
+def refute (g : MVarId) (h : FVarId) : TacticM Bool := optional false do
   let n ← g.withContext h.getUserName
   let saved ← saveState
   -- The context is refuted, whatever the goal: `False` in it, so that the
@@ -737,7 +750,7 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := do
 
 /-- The side condition `g` is decided false: `¬ P` by `decide`, or by
 `simp` with the context's hypotheses. -/
-def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
+def decidedFalse (g : MVarId) : TacticM Bool := optional false <| g.withContext do
   let p ← instantiateMVars (← g.getType)
   unless p.hasExprMVar do
     let ng ← mkFreshExprMVar (mkNot p)
@@ -758,7 +771,7 @@ def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
 /-- The side condition `g` is decided false in its context's normal form
 (`normalize`): `condVal … m₀ c = none` known of the memory `m₀` an
 observation `Observed m₀ m` starts from, say. Nothing is kept. -/
-def decidedFalseNormal (g : MVarId) : TacticM Bool := do
+def decidedFalseNormal (g : MVarId) : TacticM Bool := optional false do
   let saved ← saveState
   let r ← do
     match ← normalize g with
