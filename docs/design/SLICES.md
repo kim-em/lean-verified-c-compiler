@@ -432,8 +432,8 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
-are only of integer, pointer, array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, floating,
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
@@ -453,7 +453,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);
@@ -543,11 +543,12 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   the function (`[slice.goto]`), one that jumps into the scope of an
   object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
-  one that goes back (its label at or before it) while a block around
-  both has an object declared without an initialiser
-  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
-  but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  one that goes back (its label at or before it) to before the
+  declaration of an object declared without an initialiser in a block
+  it stays in, or inside a block with an object that has no declaration
+  among its items (`[slice.goto-back]`: C17 6.8p3 makes the object
+  indeterminate again when its declaration is reached again;
+  docs/C-SEMANTICS.md, *A declaration reached again*), or over the
   initialisation of a structure, union or array whose block it stays in
   (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or
