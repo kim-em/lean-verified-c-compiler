@@ -34,8 +34,8 @@ live (`BlendBlock`). -/
 theorem blendCallee {L : Linked} {u bb N : Nat} (hL : Link L u bb N) (E : EnvSpec) (log : List Event) {a : Act}
     (ha : a.unit = u) {r1 g1 b1 r2 g2 b2 alpha : Nat} (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32)
     {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = List.replicate 7 (.int .uint)) :
-    CalleeSpec L E log a (BlendBlock u bb) bb es blendFty (bArgs r1 g1 b1 r2 g2 b2 alpha)
-      (blend r1 g1 b1 r2 g2 b2 alpha) where
+    CalleeSpec L E log a (BlendBlock u bb) bb es blendFty ((bArgs r1 g1 b1 r2 g2 b2 alpha).map .int)
+      (.int (blend r1 g1 b1 r2 g2 b2 alpha)) where
   internal hok hI hb := BlendBlock.internal hL hI hb
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
