@@ -94,18 +94,6 @@ The references of code (`RefKey`, `exprRefs`, `instRefs`, `termRefs`,
 /-- **The references a unit's blocks make.** -/
 def Refs (g : Cfg.Unit) (k : RefKey) : Prop := ∃ f ∈ g.funcs, k ∈ funcRefs f
 
-/-- How a foreign symbol is referred to: called directly (`call`, from a
-`call` key), or its address named in an expression (`addr`, from a `sym`
-key). They are kept apart because, on the supported PLT path, a direct
-call's relocation is what makes the linker give a shared-library
-function its PLT entry, and an address use need not (a direct call
-beside a foreign GOT use, which gives `.plt.got`, is a documented linker
-restriction: docs/design/LINKING.md). -/
-inductive ForeignKind where
-  | call
-  | addr
-  deriving DecidableEq, Repr
-
 /-- Unit `g` defines the symbol `r`: a function or an object definition
 (an object declaration, `init = none`, is not one). The symbol is the
 whole reference, linkage included: an internal-linkage definition of
@@ -114,10 +102,13 @@ def Defines (g : Cfg.Unit) (r : SymRef) : Prop :=
   (∃ f ∈ g.funcs, f.name = r) ∨ ∃ y ∈ g.globals, y.name = r ∧ y.init.isSome
 
 /-- **The foreign references of a unit**: each symbol its blocks refer
-to that it does not define, with the kind of reference. -/
+to that it does not define, with the kind of reference, and each pair of
+its import witnesses (`Cfg.Unit.imports`, a reference only blocks a
+prune removed made, docs/design/VLA.md section 4.3) to a symbol it does
+not define. A pass keeps them all (`Pass.Correct.imports`). -/
 def Foreign (g : Cfg.Unit) : SymRef × ForeignKind → Prop
-  | (r, .call) => (∃ sig, Refs g (.call (some r) sig)) ∧ ¬ Defines g r
-  | (r, .addr) => Refs g (.sym r) ∧ ¬ Defines g r
+  | (r, .call) => ((∃ sig, Refs g (.call (some r) sig)) ∨ (r, .call) ∈ g.imports) ∧ ¬ Defines g r
+  | (r, .addr) => (Refs g (.sym r) ∨ (r, .addr) ∈ g.imports) ∧ ¬ Defines g r
 
 instance (g : Cfg.Unit) (r : SymRef) : Decidable (Defines g r) := by unfold Defines; infer_instance
 instance (g : Cfg.Unit) (k : RefKey) : Decidable (Refs g k) := by unfold Refs; infer_instance
@@ -125,32 +116,38 @@ instance (g : Cfg.Unit) (r : SymRef) : Decidable (Foreign g (r, .addr)) := by un
 
 /-- `Foreign g (r, .call)`, decided. -/
 def foreignCallB (g : Cfg.Unit) (r : SymRef) : Bool :=
-  g.funcs.any (fun f => (funcRefs f).any fun | .call (some r') _ => r' == r | _ => false) && !decide (Defines g r)
+  (g.funcs.any (fun f => (funcRefs f).any fun | .call (some r') _ => r' == r | _ => false) ||
+    g.imports.contains (r, .call)) && !decide (Defines g r)
 
 theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
     foreignCallB g r = true ↔ Foreign g (r, .call) := by
-  simp only [foreignCallB, Foreign, Refs, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true',
-    decide_eq_false_iff_not]
+  simp only [foreignCallB, Foreign, Refs, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true, Bool.not_eq_true',
+    decide_eq_false_iff_not, List.contains_iff_mem]
   constructor
-  · rintro ⟨⟨f, hf, k, hk, hm⟩, hd⟩
-    refine ⟨?_, hd⟩
-    match k, hm with
-    | .call (some r') sig, hm =>
-      simp only [beq_iff_eq] at hm
-      subst hm
-      exact ⟨sig, f, hf, hk⟩
-  · rintro ⟨⟨sig, f, hf, hk⟩, hd⟩
-    exact ⟨⟨f, hf, .call (some r) sig, hk, by simp⟩, hd⟩
+  · rintro ⟨⟨f, hf, k, hk, hm⟩ | hi, hd⟩
+    · refine ⟨.inl ?_, hd⟩
+      match k, hm with
+      | .call (some r') sig, hm =>
+        simp only [beq_iff_eq] at hm
+        subst hm
+        exact ⟨sig, f, hf, hk⟩
+    · exact ⟨.inr hi, hd⟩
+  · rintro ⟨⟨sig, f, hf, hk⟩ | hi, hd⟩
+    · exact ⟨.inl ⟨f, hf, .call (some r) sig, hk, by simp⟩, hd⟩
+    · exact ⟨.inr hi, hd⟩
 
 /-! ## The startup memory -/
 
-/-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0, without its source positions (`pos`, `declPos`:
-annotations `Header` leaves out). -/
-def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
+/-- A function with its blocks dropped: its header (`Header`) without
+its dynamic slots, which a prune (`Cfg.prune`) may drop with the blocks
+that named them, and an entry label of 0, without its source positions
+(`pos`, `declPos`: annotations `Header` leaves out). What the startup
+facts read (`Start`): symbols and function blocks. -/
+def funcHead (f : Func) : Func := { f with dyns := [], entry := 0, blocks := [], pos := [], declPos := none }
 
-/-- A unit with its functions' blocks dropped. -/
-def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead }
+/-- A unit with its functions' blocks dropped, and its import witnesses,
+which a prune adds. -/
+def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead, imports := [] }
 
 /-- The units' symbols are their headers'. -/
 theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by

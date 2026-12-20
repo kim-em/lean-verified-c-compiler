@@ -506,7 +506,7 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
       · exact hk.2.1 i hi' s hs', fun i hi' => by
       rcases List.mem_cons.1 hi' with rfl | hi'
       · rfl
-      · exact hk.2.2 i hi'⟩
+      · exact hk.2.2.1 i hi', hk.2.2.2⟩
     have he' : EnvOK S st.next (.scope ss :: env) := ⟨fun l h => by
         rcases List.mem_cons.1 h with h | h
         · cases h

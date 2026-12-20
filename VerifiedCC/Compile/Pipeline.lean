@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Prune
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Backend.X64
 import VerifiedCCSpec.Frontend.Scoped
@@ -16,9 +17,19 @@ import VerifiedCC.Proof.Select.Ok
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
-LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
-  ──Opt.run o──▶ Cfg.Unit ──B.select──▶ B.Mach ──B.emit──▶ B.Obj ──B.report──▶ B.Obj   (B : Backend)
+LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──prune──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
+  ──Opt.run o──▶ Cfg.Unit ──prune──▶ Cfg.Unit ──B.select──▶ B.Mach ──B.emit──▶ B.Obj ──B.report──▶ B.Obj   (B : Backend)
 ```
+
+**The prunes** (milestone 9, docs/design/VLA.md section 4.3,
+`Cfg.prune`): after linearisation and after the middle end's passes, the
+blocks of each dynamic function that no path from its entry reaches are
+removed, so that `Cfg.DynOk`, which the checks after the middle end
+decide, sees only reachable blocks. A unit with no dynamic function is
+returned unchanged (`Proof.Prune.prune_static`), so today's outputs
+are: the lowering's units are static (milestone 9's interim), and so are
+the passes' outputs (`Proof/Prune/Pipeline.lean`), where
+`compileUnit_ok` is stated, with the prunes gone, of `middleAt`.
 
 The middle end (`middle`) is linearisation followed by SSA construction
 (docs/design/SSA.md); at options `o` it is followed by the passes of
@@ -56,7 +67,10 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   slot of positive size and of an alignment dividing 16 (the frame base
   is 16-byte aligned, so emission can align no slot more:
   `FrameLayout.WF`), every call agreeing with its signature, every
-  returned value of the function's result type. Linearisation keeps the instructions and
+  returned value of the function's result type; and the dynamic slots'
+  discipline (`Cfg.DynOk`, decided by `DynOk.checkUnit` on the pruned
+  unit, `Proof.Prune.checkUnit_prune_iff`; a static unit passes by its
+  fast path). Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes
   and alignments (each parameter's and local's alignment positive and dividing 16, from
@@ -116,10 +130,13 @@ def progExtra (g : IR.Cfg.Unit) : Bool :=
     fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
 /-- The checks after the middle end for back end `B` (see the module
-documentation): `B.ready` and `progExtra`. -/
+documentation): `B.ready`, `progExtra`, and `Cfg.DynOk`. -/
 def checkLinearised (B : Backend) (g : IR.Cfg.Unit) : Except CompileError Unit :=
   if B.ready g then
-    if progExtra g then .ok () else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
+    if progExtra g then
+      if IR.Cfg.DynOk.checkUnit g then .ok ()
+      else .error (.internal "pipeline" "the linearised unit fails the dynamic slots' discipline (Cfg.DynOk)")
+    else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
   else .error (.internal "pipeline" s!"the linearised unit fails the {B.target} back end's premise (Backend.ready)")
 
 /-- Compile one translation unit for back end `B`, with middle-end passes
@@ -130,9 +147,10 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFr
     Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))
-  checkLinearised B r.1
-  let obj ← B.emit o (B.select o r.1)
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let g := IR.Cfg.prune r.1
+  checkLinearised B g
+  let obj ← B.emit o (B.select o g)
   pure (B.report obj r.2)
 
 /-- Compile one translation unit for back end `B`: with the schedule's
@@ -175,86 +193,41 @@ theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.p
 theorem x64_ready (g : IR.Cfg.Unit) : x64.ready g = X64.Select.ShapeExtra.check g := rfl
 
 /-- The checks after the middle end pass exactly when the back end's
-premise and `progExtra` hold. -/
+premise, `progExtra` and the dynamic slots' checker hold. -/
 theorem checkLinearised_ready {B : Backend} {g : IR.Cfg.Unit} :
-    checkLinearised B g = .ok () ↔ B.ready g = true ∧ progExtra g = true := by
+    checkLinearised B g = .ok () ↔
+      B.ready g = true ∧ progExtra g = true ∧ IR.Cfg.DynOk.checkUnit g = true := by
   unfold checkLinearised
-  cases B.ready g <;> cases progExtra g <;> simp
+  cases B.ready g <;> cases progExtra g <;> cases IR.Cfg.DynOk.checkUnit g <;> simp
 
-/-- For x86-64: `ShapeExtra` and `progExtra`. -/
+/-- A function with `FuncExtra` has no dynamic form: it declares no
+dynamic slot, and `instExtra` refuses the dynamic allocations. -/
+theorem hasDyn_of_funcExtra {f : IR.Cfg.Func} (h : X64.Select.FuncExtra f) : f.hasDyn = false := by
+  unfold IR.Cfg.Func.hasDyn
+  rw [h.dyns]
+  simp only [List.isEmpty_nil, Bool.not_true, Bool.false_or, List.any_eq_false]
+  intro lb hlb hany
+  obtain ⟨i, hi, hd⟩ := List.any_eq_true.mp hany
+  have := h.insts lb hlb i hi
+  cases i <;> simp_all [X64.Select.instExtra, IR.Cfg.Inst.isDyn]
+
+/-- A unit with `ShapeExtra` passes the dynamic slots' checker, by its
+fast path. -/
+theorem checkUnit_of_shapeExtra {g : IR.Cfg.Unit} (h : X64.Select.ShapeExtra g) :
+    IR.Cfg.DynOk.checkUnit g = true :=
+  List.all_eq_true.mpr fun f hf => IR.Cfg.DynOk.check_static (hasDyn_of_funcExtra (h.funcs f hf))
+
+/-- For x86-64: `ShapeExtra` and `progExtra` (`ShapeExtra` has the
+dynamic slots' checker pass, `checkUnit_of_shapeExtra`). -/
 theorem checkLinearised_ok {g : IR.Cfg.Unit} :
     checkLinearised x64 g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
   rw [checkLinearised_ready, x64_ready, X64.Select.ShapeExtra.check_iff]
+  exact ⟨fun h => ⟨h.1, h.2.1⟩, fun h => ⟨h.1, h.2, checkUnit_of_shapeExtra h.1⟩⟩
 
 theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc := by
   unfold checkLowered Frontend.Typed Proof.Progress.Scoped IR.Lc.Ok
   cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
-
-/-- `compileUnit` succeeds exactly when lowering does, the checks after it
-and after the middle end pass, and emission succeeds on the allocated,
-destructed selection of the middle end's output; its object is
-emission's with the passes' outcome counts attached. -/
-theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
-    compileUnit o p = .ok obj ↔
-      ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
-        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
-        ∃ obj₀, X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj₀ ∧
-          obj = obj₀.withPasses (Opt.run o (middle lc)).2 := by
-  unfold compileUnit compileWith compileWithPasses
-  constructor
-  · intro hc
-    cases h : lower p with
-    | error e => simp only [bind, Except.bind, h] at hc; cases hc
-    | ok lc =>
-      cases hk : checkLowered p lc with
-      | error e => simp only [bind, Except.bind, h, hk] at hc; cases hc
-      | ok u =>
-        cases u
-        simp only [bind, Except.bind, h, hk] at hc
-        obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised x64 (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
-        | error e => rw [hg] at hc; cases hc
-        | ok u =>
-          cases u
-          rw [hg] at hc
-          obtain ⟨h₄, h₅⟩ := checkLinearised_ok.mp hg
-          simp only [x64_select, x64_emit] at hc
-          cases he : X64.emit o (X64.prepare (X64.selectFor o (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1)) X64.place with
-          | error e => rw [he] at hc; cases hc
-          | ok obj₀ =>
-            rw [he] at hc
-            cases hc
-            exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
-  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
-    unfold middleAt middle Opt.run at h₄ h₅ he
-    simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
-    simp only [x64_select, x64_emit, he]
-    rfl
-
-/-- `compileBare` succeeds exactly when `compileUnit` does, with
-emission's object (the shape the composition of the per-pass lemmas
-uses, `Main/Compose.lean`). -/
-theorem compileBare_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj} :
-    compileBare o p = .ok obj ↔
-      ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
-        X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
-        X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj := by
-  unfold compileBare
-  constructor
-  · intro hc
-    cases hu : compileUnit o p with
-    | error e => rw [hu] at hc; cases hc
-    | ok obj' =>
-      rw [hu] at hc
-      cases hc
-      obtain ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩ := compileUnit_ok.mp hu
-      rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
-      exact ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
-  · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, he⟩
-    rw [compileUnit_ok.mpr ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj, he, rfl⟩]
-    show Except.ok ((obj.withPasses _).strip) = _
-    rw [X64.Obj.strip_withPasses (X64.emit_passes he)]
 
 /-- `compileObj` forgets the counts too: it is `compileBare`'s object,
 the compiler-side fields forgotten. -/

@@ -98,4 +98,35 @@ def checkPipeline : IO PUnit := do
 
 #eval checkPipeline
 
+/-! ### Milestone 9: the prunes leave a static unit unchanged
+
+docs/design/VLA.md section 4.3: a static unit whose function keeps an
+unreachable labelled block, which alone calls `side`, passes the
+prunes unchanged (no import witness recorded), passes the checks after
+the middle end (`Cfg.DynOk`'s fast path), and compiles to the object
+emitted from the middle end's output without the prunes. -/
+
+def deadSrc : String := "extern void side(void);\nvoid f(void) { return; dead: side(); }\n"
+
+def deadOpts : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+
+def deadCheck : Bool :=
+  match Lc.LowerTests.parse deadSrc with
+  | .error _ => false
+  | .ok p =>
+    match lower p with
+    | .error _ => false
+    | .ok lc =>
+      let g := middleAt deadOpts lc
+      ((linearise lc).funcs.head?.map fun f => f.blocks.any fun lb => !f.reachSet.contains lb.1) == some true &&
+        reprStr (IR.Cfg.prune (linearise lc)) == reprStr (linearise lc) &&
+        reprStr (IR.Cfg.prune g) == reprStr g && (IR.Cfg.prune g).imports.isEmpty &&
+        (checkLinearised Backend.x64 (IR.Cfg.prune g)).isOk &&
+        match compileUnit deadOpts p, Backend.X64.emit deadOpts (Backend.X64.prepare (Backend.X64.selectFor deadOpts g))
+            Backend.X64.place with
+        | .ok obj, .ok obj₀ => obj.asm.print == obj₀.asm.print && obj.defs == obj₀.defs
+        | _, _ => false
+
+#guard deadCheck
+
 end VerifiedCC.Compile.PipelineTests

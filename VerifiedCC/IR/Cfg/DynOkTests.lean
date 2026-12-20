@@ -1,0 +1,233 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Prune
+import VerifiedCC.Compile.Pipeline
+import VerifiedCC.IR.Lc.LowerTests
+
+/-!
+# Tests of `Cfg.DynOk`'s checker and of the prune
+
+Milestone 9, docs/design/VLA.md sections 4.3 and 10 (PR 1's row), on
+hand-built functions:
+
+* `Cfg.Ok`'s declaration facts (`checkFunc`): a `dynAlloc` or a `free`
+  of an undeclared slot, and `dynAlloc unknown; ret []` with no dynamic
+  slots, are rejected, which `DynOk.check` alone would not see;
+* the checker (`DynOk.check`) on well-formed functions: the order of
+  `free` and of a return's `first` (a top segment of the stack, top
+  first), `alloca` only at an empty stack, one site per slot, uses only
+  while live (the size of a `dynAlloc` checked without its own slot),
+  and one stack per block at every edge into it;
+* a dynamic function with an unreachable block is rejected before the
+  prune and accepted after it, and a static one is accepted unpruned;
+* the prune keeps a declaration a kept block names, drops one no kept
+  block names, keeps the position table aligned, and records an import
+  witness only for a call no kept block makes to a symbol the unit does
+  not define.
+
+The pipeline's static example (`return; dead: side();`) is in
+`Compile/PipelineTests.lean`.
+-/
+
+namespace VerifiedCC.IR.Cfg.DynOkTests
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile
+
+def slot (i : Nat) : SlotDecl := { id := i, size := 8, align := 8, volatile := [] }
+
+/-- A size of 8. -/
+def n8 : Expr .size := .const 8
+
+/-- A temporary of the size type. -/
+def tsz (i : Nat) : Temp .size := ⟨i⟩
+
+/-- A function with static slot 0, the dynamic slots `dyns`, and the
+blocks `blocks` (entry 0). -/
+def fn (dyns : List SlotId) (blocks : List (Label × Block)) : Func :=
+  { name := { name := "t" }, sig := { params := [], ret := none }, slots := [slot 0],
+    dyns := dyns.map fun s => { id := s }, params := [], entry := 0, blocks := blocks }
+
+def ret (first : List SlotId := []) : Term := .ret none first
+def jmp (l : Label) : Term := .jump ⟨l, []⟩
+
+/-- A single-block function returning with `first`. -/
+def one (dyns : List SlotId) (body : List Inst) (first : List SlotId := []) : Func :=
+  fn dyns [(0, ⟨[], body, ret first⟩)]
+
+/-- Well formed (`Cfg.Ok`'s facts) and accepted by the checker. -/
+def accepts (f : Func) : Bool := checkFunc f && DynOk.check f
+
+/-- Well formed and rejected by the checker. -/
+def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
+
+/-! ### `Cfg.Ok`'s declaration facts -/
+
+-- A `dynAlloc` of a slot that is not declared dynamic.
+#guard !checkFunc (one [] [.dynAlloc 1 n8, .free [1]])
+#guard !checkFunc (one [2] [.dynAlloc 1 n8, .free [1]])
+-- A `free` of a slot declared neither way.
+#guard !checkFunc (one [] [.free [5]])
+-- `dynAlloc unknown; ret []` with no dynamic slots: the checker alone
+-- would accept it (one site per declared slot holds vacuously), so
+-- `Cfg.Ok` is the decision theorem's premise.
+#guard !checkFunc (one [] [.dynAlloc 1 n8]) && DynOk.check (one [] [.dynAlloc 1 n8])
+-- A return freeing first a slot that is not dynamic, and an `alloc` of a
+-- dynamic slot, and a dynamic slot with a static slot's identifier.
+#guard !checkFunc (one [] [] [0])
+#guard !checkFunc (one [1] [.alloc [1], .free [1]])
+#guard !checkFunc (one [0] [])
+-- Declared, allocated and freed: well formed.
+#guard checkFunc (one [1] [.dynAlloc 1 n8, .free [1]])
+
+/-! ### The checker -/
+
+-- A function with no dynamic form is accepted by the fast path.
+#guard accepts (one [] [.alloc [0], .free [0]])
+
+-- A non-LIFO free: the first-allocated slot freed first.
+#guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1], .free [2]])
+#guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2], .free [1]])
+-- Two slots freed together in the wrong order (`freeAll` stamps each
+-- death), and in the right one.
+#guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1, 2]])
+#guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2, 1]])
+-- A `free` of static slots names no dynamic one.
+#guard accepts (one [1] [.alloc [0], .dynAlloc 1 n8, .free [1, 0]])
+
+-- An `alloca` under a live slot, and at the empty stack.
+#guard rejects (one [1] [.dynAlloc 1 n8, .alloca ⟨7⟩ n8, .free [1]])
+#guard accepts (one [1] [.alloca ⟨7⟩ n8, .dynAlloc 1 n8, .free [1]])
+
+-- Two sites of one slot.
+#guard rejects (one [1] [.dynAlloc 1 n8, .free [1], .dynAlloc 1 n8, .free [1]])
+-- A declared slot with no site.
+#guard rejects (one [1] [])
+
+-- A use before the allocation, and after the free.
+#guard rejects (one [1] [.op (.ptrToInt (tsz 3) (.slot 1)), .dynAlloc 1 n8, .free [1]])
+#guard rejects (one [1] [.dynAlloc 1 n8, .free [1], .op (.ptrToInt (tsz 3) (.slot 1))])
+#guard accepts (one [1] [.dynAlloc 1 n8, .op (.ptrToInt (tsz 3) (.slot 1)), .free [1]])
+-- A static slot is used freely.
+#guard accepts (one [1] [.alloc [0], .op (.ptrToInt (tsz 3) (.slot 0)), .dynAlloc 1 n8, .free [1, 0]])
+
+-- The size computed from its own slot, through `ptrToInt` or a load from
+-- `Expr.slot s`: an `Expr .size` names no slot, so the instruction that
+-- computes it uses the slot before its allocation.
+#guard rejects (one [1] [.op (.ptrToInt (tsz 3) (.slot 1)), .dynAlloc 1 (.temp (tsz 3)), .free [1]])
+#guard rejects (one [1] [.op (.load (tsz 3) (.slot 1) 8 .plain), .dynAlloc 1 (.temp (tsz 3)), .free [1]])
+-- From another live slot's address: accepted.
+#guard accepts (one [1, 2] [.dynAlloc 2 n8, .op (.load (tsz 3) (.slot 2) 8 .plain), .dynAlloc 1 (.temp (tsz 3)),
+  .free [1], .free [2]])
+
+-- The entry block `free [s]; dynAlloc s; jump entry`: the `free` finds
+-- the empty stack (and the back edge another stack than the entry's).
+#guard rejects (fn [1] [(0, ⟨[], [.free [1], .dynAlloc 1 n8], jmp 0⟩)])
+-- A back edge with another stack than the loop header's, and the loop
+-- that frees on each trip.
+#guard rejects (fn [1] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.dynAlloc 1 n8], jmp 1⟩)])
+#guard accepts (fn [1] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.dynAlloc 1 n8, .free [1]], jmp 1⟩)])
+-- A join whose edges bring different stacks.
+#guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [], ret⟩)])
+#guard accepts (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [], jmp 2⟩), (2, ⟨[], [], ret [1]⟩)])
+-- A terminator's operands are checked at its stack.
+#guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .jump ⟨1, [⟨.ptr, .slot 1⟩]⟩⟩),
+  (1, ⟨[⟨.ptr, ⟨4⟩⟩], [], ret⟩)])
+
+-- A return's `first` with the live stack [inner, outer] (outer
+-- allocated first): [outer] and [outer, inner] are not top segments, a
+-- freed slot is not on the stack; [inner], [inner, outer] and [] are.
+def outerInner (first : List SlotId) : Func :=
+  one [1, 2, 3] [.dynAlloc 3 n8, .free [3], .dynAlloc 1 n8, .dynAlloc 2 n8] first
+
+#guard rejects (outerInner [1])
+#guard rejects (outerInner [1, 2])
+#guard rejects (outerInner [3])
+#guard accepts (outerInner [2])
+#guard accepts (outerInner [2, 1])
+#guard accepts (outerInner [])
+
+/-! ### Pruning before the check -/
+
+-- A valid `alloca` then a return, and an unreachable return block: the
+-- checker rejects it unpruned (`DynOk.check_unreached`) and accepts it
+-- pruned; a static function with the same unreachable block is accepted
+-- unpruned.
+def unreached : Func := fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [], ret⟩)]
+def unreachedStatic : Func := fn [] [(0, ⟨[], [], ret⟩), (1, ⟨[], [], ret⟩)]
+
+#guard rejects unreached
+#guard accepts (pruneFunc unreached) && (pruneFunc unreached).blocks.length == 1
+#guard accepts unreachedStatic && (pruneFunc unreachedStatic).blocks.length == 2
+
+-- A declaration is kept when a kept `free [s]` names it although its only
+-- site was pruned, so the checker rejects the missing site.
+def deadSite : Func := fn [1] [(0, ⟨[], [.free [1]], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
+
+#guard checkFunc deadSite && checkFunc (pruneFunc deadSite)
+#guard (pruneFunc deadSite).dynIds == [1] && (pruneFunc deadSite).blocks.length == 1
+#guard !DynOk.check (pruneFunc deadSite)
+
+-- A declaration no kept block names is dropped.
+def deadDecl : Func :=
+  fn [1, 2] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], ret⟩), (1, ⟨[], [.dynAlloc 2 n8, .free [2]], ret⟩)]
+
+#guard (pruneFunc deadDecl).dynIds == [1] && accepts (pruneFunc deadDecl)
+-- A return's `first` names a slot too.
+#guard (pruneFunc (fn [1, 2] [(0, ⟨[], [.dynAlloc 1 n8, .dynAlloc 2 n8], ret [2, 1]⟩),
+  (1, ⟨[], [], ret⟩)])).dynIds == [1, 2]
+
+/-! ### Positions -/
+
+/-- The lowering's first function after linearisation (a function with
+no blocks if it does not lower). -/
+def linFirst (src : String) : Func :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => match lower p with
+    | .ok lc => ((linearise lc).funcs.head?).getD (fn [] [])
+    | .error _ => fn [] []
+  | .error _ => fn [] []
+
+/-- A function whose labelled block after a `return` linearisation keeps
+(its label could be a `goto`'s target), with a dynamic slot declared so
+that the prune applies. -/
+def deadLabel : Func :=
+  let f := linFirst "int f(int x) { return x; dead: x = x + 1; return x; }\n"
+  { f with dyns := [{ id := 99 }] }
+
+#guard deadLabel.blocks.length ≥ 2 && deadLabel.posAligned && !deadLabel.pos.isEmpty
+#guard (pruneFunc deadLabel).blocks.length < deadLabel.blocks.length
+#guard (pruneFunc deadLabel).pos.length < deadLabel.pos.length
+#guard (pruneFunc deadLabel).posAligned
+-- The dynamic slot no block names is dropped.
+#guard (pruneFunc deadLabel).dyns.isEmpty
+
+/-! ### Import witnesses -/
+
+def side : SymRef := { name := "side" }
+def callSide : Inst := .op (.call none (.direct side) { params := [], ret := none } [])
+
+def unitOf (fs : List Func) : Cfg.Unit := { target := "", globals := [], decls := [], funcs := fs }
+
+/-- A dynamic function whose unreachable block calls `side`, and whose
+entry block calls `side` too when `kept`. -/
+def callsDead (kept : Bool) : Func :=
+  fn [] [(0, ⟨[], (if kept then [callSide] else []) ++ [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [callSide], ret⟩)]
+
+-- A call only a pruned block made, to a symbol the unit does not define:
+-- recorded.
+#guard (prune (unitOf [callsDead false])).imports == [(side, .call)]
+-- The call is also made by a kept block: no witness.
+#guard (prune (unitOf [callsDead true])).imports == []
+-- The unit defines the symbol: no witness.
+#guard (prune (unitOf [callsDead false, { fn [] [(0, ⟨[], [], ret⟩)] with name := side }])).imports == []
+-- Witnesses already recorded are not repeated.
+#guard (prune { unitOf [callsDead false] with imports := [(side, .call)] }).imports == [(side, .call)]
+-- A unit with no dynamic function is returned as it is.
+#guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
+  (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []
+
+end VerifiedCC.IR.Cfg.DynOkTests

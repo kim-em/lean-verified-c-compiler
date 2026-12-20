@@ -51,6 +51,10 @@ def keyOf : RefKey → Option (SymRef × Bool)
   | .sym r => some (r, false)
   | _ => none
 
+/-- The kind of reference a witness names (`keyOf`'s flag: a direct
+call, or a symbol's address). -/
+def kindOf (call : Bool) : ForeignKind := if call then .call else .addr
+
 /-- The witnesses of the references `ks` at a site. -/
 def siteWitnesses (fn : SymRef) (l : Label) (i : Nat) (ks : List RefKey) : List Witness :=
   ks.filterMap fun k => (keyOf k).map fun p => ⟨p.1, p.2, fn, l, i⟩

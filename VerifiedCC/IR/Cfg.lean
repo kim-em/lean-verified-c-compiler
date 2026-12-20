@@ -147,6 +147,20 @@ def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig
 
 @[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
 
+/-- How a foreign symbol is referred to: called directly (`call`, from a
+`call` reference), or its address named in an expression (`addr`, from a
+`sym` reference). They are kept apart because, on the supported PLT path,
+a direct call's relocation is what makes the linker give a shared-library
+function its PLT entry, and an address use need not (a direct call beside
+a foreign GOT use, which gives `.plt.got`, is a documented linker
+restriction: docs/design/LINKING.md). The middle end's `imports` rule
+(`Proof.Opt.Foreign`) is stated per kind, and so are the import
+witnesses a prune records (`Unit.imports`). -/
+inductive ForeignKind where
+  | call
+  | addr
+  deriving DecidableEq, Repr, Hashable
+
 structure Unit where
   target : String
   /-- Every symbol the unit declares or defines, in the C semantics'
@@ -168,6 +182,16 @@ structure Unit where
   (`Emit.undefVis`; one whose every use was discarded stays default).
   Nothing else reads it. -/
   visAttrs : List (String × Bool) := []
+  /-- **The import witnesses** (milestone 9, docs/design/VLA.md section
+  4.3; docs/design/OPT.md, *Imports are kept*): each (symbol, kind) pair
+  that only blocks a prune (`Cfg.prune`) removed referred to, and that the
+  unit does not define, so that the image keeps the relocation evidence
+  the source body gave it. The middle end's `imports` rule
+  (`Proof.Opt.Foreign`) counts them, so a later pass keeps them, and every
+  pass carries the field (`{ g with funcs := … }`). No semantics reads
+  it, and emission ignores it until milestone 9's PR 6a emits each as a
+  local stub with a reference of its kind. -/
+  imports : List (SymRef × ForeignKind) := []
   deriving Repr
 
 end VerifiedCC.IR.Cfg

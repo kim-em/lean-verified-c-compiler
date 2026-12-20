@@ -102,7 +102,13 @@ import VerifiedCC.Compile.LowerPos
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
+import VerifiedCC.IR.Cfg.DynOk
+import VerifiedCC.IR.Cfg.DynOkTests
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Prune
+import VerifiedCC.Proof.Prune.Basic
+import VerifiedCC.Proof.Prune.Sim
+import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan

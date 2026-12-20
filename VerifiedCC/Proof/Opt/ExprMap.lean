@@ -225,6 +225,15 @@ theorem edgeOk_map {f : Func} {e : Edge} : EdgeOk (mapFunc k f) (mapEdge k e) �
 theorem mapInst_slots (i : Inst) : (mapInst k i).slots = i.slots := by
   cases i <;> rfl
 
+theorem mapInst_allocSlots (i : Inst) : (mapInst k i).allocSlots = i.allocSlots := by
+  cases i <;> rfl
+
+theorem mapInst_dynSlots (i : Inst) : (mapInst k i).dynSlots = i.dynSlots := by
+  cases i <;> rfl
+
+theorem mapTerm_first (t : Term) : (mapTerm k t).first = t.first := by
+  cases t <;> rfl
+
 theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
   labels := by rw [mapFunc_blocks_fst]; exact h.labels
   entry := by
@@ -237,6 +246,8 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
     obtain ⟨e, he', rfl⟩ := he
     exact (edgeOk_map k).mpr (h.edges l blk hm' e he')
   slotIds := h.slotIds
+  dynIds := h.dynIds
+  disjoint := h.disjoint
   slots := by
     intro l blk' hm i hi s hs
     obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
@@ -244,6 +255,25 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
     obtain ⟨i, hi', rfl⟩ := hi
     rw [mapInst_slots] at hs
     exact h.slots l blk hm' i hi' s hs
+  allocs := by
+    intro l blk' hm i hi s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, List.mem_map] at hi
+    obtain ⟨i, hi', rfl⟩ := hi
+    rw [mapInst_allocSlots] at hs
+    exact h.allocs l blk hm' i hi' s hs
+  dynAllocs := by
+    intro l blk' hm i hi s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, List.mem_map] at hi
+    obtain ⟨i, hi', rfl⟩ := hi
+    rw [mapInst_dynSlots] at hs
+    exact h.dynAllocs l blk hm' i hi' s hs
+  firsts := by
+    intro l blk' hm s hs
+    obtain ⟨blk, hm', rfl⟩ := (mem_mapFunc_blocks k).mp hm
+    simp only [mapBlock, mapTerm_first] at hs
+    exact h.firsts l blk hm' s hs
   params := h.params
   paramsNodup := h.paramsNodup
   sig := h.sig
