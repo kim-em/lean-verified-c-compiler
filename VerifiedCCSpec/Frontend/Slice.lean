@@ -3504,12 +3504,12 @@ Stores to ordinary scalar members write only their member's bytes
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
 is determinate after that zeroing. A byte copy of a pointer's fragment
 into it keeps reading as the byte of the pointer's address once the
-pointee dies (`C.Mem.intByte`, docs/C-SEMANTICS.md, `c17-143`); it
-reads as indeterminate again through a store of `.undef`
+pointee dies (`C.Mem.intByte`, docs/C-SEMANTICS.md, `c17-143`). A
+store of `.undef`
 bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
 from one of the list's own expressions, or a scalar store of an
-indeterminate value through a character view) brings them back
-(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+indeterminate value through a character view) makes it read as
+indeterminate again (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
 (`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
 bytes outside padding are the value's, and its padding bytes are chosen
 concrete bytes, which may differ from the value's (`C.PadStore`, C17

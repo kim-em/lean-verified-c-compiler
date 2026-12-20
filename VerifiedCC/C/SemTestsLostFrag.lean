@@ -525,13 +525,18 @@ holding the fragment of a pointer to an object that died before any
 address was revealed for it may be any byte there: `Mem.intByte` has no
 address to take it from. This is the known gap between the two PRs of
 the indeterminate-read fix's C2 that docs/C-SEMANTICS.md records under
-`c17-143`; the second PR (C2b) closes it, and this test then fails. -/
+`c17-143`; the second PR (C2b) closes it. The test checks the raw
+predicate: if C2b changes `SnapOK`, it fails; if C2b instead reveals in
+`Step.retOut` before `SnapOK`, C2b must replace it with a return-level
+assertion. -/
 
 /-- `bndDead` with `local` never placed (its block as `bndDead` has it,
-death timestamp included, with no address). -/
+death timestamp included, with no address and not exposed, as a block
+no read ever placed is). -/
 def bndDeadU : Mem :=
   { bndDead with blocks := fun b =>
-      if b = 2 then (bndDead.blocks 2).map ({ · with addr := none }) else bndDead.blocks b }
+      if b = 2 then (bndDead.blocks 2).map ({ · with addr := none, exposed := false })
+      else bndDead.blocks b }
 
 /-- **The interim**: a snapshot of `bndDeadU` may give `saved` any byte. -/
 theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x1010 then some v else none) := by

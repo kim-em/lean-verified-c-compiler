@@ -1474,10 +1474,12 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   | asmS0PlaceUB _ hn => exact hn pmem_reveal
   | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb _ => hpl 0 blk hb⟩
 
-/-- A memory whose one block, `z`, is dead and died with no address. -/
+/-- A memory whose one block, `z`, is dead and died with no address
+(allocated at clock 0, freed at clock 1). -/
 def dmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 0 (intBytes 0) (alive := false) with addr := none } else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then
+        some { blkAt 0 (intBytes 0) (alive := false) with addr := none, born := 0, died := some 1 } else none,
+    next := 1, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A block whose contract asks that `z` have no recorded address. -/
 def unrecSpec : EnvSpec :=

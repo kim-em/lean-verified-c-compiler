@@ -492,9 +492,11 @@ address need not be disjoint from a block born after it died, where
 `ValidAddr`, a live block's, asks that). The address determines only the byte's value
 (`intByte`): it neither exposes the block nor makes a use of the dead
 block valid (C17 6.2.4p2). A pointer into a block the memory does not
-hold (`none`) and a pointer that is not a `.blk` (`other`) reveal
-nothing; a pointer into a live block has no `RevealDead` step (its
-reveal is `Reveal`). -/
+hold (`none`) and a pointer that is not a `.blk` (`other`, which
+includes an ambiguous pointer with two live candidates) reveal
+nothing; a `.blk` into an existing live block has no `RevealDead` step
+(its reveal is `Reveal`; the fragment readers route live pointers by
+`LivePtr`). -/
 inductive RevealDead (m : Mem) : Ptr → Mem → Prop
   | known {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
       RevealDead m (.blk b off) m
