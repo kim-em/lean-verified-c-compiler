@@ -52,6 +52,8 @@ def instrUses : Instr → List ATemp
   | .ptrAdd _ p k _ _ => exprVars p ++ exprVars k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprVars p ++ exprVars q
   | .call _ f _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
+  | .vload _ p _ _ => exprVars p
+  | .vstore p v _ => exprVars p ++ exprVars v
 
 /-- The temporary an instruction writes, if any. -/
 def instrDef : Instr → Option ATemp
@@ -67,6 +69,8 @@ def instrDef : Instr → Option ATemp
   | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
   | .call dst .. => dst
   | .store .. | .init .. | .copy .. => none
+  | .vload (t := t) x _ _ _ => some ⟨t, x⟩
+  | .vstore .. => none
 
 def Inst.uses : Inst → List ATemp
   | .op i => instrUses i

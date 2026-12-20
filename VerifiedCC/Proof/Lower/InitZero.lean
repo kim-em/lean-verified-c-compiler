@@ -200,11 +200,14 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
     l = none ∧ ∃ ρ' m', InstrStep (a.ctx us) a.temps ins m ρ' m' ∧ t = .stmt .skip K { a with temps := ρ' } stk m' := by
   cases ht with
   | instr hst => exact ⟨rfl, _, _, hst, rfl⟩
-  | instrUB _ hno => exact absurd hex hno
+  | instrUB _ _ hno => exact absurd hex hno
   | call hc => cases hc <;> simp [Cfg.isCall] at hnc
   | callUB hc => rw [hnc] at hc; cases hc
+  | vol hv => obtain ⟨_, _, hs⟩ := hex; have h' := hv.isVol; rw [hs.isVol] at h'; cases h'
+  | volUB hv => obtain ⟨_, _, hs⟩ := hex; rw [hs.isVol] at hv; cases hv
 
-/-- **An instruction** other than a call, which has a step. -/
+/-- **An instruction** other than a call, which has a step by
+`InstrStep` (so not a volatile access). -/
 theorem zgood_instr {F ins L B ρ mL} (hnc : Cfg.isCall ins = false) (hex : ∃ ρ' mL', InstrStep G ρ ins mL ρ' mL')
     (hall : ∀ ρ' mL', InstrStep G ρ ins mL ρ' mL' → ZGood G tgt mC F (L, B) ρ' mL') :
     ZGood G tgt mC F (.instr ins :: L, B) ρ mL := by

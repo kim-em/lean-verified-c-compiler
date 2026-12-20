@@ -443,6 +443,12 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
       exact ha f h.1 h.2
     · exact hs f (by simp [instrSyms])
   | callInd f args ret => exact callIndSeq_ok (c := c.toFCtx) _ _ _
+  | vload w d a =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok (o := .mem a) _ _ hs, zext_ok _ _⟩, st _ _⟩
+  | vstore w a src =>
+    simp only [instrSyms, List.mem_append] at hs
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ (fun g hg => hs g (.inr hg)),
+      addr_ok (fun g hg => hs g (.inl hg))⟩, storeAt_ok _⟩
   | fbin f op d a b =>
     exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ld _ _⟩, fbinCore_text _ _⟩, st _ _⟩
   | fneg f d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, fnegCore_text _⟩, st _ _⟩

@@ -284,6 +284,15 @@ theorem loadCode_ssa (t : Sty) : ScratchSsa (.load t .addr) (loadCode t) := by
   exact scratch_one_dest rfl fun r hr =>
     mem_vregs_addr (List.mem_singleton_self _) (by simpa [Instr.uses, Opnd.vregs, Operands.addr] using hr)
 
+theorem vloadCode_ssa (t : Sty) : ScratchSsa (.vload t .addr) (loadCode t) := by
+  intro m hb k os hs d hd
+  obtain ⟨_, x, rfl⟩ := destFor_defines rfl hd
+  have hk := binds_shaped hb hs
+  simp only [Pat.holeKinds, forall2_cons_left, forall2_nil_left, KindShaped] at hk
+  obtain ⟨_, _, rfl, ⟨ad, rfl, -⟩, rfl⟩ := hk
+  exact scratch_one_dest rfl fun r hr =>
+    mem_vregs_addr (List.mem_singleton_self _) (by simpa [Instr.uses, Opnd.vregs, Operands.addr] using hr)
+
 theorem storeCode_ssa_of {pat : Pat} (t : Sty) (hk' : pat.holeKinds = [.addr, .expr]) (hdef : pat.defines = false) :
     ScratchSsa pat (storeCode t) := by
   intro m hb k os hs d hd
@@ -564,6 +573,24 @@ theorem ResOK.slots_nil {k : Nat} {o : Opnd} (h : ResOK k o) : o.slots = [] ∧ 
   | _ => exact ⟨rfl, rfl⟩
 
 theorem loadCode_refs (t : Sty) : RefsOk (.load t .addr) (loadCode t) := by
+  intro m hb k os hs d
+  obtain ⟨p, rest, hh⟩ := kinds_addr_head hb.1
+  unfold Shaped at hs
+  rw [hh] at hs
+  simp only [forall2_cons_left, holeShaped_addr] at hs
+  obtain ⟨_, _, rfl, ⟨ad, rfl, hA⟩, -⟩ := hs
+  have ⟨h1, h2⟩ := addr_refs hA
+  refine ⟨fun s hs => ?_, fun g hg => ?_⟩
+  · simp only [slotsOf, loadCode, sx, List.flatMap_cons, List.flatMap_nil, List.append_nil, Instr.slots,
+      Opnd.slots, Operands.addr, List.getElem?_cons_zero] at hs
+    simp only [Match.slots, hh, List.flatMap_cons, List.mem_append]
+    exact .inr (.inl (h1 s hs))
+  · simp only [symsOf, loadCode, sx, List.flatMap_cons, List.flatMap_nil, List.append_nil, Instr.refSyms,
+      Opnd.refSyms, Operands.addr, List.getElem?_cons_zero] at hg
+    simp only [Match.syms, hh, List.flatMap_cons, List.mem_append]
+    exact .inr (.inl (h2 g hg))
+
+theorem vloadCode_refs (t : Sty) : RefsOk (.vload t .addr) (loadCode t) := by
   intro m hb k os hs d
   obtain ⟨p, rest, hh⟩ := kinds_addr_head hb.1
   unfold Shaped at hs

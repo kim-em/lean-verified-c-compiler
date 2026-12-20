@@ -86,11 +86,14 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 (see scripts/mutation-check.sh). The mutations are documented in
 docs/design/MUTATIONS.md.
 """
+import atexit
+import contextlib
 import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1123,9 +1126,9 @@ MUTATIONS += [
     dict(id="c-contract-extret",
          what="Step.extRet: the pending call's contract does not restrict its return",
          file=C_STEP,
-         hunks=[("      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →\n"
+         hunks=[("      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet",
-                 "      True → m.EnvOps E.imageArea ops m₁ →\n"
+                 "      True → m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet")],
          test=(C_TESTS, "contract_rejects_ret")),
     dict(id="c-callin-shared",
@@ -1487,8 +1490,10 @@ MUTATIONS += [
          what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
          file=C_STEP,
          hunks=[("      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
+                 "      ¬ m₁.EnvMeets lo top →\n"
                  "      Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong",
                  "      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
+                 "      ¬ m₁.EnvMeets lo top →\n"
                  "      Step (.wait stk m) none .wrong")],
          test=(C_TESTS_R2, "callIn_ub_has_event")),
     dict(id="c-r2-static-typed",
@@ -1550,8 +1555,8 @@ MUTATIONS += [
          what="EnvViolation: a return the contract forbids is a violation even if a read in it disagrees "
               "with memory",
          file=C_STEP,
-         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧",
-                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, True ∧")],
+         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧",
+                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, True ∧")],
          test=(C_TESTS_R2, "impossible_read_not_envbad")),
     dict(id="c-r2-idle-contract",
          what="Step.envIdle: the environment may compute silently only where the contract allows divergence, "
@@ -2401,8 +2406,8 @@ MUTATIONS += [
     dict(id="c-c4-area-step",
          what="EnvViolation: the environment's operations are checked without the image's area",
          file=C_STEP,
-         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨",
-                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps EnvSpec.any.imageArea ops ∨")],
+         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨",
+                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (EnvSpec.any.area log) ops ∨")],
          test=(C_TESTS_R4, "env_alloc_area_violation")),
 ]
 
@@ -3639,8 +3644,10 @@ MUTATIONS += [
               "pointer to the storage a foreign function announces has no provenance",
          file=C_STEP,
          hunks=[("      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
+                 "      ¬ RetBreach log m₁ →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))",
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
+                 "      ¬ RetBreach log m₁ →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))")],
          test=("VerifiedCC/Target/ForeignStaticTests.lean", "announce_step")),
     dict(id="img-zero-piece",
@@ -6457,16 +6464,274 @@ def run_env(cmd):
     return None
 
 
+class Stopped(SystemExit):
+    """A stop signal (STOP_SIGNALS) ends the run: raised in the main thread
+    by the handler, and in a worker that would start a call or a child once
+    the run is stopping. A SystemExit, so the process exits with 128 plus
+    the signal's number, as a shell reports a process the signal ended,
+    and no `except Exception` takes it for a check's outcome."""
+
+    def __init__(self, signum):
+        super().__init__(128 + signum)
+        self.signum = signum
+
+
+# A stop signal (#779: `timeout`'s SIGTERM, a closed terminal's SIGHUP,
+# Ctrl-C) is a normal exit, so the scratch directories are removed: the
+# handler sends SIGTERM to the process group of every child `run` started
+# (each in a session of its own, so `lake` and the `lean` it starts go
+# together) and raises Stopped in the main thread; no call of pool_map and
+# no child starts after it. What is left of a group STOP_GRACE seconds
+# after the stop is killed (SIGKILL), by the block that started it or, for
+# a child that outlives its SIGTERM, by the reaper thread
+# install_stop_handlers starts. SIGKILL cannot be handled.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+STOP_GRACE = 10
+_CHILDREN = set()  # the running children of `child`
+_CHILDREN_LOCK = threading.RLock()  # re-entrant: the handler runs in the main thread, which may hold it
+_STOPPING = threading.Event()
+# The stop signal and its time, once one came (set before _STOPPING, so a
+# second signal returns before Event.set's lock); stop_deferred's depth.
+_STOP = {"signum": None, "at": None, "defer": 0}
+
+
+def _stop_deadline():
+    """When a group the stop sent SIGTERM is killed: STOP_GRACE seconds after it."""
+    return _STOP["at"] + STOP_GRACE
+
+
+def _end_children(sig):
+    """Send SIG to the process group of each running child of `child`."""
+    with _CHILDREN_LOCK:
+        procs = list(_CHILDREN)
+    for p in procs:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, sig)
+
+
+def _reaper():
+    """The reaper thread: once the run is stopping, kill the groups still
+    running at the deadline, and from then on, every half second, any
+    group still tracked (one registered late). Started before any child,
+    so a stop needs no new thread."""
+    _STOPPING.wait()
+    time.sleep(max(0.0, _stop_deadline() - time.monotonic()))
+    while True:
+        _end_children(signal.SIGKILL)
+        time.sleep(0.5)
+
+
+def _on_stop(signum, frame):
+    """The handler of STOP_SIGNALS: the first one stops the run (the
+    children's process groups are sent SIGTERM, Stopped is raised, or,
+    inside stop_deferred, when it ends); a later one is ignored."""
+    if _STOP["signum"] is not None:
+        return
+    _STOP["signum"], _STOP["at"] = signum, time.monotonic()
+    _STOPPING.set()  # before the children are listed: one started since signals itself (`child`)
+    _end_children(signal.SIGTERM)
+    if not _STOP["defer"]:
+        raise Stopped(signum)
+
+
+def install_stop_handlers():
+    """Make each of STOP_SIGNALS stop the run (_on_stop), but one the
+    process was started to ignore (`nohup`'s SIGHUP), and start the reaper
+    thread. From the main thread, once."""
+    threading.Thread(target=_reaper, name="stop-reaper", daemon=True).start()
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is not signal.SIG_IGN:
+            signal.signal(sig, _on_stop)
+
+
+@contextlib.contextmanager
+def stop_deferred():
+    """A stop signal that comes inside the block (a scratch directory's
+    removal, the wait for the workers) is raised when the block ends, so
+    the block finishes; the stop takes the place of an exception the
+    block raises. In the main thread only, the one the handler
+    interrupts; elsewhere the block just runs."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    _STOP["defer"] += 1
+    try:
+        yield
+    finally:
+        _STOP["defer"] -= 1
+        if _STOPPING.is_set() and not _STOP["defer"]:
+            raise Stopped(_STOP["signum"])
+
+
+def _group_alive(pgid):
+    """Some process of the group PGID still exists."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextlib.contextmanager
+def child(start):
+    """The child process START() starts (a Popen with
+    start_new_session=True), tracked while the block runs, so a stop
+    signal ends its process group. Stopped if the run is stopping, the
+    child not started. On leaving the block: once the run is stopping,
+    the group has until the stop's deadline to exit (its output still
+    read, so a child writing as it cleans up is not blocked), then what
+    is left of it is killed, the child waited for, and, once it is
+    reaped, the rest of its group for at most STOP_GRACE more;
+    otherwise a child still running (the block left by an exception) is
+    killed. The child is waited for."""
+    if _STOPPING.is_set():
+        raise Stopped(_STOP["signum"])
+    p = start()
+    with _CHILDREN_LOCK:
+        _CHILDREN.add(p)
+    if _STOPPING.is_set():  # the handler listed the children before this one was added
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGTERM if time.monotonic() < _stop_deadline() else signal.SIGKILL)
+    try:
+        yield p
+    finally:
+        if _STOPPING.is_set():  # a later signal is ignored: nothing interrupts the wait
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                left = max(0.0, _stop_deadline() - time.monotonic())
+                if p.stdout is not None and not p.stdout.closed:
+                    p.communicate(timeout=left)  # drained to its end, or to the deadline
+                else:
+                    p.wait(timeout=left)
+            while _group_alive(p.pid) and time.monotonic() < _stop_deadline():
+                time.sleep(0.05)
+        with _CHILDREN_LOCK:
+            _CHILDREN.discard(p)
+        if p.poll() is None or _STOPPING.is_set():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        if _STOPPING.is_set():
+            end = time.monotonic() + STOP_GRACE
+            while _group_alive(p.pid) and time.monotonic() < end:
+                time.sleep(0.05)
+
+
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given. The output is read as
-    UTF-8, an undecodable byte replaced (U+FFFD)."""
+    (run_env), with TMPDIR set to TMPDIR if given, in a session of its own
+    (`child`). The output is read as UTF-8, an undecodable byte replaced
+    (U+FFFD)."""
     env = run_env(cmd)
     if tmpdir:
         env = dict(env or os.environ, TMPDIR=tmpdir)
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                       encoding="utf-8", errors="replace")  # a diagnostic log: an undecodable byte is no failure
-    return p.returncode, p.stdout
+    with child(lambda: subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                        env=env, encoding="utf-8", errors="replace",  # a log: no failure
+                                        start_new_session=True)) as p:
+        out, _ = p.communicate()
+    return p.returncode, out
+
+
+def pool_map(fn, items, workers):
+    """FN of each of ITEMS, at most WORKERS at once, in ITEMS's order. No
+    call starts once the run is stopping (Stopped instead). An exception,
+    raised by FN or in this thread (Stopped), cancels the calls not
+    started and waits for the running ones (a stop has ended their
+    children; a stop during the wait is raised after it) before it
+    propagates."""
+    def call(x):
+        if _STOPPING.is_set():
+            raise Stopped(_STOP["signum"])
+        return fn(x)
+    ex = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futs = []
+        with stop_deferred():  # a worker starting is joined below (it may be running before submit returns)
+            for x in items:
+                if _STOPPING.is_set():
+                    break
+                futs.append(ex.submit(call, x))
+        return [f.result() for f in futs]
+    finally:
+        with stop_deferred():
+            ex.shutdown(wait=True, cancel_futures=True)
+
+
+_SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
+
+
+def scratch_dir(prefix, keep=False):
+    """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
+    or, if a stop skips that (a signal at the entry to its `finally`), at
+    exit; unless KEEP (`--keep`)."""
+    d = tempfile.mkdtemp(prefix=prefix)
+    if not keep:
+        _SCRATCH.append(d)
+    return d
+
+
+def remove_scratch(d):
+    """Remove the scratch directory D, a stop signal during the removal
+    raised after it (stop_deferred)."""
+    with stop_deferred():
+        shutil.rmtree(d, ignore_errors=True)
+        with contextlib.suppress(ValueError):
+            _SCRATCH.remove(d)
+
+
+def _finish_output():
+    """Flush stdout and stderr. Once the run is stopping, a pipe is
+    written without blocking (a reader that has stopped reading cannot
+    hold the stop up), and output that cannot be written (the reader
+    gone, or not reading) is dropped, the stream sent to /dev/null, so
+    the interpreter's own last flush can neither block nor fail (exit
+    status 120)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if _STOPPING.is_set():
+                fd = stream.fileno()
+                if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                    os.set_blocking(fd, False)
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            if _STOPPING.is_set():
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    null = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(null, stream.fileno())
+                    os.close(null)
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    stream.flush()  # the rest of the buffer, to /dev/null
+
+
+@atexit.register
+def _flush_on_stop():
+    """A run a stop ends by an exception (not through exit_status) keeps
+    its status: registered first, so it runs after the other exit hooks."""
+    if _STOPPING.is_set():
+        _finish_output()
+
+
+def exit_status(fn, *args):
+    """The exit status of a run of FN(*ARGS): its return value or its
+    SystemExit's code; 128 plus the signal's number if a stop signal came
+    by the time its output is flushed (_finish_output). From here on a
+    stop signal is recorded (its children ended) but not raised, so the
+    status decided here holds through the exit."""
+    try:
+        status = fn(*args)
+    except SystemExit as e:  # Stopped too
+        status = e.code
+    _STOP["defer"] += 1  # never ended: the exit path is not interrupted
+    _finish_output()
+    return 128 + _STOP["signum"] if _STOPPING.is_set() else status
+
+
+@atexit.register
+def _remove_left_scratch():
+    for d in list(_SCRATCH):
+        with contextlib.suppress(Stopped):
+            remove_scratch(d)
 
 
 class CopyError(Exception):
@@ -7053,7 +7318,7 @@ def env_report(base, modules, mode="test"):
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
-        tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+        tmp = scratch_dir("vcc-mutation-env-")  # removed at exit if a stop skips the removal below
     except OSError as e:
         raise EnvError(f"no scratch directory for {ENV_SCRIPT}: {e}")
     try:
@@ -7073,7 +7338,7 @@ def env_report(base, modules, mode="test"):
         except (OSError, ValueError, RecursionError, SpanError) as e:
             raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_scratch(tmp)  # not interrupted (the harness runs it in the main thread)
     mods = data.get("modules") if isinstance(data, dict) else None
     if not isinstance(mods, dict) or set(data) != {"modules"}:
         raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
@@ -7121,9 +7386,8 @@ def env_reports(base, tests):
     declare alike, the import order decides which declaration is kept
     and which module it is attributed to)."""
     tests = sorted(set(tests))
-    with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
-        futs = [ex.submit(env_report, base, [t]) for t in tests]
-    return {t: f.result() for t, f in zip(tests, futs)}  # an EnvError is raised here
+    reps = pool_map(lambda t: env_report(base, [t]), tests, max(1, min(len(tests), 4)))  # or an EnvError
+    return dict(zip(tests, reps))
 
 
 def source_module(file):
@@ -7287,11 +7551,11 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 789, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 717, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 719, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -8437,7 +8701,7 @@ def main(argv):
         print("mutation-check: no mutation selected")
         return 0
     t0 = time.time()
-    work = tempfile.mkdtemp(prefix="vcc-mutation-")
+    work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0
     try:
         base = os.path.join(work, "base")
@@ -8476,8 +8740,7 @@ def main(argv):
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
-        with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts))
+        results = pool_map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts, jobs)
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
@@ -8489,7 +8752,7 @@ def main(argv):
               f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
     finally:
         if not keep:
-            shutil.rmtree(work, ignore_errors=True)
+            remove_scratch(work)
     return status
 
 
@@ -9673,7 +9936,7 @@ MUTATIONS += [
     dict(id="asm-violation-noblock",
          what="AsmViolation: with no block pending, an asmRet with an impossible read is a violation",
          file=C_STEP,
-         hunks=[("    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁\n  | .asmStep ops",
+         hunks=[("    | _ => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁\n  | .asmStep ops",
                  "    | _ => True\n  | .asmStep ops")],
          test=(ASM_TESTS, "asm_noblock_impossible_read")),
     dict(id="asm-record",
@@ -11214,8 +11477,8 @@ MUTATIONS += [
     dict(id="sg-noreturn-ext-abi",
          what="Step.extRetNoreturnUB: a malformed return (no ABI result) is undefined, not the environment's violation",
          file=C_STEP,
-         hunks=[("(.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →",
-                 "(.extRet r ops) → m.EnvOps E.imageArea ops m₁ → (OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v ∨ True) →")],
+         hunks=[("(.extRet r ops) → m.EnvOps (E.area log) ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →",
+                 "(.extRet r ops) → m.EnvOps (E.area log) ops m₁ → (OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v ∨ True) →")],
          test=(C_TESTS_SG, "noreturn_ext_bad_ret")),
     dict(id="sg-nullptr-zero-vol",
          what="Step.initZeroVol: a volatile nullptr_t subobject's zero is a volatile write",
@@ -11667,6 +11930,11 @@ MUTATIONS += [
          file=C_VLA,
          hunks=[("def vlaAlign (al : Nat) : Nat := max al 16", "def vlaAlign (al : Nat) : Nat := al")],
          test=(VLA_TESTS, "vla_alloc_block")),
+    dict(id="vla-dynalloc-vla",
+         what="hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate lets it through)",
+         file=C_VLA,
+         hunks=[("  | .vlaAlloc _ _ _ => true\n  | .expr e => Expr.hasDynAlloc P e", "  | .vlaAlloc _ _ _ => false\n  | .expr e => Expr.hasDynAlloc P e")],
+         test=(VLA_TESTS, "dyn_vla_nested")),
     dict(id="vla-alloc-ub",
          what="Step.vlaAllocUB: a VLA that no placement holds is not undefined",
          file=C_STEP,
@@ -12706,8 +12974,8 @@ MUTATIONS += [
     dict(id="atom-envviol-nonatomic",
          what="EnvViolation.callIn: a callback's argument is read as the atomic parameter type (blamed on the environment)",
          file=C_STEP,
-         hunks=[("              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)\n  | .callInUncovered",
-                 "              (body.params.toList.map (·.incoming.ty)) args m₂ vs)\n  | .callInUncovered")],
+         hunks=[("              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) ∨\n          m₁.EnvMeets lo top)\n  | .callInUncovered",
+                 "              (body.params.toList.map (·.incoming.ty)) args m₂ vs) ∨\n          m₁.EnvMeets lo top)\n  | .callInUncovered")],
          test=(C_TESTS_ATOM, "callIn_atomic_param")),
     dict(id="atom-ubsome-back",
          what="AtomicUBSome.farithBack: undefined when the result does convert back",
@@ -14141,7 +14409,7 @@ MUTATIONS += [
                  '  | .align _ .explicit => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'align_pad')),
     dict(id='m53-itemdir-other',
-         what='itemDir: an item with no model directive (a comment, `.loc`) is an empty one',
+         what='itemDir: an item with no model directive (a comment) is an empty one',
          file=OBJ,
          hunks=[('  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => none\n',
                  '  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => some (Link.blank 0)\n')],
@@ -14156,6 +14424,21 @@ MUTATIONS += [
          file=OBJ,
          hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '  | pos, .cfi _ :: its => itemsModel (pos + 1) its\n')],
          test=(OBJ_MODELS_TESTS, 'cfi_no_bytes')),
+    dict(id='d1a-items-loc-refused',
+         what='itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '')],
+         test=(OBJ_MODELS_TESTS, 'loc_skipped')),
+    dict(id='d1a-items-loc-bytes',
+         what='itemsModel: a `.loc` line entry moves the offset by a byte',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => itemsModel (pos + 1) its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_no_bytes')),
+    dict(id='d1a-items-loc-dir',
+         what='itemsModel: a `.loc` line entry is an empty model directive of its own',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => (Link.blank 0 :: ·) <$> itemsModel pos its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_shared_offset')),
     dict(id='m53-alignof',
          what='alignOf: alignment items are ignored, so every section has alignment 1',
          file=OBJ,
@@ -15565,8 +15848,8 @@ MUTATIONS += [
     dict(id="ea-noreturn-enums",
          what="Step.extRetNoreturnUB: a return from a _Noreturn external function is read with unit 0's enum table",
          file=C_STEP,
-         hunks=[("OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →\n",
-                 "OfAbiRet L (L.comps a.unit) (L.enums 0) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →\n")],
+         hunks=[("OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →\n",
+                 "OfAbiRet L (L.comps a.unit) (L.enums 0) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →\n")],
          test=(C_TESTS_EA, "extRet_noreturn_enum")),
     dict(id="ea-callub-enumparam",
          what="Step.callUB: a call into a definition with an enumerated parameter is undefined, not outside the domain",
@@ -18339,8 +18622,8 @@ MUTATIONS += [
     dict(id="c1-envviol-callin-shape",
          what="EnvViolation.callIn: an ill-shaped call in is the environment's violation",
          file=C_STEP,
-         hunks=[("      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧",
-                 "      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ True ∧")],
+         hunks=[("      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧",
+                 "      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ True ∧")],
          test=(C_TESTS_FLT, "callIn_dbl_readable")),
     dict(id="c1-uncov-covered",
          what="EnvViolation.callInUncovered: a covered definition's call in may be callInUncovered",
@@ -18455,13 +18738,14 @@ MUTATIONS += [
     dict(id="c1-uncov-badops",
          what="EnvViolation.callInUncovered: operations the environment may not make are no violation",
          file=C_STEP,
-         hunks=[("      m.EnvBadOps E.imageArea ops) ∨\n    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
-                 "      False) ∨\n    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body")],
+         hunks=[("      m.EnvBadOps (E.area log) ops) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
+                 "      False) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body")],
          test=(C_TESTS_SHAPE, "callInUncovered_bad_ops")),
     dict(id="c1-envviol-extret-conv",
          what="EnvViolation.extRet: a well-shaped result that is no value of the type is no violation",
          file=C_STEP,
-         hunks=[("          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))", "          False))")],
+         hunks=[("          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v) ∨\n        RetBreach log m₁))",
+                 "          False) ∨\n        RetBreach log m₁))")],
          test=(C_TESTS_SHAPE, "extRet_bool_invalid")),
 ]
 
@@ -18579,7 +18863,7 @@ MUTATIONS += [
     dict(id="rf-envplace-ub",
          what="Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined",
          file=C_STEP,
-         hunks=[("      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →\n", "      False →\n")],
+         hunks=[("      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →\n", "      False →\n")],
          test=(C_TESTS_DEEP, "env_read_place_ub")),
     dict(id="rf-fits-align",
          what="Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay",
@@ -20901,11 +21185,11 @@ MUTATIONS += [
          what="Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start",
          file=C_STEP,
          hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n"
-                 "      m.EnvOps E.imageArea ops m₁ →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n"
                  "      hasVolParam body = false →",
                  "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n"
-                 "      m.EnvOps E.imageArea ops m₁ →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n"
                  "      hasVolParam body = false →")],
          test=(C_TESTS_CV, "callIn_after_reads")),
@@ -20918,20 +21202,20 @@ MUTATIONS += [
     dict(id="cv-envviol-shape-before",
          what="EnvViolation (callIn): in the EnvOps arm, uses the CallInShape before the operations, admitting an ill-shaped call in as a violation",
          file=C_STEP,
-         hunks=[("      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧",
-                 "      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m f args ∧")],
+         hunks=[("      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧",
+                 "      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m f args ∧")],
          test=(C_TESTS_CV, "callIn_after_reads_arity")),
     dict(id="cv-callinvol-before",
          what="Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start",
          file=C_STEP,
-         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →",
-                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →")],
+         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →",
+                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →")],
          test=(C_TESTS_CV, "callInVol_after_ops")),
     dict(id="cv-callinub-before",
          what="Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined",
          file=C_STEP,
-         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,",
-                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,")],
+         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,",
+                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,")],
          test=(C_TESTS_CV, "callInUB_after_ops")),
     dict(id="cv-uncov-target-before",
          what="EnvViolation (callInUncovered): in the EnvOps arm, the target is judged before the operations, so an uncovered callee the reads make callable is no violation",
@@ -20992,8 +21276,8 @@ MUTATIONS += [
     dict(id="cs-envplace-fail-drop",
          what="EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused",
          file=C_CALLSPEC,
-         hunks=[("    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n",
-                 "    ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n")],
+         hunks=[("    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n",
+                 "    ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n")],
          test=(C_TESTS_CS, "envPlace_needs_fail")),
     dict(id="cs-envplace-ops-drop",
          what="EnvPlaceStep: the failing operations need not be the response's own",
@@ -21004,8 +21288,8 @@ MUTATIONS += [
     dict(id="cs-envplace-outcome-drop",
          what="EnvPlaceStep: operations with an outcome are excused where another way of taking them fails",
          file=C_CALLSPEC,
-         hunks=[("    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n",
-                 "    m.EnvPlaceFail E.imageArea ops\n")],
+         hunks=[("    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n",
+                 "    m.EnvPlaceFail (E.area c₀.2) ops\n")],
          test=(C_TESTS_CS, "envPlace_needs_no_outcome")),
     dict(id="cs-nostuck-drop",
          what="CallInTotal.noStuck: a call may get stuck",
@@ -21127,7 +21411,7 @@ MUTATIONS += [
     dict(id="cs-cimpl-inv-before",
          what="CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them",
          file=C_CALLSPEC,
-         hunks=[("CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "CallerStack stk → MInv m → Inv m →")],
+         hunks=[("CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →", "CallerStack stk → MInv m → Inv m →")],
          test=(C_TESTS_CS, "h_flag_not_eight")),
     dict(id="cs-cimpl-keepsinv-drop",
          what="CImplementsFrom: the call need not re-establish the invariant",
@@ -21221,7 +21505,7 @@ MUTATIONS += [
     dict(id="cs-cimpl-inv-some",
          what="CImplementsFrom: one outcome of the call's operations satisfying the invariant suffices, so a call is admitted whose other outcome breaks it",
          file=C_CALLSPEC,
-         hunks=[("(∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "(∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ Inv m₁) →")],
+         hunks=[("(∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →", "(∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ Inv m₁) →")],
          test=(C_TESTS_CS, "o_inv_used")),
     dict(id="cs-cimpl-minv-drop",
          what="CImplementsFrom: the entry memory need not be well formed (MInv), so a return may have no snapshot (two live shared objects at one address with different bytes) and be stuck",
@@ -21299,6 +21583,95 @@ MUTATIONS += [
 # reaches them.
 C_TESTS_CB = "VerifiedCC/C/SemTestsCallSpecCb.lean"
 C_TESTS_OBS = "VerifiedCC/C/SemTestsCallSpecObs.lean"
+# --- #645 PR C2a: the stack the units' calls hold ---
+C_TESTS_STACKOWN = "VerifiedCC/C/SemTestsStackOwn.lean"
+C_TESTS_STACKOWN_CALL = "VerifiedCC/C/SemTestsStackOwnCall.lean"
+MUTATIONS += [
+    dict(id="c-active-callin",
+         what="ActiveCall.next: a call in pushes no call in progress, so the trace's calls are forgotten",
+         file=C_ENV,
+         hunks=[("  | .callIn _ _ _ lo top => ⟨lo, top, none⟩ :: cs\n", "  | .callIn _ _ _ lo top => cs\n")],
+         test=(C_TESTS_STACKOWN, "active_out")),
+    dict(id="c-active-extcall",
+         what="ActiveCall.next: a call out records no witness, so the waiting call holds its whole range",
+         file=C_ENV,
+         hunks=[("    | c :: cs => { c with out := some sp } :: cs\n", "    | c :: cs => c :: cs\n")],
+         test=(C_TESTS_STACKOWN, "active_out")),
+    dict(id="c-active-retout",
+         what="ActiveCall.next: a return to the environment pops no call, so a returned call stays in progress",
+         file=C_ENV,
+         hunks=[("  | .retOut _ _ => cs.tail\n", "  | .retOut _ _ => cs\n")],
+         test=(C_TESTS_STACKOWN, "active_returned")),
+    dict(id="c-active-extret",
+         what="ActiveCall.next: a call out's return (extRet) keeps its witness, so the resumed call holds only the stack above it",
+         file=C_ENV,
+         hunks=[("    | c :: cs => { c with out := none } :: cs\n", "    | c :: cs => c :: cs\n")],
+         test=(C_TESTS_STACKOWN, "active_after_ret")),
+    dict(id="c-holds-running",
+         what="ActiveCall.Holds: a running call holds nothing, so the stack below a resumed call's frames may be announced",
+         file=C_ENV,
+         hunks=[("  | none => c.lo ≤ x ∧ x < c.top\n", "  | none => False\n")],
+         test=(C_TESTS_STACKOWN, "area_running")),
+    dict(id="c-holds-waiting",
+         what="ActiveCall.Holds: a waiting call holds its range from its bottom, so the host stack below the witness is held",
+         file=C_ENV,
+         hunks=[("  | some sp => sp ≤ x ∧ x < c.top\n", "  | some _ => c.lo ≤ x ∧ x < c.top\n")],
+         test=(C_TESTS_STACKOWN, "area_above")),
+    dict(id="c-area-image-only",
+         what="EnvSpec.area: only the image's area, so an announcement over a waiting call's frames is allowed",
+         file=C_ENV,
+         hunks=[("  E.imageArea x ∨ ∃ c ∈ activeCalls log, c.Holds x\n", "  E.imageArea x ∨ False\n")],
+         test=(C_TESTS_STACKOWN, "area_frames")),
+    dict(id="c-envmeets-dead",
+         what="Mem.EnvMeets: a dead announcement still meets the range",
+         file=C_ENV,
+         hunks=[("  ∃ b blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧\n",
+                 "  ∃ b blk a, m.blocks b = some blk ∧ True ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧\n")],
+         test=(C_TESTS_STACKOWN, "callIn_dead_ok")),
+    dict(id="c-envmeets-top",
+         what="Mem.EnvMeets: the range's end is inclusive, so the caller's own buffer at top meets it",
+         file=C_ENV,
+         hunks=[("    a < hi ∧ lo < a + blk.size\n", "    a ≤ hi ∧ lo < a + blk.size\n")],
+         test=(C_TESTS_STACKOWN, "callIn_above_ok")),
+    dict(id="c-envmeets-empty",
+         what="Mem.EnvMeets: an empty range can be met (a buffer straddling lo = hi)",
+         file=C_ENV,
+         hunks=[("    lo < hi ∧ 0 < blk.size ∧\n", "    True ∧ 0 < blk.size ∧\n")],
+         test=(C_TESTS_STACKOWN, "empty_range_ok")),
+    dict(id="c-envmeets-lo",
+         what="Mem.EnvMeets: a buffer ending at the range's low end meets it",
+         file=C_ENV,
+         hunks=[("    a < hi ∧ lo < a + blk.size\n", "    a < hi ∧ lo ≤ a + blk.size\n")],
+         test=(C_TESTS_STACKOWN, "callIn_below_lo_ok")),
+    dict(id="c-retbreach-top",
+         what="RetBreach: the return judges the call's whole range, not the stack below the call out's witness",
+         file=C_ENV,
+         hunks=[("  | ⟨lo, _, some sp⟩ :: _ => m.EnvMeets lo sp\n", "  | ⟨lo, top, some _⟩ :: _ => m.EnvMeets lo top\n")],
+         test=(C_TESTS_STACKOWN, "ret_breach_above_witness")),
+    dict(id="c-viol-ret-breach",
+         what="EnvViolation (extRet): a return leaving an announcement below the witness is no violation",
+         file=C_STEP,
+         hunks=[("        RetBreach log m₁))\n", "        False))\n")],
+         test=(C_TESTS_STACKOWN, "ret_breach_envBad")),
+    dict(id="c-envstep-image",
+         what="Step.envStep: the operations are judged over the image's area only, so an allocation over a held frame steps",
+         file=C_STEP,
+         hunks=[("      m.EnvOps (E.area log) ops m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))\n",
+                 "      m.EnvOps E.imageArea ops m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))\n")],
+         test=(C_TESTS_STACKOWN, "alloc_frames_no_step")),
+    dict(id="c-extret-guard",
+         what="Step.extRet: a return leaving an announcement below the witness still resumes the caller",
+         file=C_STEP,
+         hunks=[("      ¬ RetBreach log m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)\n",
+                 "      True →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)\n")],
+         test=(C_TESTS_STACKOWN, "ret_leak_only_envWrong")),
+    dict(id="c-viol-callin-meets",
+         what="EnvViolation (callIn): a call in with a live announcement in its range is no violation",
+         file=C_STEP,
+         hunks=[("          m₁.EnvMeets lo top)\n", "          False)\n")],
+         test=(C_TESTS_STACKOWN_CALL, "callIn_callable_envWrong")),
+]
+
 MUTATIONS += [
     dict(id="cs-ret-nested",
          what="CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's",
@@ -21583,4 +21956,5 @@ MUTATIONS += [
 ]
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    install_stop_handlers()
+    sys.exit(exit_status(main, sys.argv[1:]))

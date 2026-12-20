@@ -405,6 +405,8 @@ def instrExtRefs : Mx.Instr → List String :=
   | .lea _ a => addr a
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => opnd b
   | .call f _ _ => if f.internal then [] else [f.name]
+  | .vload _ _ a => addr a
+  | .vstore _ a src => addr a ++ opnd src
   | _ => []
 
 /-- The external names the unit's code refers to, after optimisation
@@ -726,6 +728,9 @@ theorem itemsModel_eraseCfi : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
   | pos, it :: its => by
     cases it with
     | cfi d => rw [eraseCfi_cfi]; exact itemsModel_eraseCfi pos its
+    | loc f l c =>
+      simp only [eraseCfi, List.filter_cons, ite_true] at *
+      exact itemsModel_eraseCfi pos its
     | _ =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       simp only [itemsModel]

@@ -39,12 +39,12 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     (hs : StackR stk stk') {lg l c} (h : Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c) :
     Goal us E 0 (.wait stk' m) lg l c := by
   cases h with
-  | extRet h2 h3 =>
+  | extRet h2 h3 h4 =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h2 h3)
-  | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 =>
+      | pending hck hk hsuf => exact Goal.step (rel_resume hck hk hsuf hs') (.extRet h2 h3 h4)
+  | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
     have hlf := check_of_funcIn hok hfi
@@ -58,11 +58,11 @@ theorem step_wait (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
     exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ h3 h4
-      (bindParams_iff.1 h5))
-  | callInUB h1 h2 h3 h4 h5 =>
+      (bindParams_iff.1 h5) h7)
+  | callInUB h1 h2 h3 h4 h5 h6 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     exact Goal.step .wrong (.callInUB ((contractOK_iff hs).1 h1) h2' h3 h4
-      fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.2 h⟩)
+      (fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.2 h⟩) h6)
   | exit h hm => exact Goal.step .halted (.exit_ ((contractOK_iff hs).1 h) hm)
   | abort h hm => exact Goal.step .halted (.abort ((contractOK_iff hs).1 h) hm)
   | envIdle =>
@@ -82,18 +82,18 @@ theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : L
     (hs : StackR stk stk') {lg l s} (h : Lc.Step us E lg (.wait stk' m) l s) :
     ∃ c, Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c := by
   cases h with
-  | extRet h2 h3 =>
+  | extRet h2 h3 h4 =>
     cases hs with
     | cons hf hs' => cases hf with
-      | pending => exact ⟨_, .extRet h2 h3⟩
-  | callIn h1 h2 h3 h4 h5 =>
+      | pending => exact ⟨_, .extRet h2 h3 h4⟩
+  | callIn h1 h2 h3 h4 h5 h6 =>
     have h2' := h2
     obtain ⟨b, blk, f', -, -, -, -, -, hfi⟩ := h2'
     obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok hfi)
-    exact ⟨_, .callIn ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4 (bindParams_iff.2 h5) hentry⟩
-  | callInUB h1 h2 h3 h4 h5 =>
+    exact ⟨_, .callIn ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4 (bindParams_iff.2 h5) hentry h6⟩
+  | callInUB h1 h2 h3 h4 h5 h6 =>
     exact ⟨_, .callInUB ((contractOK_iff hs).2 h1) (callInTarget_iff.2 ⟨_, rfl, h2⟩) h3 h4
-      fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.1 h⟩⟩
+      (fun ⟨σ, m₃, bs, h⟩ => h5 ⟨σ, m₃, bs, bindParams_iff.1 h⟩) h6⟩
   | exit_ h hm => exact ⟨_, .exit ((contractOK_iff hs).2 h) hm⟩
   | abort h hm => exact ⟨_, .abort ((contractOK_iff hs).2 h) hm⟩
   | envIdle =>
@@ -141,10 +141,15 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
   | cons inst rest =>
     cases inst with
     | op i =>
+      by_cases hv : Cfg.isVol i = true
+      · by_cases h : ∃ ev ρ' m', Cfg.VolEv i ev ∧
+            instrSem.vexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
+        · obtain ⟨ev, ρ', m', he, h⟩ := h; exact ⟨some ev, _, .vol hv he h⟩
+        · exact ⟨none, _, .volUB hv h⟩
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'
-        · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc h⟩
-        · exact ⟨none, _, .opUB hc h⟩
+        · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc (by simpa using hv) h⟩
+        · exact ⟨none, _, .opUB hc (by simpa using hv) h⟩
       · cases i with
         | call dst f sig args =>
           by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) lg (cact a live) dst f sig args rest term stk m l c

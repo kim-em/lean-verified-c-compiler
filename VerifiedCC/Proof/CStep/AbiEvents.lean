@@ -72,7 +72,7 @@ uses, see `Step.callIn`, `Step.callInVol`, `Step.callInUB` and
 `Step.envPlaceUB` (issue #487). -/
 theorem Step.callIn_covered {L E log stk m f args ops lo top s}
     (h : Step L E log (.wait stk m) (some (.callIn f args ops lo top)) s)
-    (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps E.imageArea ops m') ∧ CallInTarget L m' f u d body ∧
+    (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps (E.area log) ops m') ∧ CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
   cases h with
   | callIn _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
