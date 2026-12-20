@@ -309,14 +309,17 @@ theorem place_vols : True := by
   run_tac expectEq (placedVols []) (some [])
   trivial
 
-/-- `aux` with a local label just before its `ret`, as emission labels an
-access instruction, and a table naming it and a label `aux` lacks. -/
+/-- `aux` with a read of `aux_data` (eight bytes, `ImageUnits.loadRip`)
+before its `ret`, labelled just before it as emission labels an access
+instruction, and a table naming that label and a label `aux` lacks. -/
 def auxLabelled : CompiledUnit :=
   { ImageUnits.aux with
     pieces := ImageUnits.aux.pieces.map fun p =>
       { p with dirs := p.dirs.flatMap fun d =>
-          if d.directive == .instr ImageUnits.retI then [⟨.label ".Lvaux_0_v0v0", 0⟩, d] else [d] }
-    vols := [(".Lvaux_0_v0v0", ⟨false, 1⟩), (".Lvaux_0_v9v9", ⟨true, 1⟩)] }
+          if d.directive == .instr ImageUnits.retI then
+            [⟨.label ".Lvaux_0_v0v0", 0⟩, ⟨.instr (ImageUnits.loadRip "aux_data"), 7⟩, d]
+          else [d] }
+    vols := [(".Lvaux_0_v0v0", ⟨false, 8⟩), (".Lvaux_0_v9v9", ⟨true, 1⟩)] }
 
 /-- Of the placed component's table, the link keeps the entry at an
 instruction of the unit (`Component.ownVols`) and drops the other. -/
@@ -325,7 +328,21 @@ def placedOwnVols : Option (List (Label × VolAcc)) :=
     (·.ownVols)).toOption
 
 theorem place_ownVols : True := by
-  run_tac expectEq placedOwnVols (some [(".Lvaux_0_v0v0", ⟨false, 1⟩)])
+  run_tac expectEq placedOwnVols (some [(".Lvaux_0_v0v0", ⟨false, 8⟩)])
+  trivial
+
+/-- Linked with the C library's component, the placed unit's entry is
+the link's (`Linked.vols`), its label at the read's address in the
+placed text (`0x401020` for `aux`, then the read). -/
+def placedLinkVols : Option (List (Label × VolAcc) × Option Int64) :=
+  match place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled with
+  | .ok c => match Link.link [c, LinkTests.libc] LinkTests.envRetL with
+    | .ok L => some (L.vols, L.addr ".Lvaux_0_v0v0")
+    | .error _ => none
+  | .error _ => none
+
+theorem place_link_vols : True := by
+  run_tac expectEq placedLinkVols (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401020)))
   trivial
 
 theorem place_ambiguous : True := by

@@ -330,9 +330,12 @@ and `emit_vols` (every entry present is a label of its `.text` section
 immediately followed by the access's instruction, a read or a write of
 the entry's width as the entry says). A wrong table from a producer
 other than the compiler (a hand-made `CompiledUnit`, or an adapter that
-passed another table) would not be caught by the check, and would give
-the link model wrong metadata (`Link.Component.vols`, `ownVols`) about
-which instructions make volatile accesses. No theorem's event relation
+passed another table) would not be caught by the check, and can give the
+link model wrong metadata about which instructions make volatile
+accesses: the link keeps only entries at an instruction of the unit that
+are no symbol of it (`Link.Component.ownVols`), so an entry at an absent
+label is dropped, but a wrong entry at one of its instructions, or a
+missing one, reaches `Linked.vols`. No theorem's event relation
 reads that metadata today: which machine accesses are volatile events is
 decided by the accesses a step makes (`Open.memLabel`) and the volatile
 ranges, which come from the source (`Open.volRangesOf`), not from the

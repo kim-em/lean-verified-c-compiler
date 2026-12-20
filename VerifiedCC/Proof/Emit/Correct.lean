@@ -442,8 +442,8 @@ result `ret` (the store of a result into its home, from `rax` or, a
 floating one, `%xmm0`; nothing for no result): a call (`CallSite`), or
 a volatile load `vload w d _`, whose result is `(w, false, some d)`,
 from `rax` (volatile part (c)).
-A load's code is its address and its access (`callPre`), then exactly a
-call's `callRet`; its access's step completes the source's volatile
+A load's code is its address, its access's label (`volLabel`) and its
+access (`callPre`), then exactly a call's `callRet`; its access's step completes the source's volatile
 event, so the code after it is a continuation, as after a call's
 return. Only `ContAt` uses this: a frame's return address is a call's
 (`Rest`'s `CallSite`), never a load's. -/

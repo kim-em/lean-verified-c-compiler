@@ -14,8 +14,9 @@ open VerifiedCC.Backend.X64 (Object ObjSection)
 
 /-- The checker's unit of a compiled object (`Driver.CUnit.unitOfObj` of
 its `Obj`): a piece per section, with its kind, directives and alignment,
-the object's definitions and writable objects, and the external names
-its asm program makes hidden (#469). -/
+the object's definitions and writable objects, the external names its
+asm program makes hidden (#469), and its table of volatile accesses
+(`Obj.vols`, which the check carries unchecked). -/
 def unitOf (name : String) (o : Object) : CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }

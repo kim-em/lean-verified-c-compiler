@@ -1489,9 +1489,11 @@ accs` event is matched to a block of the source's events, in order:
   read-modify-write instruction (`add [m], 1`) makes a read and a write,
   and so matches the two events of `v += 1`;
 - an `xchg`'s read and then write of one span match one volatile write
-  of the bytes written, only with the tag set (`xchg`): a sequentially
-  consistent volatile atomic store, which GCC lowers to `xchg` (a relaxed
-  or release one it lowers to a plain `mov`);
+  of the bytes written, only with the tag set (`xchg`): GCC lowers an
+  inline store to a `volatile _Atomic int` to `xchg` when its order is
+  sequentially consistent or not a compile-time constant (with a constant
+  relaxed or release order it emits a plain `mov`; a type too wide for an
+  inline access goes to `__atomic_store_16`);
 - an access that performs no event matches when it touches no range of
   `Ctx.volRanges` (`skip`);
 - an access that performs no event and touches a range ends the block

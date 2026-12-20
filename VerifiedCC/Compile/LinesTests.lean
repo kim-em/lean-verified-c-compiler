@@ -385,6 +385,7 @@ def checkHandVol : IO Unit := do
   let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
   check ((fr.filter (·.2.startsWith "movl %eax, (%rcx)")).map (·.1.2) == [20]) s!"volatile: the store's row {fr}"
   check ((fr.map (·.1.2)).eraseDups == [19, 20, 21, 22]) s!"volatile: the rows in order {fr}"
+  check ((fr.filter (·.2.startsWith "addq %rcx, %rax")).map (·.1.2) == [21]) s!"volatile: the addition's row {fr}"
   check (obj.vols.length == 1) s!"volatile: the table {repr obj.vols}"
   let fns := X64.funcNames u
   check ((X64.codePos o fns 0 volF (X64.place volF)).length == (X64.emitFunc o fns 0 volF (X64.place volF)).length)
