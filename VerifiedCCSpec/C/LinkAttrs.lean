@@ -27,7 +27,8 @@ Resolution is a function of the rest of the link (`LinkEnv`: which
 symbols the environment leaves undefined, and which it defines with a
 definition that prevails over a weak one) and of a choice for the
 inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
-6.7.4p7). For units without attributes and inline-only definitions, and
+6.7.4p7). For units without attributes, inline-only definitions and
+common symbols (`Linked.plain`), and
 the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
 (`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
@@ -103,10 +104,13 @@ symbol resolution sees it:
   member is selected only for a strong reference, so a weak reference
   alone leaves `s` undefined). Only a weak reference may stay undefined;
   it is then null.
-* `overrides s`: an object file of the environment linked into the
-  executable has a strong definition of `s`, or a common one (GCC's
-  `-fcommon`), which prevails over a weak definition in the units (a
-  shared library's prevails over no other),
+* `overrides s`: the definition the link selects for `s` is a foreign
+  one, an object file of the environment linked into the executable
+  having a strong definition of `s`, or a common one (GCC's `-fcommon`)
+  where the units have only weak definitions of `s`, which then
+  prevails over them (a shared library's prevails over no other; a
+  foreign common symbol that meets an ordinary definition of the units
+  does not override, since the unit's definition supplies the storage),
   or storage the link selects from the environment supplies, or merges
   with, a common symbol `s` of the units: a common symbol of its own of
   that name, which the linker merges with theirs (and may make larger or

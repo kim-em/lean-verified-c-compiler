@@ -10668,13 +10668,17 @@ not record the definition's parameters); the linking check does
 too (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
-of one unit into one zero-initialised definition (6.9.2p2). Two units
-that each have a tentative (or any) definition of the same symbol do not
-link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
-too), so they have no semantics. The exceptions are those of
+of one unit into one definition (6.9.2p2), zero-initialised unless the
+unit also has an external definition of the identifier with an
+initialiser (`int x; int x = 7;` defines `x` as 7). Two units that each
+have a definition of the same symbol are undefined in ISO C (6.9p5), and
+GCC's default `-fno-common` rejects two ordinary ones. GCC still makes a
+definition with the `common` attribute common under `-fno-common`, and
+GNU ld then lets an ordinary definition of another unit prevail over it;
+the model refuses that pair (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
 definitions: *Linkage attributes and inline definitions*; common
-symbols: below).
+symbols: below); a link it refuses has no semantics.
 
 **Common symbols** (C17 J.5.11, an extension; GCC's `-fcommon` and
 `common` attribute). Which tentative definitions are common
@@ -10898,15 +10902,20 @@ with the units' external symbols, as far as resolution sees it.
   the static and shared libraries) defines `s`. Only a weak reference
   may stay undefined (`ResolveOK.weakRefs`: an undefined strong
   reference does not link).
-* `overrides s`: a foreign object file linked into the executable has a
-  strong (or common) definition of `s`, which prevails over a weak
-  definition in the units. A shared library's definition prevails over no other
-  definition of the executable (the dynamic linker searches the
+* `overrides s`: the definition the link selects for `s` is a foreign
+  one: a foreign object file's strong definition, or its common one
+  where the units have only weak definitions of `s`, which then
+  prevails over them. A foreign common symbol that meets an ordinary
+  definition of the units does not override: the unit's definition
+  supplies the storage. A shared library's definition prevails over no
+  other definition of the executable (the dynamic linker searches the
   executable first). For a common symbol of the units, `overrides` also
-  records the storage the environment gives it (the `LinkEnv`
-  docstring). Such
-  a definition must not meet a strong definition of the units
-  (`ResolveOK.envStrong`: two strong definitions do not link), and the
+  records storage the environment supplies to it or merges with it (the
+  `LinkEnv` docstring). `ResolveOK.envStrong` refuses `overrides s` when
+  the units have a strong definition of `s`: a foreign strong
+  definition and an ordinary one of the units do not link, and foreign
+  storage for a unit's common symbol is a **model restriction**
+  (resolution counts that common definition as strong). The
   environment does not both define a symbol and leave it undefined
   (`ResolveOK.env`).
 
