@@ -332,8 +332,8 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
     5 ≤ m.next
 
 /-- **`hex`'s block at `main`'s entry**: as at startup (`init_hex`),
-since the environment's operations before the call in, which read
-nothing, keep a block that is neither writable nor shared; so it holds
+since the environment's operations before the call in, which make no
+reads of modeled memory (`Libc.NoReads`), keep a block that is neither writable nor shared; so it holds
 the digits. -/
 theorem hexTable_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })

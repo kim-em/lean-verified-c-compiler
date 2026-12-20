@@ -107,8 +107,11 @@ theorem rec_match : ∀ a ∈ [10], ∃ c, ((linked o).comps 0)[a]? = some c ∧
   refine ⟨_, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
   exact ⟨rfl, by rfl⟩
 
-/-- Types of the unit naming `struct rec` are compatible with themselves
-(`Linked.compatTy_self`). -/
+/-- A successful comparison `tyCompatIn` of types `t₁` and `t₂` of the
+unit under the relation `selfRel [10]`, which matches `struct rec` (10)
+to itself, gives `Linked.CompatTy` (`Linked.compatTy_self`): `t₁` and
+`t₂` may differ, as `struct rec[]` and `struct rec[6]` do (C17
+6.7.6.2p6). -/
 theorem compat_rec {t₁ t₂ : CType} (h : tyCompatIn (selfRel [10]) ((linked o).enumRel 0 0) t₁ t₂ = true) :
     (linked o).CompatTy 0 0 t₁ t₂ :=
   Linked.compatTy_self [10] (rec_match o) h
@@ -352,8 +355,8 @@ def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
     5 ≤ m.next
 
 /-- **`hex`'s block at `main`'s entry**: as at startup (`init_hex`),
-since the environment's operations before the call in, which read
-nothing, keep a block that is neither writable nor shared; so it holds
+since the environment's operations before the call in, which make no
+reads of modeled memory (`Libc.NoReads`), keep a block that is neither writable nor shared; so it holds
 the digits. -/
 theorem hexTable_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })

@@ -98,7 +98,10 @@ as in `exec_callV`: every execution makes the call, which returns in a
 sound memory `M` that keeps the caller's, then stores `q` in the cell,
 and goes on from `storePtrMem M b 0 q`: `M` is the framed, sound memory
 at the return, and the continuation establishes what it needs of
-`storePtrMem M b 0 q` (C17 6.7.9p11). -/
+`storePtrMem M b 0 q` (C17 6.7.9p11). The initializer is the bare call
+(`callNE`), with no conversion node in the AST: it covers a call whose
+type is already `x`'s, not one the frontend wraps in a conversion, such
+as `const int *x = g();` for `int *g(void)`. -/
 theorem exec_initPtrCall {Q : State → Prop} {x : String} {k : Cont} {stk : List Frame} {m₀ : Mem} {b : BlockId}
     {lv : LocalVar} {q : Ptr}
     (hs : CalleeSpec L E log a I bg es ftyg vs (.ptr q)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)

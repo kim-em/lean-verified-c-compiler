@@ -22,7 +22,9 @@ agree with (`ExtInv`), `N ≤ m₀.next`, and the blocks of `print_long`,
 the pool's contents are not assumed, since `main` writes every byte it
 reads), and with a continuation that accepts the activation the run
 returns in, whenever its `.fn` is `mainDecl` (the entry activation is
-fixed by the run, not chosen by the caller). `MainSpecOK`, the hypothesis `Theorem.lean`
+fixed by the run, not chosen by the caller), given the calls made and
+the memory sound once the return frees `main`'s scopes
+(`MemOK (m.freeAll k.scopes)`). `MainSpecOK`, the hypothesis `Theorem.lean`
 takes, is that it holds given the specifications of `print_long` and
 `sum_chain` (`PrintSpec`, `SumSpec`).
 -/
@@ -53,7 +55,8 @@ of `Reach` from its entry to its `return 0`, the calls made
 (`Writes output`), each having returned as the contract allows, given
 a continuation that goes on from every such return whose activation's
 `.fn` is `mainDecl` (the activation is the one this run reaches; the
-continuation must accept it). -/
+continuation must accept it), given the memory sound once the return
+frees the scopes of its continuation (`MemOK (m.freeAll k.scopes)`). -/
 def MainSpec (L : Linked) (E : EnvSpec) (u bpool bs bp bc N : Nat) : Prop :=
   ∀ {P : List Event → Prop} {W Q : State × List Event → Prop}, (∀ c, PutW c → W c) →
     ∀ (log₀ : List Event) (m₀ : Mem), MemOK m₀ → ExtInv L E u pcFty m₀ → PlBlocks u bp bc m₀ →

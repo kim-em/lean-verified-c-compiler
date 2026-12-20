@@ -13,9 +13,12 @@ empty composite relation (so not `int *` and `long *`: C17 6.7.6.1p2
 asks compatible pointed-to types). For a type of one unit that names
 some (`struct cell *`), `Linked.compatTy_self` shows it with the
 relation that relates each of a list `S` of the unit's composite table's
-entries to itself, given that each matches itself member by member
-under that relation (`CompMatch`), the members' own structure and union
-types among `S`. In C, within one unit a tag in one scope names one type
+entries to itself, given that each matches itself under that relation
+(`CompMatch`: the same tag and kind, and, only when both are complete,
+the same layout and members matching member by member), the members'
+own structure and union types among `S`; an entry left incomplete, such
+as `struct opaque` with only a forward declaration, needs no memberwise
+match. In C, within one unit a tag in one scope names one type
 (C17 6.7.2.3p4, p5) and needs no memberwise check (6.2.7p1's concerns
 separate translation units); the `CompMatch` witness is what the
 model's `Linked.CompatTy` asks, including its layout checks of complete

@@ -11,8 +11,9 @@ The characters a hexadecimal printer over the table
 `static const char hex[] = "0123456789abcdef";` passes to `putchar`:
 `hexDigit d`, the character `hex[d]` for `d < 16`, and `hexText ss v`,
 the digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss` in order
-(as C for `v < 2 ^ 32` and each `s < 32`: a larger shift is undefined,
-C17 6.5.7p3), so that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8
+(as C for a 32-bit `unsigned` `v`, so `v < 2 ^ 32`, the pinned target's
+width (C17 5.2.4.2.1), and each `s < 32`: a shift by the width or more
+is undefined, C17 6.5.7p3), so that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8
 digits of the low 32 bits of `v`, most significant first (of a 32-bit
 `unsigned`, all of it), which
 
@@ -21,14 +22,16 @@ digits of the low 32 bits of `v`, most significant first (of a 32-bit
       putchar(hex[(v >> i) & 15u]);
 
 passes to `putchar` (`i` signed: an `unsigned` counter would wrap after
-`0` and the next shift be undefined, C17 6.2.5p9, 6.5.7p3). `u32` and `rotl32` are the `unsigned` arithmetic
-(modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,
+`0` and the next shift be undefined, C17 6.2.5p9, 6.5.7p3). `u32` and `rotl32` are the arithmetic of a 32-bit
+`unsigned` (modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,
 for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
 -/
 
 namespace TrackerTheorems.Common
 
-/-- The table `hex`, `"0123456789abcdef"`. -/
+/-- The 16 digit characters of the table `hex`, `"0123456789abcdef"`:
+the array has 17 elements, its terminating null `hex[16]` included
+(C17 6.7.9p14); its bytes are `hxBytes` (TrackerTheorems/Logic/HexLoop.lean). -/
 def hexChars : List Char := "0123456789abcdef".toList
 
 /-- The hexadecimal digit `hex[d]`, for `d < 16`. -/
@@ -44,10 +47,11 @@ def shifts8 : List Nat := (List.range 8).reverse.map (· * 4)
 significant first. -/
 def hex8 (v : Nat) : List Char := hexText shifts8 v
 
-/-- `v` modulo `2 ^ 32`: the value of an `unsigned` operation (C17 6.2.5p9). -/
+/-- `v` modulo `2 ^ 32`: the value of an operation of a 32-bit `unsigned`
+(C17 6.2.5p9), the pinned target's width. -/
 abbrev u32 (v : Nat) : Nat := v % 2 ^ 32
 
-/-- `s << k | s >> (32 - k)` for an `unsigned` `s < 2 ^ 32` and `0 < k < 32`:
+/-- `s << k | s >> (32 - k)` for a 32-bit `unsigned` `s < 2 ^ 32` and `0 < k < 32`:
 `s` rotated left by `k` bits. -/
 def rotl32 (k s : Nat) : Nat := u32 (s <<< k) ||| (s >>> (32 - k))
 

@@ -50,7 +50,9 @@ documentation): from its entry in `m₀` (sound, with any definition of
 and every state waiting in a call of `putchar` allowed (`W`), a
 derivation of `Reach` from its entry to its `return 0`, the calls made
 (`Writes output`), each having returned as the contract allows, from
-which the continuation `hk` goes on. -/
+which, with the memory sound once the return frees the scopes of its
+continuation (`MemOK (m.freeAll k.scopes)`), the continuation `hk` goes
+on. -/
 theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resolve u "checksum" = some bk)
     (hg : ∀ s b', L.resolve u s = some b' → b' < N) (hW : ∀ c, PutW c → W c) (log₀ : List Event) (m₀ : Mem)
     (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u hxPcFty m₀) (hbo₀ : BoBlock u bb m₀) (hck₀ : CkBlock u bk m₀)

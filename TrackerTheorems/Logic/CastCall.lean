@@ -28,8 +28,9 @@ the same pointer, silently, in a sound memory that keeps the caller's.
 `CastArg` asks no bounds: callers establish those for any later access
 (C17 6.5.3.2p4, 6.5.6p8).
 
-* `ptrVal_rdLocal`: the rvalue of an unqualified pointer local is the
-  pointer its cell holds, when the cell's eight bytes are the fragments
+* `ptrVal_rdLocal`: the rvalue of an unqualified object or `void`
+  pointer local (a `.ptr` access chunk; not a function pointer, whose
+  chunk is `.fnPtr`, C17 6.2.5p20) is the pointer its cell holds, when the cell's eight bytes are the fragments
   of one stored pointer (`ptrCellAt`; bytes written otherwise, such as
   the zero bytes `memset(&p, 0, sizeof p)` leaves, which read as null
   through `Mem.Decode.ptrInts`, are not covered);
@@ -44,8 +45,9 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem LeanCFrontend LeanCFrontend.Ast
 
-/-- **The rvalue of a pointer local** `x`, not `volatile`, of a pointer
-type `t` of 8 bytes, unqualified (the lvalue and its rvalue have the one
+/-- **The rvalue of a pointer local** `x`, not `volatile`, of an object or
+`void` pointer type `t` of 8 bytes (a `.ptr` access chunk; a function
+pointer's is `.fnPtr`), unqualified (the lvalue and its rvalue have the one
 type `t`, C17 6.3.2.1p2; the pointee may be qualified): the pointer its
 cell `b` holds, when the cell's eight bytes are the fragments of one
 stored pointer (`ptrCellAt`). Other bytes, such as the zero bytes
@@ -59,7 +61,8 @@ theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l‚ÇÅ l‚Ç
 
 /-- **`(T *)x`**, elaborated as `.conv .pointerToPointer` (an identity
 cast is elaborated as `.conv .cast` and is not covered), for an
-unqualified pointer local `x` whose cell's eight bytes are the fragments
+unqualified object or `void` pointer local `x` (a `.ptr` access chunk,
+not a function pointer's `.fnPtr`) whose cell's eight bytes are the fragments
 of one stored `.blk b o` (`ptrCellAt`, as for `ptrVal_rdLocal`; zero
 bytes are not covered), a block pointer of a live block with `o` and the
 block's recorded alignment multiples of the alignment `ptrAlign` gives

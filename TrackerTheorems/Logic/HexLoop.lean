@@ -41,8 +41,9 @@ written `for (; …)` has `ForInit.none` and is not covered), for `n ≤ 8` (for
   admissible definition bound if any (`ExtInv`), and `hex` a valid
   table), the loop makes the calls of
   `putchar` for `hexText (hexShifts n) v` (`Common.Writes`, each
-  answered as the contract allows), then the continuation goes on, or
-  the environment idles or breaks its contract during a call.
+  answered as the contract allows, after any finite number of idle
+  steps), then the continuation goes on, or the environment idles for
+  ever or breaks its contract during a call.
 
 `hexShifts 8 = shifts8`, so for `n = 8` the text is `hex8 v`.
 -/

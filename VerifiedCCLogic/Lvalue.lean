@@ -27,9 +27,10 @@ and a pointer read of a member only, of an object or `void` pointer
 type (`PE.mpload`; there is no pointer-valued read of `*p`, such as
 `*pp` for `long **pp`, nor of a function pointer member, whose access
 chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
-(`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types
-that the frontend elaborates as `.conv .pointerToPointer` leaves the
-value unchanged (`PE.pconv`, 6.3.2.3p2, p7) in the cases `castPtr`
+(`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types,
+to and from `void *` included (6.3.2.3p1), that the frontend elaborates
+as `.conv .pointerToPointer` leaves the value unchanged (`PE.pconv`,
+6.3.2.3p2, p7) in the cases `castPtr`
 supports. An identity cast (`(unsigned *)p` for `unsigned *p`, kept by
 6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and is not covered.
 
@@ -150,8 +151,9 @@ theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Blo
   simp only [castPtr]
   split <;> simp [hblk, hal, hoff, hba]
 
-/-- **A conversion between object pointer types** that the frontend
-elaborates as `.conv .pointerToPointer`: the pointer `castPtr` keeps. An
+/-- **A conversion between object pointer types** (to and from `void *`
+included, C17 6.3.2.3p1) that the frontend elaborates as
+`.conv .pointerToPointer`: the pointer `castPtr` keeps. An
 identity cast, such as `(unsigned *)p` for `unsigned *p`, is elaborated
 as `.conv .cast` instead, for which `ptrVal` is `none`. -/
 theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {p : Ptr}

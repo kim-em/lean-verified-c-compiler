@@ -79,8 +79,10 @@ theorem mainDecl_noreturn : ¬ (linked o).NoreturnFn mainDecl := by
   · rw [h₁] at h; cases h
   · rw [h₂] at h; simp [h₁] at h
 
-/-- Every block the unit names is a symbol's: there are no string
-literals. -/
+/-- Every block `Linked.resolve` gives for the unit is a symbol's: there
+are no separate string-literal blocks (`Linked.strs = []`). Locals,
+such as `main`'s `i`, have blocks through their activation, not through
+`Linked.resolve`. -/
 theorem resolve_lt {u : Nat} {s : String} {b : BlockId} (h : (linked o).resolve u s = some b) : b < 5 := by
   unfold Linked.resolve at h
   split at h
@@ -110,10 +112,12 @@ theorem cells_match : ∀ a ∈ [10, 11], ∃ c, ((linked o).comps 0)[a]? = some
   · refine ⟨_, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
     exact ⟨_, List.Perm.refl _, rfl, by rfl⟩
 
-/-- Types of the unit all of whose composite entries are `struct cell`
-(10) or `union value` (11), those `tyCompatIn (selfRel [10, 11])`
-accepts, are compatible with themselves (`Linked.compatTy_self`); a type
-also naming another composite, such as `FILE`, is not covered here. -/
+/-- A successful comparison `tyCompatIn` of types `t₁` and `t₂` of the
+unit under the relation `selfRel [10, 11]`, which matches `struct cell`
+(10) and `union value` (11) each to itself, gives `Linked.CompatTy`
+(`Linked.compatTy_self`): `t₁` and `t₂` may differ, as `struct cell[]`
+and `struct cell[64]` do (C17 6.7.6.2p6); a type also naming another
+composite, such as `FILE`, is not covered here. -/
 theorem compat_cells {t₁ t₂ : CType} (h : tyCompatIn (selfRel [10, 11]) ((linked o).enumRel 0 0) t₁ t₂ = true) :
     (linked o).CompatTy 0 0 t₁ t₂ :=
   Linked.compatTy_self [10, 11] (cells_match o) h

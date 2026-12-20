@@ -36,8 +36,9 @@ by.
   of `*p` or of a function pointer member), the
   decay of a named array of fixed length (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
-  `&e` (`locVal`), and a conversion between object pointer types that
-  the frontend elaborates as `.conv .pointerToPointer` (`castPtr`); an
+  `&e` (`locVal`), and a conversion between object pointer types, to and
+  from `void *` included (C17 6.3.2.3p1), that the frontend elaborates
+  as `.conv .pointerToPointer` (`castPtr`, in its supported subset); an
   identity cast, such as `(unsigned *)p` for `unsigned *p`, is
   elaborated as `.conv .cast` and gives `none`.
 * `locVal X m e`: the runtime designator of an lvalue `e`: a variable,
@@ -255,10 +256,13 @@ size checks) and the offset is at most the size. Only block pointers
 is one whose provenance `Red.member` may resolve and commit, which is
 left to other rules. A raw integer address (`.addr a`) has no
 `Red.member` step at all (`Mem.norm` keeps it and `Mem.PtrAdd` has no
-case for it), even if a live structure is at `a`: provenance is
-recovered only by the integer-to-pointer conversion (`Mem.IntToPtr`),
-which gives `.blk` or `.amb` when it finds candidate blocks (the
-model's choice for C17 6.3.2.3p5). -/
+case for it), even if a live structure is at `a`: `Red.member` never
+re-resolves an existing `.addr`. A pointer with provenance comes instead
+from `Mem.IntToPtr`, which gives `.blk` or `.amb` when it finds
+candidate blocks, at an integer-to-pointer conversion (`Conv.intToPtr`,
+the model's choice for C17 6.3.2.3p5), at a foreign call's pointer
+result (`OfAbi.ptr`), or at a pointer load of bytes other than a whole
+stored pointer (`Mem.Decode.ptrInts`). -/
 def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option Ptr
   | .blk b off =>
     match memberOf (X.L.comps X.act.unit) c i, compSize (X.L.comps X.act.unit) c with
@@ -282,8 +286,12 @@ case asks for a block pointer. `ptrVal` applies it to the frontend's
 is not one. So other defined conversions, those that
 do more than add qualifiers, give `none`, not their result: of a null
 pointer (`.addr 0`, which 6.3.2.3p4 converts to null) or another
-non-block pointer, and of a pointer aligned for `q` only by its block's
-placement (revealed or forced) and not by the recorded alignment. -/
+non-block pointer, of a pointer aligned for `q` only by its block's
+placement (revealed or forced) and not by the recorded alignment, and of
+a conversion from `void *`, which `Conv.ptrToPtr` accepts with no
+alignment check (`fromVoidPtr`, the model's exception to 6.3.2.3p7;
+docs/C-SEMANTICS.md, *Alignment*): `.blk b 2` of a live block of
+recorded alignment 4, from `void *` to `unsigned *`, is one. -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>

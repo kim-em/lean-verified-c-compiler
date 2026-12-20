@@ -13,8 +13,9 @@ What `main`'s proof uses of its call `s = checksum(recs, 6);`.
   `recs` and to `6`, are `ckEntry`'s cells (`bindParams_ck`), and only
   those (`bindParams_ck_inv`).
 * A ready call of `checksum`'s block with those values has a silent step
-  into the body (`callStep_ck`): the pointer is to a live block, so the
-  arguments are passable (C17 6.5.2.2p4, 6.2.4p2).
+  into the body (`callStep_ck`): the designator and arguments are
+  evaluated with read-only footprints (C17 6.5p2, 6.5.2.2p10), and the
+  pointer is to a live block, so the arguments are passable (C17 6.5.2.2p4, 6.2.4p2).
 * With `ckSpec`, the call meets the generic callee interface
   (`ckCallee`), returning `sumTo 6`, from every sound memory (`MemOK`)
   with `checksum`'s
@@ -57,8 +58,7 @@ theorem bindParams_ck (hT : L.target = Target.x86_64_linux) {pl : BlockId → Na
   rwa [ckBody_names] at this
 
 /-- For the call `checksum(recs, 6)` (the arguments `.blk bd 0` and `6`), the
-only binding of `checksum`'s parameters is `bindParams_ck`'s (another
-argument list binds otherwise, C17 6.5.2.2p4). -/
+only binding of `checksum`'s parameters is `bindParams_ck`'s. -/
 theorem bindParams_ck_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' : Mem} {bs' : List BlockId}
     (h : BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0), .int 6] a' m' bs') :
     bs' = List.range' m.next 2 ∧ a' = ckAct u m.next ∧ m' = ckEntry m bd := by
@@ -67,8 +67,9 @@ theorem bindParams_ck_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' :
 
 /-- **A ready call of `checksum` has a step**: into the body, from a
 memory with a stack slot (`CallSlot`), `checksum`'s block live, its
-arguments the pointer to the start of `recs`'s live block and `6`, of
-types `const struct rec *` and `int`. -/
+designator and arguments already evaluated with read-only footprints
+(`Reads`, so with no conflicting write, C17 6.5p2), the arguments the
+pointer to the start of `recs`'s live block and `6`, of types `const struct rec *` and `int`. -/
 theorem callStep_ck (hL : CkLink L u bb) (ha : a.unit = u) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) (hI : CkInv u bc bb bd m) {r : RExpr} {c : ExprCont} {k : Cont}
     {stk : List Frame} {fn : Ast.Expr} {args : Array Ast.Expr} {gen : Bool} {ty : QualType} {kids : List RExpr}

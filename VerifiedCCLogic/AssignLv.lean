@@ -20,8 +20,10 @@ writable slot (`SlotAt`), and a right operand with a value: an integer
 (`pureVal`) or a pointer (`ptrVal`). It evaluates silently to the value
 `w`, and writes `w`'s bytes `bs` (`Mem.encode`) at the location
 (`setMem m b off bs`, C17 6.5.16.1p2: the value replaces the object's).
-The frontend converts the right operand to the left one's type, so `w`
-is of that type. As `Assign` for a variable, on the way it passes
+The frontend converts the right operand to the assignment expression's
+type, the type of the left operand after lvalue conversion (6.5.16p3,
+6.3.2.1p2: unqualified, so `int *` for `int *restrict p`), so `w` is of
+that type. As `Assign` for a variable, on the way it passes
 through the forms of `ASL`: the source, the node with its operands
 partly evaluated (`PE`), and, if the store is deferred (`Red.defer`),
 the pending store over the value.

@@ -14,8 +14,9 @@ and 6.5.11p4, on the unsigned representation, 6.2.6.2p1: `bitOr_nat`,
 and `<<` and `>>` by a count below the width, constant or not (6.5.7p3–5: the left
 shift reduced modulo `2 ^ 32`, `intArith_shl_u32`; the right shift a
 quotient, `intArith_shr_u32`). And the reads of a cell (`cellVal`,
-`cellValAt`, `ptrCellAt`, `CellAt`) depend only on its block
-(`cellVal_eqB` and the rest), and `bytesOfInt n v` emits `n` bytes
+`cellValAt`, `ptrCellAt`) and the predicate `CellAt` on its block and
+access conditions (which holds of a fresh local whose bytes are still
+indeterminate) depend only on its block (`cellVal_eqB` and the rest), and `bytesOfInt n v` emits `n` bytes
 (`bytesInt_length`; `n` in bytes, 4 for a 32-bit `unsigned`).
 -/
 

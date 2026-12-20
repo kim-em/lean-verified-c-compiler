@@ -143,8 +143,8 @@ variable {L : Linked} {E : EnvSpec} {u bpool bs bp bc N : Nat} {b : BlockId} {P 
   {lc ls lp lps lpr lpa lnl : List SrcPos}
 
 /-- **`main`'s second loop**, after `k` passes, makes the calls of
-`putchar` for the rest of the output, or the environment idles or
-breaks its contract during one; when all eight passes complete, the
+`putchar` for the rest of the output, or the environment idles for ever
+or breaks its contract during one; when all eight passes complete, the
 continuation `hk` goes on, with `i` holding 72. -/
 theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u bp bc) (hS : SumSpec L E u bpool)
     (hW : ∀ c, PutW c → W c) (log₀ : List Event) (hP : ∀ p, WritesPre (out2 8) p → P (log₀ ++ p))

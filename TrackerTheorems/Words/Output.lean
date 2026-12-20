@@ -17,7 +17,7 @@ its result over the 8 words, and `output` what `main` passes to
 newline. The proofs' full description is of this output (the C half
 shows the program attempts to write it: in a complete run each call of
 `putchar` is answered as its contract allows, and `Common.Outcome` also
-admits three shorter outcomes: the environment stopping at top level,
+admits three alternatives to a complete run: the environment stopping at top level,
 before it calls `main` in or once `main` has returned; the environment
 idling for ever in a call of `putchar`, that call's character the last
 attempted; and the environment breaking its contract with its next

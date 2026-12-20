@@ -900,9 +900,11 @@ theorem LocalObj.alloc_eq {T : Target} {cs : Array Composite} {lv : LocalVar} {n
 /-- **A block of automatic objects entered, placed on the stack**: as
 `allocLocals_objs`, for objects of `LocalObj` (an array of 16 bytes or
 more among them). The proof places each at the slot rounded up to its
-alignment (`CallSlot.allocAligned`); the result exposes only the cells,
-agreement on the old blocks and a stack slot after them at or above
-`X`, a `Mem.Consistent` placement. -/
+alignment (`CallSlot.allocAligned`); the result gives the `AllocLocals`
+witness (which `exec_block` takes), `Pushed` (the old blocks kept and
+`xs.length` fresh ones pushed), the cells, and a stack slot after them
+at or above `X`, a `Mem.Consistent` placement that agrees with `pl` on
+the old blocks' placements. -/
 theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : BlockId → Nat} {X : Nat},
     (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → CallSlot m pl X →
     ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧

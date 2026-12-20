@@ -46,8 +46,8 @@ only.
   (of integer bytes), pointer reads of an object or `void` pointer member
   only (of a whole stored pointer's fragments; no pointer-valued `*p`,
   no function pointer member); `&e`; and the frontend's
-  `.conv .pointerToPointer` conversions between object pointer types in
-  a supported subset (`castPtr`: adding qualifiers, for any pointer,
+  `.conv .pointerToPointer` conversions between object pointer types,
+  to and from `void *` included (C17 6.3.2.3p1), in a supported subset (`castPtr`: adding qualifiers, for any pointer,
   null and foreign ones included, or otherwise a pointer into a live
   block whose offset and block's recorded alignment suit the target;
   other pointers, null among them, are not covered when the conversion

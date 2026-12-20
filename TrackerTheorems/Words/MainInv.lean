@@ -80,7 +80,8 @@ theorem WInv.of_low (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
     priv := fun c h1 h2 blk hb => h.priv c h1 h2 blk (by rw [← hlow c h2]; exact hb) }
 
 /-- A call that satisfies `Keeps` (such as the internal `checksum` call)
-keeps `WInv`; a `putchar` call that binds its definition changes the
+and returns in a sound memory (`MemOK M'`, a separate premise: `Keeps`
+alone does not give it) keeps `WInv`; a `putchar` call that binds its definition changes the
 external definitions instead, `WInv.bindExt`. -/
 theorem WInv.keeps (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N)
     (hk : Keeps M M') (hok : MemOK M') : WInv L E u bb bk bc bh N b M' :=
