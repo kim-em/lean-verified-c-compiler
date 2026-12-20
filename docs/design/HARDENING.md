@@ -209,7 +209,11 @@ has no model of CET enforcement (no IBT tracker, no shadow stack).
 
 **lean-verified-asm (pinned `d905d0e3`), its milestone 11** (its
 STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
-- the dynamic area: `Frame.dynAlloc` probes every page;
+- the dynamic area: `Frame.dynAlloc`, for a nonzero distance, first
+  reads the byte just below the old `%rsp` (`cmpb $0, -1(%rsp)`; a zero
+  distance moves and probes nothing), then probes after each of its
+  full-page steps; its final partial decrement has no probe at its new
+  `%rsp`;
   `dynAllocProg_spec` proves the probe loop for a reservation that fits
   its contract (a size that would wrap takes a `ud2` path the contract
   excludes rather than proves); `Frame.alloca`, `Frame.mark`/`release`;
