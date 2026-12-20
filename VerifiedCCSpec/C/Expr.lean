@@ -3573,8 +3573,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   would pick) leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
   made only when the compound steps) and its bytes can be held
-  (`heldBytes` rejects an indeterminate pointer's bytes,
-  `Mem.Decode.ptrIndet`, so that read too is made only when the compound steps). The load is `Mem.Load`,
+  (`heldBytes` rejects a non-whole pointer representation that decodes
+  as `.mixed`, `Mem.Decode.ptrIndet`, so that read too is made only when the compound steps). The load is `Mem.Load`,
   which commits no pick: a character read of an indeterminate byte
   (`Mem.LoadChar.pick`), which `Red.compoundRead` makes only when the
   compound steps, is judged here too, as the access is undefined

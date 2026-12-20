@@ -43,8 +43,9 @@ char c; }`), holding the eight fragments of `&local`; block 1, there
   load); the one-byte structure here reuses the character read's fixtures.
 
 Each theorem builds the copy's two evaluated steps (`copy_steps`) and
-then reuses `SemTestsLostFrag`'s scalar read of the destination byte,
-whose existence that file shows.
+then constrains every scalar read of the destination byte; the
+constraint alone is conditional, and the read's existence is
+`SemTestsLostFrag`'s (`lost_frag_dead`, `own_copy_dead`).
 
 The reads are defined by C2 of #267's indeterminate-read fix
 (docs/design/CHOICE-ORACLE.md, section 9).

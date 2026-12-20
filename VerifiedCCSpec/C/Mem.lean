@@ -482,9 +482,10 @@ def DeadAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
 designates, for a read of the fragment's byte as an integer byte
 (`ExposeFrags.fragDead`, `RevealFrags.fragDead`; part C2 of the
 indeterminate-read fix, docs/design/CHOICE-ORACLE.md, section 9), by
-the constructors (`fresh` takes a `DeadAddr`). The address determines
-only the byte's value (`intByte`): it neither exposes the block nor
-makes a use of the dead block valid (C17 6.2.4p2). -/
+the constructors (`fresh` takes a `DeadAddr`). For a fragment, the
+address determines only the byte's value (`intByte`); recording it
+neither exposes the block nor makes a use of the dead block valid (C17
+6.2.4p2). -/
 inductive RevealDead (m : Mem) : Ptr → Mem → Prop
   | known {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
       RevealDead m (.blk b off) m

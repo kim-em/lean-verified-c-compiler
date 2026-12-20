@@ -1164,8 +1164,10 @@ each:
   PR 4: C2a on the loads that decode through `Mem.intBytes` and on the
   boundary reads that run `ExposeFrags` (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `ToAbi.agg`, for the bytes that survive its `PadStore`; pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
-  `float_dead`, `double_dead`, `bool_dead_invalid`, `bnd_read_only`),
+  `ToAbi.agg`, for the bytes that survive its `PadStore`; the scalar
+  loads pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
+  `float_dead`, `double_dead`, `bool_dead_invalid`, and `ReadOK` by
+  `bnd_read_only`),
   C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
   (`snap_unplaced_any` pins the snapshot gap until then; for
   `byteView`, only the bytes the argument must preserve, not padding
