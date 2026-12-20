@@ -34,40 +34,6 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
-/-! ## Big steps through more steps -/
-
-section Generic
-
-variable {τ σ α ε : Type} {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε} {M : τ → σ → Prop}
-
-theorem Ev.mono {s : σ} : ∀ {n m : Nat} {t : τ}, n ≤ m → Ev EM T S M s n t → Ev EM T S M s m t
-  | 0, _, _, _, h => h.elim
-  | n + 1, m, t, hnm, ⟨h1, h2, h3⟩ => by
-    obtain ⟨m', rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
-    refine ⟨h1, h2, fun l t' hs => ?_⟩
-    rcases h3 l t' hs with h | ⟨hl, h | h⟩
-    · exact .inl h
-    · exact .inr ⟨hl, .inl h⟩
-    · exact .inr ⟨hl, .inr (Ev.mono (by omega) h)⟩
-
-end Generic
-
-/-- A run to states that are `Ev` (of a later source step) is `Ev`. -/
-theorem ev_of_oreach' {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
-    {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
-    {s₀ : σ} {Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l [])
-    (hQ : ∀ t, Q t → Ev EM (Open.lts I) S M s₀ k (.run t ctl h)) :
-    ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Ev EM (Open.lts I) S M s₀ (n + k) (.run t ctl h)
-  | _, _, .done hq' => (hQ _ hq').mono (by omega)
-  | _, t, .step (n := n) h₁ h₂ h₃ => by
-    rw [show n + 1 + k = (n + k) + 1 by omega]
-    refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hs => ?_⟩
-    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
-    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
-      rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨hq hl, .inl trivial⟩
-      · exact .inr ⟨hq hl, .inr (ev_of_oreach' hq hQ (h₂ l s' hs))⟩
-
 /-! ## The epilogue's code -/
 
 theorem allI_shrink : ∀ n, AllI (shrink n)
@@ -395,7 +361,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
         (resultIn_ret c'.regs a.regs a.fn.rflt v (fun b => retVal b d) (hrv d hd5 hd6) ret)), ?_⟩
     refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]; exact memAgree_retMem hMA hmap
-    refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨k', ret, is, t, rfl, .inl ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
     · show (Int64.ofBitVec (ofBytes bs)).toBitVec = _
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
     · show (d.regs.get64 .rsp).toNat = c'.sp

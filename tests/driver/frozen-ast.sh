@@ -308,13 +308,16 @@ frozen ol fol pkg ol2.o -fPIE -O2 > ol2.log 2>&1 && [ "$(member ol2.o.vcc.json o
   && { "$cc" --check-ast-record=ol1o2.json ol1.o > ol1o2.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < ol1o2.log \
   && pass "check: an -O1 frozen record edited to O2 (the same assembly) is refused by the object's note" \
   || fail "check: frozen O1 note edited to O2: $(cat ol2.log ol1o2.log 2>/dev/null | tail -2)"
-# A level that changes nothing in a unit's code (fixture a's): the note.
-frozen a fa pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen a fa pkg on0.o -fPIE > on0.log 2>&1 \
+# A level that changes nothing in a unit's code: the note. The unit has
+# only 64-bit integers (since OPT.md B1, a 32-bit assignment is selected
+# differently at -O1, so mkpkg's int functions would change).
+mkpkg on; printf 'long counter = 5;\nlong f(long x) { return x; }\n' > on/src/m.c
+fixture on fon && frozen on fon pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen on fon pkg on0.o -fPIE > on0.log 2>&1 \
   && [ "$(member on1.o.vcc.json object.asmSha256)" = "$(member on0.o.vcc.json object.asmSha256)" ] \
   && py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O1"; json.dump(r,open(sys.argv[2],"w"))' on0.o.vcc.json on0e.json \
   && { "$cc" --check-ast-record=on0e.json on0.o > on0e.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < on0e.log \
   && pass "check: a frozen record whose level is edited, for a unit the level does not change, is refused by the object's note (which names the level)" \
-  || fail "check: frozen note level: $(cat on.log on0.log on0e.log 2>/dev/null | tail -2)"
+  || fail "check: frozen note level: $(cat fon.fx.log on.log on0.log on0e.log 2>/dev/null | tail -2)"
 
 # Refusals of the compile.
 frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
