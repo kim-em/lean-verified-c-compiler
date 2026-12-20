@@ -201,7 +201,7 @@ C source, one trusts:
 
 **Known frontend defects.** The frontend's elaboration is trusted
 (above), and these are its known miscompiles of defined programs at the
-pinned lean-c-frontend `92db4912`: units whose elaborated program
+pinned lean-c-frontend `cd0ea7c5` (since #749; checked against GCC on 20 Dec): units whose elaborated program
 behaves differently from the source. The theorems still hold of the
 elaborated program; what fails is applying them to the source text.
 Each is refused by the driver (`Driver/FrontendDefect.lean`, ledger 173
@@ -214,7 +214,7 @@ source's is the inputs' account.
 
 | Issue | Defect | Refusal that guards it | Fix that lifts the refusal |
 |---|---|---|---|
-| #837 | `_Generic` and `__builtin_constant_p` roll back the tags and enumeration constants declared in their unselected associations and argument, and elaborate association types before the selected expression | `driver.tag-scope`: a tag body inside parentheses or brackets, or a `struct`, `union` or `enum` keyword inside a `_Generic` or `__builtin_constant_p` (but a reference, with no body, to a tag named earlier at file scope) | lean-c-frontend#344 (`e12b0f56`), in the re-pin after #749 (#887, `9d5795b4`) |
+| #837 | `_Generic` and `__builtin_constant_p` roll back the tags and enumeration constants declared in their unselected associations and argument, and elaborate association types before the selected expression | `driver.tag-scope`: a tag body inside parentheses or brackets, or a `struct`, `union` or `enum` keyword inside a `_Generic` or `__builtin_constant_p` (but a reference, with no body and not a whole `struct S;`, to a tag named earlier at file scope) | lean-c-frontend#344 (`e12b0f56`), in the next re-pin (#887, `9d5795b4`) |
 | #844, items 1 to 4, v2 and v4 | declarations out of source order: an initialiser's length before its own declarations, array bounds right to left, a compound literal's type under `__typeof__`, a GNU attribute's argument after the tag body it precedes, and a forward tag reference in a `__builtin_constant_p` operand | `driver.tag-scope`: the forms above, and a tag body after an attribute or `_Alignas` argument naming an identifier in the same declaration | lean-c-frontend#344 and #347 (`68481e2`, lean-c-frontend PR #371), in #887's pin |
 | #844, v1 | an array of unknown size naming itself in its initialiser (`static char a[] = { [sizeof a[0]] = 1 };`) gets an outer declaration's meaning in its length | `driver.self-init`: the array's name anywhere in its own initialiser | lean-c-frontend#347 (`68481e2`), in #887's pin |
 | #829 | in GNU modes, a volatile compound literal that initialises an object of its type is elaborated as a braced list, erasing its volatile accesses (C17 5.1.2.3p6) | `driver.volatile-literal`: a compound literal whose type name has `volatile`, a `typeof`, or a typedef or tag name declared with `volatile` in it | lean-c-frontend#342 (`f33920c`), in #887's pin. A literal of a structure with a volatile member, named through a typedef declared before the structure's body, can escape the scan; the slice refuses every structure with a volatile member (`slice.type`), so such a unit is refused anyway |

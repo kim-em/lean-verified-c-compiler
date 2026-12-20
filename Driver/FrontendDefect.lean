@@ -8,7 +8,7 @@ import Driver.BoolInit
 /-!
 # Known frontend miscompiles, refused until the pin that fixes them
 
-The pinned lean-c-frontend (`92db4912`) elaborates some defined C17
+The pinned lean-c-frontend (`cd0ea7c5`, since PR #749) elaborates some defined C17
 programs to an `Ast.Program` that behaves differently from the source
 (ledger 173, block F; docs/TRUST.md, *Known frontend defects*). The
 compiler's theorems are about the elaborated program, so they still hold;
@@ -82,7 +82,7 @@ before the slice check. The scan needs no elaborated program:
 These are refusals of defined programs, each lifted when its own fix is
 pinned: docs/TRUST.md, *Known frontend defects*, names the fix. The
 `driver.tag-scope`, `driver.self-init` and `driver.volatile-literal`
-fixes are in the re-pin after PR #749 (PR #887, `9d5795b4`); the
+fixes are in the next re-pin (PR #887, `9d5795b4`); the
 `driver.alignof-expr` fix (lean-c-frontend#356) is not, and waits for a
 later re-pin.
 -/
