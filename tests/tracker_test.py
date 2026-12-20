@@ -595,11 +595,13 @@ check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
-          "between a pointer to a function and a pointer to an object or to void (C17 defines it for a null pointer "
-          "alone, 6.3.2.3p4; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
+          "between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer "
+          "alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any "
+          "other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
           "J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
       and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 "
-              "defines the conversion for a null pointer alone, 6.3.2.3p4; of any other value it is no C17 "
+              "defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates "
+              "a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 "
               "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
               "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
 check("classify: a pointer to a qualified function type is gnu-ext alone",
@@ -4745,7 +4747,8 @@ try:
     # newline joins its refusal.
     fa_ = (":20:7: the address of 'f', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) "
            "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
-           "compiler's default where that is PIE) or without -fpic [driver.fn-addr-pic]")
+           "compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs "
+           "the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-pic]")
     fn_ = (":20:7: the address of 'f', a function with external linkage this unit only declares, taken in a "
            "non-PIE compile (...), is outside the verified subset (...) a PIE takes a shared library's function's "
            "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
@@ -4759,8 +4762,8 @@ try:
           and fa_j == ["lean-cc: generated\npart.c" + fa_] and fn_j == ["lean-cc: generated\npart.c" + fn_]
           and collect.driver_refusal(fa_j[0])["file"] == "generated\npart.c"
           # (Their endings alone, a name's fragment, are no refusal.)
-          and collect.join_refusals(["lean-cc: x or without -fpic [driver.fn-addr-pic]", "lean-cc: b.c" + fa_])
-          == ["lean-cc: x or without -fpic [driver.fn-addr-pic]\nlean-cc: b.c" + fa_])
+          and collect.join_refusals(["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]", "lean-cc: b.c" + fa_])
+          == ["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]\nlean-cc: b.c" + fa_])
     jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
           jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_])
@@ -6089,6 +6092,8 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
       and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
               "the slice") == ["void-ptr"]
+      and ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer "
+              "to a function) is outside the slice, as every identity pointer cast is (#808)") == ["void-ptr"]
       and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
       and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]

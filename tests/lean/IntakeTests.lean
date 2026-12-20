@@ -2747,6 +2747,11 @@ F3b; only `(void *)0` against a function pointer names F3b. -/
 -- An identity cast of a refused function pointer type keeps its reason.
 #guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- An identity cast of a slice function pointer type is #808's, which
+-- fn-ptr F3b leaves refused: its message does not name F3b.
+#guard (msgs? "typedef int (*F)(int); static int f(int x) { return x; } F p; int main(void) { p = (F)f; return p(0); }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function) is outside the slice, as every identity pointer cast is (#808)")
+    && !ms.any (holds · "F3b")) == some true
 -- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
 #guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true

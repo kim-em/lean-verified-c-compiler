@@ -686,8 +686,9 @@ way, and between two pointers to object types of the slice. Not from or
 to a pointer to a function: a conversion between two pointers to
 function types (6.3.2.3p8) is fn-ptr F3b's, and one between a pointer to
 a function and an object pointer or `void *` is refused whatever the
-value (C17 defines it for a null pointer alone, 6.3.2.3p4; of any other
-value it is no C17 conversion, J.5.7's extension), except a null
+value (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4, an
+implicit one violating 6.5.16.1p1; of any other value it is no C17
+conversion, J.5.7's extension), except a null
 pointer constant's (`nullToPointer`). Its value is the
 operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
 none (`C.Red.convQualImplicit`). -/
@@ -914,11 +915,13 @@ def checkCmpR (loc : SrcPos) (a b : Expr) (r : Result) : Result :=
     reject "slice.conv" loc "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until fn-ptr F3b"
   else r
 
-/-- Why a cast of a pointer to its own type is refused (`checkConv`): a
-pointer to a function's is fn-ptr F3b's, with its other conversions. -/
+/-- Why a cast of a pointer to its own type is refused (`checkConv`): as
+every identity pointer cast is, a pointer to a function's included
+(#808, which fn-ptr F3b, lifting the other conversions between function
+pointer types, leaves refused). -/
 def identityMsg (src : QualType) : String :=
   if CType.isFnPtr src.ty then
-    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice until fn-ptr F3b"
+    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice, as every identity pointer cast is (#808)"
   else s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
@@ -974,7 +977,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until fn-ptr F3b"
       else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines it for a null pointer alone, 6.3.2.3p4; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
@@ -1650,7 +1653,7 @@ def calleeDirect : Expr → Bool
 walks no further) has from its operation as well, for the messages:
 arithmetic on a pointer to a function (a GNU extension), a conversion
 from or to one (`checkConv`'s reason: F3b's, J.5.7's or F5's; an identity
-cast of one, `identityMsg`, F3b's), and the
+cast of one, `identityMsg`, #808's), and the
 address of a function (`&f`, F3b's). -/
 def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrAdd p _ _ _ | .ptrCompoundAssign p _ _ _ | .ptrIncDec _ _ p _ =>
@@ -1867,14 +1870,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
 converted to `void *` or `const void *`; the pointer is checked as an
 expression (`Typed` checks that it has a pointer type of the slice).
 The operands designate objects (C17 7.24.2.1p2): a pointer to a function
-converted to `void *` is no C17 conversion but of a null pointer
-(6.3.2.3p1, p4, p8), and stays
+converted to `void *` is no C17 conversion but a cast of a null pointer
+(6.3.2.3p1, p4, p8, 6.5.4; implicitly, as an argument, a constraint
+violation whatever the value, 6.5.2.2p2, 6.5.16.1p1), and stays
 outside the slice after fn-ptr F3b; a copy of a function pointer
 object's bytes passes `&fp`, which designates that object. -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
-      reject "slice.conv" loc "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 defines the conversion for a null pointer alone, 6.3.2.3p4; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+      reject "slice.conv" loc "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"

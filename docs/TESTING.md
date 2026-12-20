@@ -177,7 +177,10 @@ before the diagnostic rule). A diagnostic that only quotes such words,
 whether a frontend warning or an error at a `#line` name that starts
 `lean-cc: `, is not one. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
-frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
+frontend's checker rejecting its own output, unless the intake refuses the
+pruned program (since fn-ptr F3a the driver then reports the intake's
+`[slice.` diagnostics, `Driver/Frontend.lean`, a rejection like any
+other: lean-c-frontend#384's dropped qualifier); and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a

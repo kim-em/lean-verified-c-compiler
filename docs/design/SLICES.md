@@ -1318,11 +1318,12 @@ between function pointer types (`Slice.ptrToPtrConv`), and `&f` (a
 designator decays without it). Refused, and not lifted by F3b
 (`slice.conv`, routed to gnu-ext): a conversion between a function
 pointer and an object pointer or `void *`, other than of `(void *)0`
-below, as slice policy, whatever the value: C17 defines it for a null
-pointer value alone (6.3.2.3p4, as of `F p = 0; (void *)p`), and of any
-other value it is no C17 conversion (6.3.2.3p1, p8) but a common
-extension J.5.7 lists; an implicit one (`void *v = fp;`) violates
-6.5.16.1p1 besides; and with it a `__builtin_memcpy` operand converted
+below, as slice policy, whatever the value: C17 defines a cast of a
+null pointer value alone (6.3.2.3p4, 6.5.4, as of `F p = 0; (void *)p`),
+and of any other value it is no C17 conversion (6.3.2.3p1, p8) but a
+common extension J.5.7 lists; an implicit one (`void *v = fp;`, `return
+p;` from a function returning `void *`) violates 6.5.16.1p1 whatever the
+value, a null one included; and with it a `__builtin_memcpy` operand converted
 from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
 `&fp`: a copy of a function pointer object's bytes passes its address,
 an object pointer, which F3a admits). Also refused until F3b: the

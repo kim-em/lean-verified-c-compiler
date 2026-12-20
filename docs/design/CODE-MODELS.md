@@ -1579,7 +1579,12 @@ exception or keeps the old interception rule alive.
   The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
   build (#187). Those builds use no `-Bsymbolic-functions`, and taking
   the address of an external function there (`= f`; `&f` and a callback
-  argument once fn-ptr F3b admits them) stays accepted. The refusal and
+  argument once fn-ptr F3b admits them) stays accepted at the compile:
+  of a function a unit of the executable defines, the link is checked;
+  of a shared library's function, the PIE link or its image check
+  refuses it (section 2), until the GOT model (#859). The refusal's
+  remedy says so, and in a non-PIE build the address of a function the
+  unit only declares meets the non-PIE refusal (section 2). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`
@@ -1803,9 +1808,11 @@ exception or keeps the old interception rule alive.
   consumer stores in an object the library shares, it can: that call has
   no block at the supplied address and is `c17-151` in docs/C-SEMANTICS.md,
   not yet kept out, even when the library refers to `f` and so has a
-  block for it, at another address). The slice that admits them, or the GOT slice,
-  must account for incoming canonical addresses, not only addresses
-  formed in the library.
+  block for it, at another address). Resolving such an incoming
+  canonical PLT address, owned by the executable, to the block of the
+  library's own `f`, at the library's body address, is the GOT model's
+  (#859), not callback registration's: #236 is for functions the units
+  neither refer to nor were given, and this `f` is the library's own.
 
 ### The PR series
 

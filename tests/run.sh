@@ -980,7 +980,8 @@ for t in init:2 assign:3 static:2 cross:2; do
   n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
   if ! scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
      && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
-     && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+     && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && has -F -- "or, if a unit of the executable defines it, compile as a PIE" < "$shd/err" && has -F -- "(#859)" < "$shd/err"; then
     pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
@@ -1138,10 +1139,23 @@ if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
    && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
    && ! scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
    && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
-   && has -F -- "link the units into an executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
+   && has -F -- "link them into a PIE executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
    && ! scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
   pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
 else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi
+# A static PIE (ET_DYN with DF_1_PIE and no program interpreter, which
+# Elf.File.isShared alone takes for a shared object) taking an external
+# function's address gets the check's static-PIE diagnostic, not the
+# shared-object refusal (`CheckImage.sharedImage` excludes DF_1_PIE;
+# fn-ptr F3a's twelfth review).
+printf '.globl _start\n_start:\n call main\n movl %%eax, %%edi\n movl $231, %%eax\n syscall\n hlt\n' > "$shd/spie-start.s"
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nF p = inc;\nint main(void) { return p(41) != 42; }\n' > "$shd/fa-spie.c"
+rm -f "$shd/fa-spie.o" "$shd/fa-spie"
+if scc -fPIE -c "$shd/fa-spie.c" -o "$shd/fa-spie.o" 2>"$shd/err" \
+   && gcc -static-pie -nostdlib -nostartfiles "$shd/fa-spie.o" "$shd/spie-start.s" -o "$shd/fa-spie" 2>"$shd/err" \
+   && ! scc --check-image="$shd/fa-spie" 2>"$shd/err" && has -F -- "(a static PIE)" < "$shd/err" && ! has -F -- "[driver.fn-addr" < "$shd/err"; then
+  pass "shared: --check-image of a static PIE taking an external function's address gives the static-PIE diagnostic"
+else fail "shared: --check-image of fa-spie: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the

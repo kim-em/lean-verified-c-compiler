@@ -403,6 +403,16 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# An identity cast of a function pointer to its own type (`(F)f`, after
+# the decay) is refused as every identity pointer cast is (#808, which
+# fn-ptr F3b leaves refused): the pointer fallback's void-ptr alone, as
+# an object pointer's identity cast, not also fn-ptr's quoted type.
+[[rule]]
+code = "slice.conv"
+match = "an identity cast of a pointer to a function"
+unblocker = "void-ptr"
+alone = true
+
 # fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
 # F3b"): function-pointer parameters and results, variadic arguments
 # holding one, conversions between function pointers, '(void *)0'
