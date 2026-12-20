@@ -18,7 +18,9 @@ implementing PR checks its row's expectation against its vector.
 
 Nothing here changes `VerifiedCCSpec/Correctness.lean`. The trusted
 additions are contracts and top-level callers in `VerifiedCCSpec/C/Libc.lean`
-(section 12 lists each one).
+(section 12 lists each one), plus, under some answers to section 13's
+Q5, a semantics change, a contract-format change, or an extension of the
+bridge in `VerifiedCCSpec/C/CallSpec.lean` (section 8.4).
 
 ## 1. Prerequisites
 
@@ -800,7 +802,10 @@ The rules every contract follows:
      theorem prove more, namely that the program makes no such call. That
      is sound.
    - An `allowed` that rules out a response glibc can give turns that
-     real run into `envBad`, where the theorem says nothing. The verdict
+     real run into `envBad` where it is a breach (or leaves it with no
+     source step, below); at a breach the guarantee ends before the
+     response, with `Says` still holding of the output before it and
+     `Leaves` of a completed return (sections 3.4, 8.2). The verdict
      follows `C.EnvViolation`'s two arms, event by event, used
      throughout this note ("rule 1's order"). Write `m` for the memory
      before the response's operations and `m₁` for the one after them.
@@ -907,8 +912,15 @@ The rules every contract follows:
    (`ArgView.ptr`). `allowed` gets the ABI values and the current view,
    so it reads by address: `BytesAt V a s`, the bytes of `s` and its
    terminator at address `a` in the view, every byte of `s` non-zero, so
-   the terminator is the first null (C17 7.1.1p1) and `s` is unique: in
-   `A, 0, B, 0` only `A` qualifies. `StrAt` requires the same. The tests
+   the terminator is the first null (C17 7.1.1p1). `s` is unique where
+   the view's `byte` is single-valued on the range read: in `A, 0, B, 0`
+   only `A` qualifies. `SharedView.byte` is a relation with no such
+   field, and a hand-built view relating `a` to both 0 and 65 admits
+   `[]` and `[65]`, so the call lemmas prove that the views they apply
+   to (those of well-formed memories, `Mem.histView`'s) are
+   single-valued there, and state uniqueness under that premise; the
+   implication `StrAt → BytesAt` needs no such premise. `StrAt` requires
+   the same. The tests
    include an object with two terminators and data between them. Each contract states the
    provenance check in `pre` and its response in terms of `BytesAt` at the
    argument's address, and a lemma shows that on a call `pre` admits,
@@ -1305,7 +1317,7 @@ both blocks live. No tracker program copies pointers.
 
 **Volatile and const objects.** The builtin `memcpy` is undefined when a
 non-zero-length copy's bytes include a volatile object (`volCopy`, C17
-6.7.3p6); a zero-length copy accesses no byte, and is defined even at a
+6.7.3p7); a zero-length copy accesses no byte, and is defined even at a
 volatile object. `SharedView` does not record volatility, so the
 contracts cannot check this. `CallsOK` does, with `volCopy`'s condition,
 by length and by the range accessed (section 4.10). The same clause
@@ -1340,8 +1352,9 @@ The contracts treat failures in two ways:
   change what the program computes. A fact covering them would need
   per-program disjuncts. The contracts exclude them, so such a run is
   `envBad` where rule 1's order makes the response a breach, and the statement reads
-  "on this input, with memory enough".
-  So is `malloc(0)`'s non-null result.
+  "on this input, with memory enough". A separate premise, not about
+  memory: `malloc(0)` returns null (C17 7.22.3p1 lets the
+  implementation choose); its non-null result is excluded the same way.
 
 Section 13, Q1 asks about this split.
 
@@ -1364,7 +1377,7 @@ does not get:
   included.
 
 These are of three kinds. The argument types and volatile accesses are
-C17 undefined behaviour (7.21.6.1p9, 6.7.3p6), which a contract that
+C17 undefined behaviour (7.21.6.1p9, 6.7.3p7), which a contract that
 accepted them would make defined. The rendering bound is stricter than
 C17 (section 4.3), an obligation the sample theorems take on by rule 1.
 The `stdout` and unlisted-call clauses are premises of the world: they
@@ -1389,7 +1402,7 @@ types and the units' memory. They hold when:
   (`char`, `signed char` or `unsigned char`, any qualification but
   `volatile`; a `volatile char *` to a non-volatile array is refused too,
   a condition of the sample theorems, not C17 undefined behaviour,
-  6.7.3p6), pointing to an element of a character array, the string
+  6.7.3p7), pointing to an element of a character array, the string
   read from there (`printf("%s", a + 1)` of `"abc"` prints `bc`;
   7.21.6.1p8–9, 7.1.4p1, 6.2.5p15). The latitude of 7.16.1.1p2 is for `va_arg`, not for
   `printf`'s conversions, so `printf("%u", (int)7)` fails;
@@ -1871,8 +1884,11 @@ headroom premise:
 
 `Inv` must hold of every outcome of the entry's operations, so:
 
-- it mentions no part of memory that the caller's allocations and writes
-  change, except through bounds preserved as `next` grows;
+- its private-table part mentions no part of memory that the caller's
+  allocations and writes change, except through bounds preserved as
+  `next` grows; its global parts (positive-size exposed blocks below)
+  are preserved separately, a fresh `.alloc` keeping them because
+  `EnvOps.alloc` refuses size 0;
 - every recorded placement constraint mentions only allocated blocks
   (`ConsBelow m m.next`, as `Logic/Stack.lean` has it). An arbitrary
   `MInv` memory may constrain a future block number, say the body's
@@ -2407,7 +2423,10 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 10. **TRUSTED: `callTop`** (in `Libc.lean`; `Leaves` is PR 2's, in
     `TrackerTheorems`). About 400 lines of contract and
     1500 of tools: the bridge's extension to `void` and pointer returns
-    and to eventful bodies, and `cspec_of_cImplements`. Then the rows:
+    and to eventful bodies, and `cspec_of_cImplements`. Under section
+    3.5's headroom alternative, it also needs the entry predicate of
+    section 8.4, a TRUSTED extension of `CImplementsFrom` in
+    `VerifiedCCSpec/C/CallSpec.lean`, reviewed as its own PR. Then the rows:
     - all of them need PR 7 for their internal pointer calls (the
       wrapper's call of `utf8_decode`, the hashes' helpers);
     - **wjcrypt-rc4** (no libc);
@@ -2421,8 +2440,8 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 After PR 2 lands, PRs 3, 6, 7, 8, 10 and 11 can be reviewed in parallel.
 Each program PR waits for the contracts and tools it uses.
 
-**What touches `VerifiedCCSpec`.** Only `VerifiedCCSpec/C/Libc.lean`, or
-its split:
+**What touches `VerifiedCCSpec`.** Apart from the conditional changes
+below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 
 - PR 1a: `hostedTopAt` and the `CallIn` descriptor;
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
@@ -2433,7 +2452,9 @@ its split:
 
 `Libc.putchar` and `Libc.hostedTop` are unchanged. Each of these is a
 TRUSTED PR with Codex rounds. If section 3.5's answer is a semantics
-change, that is a further TRUSTED PR in `VerifiedCCSpec/C`, and Q5's
+change, that is a further TRUSTED PR in `VerifiedCCSpec/C`; if it is the
+headroom premise, the bridge's entry predicate in
+`VerifiedCCSpec/C/CallSpec.lean` is one (section 8.4); and Q5's
 contract-format alternative would be one too.
 
 The statement-dependency golden (docs/TRUST.md) follows the main
