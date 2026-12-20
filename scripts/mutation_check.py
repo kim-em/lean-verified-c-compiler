@@ -2478,7 +2478,7 @@ MUTATIONS += [
                  "x < (if L.profile = .lib then st.top else st.top)) ∨ ((L.hull .text).1 ≤ x")],
          test=(OPEN_TESTS, "footprint_lib_stack")),
     dict(id="c2b-footprint-exe-stack",
-         what="Open.footprint: an executable's footprint drops its stack (the environment may announce over main's frames, which no held range keeps)",
+         what="Open.footprint: an executable's footprint drops its stack (the whole-stack reservation an executable keeps is lost)",
          file=OPEN,
          hunks=[("x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x",
                  "x < (if L.profile = .lib then st.stackLo else st.stackLo)) ∨ ((L.hull .text).1 ≤ x")],

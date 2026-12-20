@@ -1495,9 +1495,16 @@ assumes of the other code in the process:
   #645's PR C2b) keeps only the 16 bytes below the stack: its caller
   may announce its own stack's objects, and these rules keep them off
   the frames of our calls in progress. A shared object has no live
-  frame between calls into it; during one, its frames lie in
+  frame between calls into it; during one, the frames it holds lie in
   `EnvSpec.area` while it runs or waits on a call out, where an
-  announcement is a bad operation. `Event.callInUncovered` carries no
+  announcement the response's operations reach is a bad operation. The
+  held range starts at a pending call out's witness: the argument window
+  below it (`Abi.outWitness`, 128 bytes) is the environment's while the
+  call waits, and the compiler keeps no live data there across the call
+  (the frame's homes, save slots and return address lie above it,
+  `FrameLayout.WF.out`); the resumed call may reuse that storage once
+  the announcement ends, and a return that leaves one below the witness
+  is a violation (`RetBreach`). `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.

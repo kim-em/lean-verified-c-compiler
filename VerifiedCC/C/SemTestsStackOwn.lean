@@ -326,23 +326,28 @@ theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.are
     by decide, by decide⟩⟩
 
 /-- **A library's live frames during a callback** (#645 PR C2b). A
-shared object's footprint leaves its stack out
-(`Target.OpenTests.footprint_lib_stack`; `EnvSpec.any`'s image area is
-empty, as the stack part of a shared object's is). While the callback
-waits on its own call out, an announcement over the outer call's
-suspended frames, or over the callback's own, is the environment's
-violation, and has no ordinary step; the host's stack between the two,
-at `0x7b00`, is free for its announcements. -/
+shared object's footprint leaves its stack out but for the 16 bytes
+below it (`Target.OpenTests.footprint_lib_stack`); `EnvSpec.any`, whose
+image area is empty, isolates the held-range check at these addresses.
+While the callback waits on its own call out, an announcement over the
+outer call's suspended frames, or over the callback's own, is the
+environment's violation, and has no ordinary step; the byte `0x7b00`
+of the host's stack between the two lies in no held range. -/
 theorem alloc_nested_frames_envBad :
     EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) ∧
       EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7900 16]) ∧
       (∀ m₁ stk, ¬ Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100))
         (some (.envStep [.alloc 0x7d00 16])) (.wait stk m₁)) ∧
+      (∀ m₁ stk, ¬ Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100))
+        (some (.envStep [.alloc 0x7900 16])) (.wait stk m₁)) ∧
       ¬ EnvSpec.any.area nestLog 0x7b00 := by
   refine ⟨.inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.1⟩))),
-    .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.2⟩))), fun m₁ stk h => ?_, ?_⟩
+    .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.2⟩))), fun m₁ stk h => ?_,
+    fun m₁ stk h => ?_, ?_⟩
   · cases h
     case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames_nested.1
+  · cases h
+    case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames_nested.2
   · rintro (h | ⟨c, hc, hh⟩)
     · exact h
     · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc

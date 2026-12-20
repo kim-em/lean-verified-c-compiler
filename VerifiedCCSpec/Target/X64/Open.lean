@@ -882,15 +882,22 @@ top)`: a modelled margin below the units' stack, which the environment
 may not allocate over while the units run on it); for a shared object
 (`Link.Linked.profile`), only the margin (`[stackLo - 16, stackLo)`): it
 runs on its caller's stack, whose objects the caller may announce. That
-leaves its frames to the block semantics: between calls into it, it has
-no live frame; while a call into it runs or waits on a call out, the
-frames it holds lie in the environment's area (`C.EnvSpec.area`), so an
-announcement over them is a bad operation and the response `envBad`
-(`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`), and a response that
-leaves one where the call's frames go is one too (`C.RetBreach`,
-`C.Mem.EnvMeets`). An executable's `main` is called by the startup
-code, a call in progress no trace records, so its stack stays here.
-Then the `.text` hull (`Image.codeLo`,
+leaves its frames to the block semantics. Between calls into it, it has
+no live frame. While a call into it runs, or waits on a call out, the
+frames it holds (above a pending call out's argument window, which is
+the environment's while it waits and holds no live data of ours across
+the call, `Abi.outWitness`) lie in the environment's area
+(`C.EnvSpec.area`): an announcement over them that the response's
+operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
+response of an admissible shape carrying it is `envBad`
+(`C.EnvViolation`, `C.CallInShape`, `C.RetShape`). A response of an
+admissible shape whose operations have an outcome and that leaves a
+live announcement in a call in's `[lo, top)`, or below the resumed
+chain's witness, is `envBad` too (`C.Mem.EnvMeets`, `C.RetBreach`). An
+executable's footprint keeps its whole stack, as before: its stack is
+the process's own from startup, and the planned closed corollary calls
+`main` silently (`CStep.boot`), a call no held range records. Then the
+`.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the

@@ -1410,21 +1410,25 @@ names another, and that PR may refine, merge or replace them.
   The machine keeps the forgotten records; emission relates the source's
   allocations to a sublist of the target's.
   PR C2b-ii drops the stack from a shared object's footprint. The link
-  records its profile (`Link.Linked.profile`, `Link.link_profile`), and
+  records its profile (`Link.Linked.profile`, `LibLink.link_profile`), and
   `Open.footprint` keeps, of the stack, `[stackLo - 16, top)` for an
   executable and only `[stackLo - 16, stackLo)` for a shared object; the
   statements' text is unchanged. The argument that this is sound for a
   shared object: between calls into it, it has no live frame, so the
   whole stack is the caller's; while a call into it runs, or waits on a
-  call out, the frames it holds lie in the environment's area
-  (`C.EnvSpec.area`, `C.ActiveCall.Holds`), so an announcement over
-  them is a bad operation and the response is `envBad`
-  (`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`;
-  `C.SemTestsStackOwn.alloc_nested_frames_envBad` during a callback),
-  and a response that leaves one where the call's frames go is one too
-  (`C.RetBreach`, `C.Mem.EnvMeets`). An executable keeps its stack:
-  `main` is called by the startup code, a call no trace records, so no
-  held range would keep its frames. The bridge needs the image's area
+  call out, the frames it holds (above a pending call out's argument
+  window, the environment's while it waits) lie in the environment's
+  area (`C.EnvSpec.area`, `C.ActiveCall.Holds`), so an announcement
+  over them that the response's operations reach is a bad operation,
+  and a response of an admissible shape carrying it is `envBad`
+  (`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`, `C.CallInShape`,
+  `C.RetShape`; `C.SemTestsStackOwn.alloc_nested_frames_envBad` during
+  a callback); a response of an admissible shape whose operations have
+  an outcome and leave a live announcement where a call's frames go is
+  one too (`C.RetBreach`, `C.Mem.EnvMeets`). An executable keeps its
+  stack, as before: it is the process's own from startup, and the
+  planned closed corollary calls `main` silently (`Open.CStep.boot`), a
+  call no held range records. The bridge needs the image's area
   only on the 16 bytes below the stack and the symbols
   (`Bridge.ImageAreaOK`, `Cfg.Owned`), which both footprints hold
   (`Main.SymsInFootprint`, `Proof.Emit.symsInFootprint_of`).

@@ -108,12 +108,13 @@ inductive Event where
   it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
   the call is in progress the environment may announce nothing in the
   part of it the call holds (`activeCalls`, `EnvSpec.area`). For an
-  executable the linked environment's `EnvSpec.imageArea` covers the
-  whole modelled stack (`Open.footprint`), so a caller may announce no
-  stack byte (an `EnvOp.alloc` there is refused, `EnvOps.alloc`); for a
-  shared object it covers only the 16 bytes below the stack, and these
-  rules keep the caller's announcements off the frames of our calls in
-  progress. Contracts never see the witness (`Event.erase`). -/
+  executable the linked footprint has the whole modelled stack
+  (`Open.footprint`), which the linked environment's `EnvSpec.imageArea`
+  covers, so a caller may announce no stack byte (an `EnvOp.alloc` there
+  is refused, `EnvOps.alloc`); a shared object's footprint has only the
+  16 bytes below the stack (its `EnvSpec.imageArea` may reserve more),
+  and these rules keep the caller's announcements off the frames of our
+  calls in progress. Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
@@ -864,18 +865,21 @@ environment may not announce storage there (`EnvSpec.area`), and two of
 its responses that would leave an announcement where the units' frames
 go are violations (`Mem.EnvMeets`, `C.EnvViolation`, judged after the
 response's operations, for a response of an admissible shape whose
-operations have an outcome). An executable's linked environment's
-`EnvSpec.imageArea` covers the whole modelled stack
-(`Target.Open.footprint`), so no caller may announce storage of its
-stack: `main`, called by the startup code, has no call in on the trace,
-and no rule here would keep its frames. A shared object's footprint
-leaves the stack out but for the 16 bytes below it, so its caller may
-announce storage of its own stack, and these rules are what keep the
+operations have an outcome). An executable's linked footprint has the
+whole modelled stack (`Target.Open.footprint`), which its environment's
+`EnvSpec.imageArea` covers, so no caller may announce storage of its
+stack (as before: the stack is the process's own from startup, and the
+planned closed corollary calls `main` silently, a call no held range
+records). A shared object's footprint leaves the stack out but for the
+16 bytes below it, so its caller may announce storage of its own stack
+outside its own `imageArea`, and these rules are what keep the
 announcements off our frames: between calls into the library it has
 no live frame; while a call into it runs or waits on a call out, the
-frames it holds lie in `EnvSpec.area`, where an announcement is a bad
-operation (`EnvBadOps.allocBad`), and a response that leaves one where
-its frames go is a violation (`RetBreach`, `Mem.EnvMeets`). -/
+frames it holds lie in `EnvSpec.area`, where an announcement the
+response's operations reach is a bad operation (`EnvBadOps.allocBad`),
+and a response that leaves one where its frames go is a violation
+(`RetBreach`, `Mem.EnvMeets`), each for a response of an admissible
+shape. -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack

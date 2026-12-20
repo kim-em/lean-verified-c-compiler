@@ -12741,12 +12741,15 @@ justified*):
    foreign function's automatic object that it shares with the units
    (passing its address to a callback) ends the guarantee at that
    allocation, although System V lets the environment use the stack
-   below the stack pointer: `main`, called by the startup code, is a
-   call in progress no trace records, so no held range would keep its
-   frames. For a shared object (`Link.Profile.lib`, since #645's PR
-   C2b) the footprint keeps only the 16 bytes below the stack, and the
-   restriction is lifted: the caller may announce its own stack's
-   objects outside the ranges our calls in progress hold.
+   below the stack pointer. For a shared object (`Link.Profile.lib`,
+   since #645's PR C2b) the footprint keeps only the 16 bytes below the
+   stack, which lifts the fixed whole-stack reservation: the caller may
+   announce its own stack's objects outside the ranges our calls in
+   progress hold. The checks on ranges a response itself hands over
+   remain: a call in after which a live announcement meets the callee's
+   `[lo, top)` (`Mem.EnvMeets`), and a return from a call out after which
+   one meets the resumed chain's `[lo, sp)` (`RetBreach`), are the
+   environment's violations.
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a
