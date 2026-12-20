@@ -23,21 +23,24 @@ each system file of a machine root, the SHA-256 of the bytes the pinned
 record read (a header of the frontend itself has none: the frontend's
 revision pins it).
 
-  python3 -I scripts/intake-lean-h.py [--check]
+  python3 -I scripts/intake-lean-h.py [--check]      (Python 3.11 or later)
 
 The fixture tool is the repository's own vcc-frozen-fixture, which this
-script builds first (`lake build vcc-frozen-fixture`), so that it is the
+script builds first (`lake query vcc-frozen-fixture`, which builds it and
+names the executable), so that it is the
 pinned frontend's (the clean checkout of the revision the lakefile
 requires and lake-manifest.json locks, in .lake/packages, with no
 package override). With --check, the committed module
 is left as it is (the check builds the tool and elaborates in a scratch
 directory), and the result is one line:
-  FAIL if the committed module's header is malformed (each input line
-       once; the count of system headers, then exactly that many lines,
-       naming the files of its `systemFiles` in order), names other
-       repository inputs than the checkout's now, or the toolchain `lean`
-       selects is not lean-toolchain's; if any step fails; or if the
-       module is not what the fixture gives now;
+  FAIL if the committed module's opening is not the one the generator
+       renders for the inputs and headers it names (each input line once;
+       the count of system headers, then exactly that many lines, naming
+       the files of its `systemFiles` in order), if it names other
+       repository inputs than the checkout's now, if the toolchain `lean`
+       selects is not lean-toolchain's or the frontend checkout is not the
+       clean locked one, if any step fails or any header cannot be read, or
+       if the module is not what the fixture gives now;
   SKIP if a header of a machine root the module lists is missing on this
        host or has other bytes (the reason is printed): its program cannot
        be reproduced here. The module records each machine header's
@@ -60,7 +63,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -122,6 +124,10 @@ def repo_inputs():
         raise Failure(".lake/package-overrides.json overrides the packages Lake uses")
     # The lakefile's requirement is the lock's (Lake builds the locked
     # revision, with only a warning, when they differ).
+    try:
+        import tomllib
+    except ImportError:
+        raise Failure("this script needs Python 3.11 or later (tomllib)")
     with open(os.path.join(REPO, "lakefile.toml"), "rb") as f:
         req = [r.get("rev") for r in tomllib.load(f).get("require", []) if r.get("name") == "LeanCFrontend"]
     if req != [rev]:
@@ -135,8 +141,10 @@ def frontend_checkout(rev):
     head = run(["git", "-C", d, "rev-parse", "HEAD"]).strip()
     if head != rev:
         raise Failure(f"the frontend checkout {d} is at {head}, not the locked {rev}")
-    if run(["git", "-C", d, "status", "--porcelain", "--untracked-files=no"]).strip():
-        raise Failure(f"the frontend checkout {d} has local changes")
+    # scripts/dep_pins.py's rule: no change and no untracked file but the
+    # package's own build directory.
+    if run(["git", "-C", d, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).lake/build"]).strip():
+        raise Failure(f"the frontend checkout {d} has local changes or untracked files")
 
 
 def selected_prefix(toolchain):
@@ -163,6 +171,8 @@ System headers: {len(heads)}
 def build_tool(rev):
     """The repository's vcc-frozen-fixture, built now from the clean
     frontend checkout at `rev`."""
+    # Checked before Lake, which may reset a stale checkout, and after.
+    frontend_checkout(rev)
     # `lake query` builds the target and prints its artifact, wherever the
     # build directory is.
     out = run(["lake", "query", "vcc-frozen-fixture"]).strip().splitlines()
@@ -171,6 +181,30 @@ def build_tool(rev):
     if not os.path.isabs(tool) or not os.access(tool, os.X_OK):
         raise Failure(f"lake query vcc-frozen-fixture gave no executable: {tool!r}")
     return tool
+
+
+def preamble(src_sha, man_sha, rev, toolchain, heads):
+    """The generated module up to its namespace: its documentation with the
+    inputs and the system headers [(path, SHA-256 or FRONTEND_HEADER)]."""
+    return f"""/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Embed
+
+/-!
+# The lean.h unit (generated; do not edit)
+
+Written by `scripts/intake-lean-h.py`, for the kernel intake test
+(`IntakeLeanHTests`, issue #933), and checked by the intake area of
+`tests/run.sh`. `program` is the elaborated unit, before the intake, of
+`{PKG_REL}/src/{SRC}` in the pinned environment of
+`{PKG_REL}/lean.json` (`vcc-frozen-fixture`), and `systemFiles` its system files
+(`Driver.FrozenIntake.systemFiles` of the pinned record). It depends on
+these inputs, and on the bytes of these system headers (the SHA-256 of
+those the pinned record read):
+
+""" + header_text(src_sha, man_sha, rev, toolchain, heads) + "\n-/\n\n"
 
 
 def generate(tool, dirs, inputs, lean_string):
@@ -218,28 +252,7 @@ def generate(tool, dirs, inputs, lean_string):
             heads.append((p, reads[p]))
         else:
             raise Failure(f"the system file {p} is in no machine root, or the pinned record has no read of it")
-    return f"""/-
-Copyright (c) 2026 Lean FRO, LLC.
-Released under the Apache License 2.0; see LICENSE and NOTICE.
--/
-import TrackerTheorems.Embed
-
-/-!
-# The lean.h unit (generated; do not edit)
-
-Written by `scripts/intake-lean-h.py`, for the kernel intake test
-(`IntakeLeanHTests`, issue #933), and checked by the intake area of
-`tests/run.sh`. `program` is the elaborated unit, before the intake, of
-`{PKG_REL}/src/{SRC}` in the pinned environment of
-`{PKG_REL}/lean.json` (`vcc-frozen-fixture`), and `systemFiles` its system files
-(`Driver.FrozenIntake.systemFiles` of the pinned record). It depends on
-these inputs, and on the bytes of these system headers (the SHA-256 of
-those the pinned record read):
-
-""" + header_text(src_sha, man_sha, rev, toolchain, heads) + """
--/
-
-namespace IntakeLeanH
+    return preamble(src_sha, man_sha, rev, toolchain, heads) + """namespace IntakeLeanH
 
 set_option maxRecDepth 100000 in
 /-- The elaborated unit, before the intake. -/
@@ -303,6 +316,10 @@ def committed_header(text, ast):
         root = p.partition("/")[0]
         if (root == "frontend") != (d is None) or root not in MACHINE + ("frontend",):
             raise Failure(f"{OUT_REL}: the header's line for {p} is not of its root's kind")
+    # The whole opening is the one these values render, byte for byte.
+    if not text.startswith(preamble(got["Source"], got["Manifest"], got["Frontend"], got["Toolchain"],
+                                    [(p, d or FRONTEND_HEADER) for p, d in heads]) + "namespace IntakeLeanH\n"):
+        raise Failure(f"{OUT_REL}: its opening is not the generated one for the inputs and headers it names")
     return got, heads
 
 
@@ -333,8 +350,12 @@ def check(ast):
         if got[k] != now[k]:
             raise Failure(f"{OUT_REL} names the {k.lower()} {got[k]}, the checkout's is {now[k]}: regenerate it")
     prefix = selected_prefix(toolchain)
+    frontend_checkout(now["Frontend"])
     dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
             "usr": "/usr/include"}
+    # Every header is looked at, so that an error at a later one fails the
+    # check rather than hiding behind an earlier one's SKIP.
+    skip = None
     for p, d in heads:
         if d is None:
             continue
@@ -343,11 +364,14 @@ def check(ast):
         try:
             st = os.stat(disk)
         except FileNotFoundError:
-            return settled(f"SKIP intake-lean-h: {p} ({disk}) is not on this host")
+            skip = skip or f"SKIP intake-lean-h: {p} ({disk}) is not on this host"
+            continue
         if not stat.S_ISREG(st.st_mode):
             raise Failure(f"{disk} is not a regular file")
         if sha256(disk) != d:
-            return settled(f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from")
+            skip = skip or f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from"
+    if skip:
+        return settled(skip)
     text, _ = generate(build_tool(inputs[1]), dirs, inputs, ast.lean_string)
     if text != committed:
         raise Failure(f"{OUT_REL} is not what the fixture gives now: regenerate it with python3 -I scripts/intake-lean-h.py")
