@@ -1071,4 +1071,235 @@ theorem DF.exists {k : RExpr} {M : Mem} (h : DF L a m S k M) (hd : k.done = none
 
 end
 
+/-! ### The assignment -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
+
+theorem IAS.OK.slotM (hS : S.OK L a m) {M : Mem} (hM : S.InM L.target m M) : SlotAt M S.bo S.off S.c.size S.alA := by
+  rcases hM with rfl | rfl
+  · exact hS.slot
+  · exact slotAt_storeMem hS.slot
+
+/-- The left operand's type: a non-volatile integer type other than
+`_Bool`, or a pointer type. -/
+theorem IAS.OK.ty (hS : S.OK L a m) :
+    S.tL.quals.volatile = false ∧ ((∃ k, S.tL.ty = .int k ∧ k ≠ .bool) ∨ ∃ q, S.tL.ty = .pointer q) := by
+  rcases hS.val with ⟨n, s, v, -, -, ht, -⟩ | ⟨q, -, -, ht, -⟩
+  · obtain ⟨k, hk, hb, hv⟩ := intTy_ty ht; exact ⟨hv, .inl ⟨k, hk, hb⟩⟩
+  · obtain ⟨q', hq, hv⟩ := ptrTy_ty ht; exact ⟨hv, .inr ⟨q', hq⟩⟩
+
+theorem IAS.OK.len (hS : S.OK L a m) : S.bs.length = S.c.size := by
+  have he := hS.enc
+  rcases hS.val with ⟨n, s, v, hc, hw, -⟩ | ⟨q, hc, hw, -⟩ <;> rw [hc] at he ⊢ <;> rw [hw] at he
+  · exact encode_length he (.inl ⟨n, s, v, rfl, rfl⟩)
+  · exact encode_length he (.inr ⟨q, rfl, rfl⟩)
+
+theorem IAS.OK.rhs_good (hS : S.OK L a m) : Good ⟨L, a⟩ m S.R := by
+  rcases hS.val with ⟨n, s, v, -, -, -, hr⟩ | ⟨q, -, -, -, hr⟩
+  · exact .inl (by simp [hr])
+  · exact .inr (.inr (.inl (by simp [hr])))
+
+theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R kr) (hd : kr.done.isSome) :
+    ∃ fp, Reads fp ∧ kr = .val S.w fp := by
+  rcases hS.val with ⟨n, s, v, -, hw, -, hr⟩ | ⟨q, -, hw, -, hr⟩
+  · obtain ⟨x, fp, hx, hf, rfl⟩ := hk.done_val hd (by simp [hr])
+    rw [hr] at hx; cases hx; exact ⟨fp, hf, by rw [hw]⟩
+  · obtain ⟨x, fp, hx, hf, rfl⟩ := hk.done_ptr hd (by simp [hr])
+    rw [hr] at hx; cases hx; exact ⟨fp, hf, by rw [hw]⟩
+
+/-- The assignment's step that makes a value: the store. -/
+theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
+    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
+    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch S.Lx S.bo S.off S.c) := by
+  obtain ⟨htv, hty⟩ := hS.ty
+  have ha := hS.acc
+  cases hred
+  all_goals first
+    | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
+    | skip
+  have hacc := ‹accessOf L.target _ = some _›
+  have hst := ‹M.Store _ _ _ _ _ _ _›
+  simp only [Ast.Expr.ty] at hacc
+  rw [ha] at hacc
+  simp only [Option.some.injEq, Prod.mk.injEq] at hacc
+  obtain ⟨rfl, rfl⟩ := hacc
+  obtain ⟨rfl, rfl, rfl⟩ := store_slot_inv hsl (hw ▸ hS.enc) hst
+  exact ⟨rfl, rfl, by simp [asgLTouch]⟩
+
+/-- **The assignment's steps**, its operands evaluated: the store, made
+or deferred. -/
+theorem IAS.OK.red_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
+    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
+    (∃ fp, r' = .val w fp ∧ M' = setMem M S.bo S.off S.bs) ∨
+      (∃ fp, r' = .pend S.aP (.val w fp) ∧ M' = M) := by
+  match r', hred with
+  | .val v' fp', hred =>
+    obtain ⟨rfl, rfl, -⟩ := hS.red_asgVal hsl hw hred
+    exact .inl ⟨fp', rfl, rfl⟩
+  | .pend st e, hred =>
+    cases hred with
+    | @defer n' ty' p f ks m₀ v₀ fp₀ m₂ l₀ t₀ blk₁ blk₂ hsl' hnc hin hlast hww hb₁ hb₂ hcm =>
+      obtain ⟨rfl, rfl, hl'⟩ := hS.red_asgVal hsl hw hin
+      rw [hl'] at hlast
+      cases hlast
+      obtain ⟨blk, hb, -⟩ := hsl
+      have hlen := hS.len
+      simp only [asgLTouch] at hb₁ hb₂ ⊢
+      rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
+      rw [setMem_blocks_self hb] at hb₂
+      have hbe := Option.some.inj hb₂; subst hbe
+      refine .inr ⟨fp₀, ?_, ?_⟩
+      · have := getBytes_setBytes_at blk S.off S.bs
+        rw [hlen] at this
+        simp [asgLPend, this, rmwNode]
+      · rw [← hlen]; exact setMem_revert hb rfl
+    | pendLift _ hk =>
+      rename_i i _ _
+      match i, hk with
+      | 0, hk => simp at hk
+      | 1, hk => simp at hk
+  | .src _, hred => cases hred
+  | .loc _ _, hred => cases hred <;> simp_all [compoundLhs, vmStride]
+  | .op _ _ _, hred => cases hred <;> simp_all [compoundLhs, vmStride]
+  | .seqd _ _ _ _, hred => cases hred
+  | .hole _, hred => cases hred
+
+theorem bfAccessed_assign {l r : Ast.Expr} {ty : QualType} {k kr : RExpr}
+    {y : Ast.Expr × CompositeId × Nat × QualType × Ptr} (h : bfAccessed (.op (.assign l r) ty [k, kr]) = some y) :
+    ∃ x c i bty ks, k = .op (.bitField x c i) bty ks := by
+  unfold bfAccessed at h
+  split at h
+  all_goals first | (cases h; done) | skip
+  all_goals (rename_i heq; simp only [RExpr.op.injEq, List.cons.injEq] at heq)
+  all_goals simp_all
+
+/-- **The assignment is inert** in a memory where its object is a slot,
+when its operands, once evaluated, are `q` and `w`, and the left one's
+writes are to `I`'s variable only, not the object assigned. -/
+theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
+    (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
+    (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
+    (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
+    Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) := by
+  obtain ⟨htv, hty⟩ := hS.ty
+  have hex : ∀ M₁, SlotAt M₁ S.bo S.off S.c.size S.alA → (∀ k ∈ [kL, kR], k.done.isSome) →
+      ∃ r' m', Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [kL, kR]) M₁ r' m' := by
+    intro M₁ hs hd
+    obtain ⟨f₁, rfl, hf₁⟩ := hL (hd kL (by simp))
+    obtain ⟨f₂, hf₂, rfl⟩ := hS.rhs_done hR (hd kR (by simp))
+    have hc := not_conflict_avoid hf₂ (fun t ht => htR t (by simpa [RExpr.touched] using ht)) hf₁
+    refine ⟨_, _, .assign htv hS.acc (noConflict_pair hc.2 hc.1) (store_slot hs hS.enc) ?_⟩
+    exact not_writeClash_wat (wat_append hf₁ (wat_reads hf₂)) hS.ne
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by
+      intro _ _ _ _ hv
+      cases hv with
+      | store hvol => simp [htv, Ast.Expr.ty] at hvol
+    notVolRedex := by cases kL <;> cases kR <;> simp [VolRedex, htv, Ast.Expr.ty]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex, AtomicNodeIn]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by
+      intro _ _ _ he hagg
+      cases he
+      rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp [AggNodeIn, Ast.Expr.ty, *] at hagg
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm hs hn => exact hn (hex _ (slotAt_revealMore hrm hsl) hs.1)
+      | picked _ hrc =>
+        obtain ⟨_, _, _, _, hrt, -⟩ := hrc
+        simp [readTarget] at hrt
+      | volObj hacc htv' hen hva hres hb₁ hvt hs =>
+        obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        obtain ⟨f₁', hkl, -⟩ := hL (by simp [RExpr.done])
+        cases hkl
+        obtain ⟨rfl, rfl⟩ := resolve_at_inv (by simpa [Mem.norm] using hres)
+        exact not_volTouch (by simpa using namedObj_volFree hS.vol) (hsl.nonvol hb₁) hvt
+      | volCplxStore hvol => simp [htv, Ast.Expr.ty] at hvol
+      | nullptrAccess hn =>
+        cases kL <;> cases kR <;> simp only [NullptrRedex] at hn <;>
+          (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [IAS.Lx, Ast.Expr.ty])
+      | bitField _ hbf => cases hbf; exact hLb _ _ _ _ _ rfl
+      | volBitField hba =>
+        obtain ⟨x, c, i, t, ks, rfl⟩ := bfAccessed_assign hba
+        exact hLb _ _ _ _ _ rfl
+      | volAgg hacc _ _ htc =>
+        obtain ⟨p, f₁, v₀, f₂, rfl, rfl, he⟩ := accessed_assign hacc
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨-, rfl, -⟩ := he
+        rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [IAS.Lx, Ast.Expr.ty]
+      | earlyRead hl' => simp [compoundLhs] at hl'
+      | earlyVolObj hl' => simp [compoundLhs] at hl'
+      | volVa hva => simp [vaAccessed] at hva
+    slice := fun hs => hex _ hsl hs.1 }
+
+/-- A pending store of the assignment over its value is inert, in a
+memory where its object is a slot. -/
+theorem inert_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {fp : Footprint} :
+    Inert L a M (.pend S.aP (.val S.w fp)) := by
+  have hfire : ∀ m₁, SlotAt m₁ S.bo S.off S.c.size S.alA →
+      ∃ r' m', Red ⟨L, a⟩ (.pend S.aP (.val S.w fp)) m₁ r' m' := by
+    intro m₁ hs
+    obtain ⟨blk, hb, hok, -⟩ := hs
+    exact ⟨_, _, .pendFire (by simpa [asgLPend] using hb) hok.2.1⟩
+  exact {
+    notBuiltin := rfl
+    notCall := by intros; simp
+    notVol := by intro _ _ _ _ h; cases h
+    notVolRedex := by simp [VolRedex]
+    notAtomic := by intro _ _ _ _ _ h; cases h
+    notAtomicVol := by intro _ _ _ _ _ h; cases h
+    notAtomicRedex := by simp [AtomicRedex]
+    notAtomicUBSome := by intro _ _ h; cases h
+    notAgg := by intros; simp_all
+    notStmtExpr := by intros; simp
+    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMWRedex := by simp [VolRMWRedex]
+    notUB := by
+      intro hu
+      cases hu with
+      | placed hrm _ hn => exact hn (hfire _ (slotAt_revealMore hrm hsl))
+      | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
+      | volObj hacc => simp [accessed] at hacc
+      | nullptrAccess hn => simp [NullptrRedex] at hn
+      | bitField _ hbf => cases hbf
+      | volBitField hba => simp [bfAccessed] at hba
+      | volAgg hacc => simp [accessed] at hacc
+      | volVa hva => simp [vaAccessed] at hva
+    slice := fun _ => hfire _ hsl }
+
+theorem red_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {e r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.pend S.aP e) M r' M') : r' = e ∧ M' = setMem M S.bo S.off S.bs := by
+  cases hred with
+  | pendFire hb hal =>
+    obtain ⟨blk, hb', -⟩ := hsl
+    simp only [asgLPend] at hb
+    rw [hb'] at hb; cases hb
+    exact ⟨rfl, by simp [setMem, hb', asgLPend]⟩
+
+/-- `I`'s variable, after the assignment's store. -/
+theorem IAS.OK.incA (hS : S.OK L a m) :
+    Inc ⟨L, a⟩ (setMem m S.bo S.off S.bs) S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl :=
+  ⟨hS.inc.var, by rw [cellVal_setMem_ne hS.ne.symm]; exact hS.inc.cell, hS.inc.arith⟩
+
+/-- The two stores, in either order. -/
+theorem IAS.OK.stores (hS : S.OK L a m) :
+    storeMem (setMem m S.bo S.off S.bs) S.bx S.n (S.wI L.target) = setMem (S.mS L.target m) S.bo S.off S.bs := by
+  simp only [IAS.mS, storeMem_eq_setMem]
+  exact setMem_comm hS.ne
+
+end
+
 end VerifiedCC.Logic
