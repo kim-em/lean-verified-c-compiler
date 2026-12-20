@@ -570,7 +570,7 @@ the target of its simulation).
   tiles included, but those are placeholders (`load`'s and `store`'s
   code), outside the checked domain: `Backend.ready` refuses a unit
   with one before selection runs (`instExtra`, until volatile part
-  (c)'s c-1b).
+  (c)'s c-1b-ii).
   The `fltFree_*` lemmas tie the floating operations' table signatures
   and the floating parameter or result types in a call's signature to
   `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
@@ -608,8 +608,13 @@ the target of its simulation).
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events (within the checked domain,
-  which has no volatile access until c-1b) and environment rules
+  holding 64-bit values, the same events (a volatile access, `vload`
+  or `vstore`, is run by `Mx.vexec`, not `exec`, its volatile access
+  (the load's read of its address, the store's write of it; a store's
+  memory source is an ordinary read before it) of exactly its width,
+  and on success its step, `Step.vol`, is labelled with its `.vol` event,
+  a failed one's, `Step.volWrong`, silent, to `.wrong`;
+  selection emits them from volatile part (c)'s c-1b-ii) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -688,13 +693,39 @@ the target of its simulation).
   (kim-em/lean-verified-asm#5); until then they are this lane's, behind
   `Backend/X64/Frame.lean`, so the switch is local.
 * **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
-  `Mx` instruction boundary `rsp` is the flat stack pointer, each
+  `Mx` instruction boundary (`BodyAt`) `rsp` is the flat stack pointer, each
   virtual register's value is at its location (`Assignment.loc`), the
   machine's mapped data bytes are the flat memory's except the frame's
   own bytes (spill slots, saved registers), the `pc` is the address of
   the instruction's sequence, the callee-saved registers and the
-  pending boundary crossings (`ctl`) are related as in the spike; index
-  = Kraken instructions left in the current sequence.
+  pending boundary crossings (`ctl`) are related as in the spike. At a
+  function's entry (`EntryAt`) the parameters are where the call put
+  them, before the prologue stores them into their homes; just after a
+  call returns or a volatile load's access (`ContAt`) the result, if the
+  instruction has a destination, is in `rax` (or `%xmm0`), its home
+  still to be written by `callRet`, every other home current. The index
+  bounds the target steps left to complete the current source step (for
+  a `vload`, up to its read).
+  When the source's `vexec` succeeds, a volatile access's sequence
+  makes one machine access for its volatile access, of its width at the
+  operand's address (when it fails, the source goes wrong first): a `vstore` is
+  a `store`'s sequence (its final write), a `vload` a memory `mov`'s
+  (its read, then the zero extension and the move to the destination's
+  home). The step of that access is labelled with it (`Open.memLabel`,
+  access-exact), so it matches the `.vol` event (`Abi.AccsMatch.vol`);
+  the sequence's other accesses (a store's memory source, the homes'
+  reads and writes, spill slots) are ordinary, labelled steps that match
+  no source event, erasable as every ordinary access is while the
+  volatile ranges are empty (`volRanges = []`, until c-1c).
+  `Proof/Emit/OpenAccess.lean` (one access per load or store directive,
+  when its bytes do not wrap past `2 ^ 64`, as the loaded image's mapped
+  bytes ensure; `ev_accessAt`), `SimVol.lean`
+  (`simAt_body_last`: a quiet prefix, the labelled access's instruction,
+  then any suffix, as a `vload`'s `callRet`) and `SimMem.lean`
+  (`simAt_vstore`, `simAt_vload`). A `vload`'s tail after its access
+  runs as a call's return does: `Placement.callPre` covers the access,
+  `callRet` the tail, and `ContAt`'s site (`ContSite`) is a call or a
+  `vload`, so the tail is `cont_reach`'s (`SimEntry.lean`).
 * **Statements.** `Emit.correct` (`EmitCorrectStatement`,
   Proof/Emit/Correct.lean; proved, `emitCorrect` in Proof/Emit/Gaps.lean):
   for every assignment `al` valid for each function of the units, if
@@ -705,8 +736,13 @@ the target of its simulation).
   drops a section with no base), the foreign components are foreign,
   the placed objects link with them into `L`, `Open.LinkLoaded L st F
   s₀`, and the interface matches the units (`IfaceMx`), then
-  `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
-  (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the
+  `RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F))
+  (Open.init s₀) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` (up to the ABI
+  event relation, with no volatile ranges: a machine `.mem` label's
+  accesses match a block of source `.vol` events in order, possibly
+  empty, as each ordinary access is erased; the simulation erases every
+  ordinary access and chooses the one-event match, `AccsMatch.vol`, at
+  a successful `vload` or `vstore`) with `FL := Emit.layout L objs st`; the
   layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).

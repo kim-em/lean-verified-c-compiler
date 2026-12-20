@@ -594,53 +594,6 @@ theorem clsOf_inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : Machine
         simp [hx, Mx.abiOf, AbiClassify.isSse]
       | false => cases inVal fl d top i p.1 <;> simp [Mx.abiOf, AbiClassify.isSse]
 
-theorem leBytes_natOfBytes : ∀ bs : List (BitVec 8), Abi.leBytes (C.natOfBytes bs) bs.length = bs
-  | [] => rfl
-  | b :: bs => by
-    have e : ∀ (x n : Nat), Abi.leBytes x (n + 1) = BitVec.ofNat 8 x :: Abi.leBytes (x / 256) n := by
-      intro x n
-      simp only [Abi.leBytes, List.range_succ_eq_map, List.map_cons, List.map_map, Nat.pow_zero, Nat.div_one,
-        List.cons.injEq, true_and]
-      apply List.map_congr_left
-      intro i _
-      simp only [Function.comp, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
-    have hb := b.isLt
-    rw [List.length_cons, e, C.natOfBytes,
-      show (b.toNat + 256 * C.natOfBytes bs) / 256 = C.natOfBytes bs by omega, leBytes_natOfBytes bs]
-    congr 1
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat]
-    omega
-
-theorem bits_n_eq (w : Bits) : w.n = 8 * w.bytes := by cases w <;> rfl
-
-theorem ofBytes_toNat {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    (Mx.ofBytes bs).toNat = C.natOfBytes bs := by
-  have hlt := natOfBytes_lt bs
-  have h8 := bytes_le8 w
-  have hle : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-  simp only [Mx.ofBytes, Bridge.Flat.ofBytes, BitVec.toNat_ofNat]
-  exact Nat.mod_eq_of_lt (by omega)
-
-/-- The bytes of a stack argument read at its width are its value's. -/
-theorem valBytes_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Abi.valBytes (.mk w.n ((Mx.ofBytes bs).setWidth w.n)) = bs := by
-  have hlt := natOfBytes_lt bs
-  simp only [Abi.valBytes, BitVec.toNat_setWidth, ofBytes_toNat hl]
-  rw [bits_n_eq, hl.symm.trans (by rfl), show 8 * bs.length / 8 = bs.length by omega,
-    Nat.mod_eq_of_lt hlt, leBytes_natOfBytes]
-
-theorem zext_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Val.zext w (Mx.ofBytes bs) = Mx.ofBytes bs := by
-  have hlt := natOfBytes_lt bs
-  apply BitVec.eq_of_toNat_eq
-  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth,
-    ofBytes_toNat hl]
-  rw [bits_n_eq, ← hl, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by
-    have h8 := bytes_le8 w
-    have : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-    omega)]
-
 /-- **A call in's arguments where the psABI puts them** (`ArgsInAt`):
 the low bits of each parameter's register (`argSrcs`, by class: the
 INTEGER and SSE argument registers in order), at the parameters' widths,

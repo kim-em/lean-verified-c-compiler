@@ -1667,7 +1667,9 @@ a comparison the negation rule of section 4 applies: eliminating that
 
 **`Mx`** (deterministic, x86-64):
 - vregs stay 64-bit values. **An `f32` vreg holds its bits
-  zero-extended**, the same invariant as 32-bit integers. Not every
+  zero-extended**. (32-bit integer temporaries need not: since OPT.md
+  B1 a 32-bit integer's value is its register's low 32 bits, and its
+  upper half may be a 64-bit copy's.) Not every
   binary32 producer clears bits 32–63 of its destination: the legacy
   `addss`…`sqrtss`, `cvtsd2ss`, `cvtsi2ss` and the unsigned-conversion
   sequences keep the destination's other bits, so a scratch register
