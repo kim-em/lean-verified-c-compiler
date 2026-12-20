@@ -113,8 +113,8 @@ inductive Event where
   covers, so a caller may announce no stack byte (an `EnvOp.alloc` there
   is refused, `EnvOps.alloc`); a shared object's footprint has only the
   16 bytes below the stack (its `EnvSpec.imageArea` may reserve more),
-  and these rules keep the caller's announcements off the frames of our
-  calls in progress. Contracts never see the witness (`Event.erase`). -/
+  and these rules keep the caller's announcements off the parts of the
+  frames our calls in progress hold. Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
@@ -812,11 +812,11 @@ structure EnvSpec where
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates. The
-  linked theorems ask it to include the footprint (`Target.Open.footprint`),
-  and it may include more: the stack term (an executable's stack with
-  the 16 bytes below it; a shared object's 16 bytes alone), the whole
-  `.text` hull, our pieces of every kind, and the extent of every object
-  symbol the link keeps (also a foreign object no unit declares). C11 7.22.3p1: an allocation yields an object disjoint
+  linked theorems ask it to include the footprint (`Target.Open.footprint`:
+  the stack term, an executable's stack with the 16 bytes below it and a
+  shared object's 16 bytes alone; the whole `.text` hull; our pieces of
+  every kind; and the extent of every object symbol the link keeps, also
+  a foreign object no unit declares), and it may include more. C11 7.22.3p1: a successful allocation of nonzero size yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
   an existing mapping), `mmap` returns no range already mapped, and
   `brk` only moves the program break, which starts after the
@@ -875,15 +875,19 @@ planned closed corollary calls `main` silently, a call no held range
 records). A shared object's footprint drops the stack term but for the
 16 bytes below it (symbol extents still count wherever they lie), so its caller may announce storage of its own stack
 outside its own `imageArea`, and these rules are what keep the
-announcements off our frames: between calls into the library it has
-no live frame; while a call into it runs or waits on a call out, the
+announcements off our frames: when no call into the library is in
+progress it has no live frame; while a call into it runs or waits on a call out, the
 frames it holds lie in `EnvSpec.area`. Two rules apply, each to a
-response of an admissible shape. An announcement there that a
+response of an admissible shape (a call in's shape is judged in the
+memory before its operations for the first rule, after them for the
+second, `EnvViolation`). An announcement there that a
 permitted prefix of the response's operations reaches is a bad
 operation (`EnvBadOps.allocBad`), and the response a violation; and a
 response whose whole operation list has an outcome and leaves a live
-announcement meeting `[lo, top)` at a call in, or `[lo, sp)` at a
-return, is a violation (`Mem.EnvMeets`, `RetBreach`). An inline
+announcement meeting the callee's `[lo, top)` at a call in, or, at a
+return from a call out, `[lo, sp)` of the innermost call in progress
+when that call waits on the call out (no older call is read), is a
+violation (`Mem.EnvMeets`, `RetBreach`). An inline
 assembly block's reply is judged by its own rules (`Mem.AsmBadOps`,
 `AsmViolation`). -/
 

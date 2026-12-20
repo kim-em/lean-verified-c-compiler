@@ -1494,8 +1494,8 @@ assumes of the other code in the process:
   whole stack, so on its executions the ABI relation matches these rules
   refuse nothing more; a shared object's (`Link.Linked.profile`, #645's
   PR C2b) keeps only the 16 bytes below it, so its caller may announce
-  its own stack's objects, and these rules keep them off the frames of
-  our calls in progress. Why the held range starts at a pending call
+  its own stack's objects, and these rules keep them off the parts of
+  the frames our calls in progress hold. Why the held range starts at a pending call
   out's witness: the argument window below it (`Abi.outWitness`, 128
   bytes) is the environment's while the call waits, and the compiler keeps no live data there across the call
   (the frame's homes, save slots and return address lie above it,

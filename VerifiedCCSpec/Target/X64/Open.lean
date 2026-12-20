@@ -884,20 +884,23 @@ of the execution); for a shared object (`Link.Linked.profile`), of the
 stack term only the margin (`[stackLo - 16, stackLo)`; the other terms,
 symbol extents among them, count wherever they lie): it
 runs on its caller's stack, whose objects the caller may announce. That
-leaves its frames to the block semantics. Between calls into it, it has
-no live frame. While a call into it runs, or waits on a call out, the
+leaves its frames to the block semantics. When no call into it is in
+progress, it has no live frame. While a call into it runs, or waits on a call out, the
 frames it holds (above a pending call out's argument window, which is
 the environment's while it waits and holds no live data of ours across
 the call, `Abi.outWitness`) lie in the environment's area
 (`C.EnvSpec.area`): an announcement over them that the response's
 operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
 response of an admissible shape carrying it is `envBad`
-(`C.EnvViolation`, `C.CallInShape`, `C.RetShape`; an inline assembly
-block's reply, by `C.AsmViolation`). A response of an
-admissible shape whose operations have an outcome and that leaves a
+(`C.EnvViolation`, `C.CallInShape` in the memory before the
+operations, `C.RetShape`; an inline assembly block's reply, by
+`C.AsmViolation`). A response of an
+admissible shape (a call in's, in the memory after the operations)
+whose operations have an outcome and that leaves a
 live announcement meeting a call in's `[lo, top)` (`C.Mem.EnvMeets`),
-or, at a return from a call out, the innermost waiting call's `[lo,
-sp)`, from its `lo` to the call out's witness `sp` (`C.RetBreach`), is
+or, at a return from a call out, `[lo, sp)` of the innermost call in
+progress when that call waits on the call out, from its `lo` to the
+call out's witness `sp` (`C.RetBreach`, which reads no older call), is
 `envBad` too. An
 executable's footprint keeps its whole stack, as before: its stack is
 the process's own from startup, and the planned closed corollary calls

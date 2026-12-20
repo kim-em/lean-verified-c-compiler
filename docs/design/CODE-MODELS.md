@@ -1253,7 +1253,10 @@ names another, and that PR may refine, merge or replace them.
   allocation step
   (`Open.Ops.alloc`) checks no held range. The
   simulation relates the two through the witness, and it shows that
-  the machine's frames stay within the witnessed ranges. The witness
+  the held part of each machine frame stays within the witnessed
+  ranges, while the outgoing argument window below a pending call
+  out's witness, also part of the emitted frame, stays the
+  environment's while the call waits. The witness
   stays out of `Contract.pre` and `Contract.allowed`, but refinement
   compares it. A target trace matches a source trace only with the same
   witness, both for ordinary traces and for the bad prefixes that
@@ -1441,7 +1444,7 @@ names another, and that PR may refine, merge or replace them.
   unchanged. Summary of the soundness argument; the exact statement is
   `Open.footprint`'s docstring (with the held-stack note of
   `VerifiedCCSpec/C/Env.lean`): a shared object has no live frame
-  between calls into it, and the frames its calls in progress hold lie
+  when no call into it is in progress, and the frames its calls in progress hold lie
   in the environment's area (`C.EnvSpec.area`), where the caller-side
   rules refuse announcements (tested during a callback by
   `C.SemTestsStackOwn.alloc_nested_frames_envBad`); an executable keeps

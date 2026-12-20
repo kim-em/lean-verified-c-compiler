@@ -359,8 +359,13 @@ theorem alloc_nested_frames_envBad :
   · cases h
     case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 1 (by decide) h7c
 
-/-- ... and every step on the straddling announcement is `envWrong`: no
-fallback (`.wrong`) takes it either. -/
+/-- ... the straddling announcement steps to `envWrong` (`Step.envBad`)... -/
+theorem alloc_straddle_envWrong :
+    Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100)) (some (.envStep [.alloc 0x7bff 2])) .envWrong :=
+  .envBad alloc_nested_frames_envBad.2.2.2.2.1
+
+/-- ... and every step on it is `envWrong`: no fallback (`.wrong`)
+takes it either. -/
 theorem alloc_straddle_only_envWrong (s : State)
     (h : Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100)) (some (.envStep [.alloc 0x7bff 2])) s) :
     s = .envWrong := by
@@ -403,9 +408,15 @@ theorem area_running_ends :
       subst hc; simp [ActiveCall.Holds] at hh
 
 /-- The host's stack between the callback's top and the outer call's
-witness, and the caller's frame above the call, are not held. -/
-theorem area_above : ¬ EnvSpec.any.area nestLog 0x7b00 ∧ ¬ EnvSpec.any.area outLog 0x8000 := by
-  refine ⟨?_, ?_⟩ <;> rintro (h | ⟨c, hc, hh⟩)
+witness (`0x7b00`, and `0x7bff`, the straddling announcement's first
+byte), and the caller's frame above the call, are not held. -/
+theorem area_above :
+    ¬ EnvSpec.any.area nestLog 0x7b00 ∧ ¬ EnvSpec.any.area nestLog 0x7bff ∧
+      ¬ EnvSpec.any.area outLog 0x8000 := by
+  refine ⟨?_, ?_, ?_⟩ <;> rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
+    rcases hc with rfl | rfl <;> simp [ActiveCall.Holds] at hh
   · exact h
   · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
     rcases hc with rfl | rfl <;> simp [ActiveCall.Holds] at hh
