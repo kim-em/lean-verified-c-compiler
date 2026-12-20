@@ -323,7 +323,7 @@ theorem pushPtr_cell (m : Mem) (q : Ptr) :
     ptrCellAt (pushPtr m q) m.next 0 8 = some q ∧ SlotAt (pushPtr m q) m.next 0 8 8 := by
   have hs : SlotAt (m.alloc 8 8 [] (.object true)).1 m.next 0 8 8 :=
     slotAt_of_cellAt (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide))
-  exact ⟨ptrCellAt_storePtrMem hs q, slotAt_storePtrMem hs⟩
+  exact ⟨ptrCellAt_storePtrMem hs.readAt q, slotAt_storePtrMem hs⟩
 
 section
 variable {T : Target} {ps : List Param} {vs : List Val}

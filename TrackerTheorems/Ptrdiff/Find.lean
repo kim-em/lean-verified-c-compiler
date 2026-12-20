@@ -191,7 +191,7 @@ theorem FdFrame.step {i : Nat} {S : Mem} (h : FdFrame m bt v i S) :
   have hset : storePtrMem S m.next 0 (.blk bt (4 * (i + 1))) =
       S.update m.next (Mem.setBytes blk 0 (ptrFrags (.blk bt (4 * (i + 1))))) := by
     simp [VerifiedCC.Logic.setMem, hb]
-  refine ⟨?_, ?_, fun c h1 h2 => isAlive_setMem (h.alive c h1 h2), ptrCellAt_storePtrMem h.pSlot _,
+  refine ⟨?_, ?_, fun c h1 h2 => isAlive_setMem (h.alive c h1 h2), ptrCellAt_storePtrMem h.pSlot.readAt _,
     slotAt_setMem h.pSlot, by rw [ptrCellAt_setMem_ne hne1]; exact h.eVal,
     by rw [cellVal_setMem_ne hne2]; exact h.vVal⟩
   · rw [hset]; exact h.pushed.update (Nat.le_refl _) hb rfl rfl rfl
