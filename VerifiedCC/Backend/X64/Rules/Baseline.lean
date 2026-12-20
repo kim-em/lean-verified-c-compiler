@@ -17,8 +17,8 @@ its code (`Backend/X64/Rules/Code.lean`); their proofs are in
 
 `baselineFor s` is the rule of signature `s`, by exhaustive matching on
 `s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
-rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions and the
-terminators.
+rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions, the
+terminators and the volatile accesses.
 
 Owner: lane D.
 -/
@@ -211,30 +211,6 @@ def initRule (t : Sty) : Rule where
   side := none
   code := storeCode t
   sound := init_sound t
-  code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
-  refs_ok := storeCode_refs_of t rfl
-  scratch_ssa := storeCode_ssa_of t rfl rfl
-
-/-- A volatile load (volatile part (c)): `load`'s code for now. Selection's
-premise refuses a volatile access (`Backend.X64.Select.instExtra`) until its
-tile makes the event (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
-def vloadRule (t : Sty) : Rule where
-  name := "vload"
-  pat := .vload t .addr
-  side := none
-  code := loadCode t
-  sound := vload_sound t
-  code_ne_nil := fun _ _ _ _ _ => by simp [loadCode]
-  refs_ok := vloadCode_refs t
-  scratch_ssa := vloadCode_ssa t
-
-/-- A volatile store: `store`'s code for now (as `vloadRule`). -/
-def vstoreRule (t : Sty) : Rule where
-  name := "vstore"
-  pat := .vstore t .addr .expr
-  side := none
-  code := storeCode t
-  sound := vstore_sound t
   code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
   refs_ok := storeCode_refs_of t rfl
   scratch_ssa := storeCode_ssa_of t rfl rfl
@@ -450,8 +426,6 @@ def baselineFor : TSig → Rule
   | .ftoi f w s => ftoiRule f w s
   | .farith f op => farithRule f op
   | .fconv f f' => fconvRule f f'
-  | .vload t => vloadRule t
-  | .vstore t => vstoreRule t
 
 /-- The baseline rules, in the order of `Sigs.table`. -/
 def baseline : List Rule := Sigs.table.map baselineFor
@@ -472,7 +446,7 @@ theorem baselineFor_covers (s : TSig) : (baselineFor s).pat.covers s = true := b
   | _ => simp [baselineFor, tempRule, constRule, shiftRule, unRule, cmpRule, lnotRule, convRule, symRule, slotRule,
       nullRule, setRule, loadRule, storeRule, initRule, ptrAddRule, ptrCmpRule, ptrDiffRule, ptrToIntRule,
       intToPtrRule, ptrTruthRule, copyRule, fconstRule, fnegRule, fcmpRule, ftruthRule, itofRule, ftoiRule,
-      farithRule, fconvRule, vloadRule, vstoreRule, Pat.covers, Pat.anyAt]
+      farithRule, fconvRule, Pat.covers, Pat.anyAt]
 
 /-! ### Fixed rules -/
 
@@ -525,6 +499,27 @@ def retRule (t : Sty) : FixedRule (.ret (some t)) where
 
 def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ k => (([], .trap), k) }
 
+/-- A volatile load (volatile part (c)): its address (`selAddr`, as
+`load`'s `?a` hole is tiled), then one `vload` of the type's width into
+the destination's register. A table rule's code (`Rule.code`, of
+`Mx.Straight`) cannot contain a volatile access, so no tile fuses it
+into another instruction's memory operand, merges it with another access
+or drops it. -/
+def vloadRule (t : Sty) : FixedRule (.vload t) where
+  name := "vload"
+  lower := fun T (x, p) k =>
+    let (ia, a, k₁) := selAddr T p k
+    (ia ++ [.vload (Mx.width t) (tempReg x) a], k₁)
+
+/-- A volatile store: its address and its value (as `store`'s `?a` and
+`?e` holes are tiled), then one `vstore` of the type's width. -/
+def vstoreRule (t : Sty) : FixedRule (.vstore t) where
+  name := "vstore"
+  lower := fun T (p, v) k =>
+    let (ia, a, k₁) := selAddr T p k
+    let (iv, o, k₂) := T t v k₁
+    (ia ++ iv ++ [.vstore (Mx.width t) a o], k₂)
+
 /-- The fixed rule of a signature. -/
 def fixedFor : (s : FSig) → FixedRule s
   | .callDirect r => callDirectRule r
@@ -536,6 +531,8 @@ def fixedFor : (s : FSig) → FixedRule s
   | .ret none => retNoneRule
   | .ret (some t) => retRule t
   | .trap => trapRule
+  | .vload t => vloadRule t
+  | .vstore t => vstoreRule t
 
 /-- The fixed rules, in the order of `Sigs.fixed`. -/
 def fixed : List AFixed := Sigs.fixed.map fun s => ⟨s, fixedFor s⟩

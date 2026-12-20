@@ -35,8 +35,9 @@ semantics.
 `ItemOK` is what the step proof needs of a boundary: the stuttering code
 runs, and every step of the instruction that matches the flat step is
 matched. It is proved here for the alloc and free instructions and
-every instruction but a call (`item_instr`); calls and terminators are in
-`Proof/Select/Calls.lean` and `Proof/Select/Terms.lean`.
+every instruction but a call or a volatile access (`item_instr`); calls,
+volatile accesses and terminators are in `Proof/Select/Calls.lean`,
+`Proof/Select/Vol.lean` and `Proof/Select/Terms.lean`.
 
 Owner: lane D.
 -/
@@ -226,25 +227,25 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
     obtain ⟨i, s', hpl, hr⟩ := hm l t' hs
     exact ⟨i, s', by simpa using Plus.step hstep hpl.star, hr⟩
 
-/-- An instruction other than a call (and, by `ShapeExtra`'s
-`instExtra`, not a volatile access). -/
+/-- An instruction other than a call or a volatile access (`hv`; a
+volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`). -/
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)
-    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) :
+    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (hv : Cfg.isVol i = false) :
     ItemOK gs O opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
-  simp only [instExtra, Bool.and_eq_true, Bool.not_eq_true'] at hx
+  simp only [instExtra, Bool.and_eq_true] at hx
   cases hfi : fa.instr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
-  | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hx.2 hfi))
+  | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
   have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
-  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1.1) hfi' k
+  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
   have hne := selInstr_ne_nil opt i k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
