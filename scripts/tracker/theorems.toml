@@ -112,11 +112,3 @@ ast = "TrackerTheorems/Roman/Program.lean"
 file = "TrackerTheorems/Roman/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "3999 is MMMCMXCIX"
-
-[[theorem]]
-program = "arena"
-namespace = "TrackerTheorems.Arena"
-ast = "TrackerTheorems/Arena/Program.lean"
-file = "TrackerTheorems/Arena/Spec.lean"
-statements = ["CSpec", "MachineSpec"]
-summary = "167 more 24-byte blocks fit the arena"
