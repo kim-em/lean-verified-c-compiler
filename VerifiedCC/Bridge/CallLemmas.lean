@@ -180,17 +180,23 @@ theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL
 
 /-- No live object meets a reserved byte of a running activation's stack. -/
 theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
-    {fstk : List FFrame} (hown : StackOwn FL ta m (ca.live ++ stkLive stk)) (ha : ActRel FL ta m ca fa)
-    (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk) :
-    Avoids ta m (runReserved fa fstk) fun _ => true := by
+    {fstk : List FFrame} {C : List ActiveCall} (hown : StackOwn FL ta m (ca.live ++ stkLive stk) C)
+    (ha : ActRel FL ta m ca fa)
+    (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
+    (hC : ∀ b blk y, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some y →
+      ∀ i, i < blk.size → (∀ c ∈ C, ¬ c.Holds (y + i)) → accReserved FL fa fstk (y + i) = false) :
+    Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk x i hblk hal _ _ hx hi
   have hres := stackRes_bounds hn
   have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
   have htop := stkSp_le_top hn
   have hfb := le_frameBase hf.base16 (Nat.le_trans hc hh)
   have hsl := stackLo_le_frameBase h16 (fits_stackLo hf)
-  simp only [runReserved, Bool.or_eq_false_iff]
-  rcases hown b blk x hblk hal hx with hout | hb
+  rcases hown b blk x hblk hal hx with hout | hb | ⟨how, -, -, hnh⟩
+  rotate_right
+  · exact hC b blk x hblk hal how hx i hi (hnh i hi)
+  all_goals simp only [accReserved, runReserved, Bool.and_eq_false_iff, Bool.or_eq_false_iff]
+  all_goals refine .inl ?_
   · unfold OutStack at hout
     refine ⟨?_, ?_⟩
     · simp only [FAct.reserved, Bool.and_eq_false_iff, decide_eq_false_iff_not]
@@ -214,10 +220,15 @@ theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk :
 
 /-- No live object meets a reserved byte of a waiting stack. -/
 theorem wait_avoids (h16 : FL.stackLo % 16 = 0) {stk : List Cfg.Frame} {fstk : List FFrame}
-    (hown : StackOwn FL ta m (stkLive stk)) (hs : StackRel FL ta m stk fstk) (hn : Nested FL fstk) :
-    Avoids ta m (stackReserved fstk) fun _ => true := by
+    {C : List ActiveCall} (hown : StackOwn FL ta m (stkLive stk) C) (hs : StackRel FL ta m stk fstk)
+    (hn : Nested FL fstk) (hC : ∀ y, (∀ c ∈ C, ¬ c.Holds y) → envReserved FL fstk y = false) :
+    Avoids ta m (envReserved FL fstk) fun _ => true := by
   intro b blk x i hblk hal _ _ hx hi
-  rcases hown b blk x hblk hal hx with hout | hb
+  rcases hown b blk x hblk hal hx with hout | hb | ⟨-, -, -, hnh⟩
+  rotate_right
+  · exact hC _ (hnh i hi)
+  all_goals simp only [envReserved, Bool.and_eq_false_iff]
+  all_goals refine .inl ?_
   · unfold OutStack at hout
     cases hr : stackReserved fstk (x + i)
     · rfl
@@ -233,13 +244,18 @@ theorem wait_avoids (h16 : FL.stackLo % 16 = 0) {stk : List Cfg.Frame} {fstk : L
 /-- Every live block is outside the stack or at or above the running
 activation's stack pointer. -/
 theorem run_above {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame} {fstk : List FFrame}
-    (hown : StackOwn FL ta m (ca.live ++ stkLive stk)) (ha : ActRel FL ta m ca fa)
-    (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk) :
+    {C : List ActiveCall} (hown : StackOwn FL ta m (ca.live ++ stkLive stk) C) (ha : ActRel FL ta m ca fa)
+    (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
+    (hC : ∀ y, FL.stackLo ≤ y → y < fa.base → ∃ c ∈ C, c.Holds y) :
     ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ fa.sp ≤ x := by
   intro b blk x hb hal hx
   have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
-  rcases hown b blk x hb hal hx with hout | hb'
+  rcases hown b blk x hb hal hx with hout | hb' | ⟨-, hlo', hpos, hnh⟩
   · exact .inl hout
+  rotate_right
+  · refine .inr (Classical.byContradiction fun hlt => ?_)
+    obtain ⟨c, hc', hh'⟩ := hC x hlo' (by unfold FAct.sp at hlt; omega)
+    exact hnh 0 hpos c hc' (by simpa using hh')
   · rcases List.mem_append.1 hb' with hb' | hb'
     · exact .inr (live_loc ha (by omega) hb' hb hx).1
     · have := (stk_avoid hs hn b hb' blk x hb hx).1
@@ -716,8 +732,8 @@ theorem funInv_grow {m' : Mem} (h : FunInv (genvOf gs) gs FL ta m) (hg : Grow m 
   obtain ⟨blk, hb₀, addr, e, s, rfl, -, -⟩ := hg.back hb
   exact h b blk uo x hb₀ hkd
 
-theorem stackOwn_grow {m' : Mem} {L : List BlockId} (h : StackOwn FL ta m L) (hg : Grow m m') :
-    StackOwn FL ta m' L := by
+theorem stackOwn_grow {m' : Mem} {L : List BlockId} {C : List ActiveCall} (h : StackOwn FL ta m L C)
+    (hg : Grow m m') : StackOwn FL ta m' L C := by
   intro b blk' x hb hal hx
   obtain ⟨blk, hb₀, addr, e, s, rfl, -, -⟩ := hg.back hb
   exact h b blk x hb₀ hal hx

@@ -51,9 +51,13 @@ labelled statements are their `Lc` labels, `0`, ..., `n - 1`
 `n`; the entry block is always a fresh block, so it is no jump's
 target.
 
-An `exit` with fewer enclosing constructs than it names, which `Lc.Ok`
-rules out, becomes `ret none`, so the output is well formed for every
-input (`Linearise.ok`).
+An `exit` with fewer enclosing constructs than it names becomes
+`ret none`. The output is well formed (`Cfg.Ok`) for every input that
+is `Lc.Ok` (`Linearise.ok`, whose premise the pipeline checks after
+lowering, `checkLowered`): the function is total, but a function `Lc.Ok`
+refuses can give ill-formed output: a function whose entire body is
+`.goto 1 []` has only its entry block, `0`, and its jump's edge is to a
+block that does not exist.
 
 Owner: lane B.
 -/
@@ -218,13 +222,268 @@ def body (b : Lc.Stmt) : Label × St :=
   let t := go b [] ([], .ret none) ⟨firstLabel b, []⟩
   (t.2.next, emit t.2.next t.1 (fresh t.2).2)
 
+/-! ### Positions (M11 D1b1)
+
+`goP` is `go` carrying the presumed positions of `Lc.Func.pos` (one per
+node of the statement, in pre-order) to the code it builds, as the
+table `Cfg.Func.pos` (`IR/Pos.lean`). It builds the same blocks, labels
+and tails as `go` (`goP_erase`), and its table has those blocks' labels
+and lengths, in order (`bodyPos_shape`, through `StP.Shaped`). The code of a node has the node's position: an instruction
+its own, a `branch` its `ite`'s or `switch`'s (the compare chain and
+the jumps into the cases too), an `exit`'s or `goto`'s frees, allocs
+and jump the statement's, a scope's `alloc` and `free` the scope's, a
+`ret` or `trap` its own; a jump `go` adds to join control flow (an arm's
+end, a loop's back edge, a label's entry) and the `ret none` of falling
+off the end of the body (`body`) have none. (A hosted `main`'s falling
+off the end is the frontend's own `return 0`, whose `0` has the position
+the frontend gives it, the start of the definition, which can be another
+line than `declPos`, the declarator's.) A jump `matP` folds into the
+edge before it (a bodyless, argument-free jump, as of an unbraced
+`if (x) goto out;` or a bare `break`) leaves no code, and so no
+position: the positions are those of the instructions and terminators
+that remain. -/
+
+/-- A tail with the position of each instruction and of the terminator. -/
+abbrev TailP := List (Cfg.Inst × Option LinePos) × (Cfg.Term × Option LinePos)
+
+/-- The tail without its positions. -/
+def TailP.erase (t : TailP) : Tail := (t.1.map (·.1), t.2.1)
+
+/-- A tail of `go`'s, every part at `p`. -/
+def TailP.at (p : Option LinePos) (t : Tail) : TailP := (t.1.map (·, p), (t.2, p))
+
+/-- `i`, at `p`, in front of `t`. -/
+def TailP.cons (i : Cfg.Inst) (p : Option LinePos) (t : TailP) : TailP := ((i, p) :: t.1, t.2)
+
+@[simp] theorem TailP.erase_at (p : Option LinePos) (t : Tail) : (TailP.at p t).erase = t := by
+  simp [TailP.erase, TailP.at, Function.comp_def]
+
+@[simp] theorem TailP.erase_cons (i : Cfg.Inst) (p : Option LinePos) (t : TailP) :
+    (t.cons i p).erase = (i :: t.erase.1, t.erase.2) := by
+  simp [TailP.erase, TailP.cons]
+
+@[simp] theorem TailP.erase_mk (is : List (Cfg.Inst × Option LinePos)) (c : Cfg.Term) (p : Option LinePos) :
+    TailP.erase (is, (c, p)) = (is.map (·.1), c) := rfl
+
+/-- `go`'s state, with the positions of the blocks built so far. -/
+structure StP where
+  st : St
+  pos : PosTable
+  deriving Repr
+
+def freshP (s : StP) : Label × StP := ((fresh s.st).1, { s with st := (fresh s.st).2 })
+
+def emitP (l : Label) (t : TailP) (s : StP) : StP :=
+  { st := emit l t.erase s.st, pos := s.pos ++ [(l, { body := t.1.map (·.2), term := t.2.2 })] }
+
+def matP (t : TailP) (s : StP) : Label × StP :=
+  match t with
+  | ([], (.jump ⟨l, []⟩, _)) => (l, s)
+  | t => (s.st.next, emitP s.st.next t (freshP s).2)
+
+def chainP (p : Option LinePos) : List (Expr .cint × TailP) → TailP → StP → TailP × StP
+  | [], fb, st => (fb, st)
+  | (c, tt) :: cs, fb, st =>
+    let r := chainP p cs fb st
+    let lr := matP r.1 r.2
+    let lt := matP tt lr.2
+    (([], (.branch c ⟨lt.1, []⟩ ⟨lr.1, []⟩, p)), lt.2)
+
+/-- The positions of a statement's first child `a` and of the rest, from
+the positions `ps` of the node's children. -/
+def splitPos (a : Lc.Stmt) (ps : List LinePos) : List LinePos × List LinePos :=
+  (ps.take a.size, ps.drop a.size)
+
+/-- `go`, with the positions `ps` of the statement's nodes. -/
+def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × StP
+  | .skip, _, _, k, s => (k, s)
+  | .instr i, ps, _, k, s => (k.cons (.op i) ps.head?, s)
+  | .seq a b, ps, env, k, s =>
+    let q := splitPos a ps.tail
+    let r := goP b q.2 env k s
+    goP a q.1 env r.1 r.2
+  | .ite c a b, ps, env, k, s =>
+    let q := splitPos a ps.tail
+    let l := matP k s
+    let ta := goP a q.1 env ([], (goto l.1, none)) l.2
+    let la := matP ta.1 ta.2
+    let tb := goP b q.2 env ([], (goto l.1, none)) la.2
+    let lb := matP tb.1 tb.2
+    (([], (.branch c ⟨la.1, []⟩ ⟨lb.1, []⟩, ps.head?)), lb.2)
+  | .block body, ps, env, k, s =>
+    let l := matP k s
+    goP body ps.tail (.target l.1 :: env) ([], (goto l.1, none)) l.2
+  | .loop body, ps, env, k, s =>
+    let l := matP k s
+    let h := freshP l.2
+    let tb := goP body ps.tail (.target l.1 :: env) ([], (goto h.1, none)) h.2
+    (([], (goto h.1, none)), emitP h.1 tb.1 tb.2)
+  | .exit n, ps, env, _, s => (TailP.at ps.head? (exitTail env n []), s)
+  | .scope ss body, ps, env, k, s =>
+    let tb := goP body ps.tail (.scope ss :: env) (k.cons (.free ss) ps.head?) s
+    (tb.1.cons (.alloc ss) ps.head?, tb.2)
+  | .ret v, ps, _, _, s => (([], (.ret v, ps.head?)), s)
+  | .trap, ps, _, _, s => (([], (.trap, ps.head?)), s)
+  | .label l b, ps, env, k, s =>
+    let r := goP b ps.tail env k s
+    (([], (goto l, none)), emitP l r.1 r.2)
+  | .case l _ _ b, ps, env, k, s =>
+    let r := goP b ps.tail env k s
+    (([], (goto l, none)), emitP l r.1 r.2)
+  | .dflt l b, ps, env, k, s =>
+    let r := goP b ps.tail env k s
+    (([], (goto l, none)), emitP l r.1 r.2)
+  | .goto l path, ps, env, _, s =>
+    let S := scopeSlots env
+    (TailP.at ps.head? (freeOf (S.filter (· ∉ Lc.keptSlots S path)) ++ allocs (path.drop (Lc.keptScopes S path).length), goto l), s)
+  | .switch e body, ps, env, k, s =>
+    let p := ps.head?
+    let l := matP k s
+    let tb := goP body ps.tail (.target l.1 :: env) ([], (goto l.1, none)) l.2
+    chainP p ((switchTests e body (switchFallback body l.1)).map fun ct => (ct.1, TailP.at p ct.2))
+      (TailP.at p (switchFallback body l.1)) tb.2
+
+@[simp] theorem freshP_fst (s : StP) : (freshP s).1 = (fresh s.st).1 := rfl
+@[simp] theorem freshP_st (s : StP) : (freshP s).2.st = (fresh s.st).2 := rfl
+@[simp] theorem emitP_st (l : Label) (t : TailP) (s : StP) : (emitP l t s).st = emit l t.erase s.st := rfl
+
+theorem matP_erase (t : TailP) (s : StP) :
+    (matP t s).1 = (mat t.erase s.st).1 ∧ (matP t s).2.st = (mat t.erase s.st).2 := by
+  match t with
+  | ([], (.jump ⟨l, []⟩, _)) => exact ⟨rfl, rfl⟩
+  | ([], (.jump ⟨l, a :: as⟩, _)) => exact ⟨rfl, rfl⟩
+  | ([], (.branch .., _)) | ([], (.ret _, _)) | ([], (.trap, _)) => exact ⟨rfl, rfl⟩
+  | (_ :: _, _) => exact ⟨rfl, rfl⟩
+
+@[simp] theorem matP_fst (t : TailP) (s : StP) : (matP t s).1 = (mat t.erase s.st).1 := (matP_erase t s).1
+@[simp] theorem matP_st (t : TailP) (s : StP) : (matP t s).2.st = (mat t.erase s.st).2 := (matP_erase t s).2
+
+theorem chainP_erase (p : Option LinePos) : ∀ (cs : List (Expr .cint × TailP)) (fb : TailP) (s : StP),
+    (chainP p cs fb s).1.erase = (chain (cs.map fun ct => (ct.1, ct.2.erase)) fb.erase s.st).1 ∧
+    (chainP p cs fb s).2.st = (chain (cs.map fun ct => (ct.1, ct.2.erase)) fb.erase s.st).2
+  | [], fb, s => ⟨rfl, rfl⟩
+  | (c, tt) :: cs, fb, s => by
+    obtain ⟨h1, h2⟩ := chainP_erase p cs fb s
+    simp only [chainP, chain, List.map_cons, TailP.erase_mk, List.map_nil, matP_fst, matP_st, h1, h2]
+    all_goals constructor <;> first | rfl | trivial
+
+/-- **`goP` builds `go`'s code**: its tail without positions is `go`'s,
+and so are its blocks and next label. -/
+theorem goP_erase : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : TailP) (s : StP),
+    (goP b ps env k s).1.erase = (go b env k.erase s.st).1 ∧ (goP b ps env k s).2.st = (go b env k.erase s.st).2
+  | .skip, _, _, _, _ => ⟨rfl, rfl⟩
+  | .instr _, _, _, _, _ => by simp [goP, go]
+  | .seq a b, ps, env, k, s => by
+    obtain ⟨hb1, hb2⟩ := goP_erase b (splitPos a ps.tail).2 env k s
+    obtain ⟨ha1, ha2⟩ := goP_erase a (splitPos a ps.tail).1 env (goP b (splitPos a ps.tail).2 env k s).1
+      (goP b (splitPos a ps.tail).2 env k s).2
+    simp only [goP, go]; rw [ha1, ha2, hb1, hb2]; exact ⟨rfl, rfl⟩
+  | .ite c a b, ps, env, k, s => by
+    simp only [goP, go]
+    refine ⟨?_, ?_⟩ <;>
+    · simp only [TailP.erase_mk, List.map_nil, matP_fst, matP_st, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+      all_goals first | rfl | trivial
+  | .block body, ps, env, k, s => by
+    simp only [goP, go, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2, matP_fst, matP_st]
+    all_goals constructor <;> first | rfl | trivial
+  | .loop body, ps, env, k, s => by
+    simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, freshP_fst, freshP_st, matP_fst, matP_st,
+      (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
+  | .exit _, _, _, _, _ => by simp [goP, go]
+  | .scope ss body, ps, env, k, s => by
+    simp only [goP, go, TailP.erase_cons, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
+  | .ret _, _, _, _, _ => ⟨rfl, rfl⟩
+  | .trap, _, _, _, _ => ⟨rfl, rfl⟩
+  | .label _ b, ps, env, k, s => by
+    simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
+  | .case _ _ _ b, ps, env, k, s => by
+    simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
+  | .dflt _ b, ps, env, k, s => by
+    simp only [goP, go, emitP_st, TailP.erase_mk, List.map_nil, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
+  | .goto _ _, _, _, _, _ => by simp [goP, go]
+  | .switch e body, ps, env, k, s => by
+    obtain ⟨h1, h2⟩ := chainP_erase ps.head?
+      ((switchTests e body (switchFallback body (matP k s).1)).map fun ct => (ct.1, TailP.at ps.head? ct.2))
+      (TailP.at ps.head? (switchFallback body (matP k s).1))
+      (goP body ps.tail (.target (matP k s).1 :: env) ([], (goto (matP k s).1, none)) (matP k s).2).2
+    simp only [goP, go]
+    rw [h1, h2]
+    simp only [List.map_map, Function.comp_def, TailP.erase_at, List.map_id', (goP_erase _ _ _ _ _).2,
+      TailP.erase_mk, List.map_nil, matP_fst, matP_st]
+    all_goals constructor <;> first | rfl | trivial
+
+/-- The function body's blocks with their positions (`body`, with
+`goP`): the positions of the blocks `body` builds, by label. -/
+def bodyPos (b : Lc.Stmt) (ps : List LinePos) : PosTable :=
+  let t := goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
+  (emitP t.2.st.next t.1 (freshP t.2).2).pos
+
+/-- The table has the blocks' shape: an entry per block, in order, with
+as many body positions as the block has instructions. -/
+def StP.Shaped (s : StP) : Prop :=
+  s.pos.map (fun lb => (lb.1, lb.2.body.length)) = s.st.blocks.map (fun lb => (lb.1, lb.2.body.length))
+
+theorem emitP_shaped {s : StP} (h : s.Shaped) (l : Label) (t : TailP) : (emitP l t s).Shaped := by
+  simp only [StP.Shaped, emitP, emit, TailP.erase, List.map_append, List.map_cons, List.map_nil, List.length_map] at *
+  rw [h]
+
+theorem freshP_shaped {s : StP} (h : s.Shaped) : (freshP s).2.Shaped := h
+
+theorem matP_shaped {s : StP} (h : s.Shaped) (t : TailP) : (matP t s).2.Shaped := by
+  unfold matP; split
+  · exact h
+  · exact emitP_shaped (freshP_shaped h) _ _
+
+theorem chainP_shaped (p : Option LinePos) : ∀ (cs : List (Expr .cint × TailP)) (fb : TailP) {s : StP},
+    s.Shaped → (chainP p cs fb s).2.Shaped
+  | [], _, _, h => h
+  | (_, _) :: cs, fb, _, h => matP_shaped (matP_shaped (chainP_shaped p cs fb h) _) _
+
+theorem goP_shaped : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : TailP) {s : StP},
+    s.Shaped → (goP b ps env k s).2.Shaped
+  | .skip, _, _, _, _, h => h
+  | .instr _, _, _, _, _, h => h
+  | .seq a b, _, _, _, _, h => goP_shaped a _ _ _ (goP_shaped b _ _ _ h)
+  | .ite _ a b, _, _, _, _, h =>
+    matP_shaped (goP_shaped b _ _ _ (matP_shaped (goP_shaped a _ _ _ (matP_shaped h _)) _)) _
+  | .block body, _, _, _, _, h => goP_shaped body _ _ _ (matP_shaped h _)
+  | .loop body, _, _, _, _, h => emitP_shaped (goP_shaped body _ _ _ (freshP_shaped (matP_shaped h _))) _ _
+  | .exit _, _, _, _, _, h => h
+  | .scope _ body, _, _, _, _, h => goP_shaped body _ _ _ h
+  | .ret _, _, _, _, _, h => h
+  | .trap, _, _, _, _, h => h
+  | .label _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .case _ _ _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .dflt _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
+  | .goto _ _, _, _, _, _, h => h
+  | .switch _ body, _, _, _, _, h => chainP_shaped _ _ _ (goP_shaped body _ _ _ (matP_shaped h _))
+
+/-- **`bodyPos` has the shape of `body`'s blocks.** -/
+theorem bodyPos_shape (b : Lc.Stmt) (ps : List LinePos) :
+    (bodyPos b ps).map (fun lb => (lb.1, lb.2.body.length)) =
+      (body b).2.blocks.map (fun lb => (lb.1, lb.2.body.length)) := by
+  have hs : StP.Shaped ⟨⟨firstLabel b, []⟩, []⟩ := rfl
+  have h := emitP_shaped (freshP_shaped (goP_shaped b ps [] ([], (.ret none, none)) hs))
+    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).2.st.next
+    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).1
+  obtain ⟨h1, h2⟩ := goP_erase b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
+  simp only [StP.Shaped, emitP_st, freshP_st, h1, h2] at h
+  simp only [bodyPos, body, h2]
+  exact h
+
 end Linearise
 
 open Linearise in
 /-- Linearise one function. -/
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
   let r := body f.body
-  { name := f.name, sig := f.sig, slots := f.slots, params := f.params, entry := r.1, blocks := r.2.blocks }
+  { name := f.name, sig := f.sig, slots := f.slots, params := f.params, entry := r.1, blocks := r.2.blocks,
+    pos := bodyPos f.body f.pos, declPos := f.declPos }
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=

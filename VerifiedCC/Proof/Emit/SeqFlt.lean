@@ -67,6 +67,21 @@ theorem take_zeroExtend {m n : Nat} (x : BitVec m) (k : Nat) (h : k ≤ n) :
 @[simp] theorem take32_replaceLow (old : BitVec 128) (v : BitVec 32) : (old.replaceLow v).take 32 = v :=
   replaceLow_take _ _ (by decide)
 
+/-- The floating cores' scratch registers `%xmm13`-`%xmm15` are not
+SSE argument registers (`xmmRegs`): writing them keeps `ZKeep`. -/
+theorem get512_setLegacy_scratch (z : RegZmms) {r r' : RegMm} (v : BitVec 128) (hr : r ∈ xmmRegs)
+    (h' : r' = .mm13 ∨ r' = .mm14 ∨ r' = .mm15) :
+    (z.setLegacy (AvxReg.xmm r') v).get512 r = z.get512 r := by
+  simp only [xmmRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases h' with rfl | rfl | rfl <;> rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- Discharges `∀ r ∈ xmmRegs, z.get512 r = s.zmms.get512 r` for `z` a
+chain of writes to `%xmm13`-`%xmm15` over `s.zmms`. -/
+macro "zkeep" : tactic => `(tactic|
+  (intro r hr
+   simp only [get512_setLegacy_scratch _ _ hr (Or.inl rfl), get512_setLegacy_scratch _ _ hr (Or.inr (Or.inl rfl)),
+     get512_setLegacy_scratch _ _ hr (Or.inr (Or.inr rfl)), x13, x14, x15]))
+
 /-- One SSE instruction (`isse`; a general-register one is `rstep`). -/
 macro "sstep" : tactic => `(tactic|
   (refine seq_sse ‹Spans _ _ (_ :: _)› (fun _ => ?_)
@@ -77,6 +92,47 @@ macro "sstep" : tactic => `(tactic|
 theorem imm1_count [Kraken.Labels] [SymbolResolver] (s : MachineData) (p : Std.Rco Int64) (w : Width) :
     (ShiftCountExpr.imm8 (.int64 1)).interpMasked s p w = 1 := by
   cases w <;> simp [ShiftCountExpr.interpMasked, ShiftCountExpr.interp, ConstExpr.interp!, BitVec.take]
+
+/-! ### Moves between general and vector registers (`toX`, `fromX`) -/
+
+theorem get512_setLegacy_ne (z : RegZmms) {r r' : RegMm} (v : BitVec 128) (h : r ≠ r') :
+    (z.setLegacy (AvxReg.xmm r) v).get512 r' = z.get512 r' := by
+  cases r <;> cases r' <;> first | rfl | exact absurd rfl h
+
+theorem get512_setLegacy_self (z : RegZmms) (r : RegMm) (v : BitVec 128) :
+    (z.setLegacy (AvxReg.xmm r) v).get512 r = (z.get512 r).replaceLow v := by
+  cases r <;> rfl
+
+theorem take_take512 (x : BitVec 512) : (x.take 128).take 64 = x.setWidth 64 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [BitVec.take, hi]
+
+theorem setWidth64_replaceLow_zext (old : BitVec 512) (x : BitVec 64) :
+    ((old.replaceLow (x.zeroExtend 128)).setWidth 64) = x := by
+  rw [← take_take512, replaceLow_take _ _ (by decide), take64_zext128]
+
+theorem seq_toX {pc : Int64} {r : RegMm} {R : Reg64} {rest : List (Kraken.Sized Directive)} {Q : MachineData → Prop}
+    {s : MachineData} (hsp : Spans I pc (⟨toX (.xmm r) R, dirSize (toX (.xmm r) R)⟩ :: rest))
+    (h : Spans I (pc + .ofNat (dirSize (toX (.xmm r) R))) rest →
+      SeqWp I F Q (pc + .ofNat (dirSize (toX (.xmm r) R))) rest
+        { s with zmms := s.zmms.setLegacy (AvxReg.xmm r) ((s.regs.get64 R).zeroExtend 128) }) :
+    SeqWp I F Q pc (⟨toX (.xmm r) R, dirSize (toX (.xmm r) R)⟩ :: rest) s := by
+  simp only [toX] at hsp h ⊢
+  sstep
+  simp only [r64, get_low'] at *
+  exact h ‹_›
+
+theorem seq_fromX {pc : Int64} {r : RegMm} {R : Reg64} {rest : List (Kraken.Sized Directive)} {Q : MachineData → Prop}
+    {s : MachineData} (hsp : Spans I pc (⟨fromX R (.xmm r), dirSize (fromX R (.xmm r))⟩ :: rest))
+    (h : Spans I (pc + .ofNat (dirSize (fromX R (.xmm r)))) rest →
+      SeqWp I F Q (pc + .ofNat (dirSize (fromX R (.xmm r)))) rest
+        { s with regs := s.regs.set64 R (xlo s r) }) :
+    SeqWp I F Q pc (⟨fromX R (.xmm r), dirSize (fromX R (.xmm r))⟩ :: rest) s := by
+  simp only [fromX] at hsp h ⊢
+  sstep
+  simp only [r64, Reg64s.set, xlo, RegZmms.get, AvxReg.base, AvxWidth.bits, Width.bits] at *
+  rw [take_take512]; exact h ‹_›
 
 /-- One general-purpose instruction. -/
 macro "rstep" : tactic => `(tactic|
@@ -92,11 +148,13 @@ macro "fregs" : tactic => `(tactic|
     AvxWidth.bits, Width.bits, take64_zext128, take32_zext128, take64_replaceLow, take32_replaceLow, r64, r32,
     Reg64s.set, get_low', get64_set64_same, get64_set64, reduceCtorEq, ↓reduceIte, BitVec.setWidth_eq] at *)
 
-/-- After a sequence: `rax` is `v`, no other general register changed, and memory and
-the direction flag are kept (the vector registers and the status flags are any). -/
-theorem regEffect_rax {s : MachineData} {v : BitVec 64} {z : RegZmms} {st : StatusFlags} :
+/-- After a sequence: `rax` is `v`, no other general register changed, memory and
+the direction flag are kept, and the SSE argument bank `%xmm0`-`%xmm7` is kept
+(`hz`, `ZKeep`); the other vector registers and the status flags are any. -/
+theorem regEffect_rax {s : MachineData} {v : BitVec 64} {z : RegZmms} {st : StatusFlags}
+    (hz : ∀ r ∈ xmmRegs, z.get512 r = s.zmms.get512 r := by zkeep) :
     RegEffect s { s with regs := s.regs.set64 .rax v, zmms := z, status := st } [.rax] :=
-  ⟨fun r hr => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr], rfl, rfl⟩
+  ⟨fun r hr => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr], rfl, rfl, hz⟩
 
 theorem fbinCore_ok (f : C.FFmt) (op : IR.FBin) (a b : BitVec 64) (s : MachineData) (pc : Int64)
     (ha : s.regs.get64 .rax = a) (hb : s.regs.get64 .rcx = b) (hp : Spans I pc (sized (fbinCore f op))) :
@@ -167,7 +225,7 @@ def fcmpK : (f : C.FFmt) → IR.Cmp → BitVec f.bits → BitVec f.bits → Bool
 
 /-- The flag tests after `ucomis*`, for each outcome of the comparison. -/
 macro "fcmp_fin" : tactic => `(tactic|
-  (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
+  (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl, by zkeep⟩⟩
    · generalize X86Float.F64.cmp _ _ = c
      cases c <;> simp [get64_set64, setWidth_replaceLow, CondCode.interp, StatusFlags.ofRflags,
        X86Float.SSE.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
@@ -175,7 +233,7 @@ macro "fcmp_fin" : tactic => `(tactic|
    · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]))
 
 macro "fcmp_fin32" : tactic => `(tactic|
-  (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
+  (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl, by zkeep⟩⟩
    · generalize X86Float.F32.cmp _ _ = c
      cases c <;> simp [get64_set64, setWidth_replaceLow, CondCode.interp, StatusFlags.ofRflags,
        X86Float.SSE.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
@@ -251,7 +309,7 @@ theorem u64ToFltCore_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int
   rstep <;> rstep <;> rstep <;>
   fregs <;>
   simp only [ha, StatusFlags.from_result, CondCode.interp, Int64.toBitVec_one, BitVec.and_self, halve_eq] at * <;>
-  refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
+  refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl, by zkeep⟩⟩
   · rw [cvtuK, ← X86Float.Consumer.u64ToF32_eq]
     cases hm : a.msb <;> simp [X86Float.Consumer.u64ToF32With, hm, u64_le_iff_msb, Width.cvtsi2ss, Mx.fput] <;> rfl
   · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]
@@ -287,7 +345,7 @@ theorem fltToU64Core_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int
   cases f <;> simp only [fltToU64Core, ldImm, two63, immSpecial, cvttOp, fbinOp, ucomiOp, toX, movImm, sized,
     List.map, List.cons_append, List.nil_append, List.append_assoc, List.singleton_append] at hp ⊢ <;> simp (config := {decide := true}) only [ite_true, ite_false, List.cons_append, List.nil_append, List.append_assoc, List.singleton_append, List.map_cons, List.map_nil, List.map_append] at hp ⊢
   all_goals (sstep; rstep; sstep; sstep; sstep; sstep; rstep; rstep; rstep; sstep; sstep; rstep; fregs)
-  all_goals refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
+  all_goals refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl, by zkeep⟩⟩
   rotate_left
   · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]
   rotate_left

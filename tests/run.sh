@@ -22,13 +22,14 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
+  "lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
   "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
@@ -97,6 +98,47 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# sub_harness LABEL NAME LOG RC: the results of a sub-harness that wrote
+# LOG and exited RC: its PASS, FAIL and SKIP lines printed, its PASS and
+# FAIL lines counted; a failure for a non-zero exit with no FAIL line; and
+# a failure unless LOG's last line is the harness's completion trailer,
+# "NAME: N results", N >= 1 the number of its result lines (SKIPs
+# included), byte for byte and newline-ended: a harness that stopped early, or returned 0 having run
+# nothing, did not finish (#649). LABEL names it in the failures.
+sub_harness() {
+  local label=$1 name=$2 log=$3 rc=$4 n=0 p=0 f=0 l st=0
+  # A log that is missing or cannot be read (its redirection failed) is
+  # the failure, before any count is read from it.
+  if [ ! -f "$log" ] || [ ! -r "$log" ]; then fail "$label: its log $log is missing or cannot be read (exit $rc)"; return; fi
+  # One read of the result lines, as text (a binary diagnostic between
+  # them does not stop their replay), its status checked: 1 is no match,
+  # more is a read error, the failure (#649).
+  # The lines are spooled to LOG.results and replayed from there, each as
+  # the log has it (a NUL too; a last line without its newline gains one).
+  grep -aE '^(PASS|FAIL|SKIP) ' -- "$log" > "$log.results" || st=$?
+  if [ "$st" -gt 1 ]; then fail "$label: its log $log could not be read (grep exit $st; the harness's exit $rc)"; return; fi
+  cat -- "$log.results"
+  while IFS= read -r l; do
+    n=$((n + 1)); case $l in "PASS "*) p=$((p + 1)) ;; "FAIL "*) f=$((f + 1)) ;; esac
+  done < "$log.results" 2>/dev/null
+  passes=$((passes + p)); fails=$((fails + f))
+  if [ "$rc" -ne 0 ] && [ "$f" -eq 0 ]; then fail "$label exited $rc: $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif [ "$n" -lt 1 ]; then fail "$label ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n\000' '  ')"
+  elif ! printf '%s: %s results\n' "$name" "$n" | cmp -s - <(tail -n 1 -- "$log"); then
+    fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n\000' '  ')"
+  fi
+}
+# lake_scratch: a new scratch directory for the lake area, as lake_dir,
+# under $TMPDIR (default /var/tmp; #649: a hard kill leaves the tree where
+# the caller's cleanup of its own $TMPDIR reaches it), resolved to an
+# absolute path (a relative TMPDIR would not resolve from the package
+# directory the fixture's commands run in).
+lake_scratch() {
+  local parent
+  # NUL-delimited, so that a name ending in a newline keeps it.
+  IFS= read -r -d '' parent < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$parent" ] \
+    && lake_dir=$(mktemp -d "$parent/vcc-lake.XXXXXX") && [ -d "$lake_dir" ]
+}
 # sq WORD: WORD quoted for sh (a path written into a generated script),
 # every byte kept (a trailing newline too).
 sq() { local q; q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${q%x}"; }
@@ -409,7 +451,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-5\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-6\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1199,7 +1241,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-5\x00")
+i = b.index(b"vcc-unit-6\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1803,16 +1845,16 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
   #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-5 descriptor; -O1 and -O2 select the same rules, so the
+  #   vcc-unit-6 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-5\0")
+i = b.find(b"vcc-unit-6\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
     lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-5\0", i + 1)
+    i = b.find(b"vcc-unit-6\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -1985,6 +2027,40 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
+#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
+#     __TIMESTAMP__, which follows the modification time of the file it is
+#     expanded in. Unchanged, the link is checked; after the header is
+#     touched, with its bytes and the epoch the same, the replay is stale
+#     and the link is refused, publishing nothing.
+mkdir -p "$sl/ts/inc"
+printf 'const char *vcc_ts(void) { return __TIMESTAMP__; }\n' > "$sl/ts/inc/ts.h"
+printf '#include "ts.h"\n' > "$sl/ts/c.c"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app" "$sl/ts/app2"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -c -Iinc c.c -o c.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app) 2>>"$out/stage.err" \
+   && touch -d '2021-06-01 12:00:00 UTC' "$sl/ts/inc/ts.h" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app2) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app2" ]; then
+  pass "separate link: SOURCE_DATE_EPOCH does not fix __TIMESTAMP__: a header touched after the compile makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ in a touched header: $(head -3 "$out/stage.err")"; fi
+#     The same header with its bytes and modification time fixed, under a
+#     zone found only through the caller-relative TZDIR: the replay reads
+#     the zone there even with SOURCE_DATE_EPOCH set (the link is checked;
+#     a replay that ignored TZDIR would expand the placeholder), and after
+#     the zone's offset changes the replay is stale and the link refused.
+mkdir -p "$sl/ts/tz/Vcc"
+cp /usr/share/zoneinfo/Etc/GMT-5 "$sl/ts/tz/Vcc/Zone"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app3" "$sl/ts/app4"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -o c2.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app3) 2>>"$out/stage.err" \
+   && cp /usr/share/zoneinfo/Etc/GMT+3 "$sl/ts/tz/Vcc/Zone" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app4) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
+  pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -2197,7 +2273,7 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
 #     the link is checked and runs.
 #     (The old layout itself, as an older lean-cc wrote it: the unit's -S
 #     text, its note's descriptor given the format word vcc-unit-3 and
-#     no level or visibility field (fields 9 and 10), its length and
+#     no level, visibility or stack-clash field (fields 9 to 11), its length and
 #     padding recomputed, then assembled.)
 v3s() {  # SRC OUT.o: SRC (in $sl/src, compiled with -Iinc) with a vcc-unit-3 note
   (cd "$sl/src" && "$cc" -S -Iinc "$1" -o "$2.s") && python3 -I -c '
@@ -2208,14 +2284,14 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-5" and fs[-1] == b"" and len(fs) - 1 == 14 + int(fs[13]), fs[:14]
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[11:]
+assert fs[0] == b"vcc-unit-6" and fs[-1] == b"" and len(fs) - 1 == 15 + int(fs[14]), fs[:15]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[12:]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-5' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-6' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -2417,7 +2493,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-5", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-6", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -3438,38 +3514,215 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
+# writes nothing and succeeds: identical stale outputs left from before
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
+  rm -f "$out/repro-fail/count"
+  nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
+     reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
-rm -f "$out/time.jsonl"
-"$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time.jsonl"
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["passes"] and r["peak_rss_kb"]>0' \
-  "$out/time.jsonl" && pass "time report is valid JSON with passes and peak memory" || fail "time report"
-rm -f "$out/time.jsonl"
-"$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time.jsonl" 2>/dev/null
-python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
-  "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
+# report_meets REPORT PYTHON-CONDITION: the first line of the time report
+# REPORT, as r, meets the condition.
+report_meets() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+# timed REPORT PYTHON-CONDITION COMMAND...: COMMAND (its exit status in
+# timed_rc, its stderr in REPORT.err) exits 0 and the time report it
+# wrote, REPORT (removed first; a report that cannot be removed is the
+# failure, timed_rc 125), meets the condition. Once its timed build has
+# started, the driver attempts the report however that build ends (in
+# `finally`), so a failed link's report can name host:link too: the
+# command's exit status is checked first (#717).
+timed() {
+  local f=$1 c=$2; shift 2
+  if ! rm -f "$f" || [ -e "$f" ]; then timed_rc=125; return 1; fi
+  "$@" 2> "$f.err"; timed_rc=$?
+  [ "$timed_rc" -eq 0 ] && report_meets "$f" "$c"
+}
+# timed_pair WHAT PYTHON-CONDITION DIAGNOSTIC STEM: the check of WHAT, through
+# `timed`, on the command in tp_good (it must pass; its report is
+# $out/STEM-good.jsonl) and on its control in tp_bad (its report
+# $out/STEM-bad.jsonl, so that it cannot replace the first's; each pair has
+# its own STEM), a command that fails with DIAGNOSTIC (a fixed string) on stderr
+# after writing a report that meets the condition (`timed` must refuse
+# it). One function for both, so that the normal check cannot drift from
+# the gate its control shows.
+timed_pair() {
+  local what=$1 c=$2 diag=$3 good=$out/$4-good.jsonl bad=$out/$4-bad.jsonl
+  timed "$good" "$c" "${tp_good[@]}" && pass "$what" || fail "$what (exit $timed_rc; its report $good)"
+  if timed "$bad" "$c" "${tp_bad[@]}"; then fail "time report: a failed command's report passes the check: $what"
+  elif [ "$timed_rc" -ne 0 ] && [ "$timed_rc" -ne 125 ] && report_meets "$bad" "$c" && has -F "$diag" < "$bad.err"; then
+    pass "time report: a command that fails (exit $timed_rc, \"$diag\") with a report meeting the check fails it: $what"
+  else fail "time report: the control did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $what: $(head -c 300 "$bad.err" 2>/dev/null | tr '\n' ' ')"; fi
+}
+passes_rss='r["passes"] and r["peak_rss_kb"] > 0'
+delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n))([p["pass"] for p in r["passes"]])'
+# The controls: an -S whose output's directory is missing (its report has
+# the compile's passes and peak memory), and a link whose image the
+# required check then refuses (`counter` moved by --defsym; its report
+# has every delegated stage, host:link included).
+rm -rf "$out/no-such-dir"
+tp_good=("$cc" -S "$fx/b.c" -o "$out/t.s" --time-report="$out/time-s-good.jsonl")
+tp_bad=("$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time-s-bad.jsonl")
+timed_pair "time report is valid JSON with passes and peak memory" "$passes_rss" "$out/no-such-dir/t.s" time-s
+tp_good=("$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --time-report="$out/time-link-good.jsonl")
+tp_bad=("$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time-link-bad.jsonl")
+timed_pair "time report covers delegated stages" "$delegated" "the linked image does not match the compiled program" time-link
 
 # --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
 # *Reporting*): one entry per pass per compiled unit, at the level the
-# unit ran. The schedule is empty until M1, so every level reports none;
-# each pass's PR adds its counts here.
-for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
-  rm -f "$out/time.jsonl"
+# unit ran. The schedule is constant folding (M1), at every level but
+# -O0. Each pass's PR adds its counts here.
+#   outcome_rows REPORT...: the outcome rows of each report, by unit, the
+#   compilation ordinal dropped (so that a unit's rows in a two-unit
+#   invocation compare with its own compilation's).
+outcome_rows='import json, sys
+def rows(f):
+    r = json.loads(open(f).readline())
+    d = {}
+    for o in r["outcomes"]:
+        d.setdefault(o["unit"], []).append({k: v for k, v in o.items() if k != "compilation"})
+    return r, d
+'
+#   At -O0 nothing runs: two units recorded, no rows.
+rm -f "$out/time.jsonl"
+"$cc" -O0 "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+  "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
+#   At every other level, one fold row per unit, each the unit's own
+#   compilation's (a.c's folds -7 / 2's negation, so its counts differ
+#   from b.c's, which has nothing to fold).
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
-    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
+  "$cc" $lvl -S "$fx/a.c" -o "$out/tla.s" --time-report="$out/ta.jsonl" && "$cc" $lvl -S "$fx/b.c" -o "$out/tlb.s" --time-report="$out/tb.jsonl" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ub, 1)], r
+assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 1, 0)] and c(b[ub]) == [("fold", 0, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$fx/a.c" "$fx/b.c" \
+    && pass "time report: outcome counts at $lvl (a fold row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
 done
-# A checked separate link of the two objects recompiles both for the image
-# check: each replay is recorded too.
-"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
-  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
-    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
+#   The fold in the emitted code: 6 * 7 is an imul at -O0, the constant
+#   42 at every other level.
+printf 'int f(void) { return 6 * 7; }\n' > "$out/fold.c"
+fok=1
+"$cc" -O0 -S "$out/fold.c" -o "$out/fold-O0.s" && grep -q imul "$out/fold-O0.s" && ! grep -q '\$42\b' "$out/fold-O0.s" || fok=0
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  "$cc" $lvl -S "$out/fold.c" -o "$out/fold$lvl.s" && grep -q '\$42\b' "$out/fold$lvl.s" && ! grep -q imul "$out/fold$lvl.s" || fok=0
+done
+[ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
+  || fail "constant folding: 6 * 7 not folded as expected"
+#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
+#   at -O0 a 32-bit copy whose source and destination share a register
+#   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
+#   every other level the copy is 64-bit and destruction drops it, so
+#   neither that pattern nor a kept 64-bit self-copy (`movq %rX, %rax;
+#   movq %rax, %rX`) is left. b1.c's f converts a computed 32-bit value;
+#   b1w.c narrows an unsigned long with nonzero upper bits, so the
+#   64-bit copy carries them in the 32-bit temporary's register, and
+#   stores, compares, returns and widens the result. Each program's
+#   result is the same at every level.
+printf 'unsigned f(int a, int b) { unsigned u = (unsigned)(a - b); return u + 1u; }\nint main(void) { return f(5, 3) == 3u && f(0, 1) == 0u ? 0 : 1; }\n' > "$out/b1.c"
+printf 'unsigned long g(unsigned long a) { return (unsigned)a; }\nunsigned h(unsigned long a) { unsigned u = (unsigned)a; return u; }\nint main(void) {\n  unsigned long a = 0x1234567800000001UL;\n  unsigned long w = h(a);\n  return g(a) == 1 && w == 1 && h(a) == 1u ? 0 : 1;\n}\n' > "$out/b1w.c"
+#   b1_count FILE.s KIND [FUNC]: the number of same-register copies
+#   through rax, with the zero-extension between (KIND movl) or without
+#   (KIND movq), in the whole file or in function FUNC's body only.
+b1_count='import re, sys
+L = [l.strip() for l in open(sys.argv[1])]
+if len(sys.argv) > 3:
+    i = L.index(sys.argv[3] + ":")
+    L = L[i:L.index(".cfi_endproc", i)]
+n = 0
+if sys.argv[2] == "movl":
+    for i in range(1, len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i - 1])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and L[i] == "movl %eax, %eax" and a.group(1) == c.group(1))
+else:
+    for i in range(len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and a.group(1) == c.group(1))
+print(n)'
+bok=1
+for p in b1 b1w; do
+  "$cc" -O0 "$out/$p.c" -o "$out/$p-O0" && timeout --kill-after=10 60 "$out/$p-O0" || bok=0
+  for lvl in -O1 -O2 -O3 -Os -Og; do
+    "$cc" $lvl -S "$out/$p.c" -o "$out/$p$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movq)" = 0 ] || bok=0
+    #   g's widening of its 32-bit result is a real zero-extension
+    #   (`movx`), so in b1w.c only h (the narrowing set by the copy) has
+    #   no movl pattern left.
+    if [ $p = b1w ]; then [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl h)" = 0 ] || bok=0
+    else [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0; fi
+    "$cc" $lvl "$out/$p.c" -o "$out/$p$lvl" && timeout --kill-after=10 60 "$out/$p$lvl" || bok=0
+  done
+done
+"$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s" movl)" -gt 0 ] || bok=0
+"$cc" -O0 -S "$out/b1w.c" -o "$out/b1w-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1w-O0.s" movl h)" -gt 0 ] || bok=0
+[ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone, with no 64-bit self-copy left, at -O1, -O2, -O3, -Os and -Og, with the same results (upper bits carried through a narrowing included)" \
+  || fail "32-bit copies: the -O0 copy pattern, its absence (or a kept self-copy) at the other levels, or a result differs"
+# A checked separate link of two objects recompiles both for the image
+# check: each replay is recorded too, with its unit's own counts. Both
+# units are compiled at -O1, and each has code that depends on the level
+# (a fold: an imul at -O0, the constant 42 at -O1), so that a replay at
+# -O0 would fail the check (-O1 and -O2 give the same code here).
+printf 'int g(void);\nint main(void) { return g() - 6 * 7; }\n' > "$out/ra.c"
+printf 'int g(void) { return 2 * 21; }\nint h(int x) { return x; }\n' > "$out/rb.c"
+rok=1
+for u in ra rb; do
+  "$cc" -O0 -S "$out/$u.c" -o "$out/$u-0.s" && "$cc" -O1 -S "$out/$u.c" -o "$out/$u-1.s" && \
+    grep -q imul "$out/$u-0.s" && ! grep -q '\$42\b' "$out/$u-0.s" && grep -q '\$42\b' "$out/$u-1.s" && ! grep -q imul "$out/$u-1.s" || rok=0
+done
+rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
+[ $rok = 1 ] && "$cc" -O1 -c "$out/ra.c" -o "$out/ora.o" --time-report="$out/ta.jsonl" && "$cc" -O1 -c "$out/rb.c" -o "$out/orb.o" --time-report="$out/tb.jsonl" && \
+  "$cc" -fvcc-require-image-check "$out/ora.o" "$out/orb.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  timeout --kill-after=10 60 "$out/tlr" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+n = [p["pass"] for p in r["passes"]]
+assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
+assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
+assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ub]), r
+strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
+assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$out/ra.c" "$out/rb.c" \
+    && pass "time report: a checked separate link of two -O1 units with level-dependent code, the image checked, each replay recorded with its unit's own counts" \
+    || fail "time report: replayed units recorded"
 # A replay whose source changed since its object was compiled is refused,
 # and recorded before the refusal.
-cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   printf '%s\n' 'int bump2(int x) { return x + 1; }' >> "$out/stale.c" && rm -f "$out/time.jsonl" && \
   ! "$cc" "$out/oa.o" "$out/ostale.o" -o "$out/tls" --time-report="$out/time.jsonl" 2>"$out/tls.err" && \
   has -F "recompiles to other assembly than its object's" < "$out/tls.err" && \
@@ -3477,13 +3730,23 @@ cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages: its assembly is
-# `compileUnit`'s, at each level, with the schedule's counts.
+# `compileUnit`'s, at each level, with the schedule's counts (at -O1,
+# constant folding's, timed as its own stage, with a.c's counts in its
+# own lean-cc report; none at -O0).
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
-    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
-      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+    rm -f "$out/ta.jsonl"
+    "$opt_timer" --runs=2 $lvl "$fx/a.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    "$cc" $lvl -S "$fx/a.c" -o "$out/ot.s" --time-report="$out/ta.jsonl" && \
+    python3 -I -c 'import json,sys
+rs = [json.loads(l) for l in open(sys.argv[1])]
+own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
+mid = ["pass:fold"] if sys.argv[2] != "O0" else []
+want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
+assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,
   # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
@@ -3830,6 +4093,13 @@ python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log"
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
+# --- The documents' HTML anchors are unique in each file and every
+#     inline `(#c17-N)` or `(FILE.md#c17-N)` link names one (#721), and the check fails on planted
+#     duplicates and dangling links (scripts/doc_anchors.py --selftest,
+#     which also checks this tree).
+python3 -I "$root/scripts/doc_anchors.py" --selftest > "$out/doc-anchors.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "doc-anchors: no duplicated anchor or dangling c17 link in the documents, and the check fails on planted ones"
+else fail "doc-anchors: exit $r (log $out/doc-anchors.log): $(grep -m3 -A3 '^FAIL' "$out/doc-anchors.log" || tail -n 3 "$out/doc-anchors.log")"; fi
 fi # scripts
 
 if area intake; then
@@ -3939,15 +4209,22 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  # `expect: ID (header)`: the refusal is in a header the fixture
+  # includes (a used helper the intake keeps and checks), not in the file:
+  # its diagnostic is located at a line and column of a `.h` file. The
+  # fixture's own path is matched as a fixed string (it may hold regular
+  # expression characters), the header location as a pattern.
+  at="$f:"; hdr=0; grep -q "expect: $id (header)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
+
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
   e="$out/reject-${n##*/}.err"; rm -f -- "$e"
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
+  else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
@@ -3997,12 +4274,11 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit's types give (variadic-double.c's float parameter, the conversions
-# of its argument), and a definition's message is not a call's. From the
-# loop's run.
+# unit gives, and a definition's message is not a call's. From the loop's
+# run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -4077,13 +4353,13 @@ elif grep -qF "lean-cc: $out/lav-bool.c:2:" "$out/s1.err" && grep -qF "could con
   pass "intake: a label's address as a _Bool's static initialiser is refused by the driver's _Bool check first"
 else fail "intake: lav-bool.c: $(head -3 "$out/s1.err")"; fi
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
-# a floating one is told from an __int128 or complex one: the whole
+# a long double one is told from an __int128 or complex one: the whole
 # located diagnostic, with the code at the end of the line.
-for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
+for t in "long double:compare-long-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
   ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"; e="$out/reject-${t#*:}.c.err"
   [ -f "$e" ] || { fail "intake: a comparison of $ty: the reject loop did not refuse ${t#*:}.c"; continue; }
   # Through ENVIRON, not awk -v, which would read escapes in the path.
-  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer and pointer comparisons [slice.expr]" awk '
+  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer, floating and pointer comparisons [slice.expr]" awk '
        BEGIN { pre = ENVIRON["PRE"]; msg = ENVIRON["MSG"] }
        index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
          && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
@@ -4573,7 +4849,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + 1;\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
-else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: a cast to a typeof type may convert to _Bool with no _Bool
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
@@ -4586,8 +4862,46 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # addresses (DriverTests' bool_init_* keep the frontend's refusals).
 printf 'int a[2]; _Bool b;\nint x = (__typeof__(b))(a + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# Milestone 12's RC-1 (Codex round 1 on PR #795, issue #807): an integer
+# object's static initialiser names only enumeration constants, typedef
+# names of integer types other than _Bool or an enumerated type, tags and
+# offsetof members, and forms no pointer value outside an unevaluated
+# operand (but a comma operand's string); in a unit with a scope hazard
+# (BoolInit.scopeHazard) no identifier at all (ri-hazard), since
+# the frontend folds pointer arithmetic, its overflow and references to
+# undefined names without a check. Each form is refused at its token;
+# real code's forms pass (tests/intake/accept/static-int-idents.c).
+# ri-nested-td and ri-proto are scope-hazard units (a tag body in
+# parentheses), refused by the strict scan, and refused by the ordinary
+# scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
+# _Bool one): they pass under both; the fallback's own case is
+# ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
+# ri-block-td's.
+for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+         'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
+         'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
+         'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
+         'ri-lit|long t = (long)(int *)0;|1:22' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
+         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
+  n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
+  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
+    && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper
@@ -4883,12 +5197,19 @@ else fail "intake: run-time remainders not compiled cleanly: $(head -3 "$out/s1.
 if grep -F "[names.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names.symbol]" "$out/n1c.err" > "$out/n1c.ids" \
    && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "intake: -fsyntax-only and -S agree on a Names rejection"
 else fail "intake: Names rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
-# Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/float.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
-else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -1 "$out/s1.err")"; fi
+# Every input is checked, and the run fails if one is rejected: a
+# rejection first and last, around an accepted input, each reported.
+if "$cc" -fsyntax-only "$s1/reject/names1.c" "$s1/accept/control.c" "$s1/reject/long-double.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
+else grep -q "2 of 3 C inputs rejected" "$out/s1.err" && grep -q "names1\.c:[0-9]*:[0-9]*: .*\[names\.symbol\]" "$out/s1.err" \
+  && grep -q "long-double\.c:[0-9]*:[0-9]*: .*\[slice\.type\]" "$out/s1.err" \
+  && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -3 "$out/s1.err")"; fi
+# And a rejection in the middle, between accepted inputs.
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/names1.c" "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: a rejected middle input must fail"
+else grep -q "1 of 3 C inputs rejected" "$out/s1.err" && grep -q "names1\.c:[0-9]*:[0-9]*: .*\[names\.symbol\]" "$out/s1.err" \
+  && pass "intake: a rejected middle input is checked" || fail "intake: rejected middle input: $(tail -3 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
-if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
+if "$cc" -c "$s1/reject/long-double.c" -o "$out/long-double.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
+else grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/long-double.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
 # A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
@@ -4901,8 +5222,9 @@ else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc:
 rm -f "$out/many23.s"
 "$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
   || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
-"$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
-  || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
+rm -f "$out/long-double.s"
+"$cc" --emit-c-unit="$s1/reject/long-double.c" -o "$out/long-double.s" 2>"$out/s1.err" && fail "--emit-c-unit: long-double.c must be rejected" \
+  || { grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/long-double.s" ] && pass "--emit-c-unit: an intake rejection is reported, no assembly" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),
 # which --emit-c-unit prints too: the -S assembly is --emit-c-unit's text
 # followed by the unit's record note, and nothing else.
@@ -4939,10 +5261,10 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-5: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the count field 13; Codex round 25 on PR #206,
-# #424, #245.)
-assert fs[0] == b"vcc-unit-5", fs[:1]
+# (vcc-unit-6: the PIE level is field 8, the optimisation level field 9,
+# the visibility field 10, the stack-clash setting field 11, the count
+# field 14; Codex round 25 on PR #206, #424, #245, milestone 9 PR 7a.)
+assert fs[0] == b"vcc-unit-6", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -4955,14 +5277,15 @@ assert fs[8] in (b"0", b"1", b"2"), fs[8]
 # A compile with no level is at -O0 (the default level).
 assert fs[9] == b"O0", fs[9]
 assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
+assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[13] == b"0" and len(fs) == 14, fs[13:]
+assert fs[14] == b"0" and len(fs) == 15, fs[14:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 14 and len(fs) == 14 + int(fs[13]), fs
+assert len(fs) >= 15 and len(fs) == 15 + int(fs[14]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -5014,10 +5337,18 @@ printf 'int one(void); int two(void); int four(void);\nint main(void) { return o
 # Preprocessor options reach the frontend: -D, -U, -I, -include.
 # The header lives in its own directory, found only through -I.
 mkdir -p "$out/inc"
-printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\ndouble y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
+printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\n#error BAD is defined\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
 "$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -D, -U and -I reach the frontend" || fail "intake: -D/-U/-I"
 "$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "intake: without -I the header must not be found" || pass "intake: the header needs the -I path"
-"$cc" -fsyntax-only -D T=double -I "$out/inc" "$out/d.c" 2>/dev/null && fail "intake: -D T=double must be rejected" || pass "intake: a -D that leaves the slice is rejected"
+printf '_Static_assert(_Generic((T)0, unsigned long: 1, default: 0), "T is unsigned long");\nint g(void) { return 0; }\n' > "$out/d2.c"
+"$cc" -fsyntax-only -D 'T=unsigned long' -I "$out/inc" "$out/d.c" "$out/d2.c" 2>"$out/s1.err" && pass "intake: a multi-token -D reaches the frontend whole" \
+  || fail "intake: -D 'T=unsigned long': $(head -3 "$out/s1.err")"
+"$cc" -fsyntax-only -D 'T=unsigned' "$out/d2.c" 2>"$out/s1.err" && fail "intake: the -D probe's type assertion must fail for T=unsigned" \
+  || { grep -qE 'd2\.c:1:[0-9]+: error: static assertion failed: "T is unsigned long" \[static-assert\.failed\]' "$out/s1.err" \
+       && pass "intake: the -D probe's type assertion sees the expanded type" || fail "intake: -D 'T=unsigned': $(head -3 "$out/s1.err")"; }
+"$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>"$out/s1.err" && fail "intake: -D T=long double must be rejected" \
+  || { grep -qE "d\.c:2:[0-9]+: error: the result of 'f' has type 'long double', .*\[slice\.type\]" "$out/s1.err" && pass "intake: a -D that leaves the slice is rejected" \
+       || fail "intake: -D 'T=long double': $(head -3 "$out/s1.err")"; }
 printf '#define T int\n' > "$out/inc.h"
 "$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -include reaches the frontend" || fail "intake: -include"
 # Options and inputs the frontend path does not take are refused, not dropped.
@@ -5067,13 +5398,14 @@ done
 # With a dependency file, the frontend still checks the C source: a
 # rejected program is reported as such, and no dependency file is
 # published.
-mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
+mkdir -p "$out/mdc"; cp "$s1/reject/long-double.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD long-double.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
+else grep -qF "[slice.type]" "$out/s1.err" && [ ! -e "$out/mdc/long-double.d" ] && [ ! -e "$out/mdc/long-double.o" ] \
   && pass "intake: -c -MD reports the slice rejection, publishes nothing" || fail "intake: -c -MD: $(head -3 "$out/s1.err")"; fi
-if (cd "$out/mdc" && "$cc" -c -save-temps float.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ -s "$out/mdc/float.i" ] \
-  && pass "intake: -c -save-temps keeps the .i and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
+rm -f "$out/mdc/long-double.o" "$out/mdc/long-double.s" "$out/mdc/long-double.i"
+if (cd "$out/mdc" && "$cc" -c -save-temps long-double.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
+else grep -qF "[slice.type]" "$out/s1.err" && [ -s "$out/mdc/long-double.i" ] && [ ! -e "$out/mdc/long-double.o" ] && [ ! -e "$out/mdc/long-double.s" ] \
+  && pass "intake: -c -save-temps keeps the .i, writes no object or assembly, and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then
   pass "intake: -c -MD of an in-slice program writes the object and publishes the dependency file"
@@ -5103,9 +5435,9 @@ done
   || { grep -q "'-U __has_builtin' is not supported" "$out/s1.err" && pass "intake: separate -U __has_builtin refused" \
        || fail "intake: separate -U message: $(head -3 "$out/s1.err")"; }
 # Same round: an unused helper of <math.h> is removed (accept/mathh.c), but
-# a used one is kept and checked: fpclassify's double helper is reported.
+# a used one is kept and checked: fpclassify's helper's body pragma is reported.
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
-  || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
+  || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 fi # intake
 
@@ -5181,6 +5513,436 @@ want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | pas
 if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
+
+# --- The completeness census (docs/COMPLETENESS.md) of emission's error
+#     branches (#717: row 5 named a check emit does not make and a theorem
+#     that does not exist, and the duplicate-definition branch had no row).
+#     Each `if H : COND then` of `X64.emit`, with its `.error` (any
+#     payload; comments and strings aside), has exactly one row, the one
+#     whose Branch column cites a name that resolves to COND's function's
+#     full name (a row's "`emit`'s Nth check" must be its place), and every
+#     name a row cites is a declaration (by its full name, namespaces
+#     tracked, or a suffix of one). The controls: the census without row
+#     5a; with row 5 in place of row 5a; with an unknown qualified name;
+#     with row 5 citing another `check` (`Cfg.check`); emit with a fourth
+#     branch, of another payload, which fails; emit with the code-model
+#     check called in its first guard, another check as that guard, or a
+#     conjunct added to it, each of which fails; a row citing a declaration
+#     that is commented out, which fails; and emit with `.error`
+#     in a comment and a string, which passes.
+IFS= read -r -d '' census_py <<'PY' || true
+import os, re, sys
+# argv: the repository, the census, and optionally emit's source (a control's).
+root, doc = sys.argv[1], open(sys.argv[2]).read()
+src = open(sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else os.path.join(root, "VerifiedCC/Backend/X64/Emit.lean")).read()
+# argv[4], a control's: one more Lean file whose declarations count.
+extra = sys.argv[4:5]
+body = re.search(r"^def emit \(.*?(?=^\S)", src, re.M | re.S)
+# emit's code, comments and string literals blanked (so that `.error` in
+# prose or a diagnostic is not a branch).
+def blank(t):
+    """T with its comments (block comments nested, as Lean's) and string
+    literals blanked, newlines kept."""
+    out, i, depth, n = [], 0, 0, len(t)
+    while i < n:
+        if t.startswith("/-", i):
+            depth += 1; out.append("  "); i += 2; continue
+        if depth:
+            if t.startswith("-/", i):
+                depth -= 1; out.append("  "); i += 2; continue
+            out.append("\n" if t[i] == "\n" else " "); i += 1; continue
+        if t.startswith("--", i):
+            j = t.find("\n", i); j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j; continue
+        m = re.match(r"'(?:\\.|[^\\'])'", t[i:]) if t[i] == "'" and (i == 0 or not (t[i - 1].isalnum() or t[i - 1] in "_'.")) else None
+        if m:
+            out.append(m[0]); i += len(m[0]); continue
+        if t[i] == '"':
+            j = i + 1
+            while j < n and t[j] != '"':
+                j += 2 if t[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(re.sub(r"[^\n]", " ", t[i:j])); i = j; continue
+        out.append(t[i]); i += 1
+    return "".join(out)
+code = blank(body[0] if body else "")
+# The branches: each `if H : COND then`, its `.error` in its else. Each
+# guard's function is the declaration its row must cite (in the Branch
+# column), by full name; a guard not listed here fails, to be added with
+# its row.
+GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
+          "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+# Each guard's callee as emit spells it: `check` as the projection
+# `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
+# emit's namespace); another `X.check` is not the first guard.
+SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
+         "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
+# And each guard's whole condition, as emit has it: a conjunct added to a
+# known guard is a branch the census does not describe.
+CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
+         "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
+conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
+errors = len(re.findall(r"\.error\b", code))
+rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
+bad = []
+if not conds or errors != len(conds) or len(rows) != errors:
+    bad.append(f"{len(rows)} census rows for emit, {errors} error branches, {len(conds)} guards")
+want = []
+for c in conds:
+    ws = [w for w in GUARDS if re.search(SPELL[w], c)]
+    if len(ws) == 1 and " ".join(c.split()) != CONDS[ws[0]]:
+        bad.append(f"the guard {c.strip()!r} is not the census's condition for {GUARDS[ws[0]]} ({CONDS[ws[0]]!r})")
+        ws = []
+    elif len(ws) != 1:
+        bad.append(f"the guard {c.strip()!r} is not one the census check knows (add it to GUARDS with its row)")
+    want.append(GUARDS[ws[0]] if len(ws) == 1 else None)
+# Declarations, by full name (namespace blocks tracked), and structure fields.
+decls = set()
+def lean_files():
+    for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", "Driver", ".lake/packages/lean-verified-asm"):
+        for dp, dns, fs in os.walk(os.path.join(root, d)):
+            dns[:] = [x for x in dns if x not in (".lake", "tests")]
+            yield from (os.path.join(dp, f) for f in fs if f.endswith(".lean"))
+    yield from extra
+for path in lean_files():
+    ns, struct = [], None
+    # Comments blanked (nested block comments too; their lines kept), so
+    # that a commented-out declaration is not one.
+    text = blank(open(path, encoding="utf-8", errors="replace").read())
+    for l in text.splitlines(keepends=True):
+        m = re.match(r"namespace ([\w.']+)\s*$", l)
+        if m:
+            ns.append(m[1]); continue
+        m = re.match(r"end ([\w.']+)\s*$", l)
+        if m and ns and ns[-1] == m[1]:
+            ns.pop(); continue
+        m = re.match(r"(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe) )*(def|theorem|abbrev|structure|inductive|class|opaque|axiom) ([\w.']+)", l)
+        if m:
+            full = ".".join(ns + [m[2]])
+            decls.add(full)
+            struct = full if m[1] in ("structure", "class") else None
+            continue
+        if struct and re.match(r"\S", l):
+            struct = None
+        m = re.match(r"  ([\w']+) :", l)
+        if struct and m:
+            decls.add(f"{struct}.{m[1]}")
+def resolve(n):
+    """The full names a cited name can denote: itself, or one it is a suffix of."""
+    return {d for d in decls if d == n or d.endswith("." + n)}
+cites = lambda t: re.findall(r"`([A-Za-z_][\w.']*)`", t)
+for r in rows:
+    for n in cites(r):
+        if not resolve(n):
+            bad.append(f"`{n}` names no declaration")
+# Each branch's declaration is cited in exactly one row's Branch column, and each row cites one branch's.
+hit = [[i for i, w in enumerate(want) if w and any(w in resolve(n) for n in cites(r.split(" | ")[2]))] for r in rows]
+for r, h in zip(rows, hit):
+    if len(h) != 1:
+        bad.append(f"row {r.split(' | ')[0][2:]} cites {len(h)} of emit's branches")
+for i, w in enumerate(want):
+    if w and sum(h == [i] for h in hit) != 1:
+        bad.append(f"the branch on {w} has {sum(h == [i] for h in hit)} rows")
+# A row that names its branch's place ("`emit`'s first check") names the
+# place the guard has in emit.
+ORD = ("first", "second", "third", "fourth", "fifth")
+for r, h in zip(rows, hit):
+    for o in re.findall(r"`emit`'s (\w+) check", r):
+        if len(h) == 1 and (o not in ORD or ORD.index(o) != h[0]):
+            bad.append(f"row {r.split(' | ')[0][2:]} calls its branch emit's {o} check; it is the {ORD[h[0]]}")
+# Row 5's correction (#717): the code-model check is named as not run,
+# and emit makes no call of it.
+if re.search(r"(?<![\w'])checkCodeModel(?![\w'])", code):
+    bad.append("emit calls the code-model check (checkCodeModel), which row 5 says is not run")
+if not any(r.startswith("| 5 |") and "`X86Asm.Program.checkCodeModel`, is not run" in r for r in rows):
+    bad.append("row 5 does not say that the code-model check (X86Asm.Program.checkCodeModel) is not run")
+print("; ".join(bad) if bad else f"{len(rows)} rows for {errors} branches")
+sys.exit(1 if bad else 0)
+PY
+mkdir -p "$out/census"; cdoc="$root/docs/COMPLETENESS.md"
+grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$cdoc" > "$out/census/no-5a.md"
+awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { sub(/^\| 5 /, "| 5a ", r5); print r5; next } { print }' "$cdoc" > "$out/census/dup-5.md"
+sed 's/`emitUnit_defNames`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
+sed 's/`Program.check` reports/`Cfg.check` reports/' "$cdoc" > "$out/census/other-check.md"
+sed 's/`X86Asm.Program.checkCodeModel`, is not run/`X86Asm.Program.checkCodeModel`, is run/' "$cdoc" > "$out/census/code-model.md"
+sed "s/\`emit\`'s first check/\`emit\`'s second check/" "$cdoc" > "$out/census/ordinal.md"
+# (UTF-8 mode, -X utf8, here and for the census itself: emit's source and
+# the controls are UTF-8 whatever the locale.)
+python3 -I -X utf8 - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" "$out/census/EmitCM.lean" "$out/census/EmitOther.lean" "$out/census/EmitConj.lean" "$out/census/Commented.lean" <<'PY' \
+  || fail "completeness: the census controls could not be generated"
+import sys
+s = open(sys.argv[1]).read()
+k = s.index("\ndef emit (")
+k = s.index("\n  let e := emitUnit o u alloc\n", k) + len("\n  let e := emitUnit o u alloc\n")
+open(sys.argv[2], "w").write(s[:k] + '  if hv : e.frames.length < 1000000 then\n' + s[k:].replace("\n\n", "\n  else .error (.internal \"validate\" \"too many frames\")\n\n", 1))
+open(sys.argv[3], "w").write(s[:k] + '  -- Each .error below is internal.\n  /- Outer /- inner -/ .error in a nested comment -/\n' + s[k:].replace('"a symbol is defined twice', '"(.error) a symbol is defined twice', 1))
+g = "  if h : e.asm.check.isEmpty = true then\n"
+assert s.count(g) == 1
+# A guard that also runs the code-model check (its structural-check proof
+# taken from the conjunction).
+assert s.count("checked := h,") == 1
+open(sys.argv[4], "w").write(s.replace(g, "  if h : e.asm.check.isEmpty = true ∧ (X86Asm.Program.checkCodeModel e.asm .nonPic).isEmpty = true then\n")
+                             .replace("checked := h,", "checked := h.1,"))
+# Another check of the program in the first guard's place (a textual
+# control: its proof term no longer has the type `checked` needs).
+open(sys.argv[5], "w").write(s.replace(g, "  if h : e.asm.commOrder.isEmpty = true then\n"))
+# A conjunct added to the first guard.
+open(sys.argv[6], "w").write(s.replace(g, "  if h : e.asm.check.isEmpty = true ∧ e.frames.length < 1000000 then\n").replace("checked := h,", "checked := h.1,"))
+open(sys.argv[7], "w").write("/-\ntheorem census_commented_out : True := trivial\n-/\n/- outer /- inner -/\ntheorem census_nested_out : True := trivial\n-/\n")
+PY
+sed 's/`emitUnit_defNames`/`census_commented_out`/' "$cdoc" > "$out/census/commented.md"
+sed 's/`emitUnit_defNames`/`census_nested_out`/' "$cdoc" > "$out/census/nested.md"
+census_ctl() { # DOC WANT [SRC [EXTRA]]: the check fails on DOC (emit's source SRC, one more Lean file EXTRA) with a message containing WANT
+  ! python3 -I -X utf8 -c "$census_py" "$root" "$1" "${3:-}" ${4:+"$4"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
+if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
+   && census_ctl "$out/census/dup-5.md" "has 2 rows" && census_ctl "$out/census/unknown.md" "names no declaration" \
+   && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
+   && census_ctl "$out/census/code-model.md" "code-model check" \
+   && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
+   && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
+   && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
+   && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
+   && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
+   && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
+else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
+
+# --- No test script names a hard-coded /var/tmp parent for its scratch,
+#     in place of the caller's $TMPDIR, where the caller's cleanup of its
+#     own $TMPDIR misses a tree a hard kill leaves (#649). A fallback to
+#     /var/tmp when TMPDIR is unset (the Lake area's and the tracker
+#     classics') is allowed. The control: planted scripts with each
+#     hard-coded form are found, and the forms that honour $TMPDIR are not.
+IFS= read -r -d '' scratch_py <<'PY' || true
+import ast, os, re, shlex, sys
+# argv: a directory to leave out (tests/out), then the trees to read.
+def vt_path(p):
+    p = re.sub(r"/+", "/", p)  # //var/tmp is /var/tmp on Linux
+    return p == "/var/tmp" or p.startswith("/var/tmp/")
+def sh_lines(text):
+    """Logical lines (backslash continuations joined, numbered by their
+    first line), comments removed (a # that starts a word outside quotes)."""
+    logical, start, acc = [], 1, ""
+    for n, raw in enumerate(text.split("\n"), 1):
+        if not acc:
+            start = n
+        if raw.endswith("\\"):
+            acc += raw[:-1] + " "
+        else:
+            logical.append((start, acc + raw)); acc = ""
+    for n, l in logical:
+        out, q, i = [], None, 0
+        while i < len(l):
+            c = l[i]
+            if q:
+                if c == "\\" and q == '"' and i + 1 < len(l):
+                    out.append(l[i:i + 2]); i += 2; continue
+                q = None if c == q else q
+            elif c in "'\"":
+                q = c
+            elif c == "\\" and i + 1 < len(l):
+                out.append(l[i:i + 2]); i += 2; continue
+            elif c == "#" and (i == 0 or l[i - 1] in " \t;|&("):
+                break
+            out.append(c); i += 1
+        yield n, "".join(out)
+def sh_bad(line):
+    """Whether a mktemp command of LINE names a directory under /var/tmp
+    itself (an operand, or -p/--tmpdir's), or one whose fallback is
+    /var/tmp under a variable other than TMPDIR."""
+    if not re.search(r"\bmktemp\b", line):
+        return False
+    lx = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lx.whitespace_split, lx.commenters = True, ""
+    try:
+        toks = list(lx)
+    except ValueError:
+        return False  # not a shell line (unbalanced quotes: a heredoc's text, such as this one's)
+    # mktemp counts in command position only: at the start, after shell
+    # punctuation, or after assignments (`VAR=value mktemp`, `x=$(mktemp`).
+    cmd, cmdpos, local_tmp = False, True, False
+    for t in toks:
+        if t and all(c in "();<>|&" for c in t):
+            cmd, cmdpos, local_tmp = False, True, False
+            continue
+        if not cmd and cmdpos and (t == "mktemp" or t.endswith("/mktemp")):
+            if local_tmp:
+                return True
+            cmd = True
+            continue
+        if not cmd:
+            if cmdpos and t in ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "exec", "command", "env"):
+                continue
+            if cmdpos and re.match(r"\w+=", t):
+                # A command-local TMPDIR=/var/tmp in place of the caller's.
+                local_tmp = local_tmp or (t.startswith("TMPDIR=") and vt_path(t[len("TMPDIR="):]))
+            else:
+                cmdpos = False
+            continue
+        if cmd:
+            # -p's operand, joined or in an option bundle (-dp/var/tmp).
+            m = re.match(r"-[a-zA-Z]*p(.+)", t) if not t.startswith("--") else None
+            if t.startswith("--tmpdir=") and len(t) > len("--tmpdir="):
+                t = t[len("--tmpdir="):]
+            elif m:
+                t = m[1]
+            m = re.match(r"\$\{(\w+):?-([^}]*)\}", t)
+            if vt_path(t) or (m and m[1] != "TMPDIR" and vt_path(m[2])):
+                return True
+    return False
+TEMP = {"mkdtemp": 2, "mkstemp": 2, "TemporaryDirectory": 2, "NamedTemporaryFile": 6, "TemporaryFile": 6, "SpooledTemporaryFile": 7}
+def py_hits(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as e:
+        return [f"unparsed ({e.msg})"]
+    hits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+        if name not in TEMP:
+            continue
+        vals = [k.value for k in node.keywords if k.arg == "dir"]
+        if len(node.args) > TEMP[name]:
+            vals.append(node.args[TEMP[name]])
+        for v in vals:
+            # A fallback, `os.environ.get(VAR) or "/var/tmp"` or
+            # `os.environ.get(VAR, "/var/tmp")`, is exempt only under TMPDIR.
+            if isinstance(v, ast.BoolOp) and isinstance(v.op, ast.Or) and len(v.values) == 2:
+                g, v = v.values
+            elif isinstance(v, ast.Call) and len(v.args) == 2:
+                g, v = v, v.args[1]
+            else:
+                g = None
+            if g is not None:
+                # os.environ.get or os.getenv, of TMPDIR (another mapping's .get is not).
+                gf = g.func if isinstance(g, ast.Call) else None
+                env = isinstance(gf, ast.Attribute) and (
+                    (gf.attr == "get" and isinstance(gf.value, ast.Attribute) and gf.value.attr == "environ"
+                     and isinstance(gf.value.value, ast.Name) and gf.value.value.id == "os")
+                    or (gf.attr == "getenv" and isinstance(gf.value, ast.Name) and gf.value.id == "os"))
+                tmpdir = env and g.args and isinstance(g.args[0], ast.Constant) and g.args[0].value == "TMPDIR"
+                if tmpdir:
+                    continue
+            if isinstance(v, ast.Constant) and isinstance(v.value, (str, bytes)):
+                p = v.value.decode("utf-8", "replace") if isinstance(v.value, bytes) else v.value
+                if vt_path(p.rstrip("/") or "/"):
+                    hits.append(node.lineno)
+    return hits
+skip, bad = os.path.realpath(sys.argv[1]), []
+def unread(e):
+    sys.exit(f"scratch: cannot read {e.filename}: {e.strerror}")
+for top in sys.argv[2:]:
+    for dp, dns, fs in os.walk(top, onerror=unread):
+        dns[:] = [d for d in dns if os.path.realpath(os.path.join(dp, d)) != skip]
+        for f in fs:
+            path = os.path.join(dp, f)
+            if f.endswith(".sh"):
+                text = open(path, encoding="utf-8", errors="replace").read()
+                bad += [f"{path}:{n}" for n, l in sh_lines(text) if sh_bad(l)]
+            elif f.endswith(".py"):
+                bad += [f"{path}:{n}" for n in py_hits(open(path, encoding="utf-8", errors="replace").read())]
+print(" ".join(sorted(bad)))
+PY
+mkdir -p "$out/scratch-lint"
+# The planted lines are made from vt, so that this file has none. Found:
+# an operand, a call continued onto the next line, -p's operand before
+# shell punctuation, a fallback under another variable, a command-local
+# TMPDIR=/var/tmp (after env too), -p in an option bundle, mktemp after
+# `if`, //var/tmp; in Python a
+# keyword dir=, one over two lines, one after a nested call, a bytes path
+# and a positional directory. Not found: the TMPDIR fallback (with a
+# comment naming /var/tmp), a sibling of /var/tmp, another command
+# on the line naming it, and mktemp as another command's argument; in
+# Python, os.getenv's TMPDIR fallback (another mapping's .get is found).
+vt=/var/tmp
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\ng=$(TMPDIR=%s mktemp -d)\nmktemp -dp%s x.XXXXXX\nif mktemp -d -p %s; then :; fi\nenv TMPDIR=%s mktemp -d\nmktemp -d -p /%s\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\ni = tempfile.TemporaryFile(dir="%s")\nj = tempfile.SpooledTemporaryFile(0, "w+b", -1, None, None, None, None, "%s")\nimport os\nk = tempfile.mkdtemp(dir=os.environ.get("TEMP") or "%s")\nl = tempfile.mkdtemp(dir=os.environ.get("TEMP", "%s"))\ncfg = {}\nm = tempfile.mkdtemp(dir=cfg.get("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
+printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\nprintf "%%s\\n" mktemp %s\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
+printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\nf = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "%s"))\ng = tempfile.mkdtemp(dir=os.getenv("TMPDIR", "%s"))\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.py"
+ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
+sl=$out/scratch-lint
+want_ctl="$sl/bad.py:11 $sl/bad.py:12 $sl/bad.py:14 $sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.py:8 $sl/bad.py:9 $sl/bad.sh:1 $sl/bad.sh:10 $sl/bad.sh:11 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6 $sl/bad.sh:7 $sl/bad.sh:8 $sl/bad.sh:9"
+found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
+if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
+  pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
+else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl; want $want_ctl)"; fi
+# A directory the scan cannot read is the scan's failure, not skipped.
+mkdir -p "$out/scratch-ur/sub"; chmod 000 "$out/scratch-ur/sub"
+if [ -r "$out/scratch-ur/sub" ]; then echo "SKIP scratch: the unreadable-directory control needs a user that permissions bind (not root)"
+elif ur=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-ur" 2>&1); then fail "scratch: an unreadable directory is skipped silently: $ur"
+else case $ur in *"cannot read $out/scratch-ur/sub"*) pass "scratch: a directory the scan cannot read fails it" ;;
+  *) fail "scratch: an unreadable directory: $ur" ;; esac; fi
+chmod 700 "$out/scratch-ur/sub"
+# The lake area's scratch (lake_scratch) is made under the caller's
+# TMPDIR, given relative, as an absolute path.
+mkdir -p "$out/lake-tmp" "$out/lake-cdpath/lake-tmp"
+if ls_dir=$(cd "$out" && TMPDIR=lake-tmp CDPATH=$out/lake-cdpath && lake_scratch && printf '%s' "$lake_dir") \
+   && [ "${ls_dir%/vcc-lake.*}" = "$(realpath "$out/lake-tmp")" ] && [ -d "$ls_dir" ]; then
+  pass "lake: the scratch directory is made under TMPDIR (relative here, with a CDPATH that has another lake-tmp), as an absolute path"
+else fail "lake: the scratch directory under TMPDIR=lake-tmp: ${ls_dir:-none}"; fi
+
+# --- The sub-harness wrapper (sub_harness) fails a harness that exits 0
+#     without its completion trailer (#649): one that ran nothing, one
+#     that stopped early, one whose trailer miscounts; and passes a
+#     finished one, SKIPs only included. Each case runs in a subshell
+#     with its own counts.
+mkdir -p "$out/sub-harness"
+sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an empty file), exit RC;
+  # WANT is "PASSES FAILS REPLAYED": what it adds to the counts, and how many lines it prints
+  local name=$1 rc=$2 want=$3 got; shift 3
+  if [ "${1-}" = --missing ]; then rm -f "$out/sub-harness/$name.log"; shift
+  elif [ "${1-}" = --raw ]; then printf "$2" > "$out/sub-harness/$name.log"; shift 2
+  elif [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
+  got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
+        echo "$passes $fails $(grep -acE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
+  # The replay is exactly the log's result lines, in order, as grep -a gives them: no other line of it.
+  { grep -av '^FAIL case ' "$out/sub-harness/$name.out" || :; } | cmp -s - <(grep -aE '^(PASS|FAIL|SKIP) ' "$out/sub-harness/$name.log" 2>/dev/null) || got="$got (replay differs)"
+  if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
+  else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
+}
+sh_case "an empty exit 0" 0 "0 1 0"
+sh_case "an exit 0 with results but no trailer (stopped early)" 0 "2 1 2" "PASS fake: a" "PASS fake: b"
+sh_case "a trailer that miscounts" 0 "2 1 2" "PASS fake: a" "PASS fake: b" "fake: 3 results"
+sh_case "a trailer of 0 results" 0 "0 1 0" "fake: 0 results"
+sh_case "a trailer that is not the last line" 0 "1 1 1" "PASS fake: a" "fake: 1 results" "more"
+sh_case "a finished harness" 0 "1 0 2" "PASS fake: a" "# note" "SKIP fake: b" "fake: 2 results"
+sh_case "a finished harness of SKIPs only" 0 "0 0 1" "SKIP fake: a" "fake: 1 results"
+sh_case "a failing finished harness" 1 "1 1 2" "PASS fake: a" "FAIL fake: b" "fake: 2 results"
+sh_case "a crash with no FAIL line" 2 "1 1 1" "PASS fake: a" "fake: 1 results"
+sh_case "a missing log" 0 "0 1 0" --missing
+sh_case "results in mixed order" 1 "2 1 4" "SKIP fake: a" "PASS fake: b" "FAIL fake: c" "PASS fake: d" "fake: 4 results"
+sh_case "a trailer with no final newline" 0 "1 1 1" --raw 'PASS fake: a\nfake: 1 results'
+sh_case "a trailer with a NUL in it" 0 "1 1 1" --raw 'PASS fake: a\nfake: 1 res\0ults\n'
+sh_case "a NUL inside a result line" 0 "1 0 1" --raw 'PASS fake: a\0b\nfake: 1 results\n'
+sh_case "a binary diagnostic between results" 0 "1 0 2" --raw 'PASS fake: a\n\0diag\nSKIP fake: b\nfake: 2 results\n'
+# A log that passes the file checks but cannot be read (grep's status 2,
+# stubbed for that file) fails, with nothing counted from it.
+printf '%s\n' "PASS fake: a" "fake: 1 results" > "$out/sub-harness/read-error.log"
+sh_got=$(passes=0 fails=0
+  grep() { [ "${*: -1}" = "$out/sub-harness/read-error.log" ] && return 2; command grep "$@"; }
+  sub_harness "case read-error" fake "$out/sub-harness/read-error.log" 0 > "$out/sub-harness/read-error.out"; echo "$passes $fails")
+if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
+then pass "sub_harness: a log whose read fails after the file checks is a failure"
+else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
+# Each of the six sub-harnesses' runs is checked by sub_harness with its
+# trailer name, on the next line, and its log is not read otherwise.
+if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
+        "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
+        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+for prog, (name, log) in want.items():
+    m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
+    assert m and t.count(f'"$out/{log}"') == 2, prog
+PY
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 fi # scripts
 
 if area scripts; then
@@ -5204,11 +5966,7 @@ printf 'M.A a.one\n' > "$out/mt/scripts/main-proved.txt"
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?
-grep -E '^(PASS|FAIL) ' "$out/mutation-check-test.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
-if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
-  fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+sub_harness "mutation-check unit tests" mutation-check "$out/mutation-check-test.log" "$mrc"
 # The report step of scripts/daily-main.sh, the daily full run of main.
 python3 -I "$root/tests/daily_main_test.py" > "$out/daily-main-test.log" 2>&1; drc=$?
 grep -E '^(PASS|FAIL) ' "$out/daily-main-test.log"
@@ -5238,11 +5996,7 @@ fi # scripts
 if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
-grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
-if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
-  fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
+sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
 fi # tracker
 
 if area theorems; then
@@ -5276,7 +6030,7 @@ for r in rows:
     if len(ps) < 2:
         continue
     r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5300,7 +6054,7 @@ for r in rows:
         sys.exit("theorems: more proved rows than shared modules to misname as their ast")
     m = others.pop(0)
     r = dict(r, ast=f"TrackerTheorems/{m}.lean")
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns, mod = r["namespace"], f"TrackerTheorems.{m}"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5317,7 +6071,7 @@ for r in rows:
     if len(r.get("proofs", [])) != 2:
         continue
     r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p, t in zip(r["statements"], r["proofs"], templates):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5386,16 +6140,48 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
 else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
+# A classic that is no bench workload is one source of this repository,
+# with nothing else that would change the unit: a row with defines, two
+# sources, another record or kind, or a path out of the repository is
+# refused.
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+base = {"name": "p", "title": "t", "kind": "classic", "record": "repo", "root": "scripts/tracker/classics",
+        "srcs": ["p.c"], "link": True, "run": True}
+def refused(p):
+    try:
+        ta.repo_source("p", p)
+    except ta.InputError:
+        return True
+    return False
+ok = ta.repo_source("p", base) == "scripts/tracker/classics/p.c"
+# An empty list of build settings adds nothing.
+ok = ok and ta.repo_source("p", dict(base, defs=[], incs=[], repo_incs=[], repo_srcs=[], libs=[], gen=[])) \
+    == "scripts/tracker/classics/p.c"
+# A name beginning with two dots is in the repository.
+ok = ok and ta.repo_source("p", dict(base, root=".", srcs=["..x/p.c"])) == "..x/p.c"
+# What only its run is given does not change the unit: wc's row has stdin.
+ok = ok and ta.repo_source("p", dict(base, args=["x"], stdin="i.txt", unset_env=["E"], inputs=["d"])) \
+    == "scripts/tracker/classics/p.c"
+progs = {p["name"]: p for p in ta.tomlsubset.loads(open(ta.PROGRAMS, encoding="utf-8").read())["program"]}
+ok = ok and ta.repo_source("wc", progs["wc"]) == os.path.normpath(os.path.join(progs["wc"]["root"], progs["wc"]["srcs"][0]))
+for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
+            {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}, {"kind": "software"}):
+    ok = ok and refused(dict(base, **bad))
+sys.exit(0 if ok else 1)
+PY
+then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
+else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
 fi # theorems
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
-grep -E '^(PASS|FAIL) ' "$out/link-image.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/link-image.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
-if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
-  fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
+sub_harness "link-image tests" link-image "$out/link-image.log" "$lrc"
 fi # link-image
 
 if area unwind; then
@@ -5524,6 +6310,15 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
 fi # emit
 
+if area lines; then
+# --- The line rows (tests/lines/run.sh, M11 D1b2): the rows of
+#     vcc-line-rows' assembly, assembled by GNU as and decoded, compared
+#     with gcc -g's; the placeholder and the file table.
+#     Its last line is its trailer, "lines: N results" (sub_harness).
+"$root/tests/lines/run.sh" > "$out/lines.log" 2>&1; lrc=$?
+sub_harness "lines tests" lines "$out/lines.log" "$lrc"
+fi # lines
+
 if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a
 #     C program compiled with it, run (tests/regalloc-corpus.sh).
@@ -5537,11 +6332,7 @@ fi # regalloc
 if area bench; then
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
-grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/bench-smoke.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
-if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
-  fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
+sub_harness "bench smoke tests" bench "$out/bench-smoke.log" "$brc"
 fi # bench
 
 if area workflows; then
@@ -5652,7 +6443,9 @@ if area lake; then
 #     under an unmodified Lake; Lake links it (its bundled clang with lld)
 #     into a lean_exe, which runs and checks the results; --check-image
 #     refuses its lazy link and passes its -z now link (#244). The package's
-#     Lean files are written here, under /var/tmp, from the heredocs below:
+#     Lean files are written here, under $TMPDIR (default /var/tmp; #649:
+#     a hard kill leaves the tree where the caller's cleanup of its own
+#     $TMPDIR reaches it), from the heredocs below:
 #     the repository tracks no Lean file with the FFI attribute
 #     (scripts/audit_source.py). The C file is scalar-only: it includes no
 #     lean.h, which lean-cc refuses today (docs/DRIVER.md).
@@ -5809,13 +6602,14 @@ EOF
   if [ "$r" -eq 0 ] && [ -s "$lk/interim.o" ]
   then pass "lake: the exact leanc set (${interim[*]}) accepted"; else fail "lake: the exact leanc set (exit $r): $(head -1 "$lk/one.err")"; fi
   # The compiler the lakefile names: a launcher of lean-cc, which records
-  # the arguments Lake passes (one a line), lean-cc's diagnostics and its
+  # the arguments Lake passes (each ended by a NUL, as a path may hold a
+  # newline), lean-cc's diagnostics and its
   # exit status (cc.args, cc.err, cc.rc), with a revision line, so that
   # the digest test below can change its bytes and keep its size and
   # time. It is the file the lakefile traces.
   local launcher="$lk/bin/lean-cc" ccl="$lk/cc"
   {
-    printf '#!/bin/sh\n# revision 1\nprintf "%%s\\n" "$@" > %s\n' "$(sh_word "$ccl.args")"
+    printf '#!/bin/sh\n# revision 1\nprintf "%%s\\000" "$@" > %s\n' "$(sh_word "$ccl.args")"
     printf '%s "$@" 2> %s\nrc=$?\n' "$(sh_word "$cc")" "$(sh_word "$ccl.err")"
     printf 'cat %s >&2\necho "$rc" > %s\nexit "$rc"\n' "$(sh_word "$ccl.err")" "$(sh_word "$ccl.rc")"
   } > "$launcher" && chmod +x "$launcher" || { fail "lake: cannot write the compiler launcher"; return; }
@@ -5823,10 +6617,12 @@ EOF
   args_are() {
     python3 -I - "$ccl.args" "$fxo" "$src" "$@" <<'PY'
 import os, sys
-got = open(sys.argv[1]).read().split("\n")[:-1]
+raw = open(sys.argv[1], "rb").read()
+# Every argument NUL-ended: a truncated last one is a failure.
+got = [os.fsdecode(a) for a in raw.split(b"\0")[:-1]] if raw.endswith(b"\0") else None
 fxo, src, want = sys.argv[2], sys.argv[3], sys.argv[4:]
 same = lambda a, b: os.path.abspath(a) == os.path.abspath(b) or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
-ok = len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
+ok = got is not None and len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
 ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirname(got[2])) == os.path.realpath(os.path.dirname(fxo))
 sys.exit(0 if ok and same(got[3], src) else 1)
 PY
@@ -5885,9 +6681,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-5: fields 8
+  # records the PIC level and the hidden visibility (vcc-unit-6: fields 8
   # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-5\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-6\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then
@@ -5896,7 +6692,7 @@ EOF
     lake_bg "$lk/pkg/.lake/build/bin/lakefx" > "$lk/got.txt"; run_rc=$?
     if [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got.txt" && args_are "${inc[@]}" "${interim[@]}"; then
       pass "lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes"
-    else fail "lake: the package (exit $run_rc; stdout $(od -c "$lk/got.txt" | head -2 | tr -s ' \n' ' '); lean-cc got: $(tr '\n' ' ' < "$ccl.args" 2>&1))"; fi
+    else fail "lake: the package (exit $run_rc; stdout $(od -c "$lk/got.txt" | head -2 | tr -s ' \n' ' '); lean-cc got: $(tr '\0' ' ' < "$ccl.args" 2>&1))"; fi
   fi
   # Unchanged, nothing is rebuilt: Lake finds every target up to date.
   lake_run lake --no-build build > "$lk/b2.log" 2>&1; r=$?
@@ -5978,8 +6774,8 @@ EOF
   lake_link=()
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
-elif ! lake_dir=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) || [ ! -d "$lake_dir" ]; then
-  fail "lake: cannot make a scratch directory under /var/tmp"
+elif ! lake_scratch; then
+  fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
 else
   # The scratch directory goes however the area ends, a hangup, an
   # interrupt or a termination included, unless VCC_KEEP_LAKE asks to keep
@@ -6003,7 +6799,11 @@ else
   trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
   # A shell exit inside the area (set -u, say) removes it too.
   trap 'lake_clean' EXIT
-  lake_area "$lake_dir"
+  # Lake's compiler launcher and the executable it links run from the
+  # scratch directory: a probe first, under the traps.
+  if ! { printf '#!/bin/sh\nexit 0\n' > "$lake_dir/exec-probe" && chmod +x "$lake_dir/exec-probe" && "$lake_dir/exec-probe"; } 2>/dev/null; then
+    fail "lake: a program cannot run from the scratch directory under ${TMPDIR:-/var/tmp} (a noexec mount?); the area needs one that can"
+  else lake_area "$lake_dir"; fi
   trap - HUP INT TERM EXIT
   lake_clean
 fi
@@ -6015,11 +6815,7 @@ fi # lake
 for h in difftest abi; do
   area "$h" || continue
   "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
-  grep -E '^(PASS|FAIL|SKIP) ' "$out/$h-quick.log"
-  passes=$((passes + $(grep -c '^PASS ' "$out/$h-quick.log")))
-  fails=$((fails + $(grep -c '^FAIL ' "$out/$h-quick.log")))
-  if [ "$hrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$h-quick.log"; then
-    fail "$h quick mode exited $hrc: $(tail -3 "$out/$h-quick.log")"; fi
+  sub_harness "$h quick mode" "$h" "$out/$h-quick.log" "$hrc"
 done
 
 echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"

@@ -48,7 +48,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
   | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
   | wait stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
-    by_cases hc : ContractOK L E log m.sharedView stk (.exit 0 [])
+    by_cases hc : ContractOK L E log m stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
@@ -132,6 +132,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
         | vlaBound | vlaAlloc => exact hc.elim
+        | initHold => exact ⟨_, _, .initHoldV⟩
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩
@@ -264,6 +265,25 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             cases hblk'
             exact ⟨_, _, .initString (q := .mk (.int ek) qs al) hsub hsty rfl hnv hva hc hn hblk hal
               (by rw [hU.target]; simp only [unitSize]; rw [← hsz'] at hle; simpa [ctxOf, hU.target] using hle)⟩
+      | initSlots b ty slots k =>
+        cases slots with
+        | nil => exact ⟨_, _, .initSlotsNil⟩
+        | cons sl rest =>
+          cases sl with
+          | step st => exact ⟨_, _, .initSlotsStep⟩
+          | held path e v fp =>
+            obtain ⟨hsl, -, -⟩ := hk
+            obtain ⟨h₁, -⟩ := hsl _ (List.mem_cons_self ..)
+            cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
+            · rename_i off sty hsub
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+            · cases h₁
+            · rename_i off sty hsub
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (param_notComp (by
+                  simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+            · cases h₁
     | «break» =>
       obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩

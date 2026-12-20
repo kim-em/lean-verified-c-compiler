@@ -271,9 +271,8 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
         (sized (grow ((Frame.ofFunc f (E.al f)).size - 8)) ++
           sized ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.saves.flatMap
               (fun (r, o) => stRsp ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.rspOff o) r) ++
-            (f.params.zip argRegs).flatMap (fun ((w, v), r) =>
-              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx.stV v .rax) ++
-            (f.params.drop argRegs.length).zipIdx.flatMap (fun ((w, v), j) =>
+            (paramSrcs f.params f.pflt).flatMap (paramMove (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx) ++
+            (stackParams f.params f.pflt).zipIdx.flatMap (fun ((w, v), j) =>
               stackParamMove (sctxOf (E.opts u) (E.fns u) fi f (E.al f)).toFCtx w v
                 ((sctxOf (E.opts u) (E.fns u) fi f (E.al f)).fr.size + 8 * j)) ++
             jumpTo (blockLabel (E.opts u) fi f.entry) ++
@@ -354,38 +353,67 @@ theorem argsIn_congr {ρ ρ' : Mx.Regs} :
     ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
       argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
 
-/-- The arguments of the widths of the parameters, in the registers:
-each register's low bits. -/
-def entryArgs (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)) : List C.AbiVal :=
-  ((ps.map (·.1.n)).zip xs).map fun (w, x) => .mk w (x.setWidth w)
+/-- The arguments of the widths and classes `fl` of the parameters, from
+their registers' values `xs` (`inXs`): each value's low bits. -/
+def entryArgs : List (Bits × Mx.VReg) → List Bool → List (BitVec 64) → List C.AbiVal
+  | p :: ps, b :: fl, x :: xs => Mx.abiOf b p.1 (x.setWidth p.1.n) :: entryArgs ps fl xs
+  | _, _, _ => []
 
 theorem argsIn_entry (d : Mx.VReg → BitVec 64) :
-    ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), (ps.map (·.2)).Nodup → ps.length ≤ xs.length →
-      Mx.ArgsIn ps (entryArgs ps xs) (entryRegs ps xs d)
-  | [], xs, _, _ => by cases xs <;> trivial
-  | _ :: _, [], _, hl => by simp at hl
-  | (w, q) :: ps, y :: xs, hn, hl => by
-    rw [List.map_cons, List.nodup_cons] at hn
-    refine ⟨rfl, ?_, argsIn_congr ps _ (fun p hp => ?_) (argsIn_entry d ps xs hn.2 (by simp at hl; omega))⟩
-    · show Mx.low w (entryRegs ((w, q) :: ps) (y :: xs) d q) = y.setWidth w.n
-      simp only [entryRegs, ↓reduceIte, low_zext]; rfl
-    · have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
-      simp only [entryRegs, if_neg hne]
-
-/-- The arguments `entryArgs` fit INTEGER parameters (`fl`, the
-parameters' classes, all `false`). -/
-theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)),
-    fl.all (!·) = true → fl.length = ps.length → ps.length ≤ xs.length →
-    Mx.argsFit ps fl (entryArgs ps xs) = true
-  | [], [], xs, _, _, _ => by cases xs <;> rfl
-  | [], _ :: _, _, _, hl1, _ => by simp at hl1
+    ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)), (ps.map (·.2)).Nodup →
+      fl.length = ps.length → ps.length ≤ xs.length →
+      Mx.ArgsIn ps (entryArgs ps fl xs) (entryRegs ps xs d)
+  | [], fl, xs, _, _, _ => by cases fl <;> cases xs <;> trivial
   | _ :: _, [], _, _, hl1, _ => by simp at hl1
   | _ :: _, _ :: _, [], _, _, hl => by simp at hl
-  | (w, q) :: ps, b :: fl, y :: xs, hf, hl1, hl => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hf
-    obtain ⟨rfl, hf⟩ := hf
-    have := argsFit_entry ps fl xs hf (by simpa using hl1) (by simp at hl; omega)
-    simpa [entryArgs, Mx.argsFit] using this
+  | (w, q) :: ps, b :: fl, y :: xs, hn, hl1, hl => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    have ih := argsIn_entry d ps fl xs hn.2 (by simpa using hl1) (by simp at hl; omega)
+    have hc : ∀ p ∈ ps, entryRegs ((w, q) :: ps) (y :: xs) d p.2 = entryRegs ps xs d p.2 := fun p hp => by
+      have hne : p.2 ≠ q := fun h => hn.1 (h ▸ List.mem_map.mpr ⟨p, hp, rfl⟩)
+      simp only [entryRegs, if_neg hne]
+    have hq : Mx.low w (entryRegs ((w, q) :: ps) (y :: xs) d q) = y.setWidth w.n := by
+      simp only [entryRegs, ↓reduceIte, low_zext]; rfl
+    cases b
+    · exact ⟨rfl, hq, argsIn_congr ps _ hc ih⟩
+    · exact ⟨rfl, hq, argsIn_congr ps _ hc ih⟩
+
+/-- The arguments `entryArgs` fit the parameters, of their classes `fl`. -/
+theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)),
+    fl.length = ps.length → ps.length ≤ xs.length →
+    Mx.argsFit ps fl (entryArgs ps fl xs) = true
+  | [], [], xs, _, _ => by cases xs <;> rfl
+  | [], _ :: _, _, hl1, _ => by simp at hl1
+  | _ :: _, [], _, hl1, _ => by simp at hl1
+  | _ :: _, _ :: _, [], _, hl => by simp at hl
+  | (w, q) :: ps, b :: fl, y :: xs, hl1, hl => by
+    have := argsFit_entry ps fl xs (by simpa using hl1) (by simp at hl; omega)
+    cases b <;> simpa [entryArgs, Mx.argsFit, Mx.abiOf] using this
+
+theorem entryArgs_get : ∀ {ps : List (Bits × Mx.VReg)} {fl : List Bool} {xs : List (BitVec 64)} {i : Nat}
+    {v : C.AbiVal}, (entryArgs ps fl xs)[i]? = some v →
+      ∃ p b x, ps[i]? = some p ∧ fl[i]? = some b ∧ xs[i]? = some x ∧ v = Mx.abiOf b p.1 (x.setWidth p.1.n)
+  | [], _, _, _, _, h => by simp [entryArgs] at h
+  | _ :: _, [], _, _, _, h => by simp [entryArgs] at h
+  | _ :: _, _ :: _, [], _, _, h => by simp [entryArgs] at h
+  | p :: ps, b :: fl, x :: xs, 0, v, h => by
+    simp only [entryArgs, List.getElem?_cons_zero, Option.some.injEq] at h
+    exact ⟨p, b, x, rfl, rfl, rfl, h.symm⟩
+  | _ :: ps, _ :: fl, _ :: xs, i + 1, v, h => by
+    simp only [entryArgs, List.getElem?_cons_succ] at h
+    exact entryArgs_get (ps := ps) (fl := fl) (xs := xs) h
+
+/-- The classes of `entryArgs` are the parameters'. -/
+theorem clsOf_entryArgs : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)),
+    fl.length = ps.length → ps.length ≤ xs.length → AbiClassify.clsOf (entryArgs ps fl xs) = fl
+  | [], [], _, _, _ => by cases ‹List (BitVec 64)› <;> rfl
+  | [], _ :: _, _, hl1, _ => by simp at hl1
+  | _ :: _, [], _, hl1, _ => by simp at hl1
+  | _ :: _, _ :: _, [], _, hl => by simp at hl
+  | (w, q) :: ps, b :: fl, y :: xs, hl1, hl => by
+    have := clsOf_entryArgs ps fl xs (by simpa using hl1) (by simp at hl; omega)
+    simp only [AbiClassify.clsOf, entryArgs, List.map_cons] at this ⊢
+    rw [this]; cases b <;> rfl
 
 theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argRegs[j]? = some R →
     (X64.argRegs r)[j]? = some (r.get64 R)
@@ -394,18 +422,6 @@ theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argReg
   | j + 6, R, h => by simp [Backend.X64.argRegs] at h
 
 /-! ## `callIn` -/
-
-theorem entryArgs_get : ∀ {ps : List (Bits × Mx.VReg)} {xs : List (BitVec 64)} {i : Nat} {v : C.AbiVal},
-    (entryArgs ps xs)[i]? = some v →
-      ∃ p x, ps[i]? = some p ∧ xs[i]? = some x ∧ v = .mk p.1.n (x.setWidth p.1.n)
-  | [], _, _, _, h => by simp [entryArgs] at h
-  | _ :: _, [], _, _, h => by simp [entryArgs] at h
-  | p :: ps, x :: xs, 0, v, h => by
-    simp only [entryArgs, List.map_cons, List.zip_cons_cons, List.getElem?_cons_zero, Option.some.injEq] at h
-    exact ⟨p, x, rfl, rfl, h.symm⟩
-  | _ :: ps, _ :: xs, i + 1, v, h => by
-    simp only [entryArgs, List.map_cons, List.zip_cons_cons, List.getElem?_cons_succ] at h
-    exact entryArgs_get (ps := ps) (xs := xs) h
 
 theorem argRegs_argGpr (d : MachineData) : ∀ (i : Nat) (x : BitVec 64), (X64.argRegs d.regs)[i]? = some x →
     AbiClassify.argGpr d i = x.toNat
@@ -423,83 +439,112 @@ def stackIn (d : MachineData) (top : Nat) (w : Bits) (j : Nat) : Option (BitVec 
     (Abi.memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * j) w.bytes).map Mx.ofBytes
   else none
 
-/-- A call in's argument at zero-based index `i`, of width `w`: the
-argument register at zero-based index `i` (`i = 0` is `rdi`), or, from
-`i = 6`, the stack argument at zero-based index `i - 6` (`[rsp + 8]`
-first) if readable. -/
-def inVal (d : MachineData) (top : Nat) (i : Nat) (w : Bits) : Option (BitVec 64) :=
-  if i < 6 then (X64.argRegs d.regs)[i]? else stackIn d top w (i - 6)
+/-- A call in's argument `i` of width `w`, of the classes `fl`: its
+register (`argSrcs`) read in `d` (`srcVal`), or for an INTEGER one past
+the sixth, with `g` INTEGER ones before it, stack argument `g - 6` if
+readable. Meant for classes that fit (`regsFit`, at most eight SSE):
+every SSE argument then has a register (`inVal_sse`), and the stack
+fallback is reached by INTEGER ones only; past an eighth SSE one it
+would read a stack word, a case the call-in proof excludes. -/
+def inVal (fl : List Bool) (d : MachineData) (top : Nat) (i : Nat) (w : Bits) : Option (BitVec 64) :=
+  match (argSrcs fl)[i]? with
+  | some (some q) => some (srcVal d q)
+  | _ => stackIn d top w ((fl.take i).count false - 6)
 
-/-- The arguments of a call in to parameters `ps`: each the low bits of
-its slot at the parameter's width, or `unread` where the slot is not
-readable. -/
-def inArgs (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) : List C.AbiVal :=
-  ps.zipIdx.map fun (p, i) => match inVal d top i p.1 with
-    | some x => .mk p.1.n (x.setWidth p.1.n)
-    | none => .unread false p.1.n
+/-- The arguments of a call in to parameters `ps` of classes `fl`: each
+the low bits of its slot at the parameter's width, of its class, or
+`unread` where the slot is not readable (`inVal`; for classes that fit,
+`regsFit`). -/
+def inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat) : List C.AbiVal :=
+  (ps.zip fl).zipIdx.map fun ((p, b), i) => match inVal fl d top i p.1 with
+    | some x => Mx.abiOf b p.1 (x.setWidth p.1.n)
+    | none => .unread b p.1.n
 
 /-- The 64-bit values of a call in to parameters `ps` (`inVal`), with
 zero as a placeholder for an unreadable slot, which the call does not
 pass: there the event has `unread` (`inArgs`) and the simulation takes
 `envWrong` before any entry is built. Only when every slot is readable
 are these the entry's values (`inArgs_eq`). -/
-def inXs (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) : List (BitVec 64) :=
-  ps.zipIdx.map fun (p, i) => (inVal d top i p.1).getD 0
+def inXs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat) : List (BitVec 64) :=
+  ps.zipIdx.map fun (p, i) => (inVal fl d top i p.1).getD 0
 
-theorem inArgs_get {ps : List (Bits × Mx.VReg)} {d : MachineData} {top i : Nat} {v : C.AbiVal}
-    (h : (inArgs ps d top)[i]? = some v) :
-    ∃ p, ps[i]? = some p ∧ ((∃ x, inVal d top i p.1 = some x ∧ v = .mk p.1.n (x.setWidth p.1.n)) ∨
-      (inVal d top i p.1 = none ∧ v = .unread false p.1.n)) := by
-  simp only [inArgs, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
+theorem inArgs_getElem? (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top i : Nat) :
+    (inArgs ps fl d top)[i]? = ps[i]?.bind fun p => fl[i]?.map fun b => match inVal fl d top i p.1 with
+      | some x => Mx.abiOf b p.1 (x.setWidth p.1.n)
+      | none => .unread b p.1.n := by
+  simp only [inArgs, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, List.zip_eq_zipWith,
+    List.getElem?_zipWith]
+  cases ps[i]? <;> cases fl[i]? <;> simp
+
+theorem inArgs_get {ps : List (Bits × Mx.VReg)} {fl : List Bool} {d : MachineData} {top i : Nat} {v : C.AbiVal}
+    (h : (inArgs ps fl d top)[i]? = some v) :
+    ∃ p b, ps[i]? = some p ∧ fl[i]? = some b ∧
+      ((∃ x, inVal fl d top i p.1 = some x ∧ v = Mx.abiOf b p.1 (x.setWidth p.1.n)) ∨
+        (inVal fl d top i p.1 = none ∧ v = .unread b p.1.n)) := by
+  rw [inArgs_getElem?] at h
   cases hp : ps[i]? with
   | none => simp [hp] at h
   | some p =>
-    simp only [hp, Option.map_some, Option.some.injEq, Function.comp, Nat.zero_add] at h
-    refine ⟨p, rfl, ?_⟩
-    cases hx : inVal d top i p.1 with
-    | none => simp only [hx] at h; exact .inr ⟨rfl, h.symm⟩
-    | some x => simp only [hx] at h; exact .inl ⟨x, rfl, h.symm⟩
+    cases hb : fl[i]? with
+    | none => simp [hp, hb] at h
+    | some b =>
+      simp only [hp, hb, Option.bind_some, Option.map_some, Option.some.injEq] at h
+      refine ⟨p, b, rfl, rfl, ?_⟩
+      cases hx : inVal fl d top i p.1 with
+      | none => simp only [hx] at h; exact .inr ⟨rfl, h.symm⟩
+      | some x => simp only [hx] at h; exact .inl ⟨x, rfl, h.symm⟩
 
-theorem inXs_get (ps : List (Bits × Mx.VReg)) (d : MachineData) (top i : Nat) :
-    (inXs ps d top)[i]? = ps[i]?.map fun p => (inVal d top i p.1).getD 0 := by
+theorem inXs_get (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top i : Nat) :
+    (inXs ps fl d top)[i]? = ps[i]?.map fun p => (inVal fl d top i p.1).getD 0 := by
   simp only [inXs, List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
   cases ps[i]? <;> simp
 
-theorem inXs_length (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) :
-    (inXs ps d top).length = ps.length := by simp [inXs]
+theorem inXs_length (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat) :
+    (inXs ps fl d top).length = ps.length := by simp [inXs]
 
-theorem entryArgs_get? (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)) (i : Nat) :
-    (entryArgs ps xs)[i]? = ps[i]?.bind fun p => xs[i]?.map fun x => .mk p.1.n (x.setWidth p.1.n) := by
-  induction ps generalizing xs i with
-  | nil => simp [entryArgs]
-  | cons p ps ih =>
-    cases xs with
-    | nil => cases i <;> simp [entryArgs]
-    | cons x xs =>
-      cases i with
-      | zero => simp [entryArgs]
-      | succ i =>
-        have := ih xs i
-        simp only [entryArgs, List.map_cons, List.zip_cons_cons, List.getElem?_cons_succ] at this ⊢
-        exact this
+/-- A parameter with a register (`argSrcs`) has its value. -/
+theorem inVal_src {fl : List Bool} {d : MachineData} {top i : Nat} {w : Bits} {q : ArgSrc}
+    (h : (argSrcs fl)[i]? = some (some q)) : inVal fl d top i w = some (srcVal d q) := by
+  simp [inVal, h]
+
+/-- An INTEGER parameter past the sixth, with `6 + k` INTEGER ones
+before it, is stack argument `k`. -/
+theorem inVal_stack {fl : List Bool} {d : MachineData} {top i k : Nat} {w : Bits} (hb : fl[i]? = some false)
+    (hc : (fl.take i).count false = Backend.X64.argRegs.length + k) : inVal fl d top i w = stackIn d top w k := by
+  simp only [inVal, argSrcs_of_stack hb hc, hc]
+  congr 1; simp [Backend.X64.argRegs]
+
+/-- Where the classes fit the banks, an SSE parameter is passed (in its
+register). -/
+theorem inVal_sse {fl : List Bool} (hfit : regsFit fl = true) {d : MachineData} {top i : Nat} {w : Bits}
+    (hb : fl[i]? = some true) : (inVal fl d top i w).isSome := by
+  rcases argSrcs_split hfit hb with ⟨q, hq⟩ | ⟨h, -⟩
+  · rw [inVal_src hq]; rfl
+  · cases h
+
+theorem entryArgs_get? : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool) (xs : List (BitVec 64)) (i : Nat),
+    (entryArgs ps fl xs)[i]? =
+      ps[i]?.bind fun p => fl[i]?.bind fun b => xs[i]?.map fun x => Mx.abiOf b p.1 (x.setWidth p.1.n)
+  | [], _, _, _ => by simp [entryArgs]
+  | _ :: _, [], _, i => by cases i <;> simp [entryArgs]
+  | _ :: _, _ :: _, [], i => by cases i <;> simp [entryArgs]
+  | _ :: _, _ :: _, _ :: _, 0 => by simp [entryArgs]
+  | _ :: ps, _ :: fl, _ :: xs, i + 1 => by
+    simp only [entryArgs, List.getElem?_cons_succ]; exact entryArgs_get? ps fl xs i
 
 /-- Where every slot is readable, a call in's arguments are those of the
 values `inXs` (`entryArgs`). -/
-theorem inArgs_eq {ps : List (Bits × Mx.VReg)} {d : MachineData} {top : Nat}
-    (hall : ∀ i p, ps[i]? = some p → (inVal d top i p.1).isSome) :
-    inArgs ps d top = entryArgs ps (inXs ps d top) := by
+theorem inArgs_eq {ps : List (Bits × Mx.VReg)} {fl : List Bool} {d : MachineData} {top : Nat}
+    (hall : ∀ i p, ps[i]? = some p → (inVal fl d top i p.1).isSome) :
+    inArgs ps fl d top = entryArgs ps fl (inXs ps fl d top) := by
   apply List.ext_getElem?
   intro i
-  rw [entryArgs_get?, inXs_get]
+  rw [entryArgs_get?, inXs_get, inArgs_getElem?]
   cases hp : ps[i]? with
-  | none =>
-    cases h : (inArgs ps d top)[i]? with
-    | none => rfl
-    | some v => obtain ⟨p, hp', -⟩ := inArgs_get h; rw [hp] at hp'; cases hp'
+  | none => rfl
   | some p =>
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hall i p hp)
-    simp only [inArgs, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, hp, Option.map_some,
-      Function.comp, Nat.zero_add, hx, Option.bind_some, Option.getD_some]
+    cases fl[i]? <;> simp [hx]
 
 /-- Arguments that fit the parameters are all passed. -/
 theorem argsFit_unread : ∀ {ps : List (Bits × Mx.VReg)} {fl : List Bool} {vs : List C.AbiVal},
@@ -515,107 +560,131 @@ theorem argsFit_unread : ∀ {ps : List (Bits × Mx.VReg)} {fl : List Bool} {vs 
   | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => by
     simp [Mx.argsFit] at h
 
-theorem zipWith_shapeOf_int : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool),
-    fl.all (!·) = true → fl.length = ps.length →
-    List.zipWith (fun p f => Mx.shapeOf f p.1) ps fl = ps.map fun p => C.AbiShape.int p.1.n
-  | [], [], _, _ => rfl
-  | [], _ :: _, _, h | _ :: _, [], _, h => by simp at h
-  | p :: ps, f :: fl, hf, hl => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hf
-    obtain ⟨rfl, hf⟩ := hf
-    rw [List.zipWith_cons_cons, List.map_cons, zipWith_shapeOf_int ps fl hf (by simpa using hl)]
-    rfl
-
-/-- A call in's arguments have INTEGER parameters' shapes, passed or not. -/
+/-- A call in's arguments have the parameters' shapes, passed or not. -/
 theorem argsShape_inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat)
-    (hf : fl.all (!·) = true) (hl : fl.length = ps.length) : Mx.ArgsShape ps fl (inArgs ps d top) := by
+    (hl : fl.length = ps.length) : Mx.ArgsShape ps fl (inArgs ps fl d top) := by
   unfold Mx.ArgsShape
-  rw [zipWith_shapeOf_int ps fl hf hl]
-  have e : (inArgs ps d top).map C.AbiVal.shape = (ps.zipIdx.map Prod.fst).map fun p => C.AbiShape.int p.1.n := by
-    simp only [inArgs, List.map_map]
-    refine List.map_congr_left fun q _ => ?_
-    obtain ⟨p, i⟩ := q
-    simp only [Function.comp]
-    cases inVal d top i p.1 <;> rfl
-  rw [e, List.zipIdx_map_fst]
+  apply List.ext_getElem?
+  intro i
+  rw [List.getElem?_zipWith, List.getElem?_map, inArgs_getElem?]
+  cases ps[i]? <;> cases fl[i]? <;> simp only [Option.map_none, Option.bind_none, Option.map_some,
+    Option.bind_some, Option.some.injEq]
+  rename_i p b
+  cases inVal fl d top i p.1 <;> cases b <;> rfl
 
-theorem leBytes_natOfBytes : ∀ bs : List (BitVec 8), Abi.leBytes (C.natOfBytes bs) bs.length = bs
-  | [] => rfl
-  | b :: bs => by
-    have e : ∀ (x n : Nat), Abi.leBytes x (n + 1) = BitVec.ofNat 8 x :: Abi.leBytes (x / 256) n := by
-      intro x n
-      simp only [Abi.leBytes, List.range_succ_eq_map, List.map_cons, List.map_map, Nat.pow_zero, Nat.div_one,
-        List.cons.injEq, true_and]
-      apply List.map_congr_left
-      intro i _
-      simp only [Function.comp, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
-    have hb := b.isLt
-    rw [List.length_cons, e, C.natOfBytes,
-      show (b.toNat + 256 * C.natOfBytes bs) / 256 = C.natOfBytes bs by omega, leBytes_natOfBytes bs]
-    congr 1
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat]
-    omega
-
-theorem bits_n_eq (w : Bits) : w.n = 8 * w.bytes := by cases w <;> rfl
-
-theorem ofBytes_toNat {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    (Mx.ofBytes bs).toNat = C.natOfBytes bs := by
-  have hlt := natOfBytes_lt bs
-  have h8 := bytes_le8 w
-  have hle : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-  simp only [Mx.ofBytes, Bridge.Flat.ofBytes, BitVec.toNat_ofNat]
-  exact Nat.mod_eq_of_lt (by omega)
-
-/-- The bytes of a stack argument read at its width are its value's. -/
-theorem valBytes_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Abi.valBytes (.mk w.n ((Mx.ofBytes bs).setWidth w.n)) = bs := by
-  have hlt := natOfBytes_lt bs
-  simp only [Abi.valBytes, BitVec.toNat_setWidth, ofBytes_toNat hl]
-  rw [bits_n_eq, hl.symm.trans (by rfl), show 8 * bs.length / 8 = bs.length by omega,
-    Nat.mod_eq_of_lt hlt, leBytes_natOfBytes]
-
-theorem zext_ofBytes {bs : List (BitVec 8)} {w : Bits} (hl : bs.length = w.bytes) :
-    Val.zext w (Mx.ofBytes bs) = Mx.ofBytes bs := by
-  have hlt := natOfBytes_lt bs
-  apply BitVec.eq_of_toNat_eq
-  simp only [Val.zext, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth,
-    ofBytes_toNat hl]
-  rw [bits_n_eq, ← hl, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by
-    have h8 := bytes_le8 w
-    have : 2 ^ (8 * bs.length) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-    omega)]
+/-- The classes of a call in's arguments are the parameters', where the
+classes fit the banks. -/
+theorem clsOf_inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat)
+    (hfit : regsFit fl = true) (hl : fl.length = ps.length) : AbiClassify.clsOf (inArgs ps fl d top) = fl := by
+  apply List.ext_getElem?
+  intro i
+  simp only [AbiClassify.clsOf, List.getElem?_map, inArgs_getElem?]
+  cases hp : ps[i]? with
+  | none =>
+    have : fl.length ≤ i := by rw [hl]; exact List.getElem?_eq_none_iff.mp hp
+    simp [List.getElem?_eq_none this]
+  | some p =>
+    cases hb : fl[i]? with
+    | none => rfl
+    | some b =>
+      simp only [Option.bind_some, Option.map_some]
+      cases b with
+      | true =>
+        obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (inVal_sse (d := d) (top := top) (w := p.1) hfit hb)
+        simp [hx, Mx.abiOf, AbiClassify.isSse]
+      | false => cases inVal fl d top i p.1 <;> simp [Mx.abiOf, AbiClassify.isSse]
 
 /-- **A call in's arguments where the psABI puts them** (`ArgsInAt`):
-the low bits of the argument registers at the parameters' widths, then
-each stack slot's value bytes where readable, `unread` where not. -/
-theorem argsInAt_inArgs (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) :
-    Abi.ArgsInAt (inArgs ps d top) d top := by
-  refine AbiClassify.argsInAt_of_slots (fun v hv => ?_) (fun i v hv hi => ?_) (fun i v hv hi => ?_)
+the low bits of each parameter's register (`argSrcs`, by class: the
+INTEGER and SSE argument registers in order), at the parameters' widths,
+and for each INTEGER parameter past the sixth its stack slot's value
+bytes where readable, `unread` where not. The classes fit the banks
+(`regsFit`), and an SSE parameter is 32 or 64 bits (`hw`). -/
+theorem argsInAt_inArgs (ps : List (Bits × Mx.VReg)) (fl : List Bool) (d : MachineData) (top : Nat)
+    (hfit : regsFit fl = true) (hfl : fl.length = ps.length)
+    (hw : ∀ (j : Nat) (p : Bits × Mx.VReg), ps[j]? = some p → fl[j]? = some true → p.1.n = 32 ∨ p.1.n = 64) :
+    Abi.ArgsInAt (inArgs ps fl d top) d top := by
+  have hcls := clsOf_inArgs ps fl d top hfit hfl
+  have hfit' := hfit
+  simp only [regsFit, Bool.and_eq_true, decide_eq_true_eq] at hfit'
+  obtain ⟨-, hk⟩ := hfit'
+  have hw8 : ∀ w : Bits, w.n / 8 = w.bytes := fun w => by rw [bits_n_eq]; omega
+  -- an argument not of class SSE is of an INTEGER parameter
+  have hint : ∀ (i : Nat) (v : C.AbiVal), (inArgs ps fl d top)[i]? = some v → AbiClassify.isSse v = false → fl[i]? = some false := by
+    intro i v hv hs
+    have := AbiClassify.clsOf_getElem? hv
+    rw [hcls, hs] at this; exact this
+  refine AbiClassify.argsInAt_of_scalarSlots (fun v hv => ?_) (by rw [hcls]; simpa [maxSse, xmmRegs] using hk)
+    (fun i v hv hs hlt => ?_) (fun i w x hv => ?_) (fun i v hv hs hge => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
-    obtain ⟨p, -, ⟨x, -, he⟩ | ⟨-, he⟩⟩ := inArgs_get (List.getElem?_eq_getElem hi) <;>
-      rw [he] <;> exact bits_n_abi p.1
-  · obtain ⟨p, -, ⟨x, hx, rfl⟩ | ⟨hx, -⟩⟩ := inArgs_get hv
-    · simp only [inVal, hi, ite_true] at hx
-      exact ⟨_, _, rfl, by rw [argRegs_argGpr d i x hx, BitVec.toNat_setWidth]⟩
-    · simp only [inVal, hi, ite_true] at hx
-      have : i < (X64.argRegs d.regs).length := by simp [X64.argRegs]; omega
-      rw [List.getElem?_eq_getElem this] at hx; cases hx
-  · have hj : i - 6 + 6 = i := by omega
-    have hw8 : ∀ w : Bits, w.n / 8 = w.bytes := fun w => by rw [bits_n_eq]; omega
-    obtain ⟨p, -, ⟨x, hx, rfl⟩ | ⟨hx, rfl⟩⟩ := inArgs_get hv
-    · simp only [inVal, show ¬ i < 6 by omega, ite_false, stackIn] at hx
+    obtain ⟨p, b, hp, hb, ⟨x, -, he⟩ | ⟨hx, he⟩⟩ := inArgs_get (List.getElem?_eq_getElem hi) <;> rw [he]
+    · cases b
+      · exact .inl (bits_n_abi p.1)
+      · exact .inr (hw i p hp hb)
+    · cases b
+      · exact .inl (bits_n_abi p.1)
+      · have := inVal_sse (d := d) (top := top) (w := p.1) hfit hb; rw [hx] at this; cases this
+  · have hb := hint i v hv hs
+    rw [hcls] at hlt ⊢
+    obtain ⟨R, hR⟩ : ∃ R, Backend.X64.argRegs[(fl.take i).count false]? = some R :=
+      ⟨_, List.getElem?_eq_getElem (by simp only [Backend.X64.argRegs, List.length_cons, List.length_nil]; omega)⟩
+    have hs' : (argSrcs fl)[i]? = some (some (.gpr R)) := by rw [argSrcs_getElem?, hb]; simp [hR]
+    obtain ⟨p, b, -, hb', ⟨x, hx, rfl⟩ | ⟨hx, -⟩⟩ := inArgs_get hv <;> rw [hb] at hb' <;> cases hb' <;>
+      rw [inVal_src hs'] at hx <;> cases hx
+    refine ⟨_, _, rfl, ?_⟩
+    rw [BitVec.toNat_setWidth, argRegs_argGpr d _ _ (argRegs_get _ _ R hR)]; rfl
+  · obtain ⟨p, b, -, hb, ⟨y, hy, he⟩ | ⟨-, he⟩⟩ := inArgs_get hv
+    · cases b
+      · simp [Mx.abiOf] at he
+      · simp only [Mx.abiOf, ↓reduceIte, C.AbiVal.sse.injEq] at he
+        obtain ⟨rfl, hx⟩ := he
+        rw [eq_of_heq hx, hcls]
+        have hlt := AbiClassify.count_take_lt hb
+        obtain ⟨r, hr⟩ : ∃ r, xmmRegs[(fl.take i).count true]? = some r :=
+          ⟨_, List.getElem?_eq_getElem (by simp only [maxSse, xmmRegs, List.length_cons, List.length_nil] at hk ⊢; omega)⟩
+        have hs : (argSrcs fl)[i]? = some (some (.xmm r)) := by rw [argSrcs_getElem?, hb]; simp [hr]
+        rw [inVal_src hs] at hy
+        cases hy
+        exact xmmVal_xlo_at d hr _ (by cases p.1 <;> simp [Bits.n])
+    · cases he
+  · have hb := hint i v hv hs
+    rw [hcls] at hge ⊢
+    have hn : (argSrcs fl)[i]? = some none := by
+      rw [argSrcs_getElem?, hb]
+      simp [List.getElem?_eq_none (show Backend.X64.argRegs.length ≤ (fl.take i).count false by
+        simp only [Backend.X64.argRegs, List.length_cons, List.length_nil]; omega)]
+    have hiv : ∀ w, inVal fl d top i w = stackIn d top w ((fl.take i).count false - 6) := fun w => by
+      simp [inVal, hn]
+    obtain ⟨p, b, -, hb', ⟨x, hx, rfl⟩ | ⟨hx, rfl⟩⟩ := inArgs_get hv <;> rw [hb] at hb' <;> cases hb' <;>
+      rw [hiv] at hx
+    · simp only [stackIn] at hx
       split at hx
       · obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp hx
         have hl : bs.length = p.1.bytes := (mapM_range_some _ _ hbs).1
+        simp only [Mx.abiOf, Bool.false_eq_true, ↓reduceIte]
         refine .inr ⟨rfl, ?_, ?_⟩ <;> simp only [Abi.valWidth, hw8]
         · omega
         · rw [hbs, valBytes_ofBytes hl]
       · cases hx
     · refine .inl ⟨rfl, fun ⟨hle, hs⟩ => ?_⟩
       simp only [Abi.valWidth, hw8] at hle hs
-      simp only [inVal, show ¬ i < 6 by omega, ite_false, stackIn, hle, ite_true, Option.map_eq_none_iff] at hx
+      simp only [stackIn, hle, ite_true, Option.map_eq_none_iff] at hx
       rw [hx] at hs; cases hs
+
+/-- An SSE parameter is 32 or 64 bits, from the signature's widths
+(`Mx.Ok`). -/
+theorem sse_param_width {fn : Mx.Func} (h : fn.params.map (·.1) = fn.sig.params.map Mx.width) :
+    ∀ (j : Nat) (p : Bits × Mx.VReg), fn.params[j]? = some p → fn.pflt[j]? = some true → p.1.n = 32 ∨ p.1.n = 64 := by
+  intro j p hp hb
+  have h1 := congrArg (·[j]?) h
+  simp only [List.getElem?_map, hp, Option.map_some] at h1
+  simp only [Mx.Func.pflt, List.getElem?_map] at hb
+  cases ht : fn.sig.params[j]? with
+  | none => rw [ht] at h1; cases h1
+  | some t =>
+    rw [ht] at h1 hb
+    simp only [Option.map_some, Option.some.injEq] at h1 hb
+    rw [h1]; exact flt_width hb
 
 /-- **What the `callIn` obligation assumes of the link and the units**
 (hypotheses: the link's placement of the functions, `Mx.Ok`'s facts and
@@ -632,6 +701,15 @@ structure EntryIface (E : ECtx) : Prop where
   entryBlock : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
   /-- A function's parameters are distinct registers (`Mx.Ok`). -/
   paramsNodup : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → (fn.params.map (·.2)).Nodup
+  /-- A function's parameters fit the supported System V layout: at most
+  22 INTEGER ones, six in registers and up to 16 in stack eightbytes,
+  and eight SSE ones, in `%xmm0`-`%xmm7` (the emitter's check,
+  `regsFit_of`). -/
+  regsFit : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    regsFit fn.pflt = true
+  /-- A function's parameters have the widths of its signature (`Mx.Ok`). -/
+  sig : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    fn.params.map (·.1) = fn.sig.params.map Mx.width
   /-- A function has a class for each parameter (`Mx.Ok`). -/
   pfltLen : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     fn.pflt.length = fn.params.length
@@ -656,15 +734,12 @@ the guard are separate). -/
 theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
     E.O.top stk (Open.bound E.I ctl) hp r := by
-  simp only [ECtx.O, Mx.EnvStack.below_top]; rw [pend_envTop h]; exact hr
+  simp only [ECtx.O, Mx.EnvStack.windows_top]; rw [pend_envTop h]; exact hr
 
-theorem pend_bound_le {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
-  cases h with
-  | nil => exact Nat.le_refl _
-  | pending hok _ _ hsp =>
-    rw [bound_ext, hsp]
-    have := sp_le_ra hok; have := hok.frameIn.2.2.1; have := hok.size8; omega
+/-- A waiting source's stack has no running chain above the call in. -/
+theorem Pend.chainTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (B : Nat) : chainTop B stk = B := by
+  cases h <;> rfl
 
 theorem getElem?_idxOf {α : Type} [BEq α] [LawfulBEq α] {l : List α} {a : α} (h : a ∈ l) :
     l[l.idxOf a]? = some a := by
@@ -682,72 +757,75 @@ that is not readable is an argument the environment did not pass
 is the source's `envBad`, with no arguments: `C.CallInShape` admits any
 there (docs/design/ABI-MATCH.md, section 3). -/
 theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
-    (hSh : ShapeStep E.I) (hEI : EntryIface E) :
-    ∀ s ctl h stk m sp hp f d top ops t',
+    (hg : E.I.base.guardLo ≤ E.I.base.stackLo) (hSh : ShapeStep E.I) (hEI : EntryIface E) :
+    ∀ s ctl h stk m sp hp f d lo top ops t',
       OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-      E.tgt.step (.wait s ctl h) (some (.callIn f d top ops)) t' →
-      ∃ b s', LblBy E.EM (some (.callIn f d top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
-  intro s ctl h stk m sp hp f d' top ops t' hi hm hst
+      E.tgt.step (.wait s ctl h) (some (.callIn f d lo top ops)) t' →
+      ∃ b s', LblBy E.EM (some (.callIn f d lo top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
+  intro s ctl h stk m sp hp f d' lo top ops t' hi hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
-  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
-  have hwin := envBound_window hpend
+  obtain ⟨hpend, hMA, hsp, hsub⟩ := hm
+  have hWW := wait_windows hEA hg hpend
   subst hsp
   cases hst with
   | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
-  have hmir := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hwin.2 hwin.1 hMA henv
+  have hmir := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+    (fun y hy => (hwf y (envRes_stk hy)).2) hWW.1 hWW.2.1 hg hWW.2.2 hMA henv
   cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
   | none =>
-    have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-        [.callIn pc.toBitVec.toNat [] ops (Abi.inWitness d')] :=
-      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl⟩
+    have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+        [.callIn pc.toBitVec.toNat [] ops E.I.base.stackLo (Abi.inWitness d')] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp), rfl, rfl⟩
     obtain ⟨-, hgood | hbad⟩ := hmir
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _ _) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-        (Mx.Step.envBad (ev := .callIn _ [] ops _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+        (Mx.Step.envBad (ev := .callIn _ [] ops _ _) ⟨.inl hfind, .inl hbad⟩), trivial⟩
   | some p =>
   obtain ⟨u, fn⟩ := p
   obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
-  have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
-      [.callIn pc.toBitVec.toNat (inArgs fn.params d' (Open.bound E.I ctl)) ops (Abi.inWitness d')] :=
-    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params d' _, rfl⟩
-  have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) (hP.intSig u un fn hu hfm).1
-    (hEI.pfltLen u un fn hu hfm)
+  have hpl := hEI.pfltLen u un fn hu hfm
+  have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+      [.callIn pc.toBitVec.toNat (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) ops E.I.base.stackLo (Abi.inWitness d')] :=
+    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_inArgs fn.params fn.pflt d' _ (hEI.regsFit u un fn hu hfm) hpl
+      (sse_param_width (hEI.sig u un fn hu hfm)), rfl, rfl⟩
+  have hshape := argsShape_inArgs fn.params fn.pflt d' (Open.bound E.I ctl) hpl
   obtain ⟨hheap, hgood | hbad⟩ := hmir
   case inr =>
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inl hbad⟩),
       trivial⟩
   -- a stack argument the environment did not pass: the source goes wrong
-  by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal d' (Open.bound E.I ctl) i p.1).isSome
+  by_cases hall : ∀ i p, fn.params[i]? = some p → (inVal fn.pflt d' (Open.bound E.I ctl) i p.1).isSome
   case neg =>
-    have hfalse : Mx.argsFit fn.params fn.pflt (inArgs fn.params d' (Open.bound E.I ctl)) = false := by
-      cases hfa : Mx.argsFit fn.params fn.pflt (inArgs fn.params d' (Open.bound E.I ctl)) with
+    have hfalse : Mx.argsFit fn.params fn.pflt (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) = false := by
+      cases hfa : Mx.argsFit fn.params fn.pflt (inArgs fn.params fn.pflt d' (Open.bound E.I ctl)) with
       | false => rfl
       | true =>
         refine absurd (fun i p hp => ?_) hall
-        cases hx : inVal d' (Open.bound E.I ctl) i p.1 with
+        cases hx : inVal fn.pflt d' (Open.bound E.I ctl) i p.1 with
         | some _ => rfl
         | none =>
-          have hv : (inArgs fn.params d' (Open.bound E.I ctl))[i]? = some (.unread false p.1.n) := by
-            simp only [inArgs, List.getElem?_map, List.getElem?_zipIdx, Option.map_map, hp, Option.map_some,
-              Function.comp, Nat.zero_add, hx]
+          obtain ⟨b, hb⟩ : ∃ b, fn.pflt[i]? = some b :=
+            ⟨_, List.getElem?_eq_getElem (by rw [hpl]; exact (List.getElem?_eq_some_iff.mp hp).1)⟩
+          have hv : (inArgs fn.params fn.pflt d' (Open.bound E.I ctl))[i]? = some (.unread b p.1.n) := by
+            rw [inArgs_getElem?, hp, hb]; simp [hx]
           have := argsFit_unread hfa _ (List.mem_of_getElem? hv)
           cases this
     obtain ⟨m', hresp, -⟩ := hgood
     exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad (ev := .callIn _ _ ops _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
+      (Mx.Step.envBad (ev := .callIn _ _ ops _ _) ⟨.inr ⟨u, fn, hfind, hshape⟩, .inr (.inr ⟨u, fn, m', hfind, hresp, hfalse⟩)⟩),
       trivial⟩
   have hin := inArgs_eq hall
   rw [hin] at hlbl
-  have hlen' : fn.params.length ≤ (inXs fn.params d' (Open.bound E.I ctl)).length :=
-    Nat.le_of_eq (inXs_length _ _ _).symm
-  have hfit := argsFit_entry fn.params fn.pflt _ (hP.intSig u un fn hu hfm).1 (hEI.pfltLen u un fn hu hfm) hlen'
+  have hlen' : fn.params.length ≤ (inXs fn.params fn.pflt d' (Open.bound E.I ctl)).length :=
+    Nat.le_of_eq (inXs_length _ _ _ _).symm
+  have hfit := argsFit_entry fn.params fn.pflt _ hpl hlen'
   have hfrm := hEI.frame u un fn hu hfm
   have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'.1
-  have hbt := pend_bound_le hpend
+  have hbt := Pend.bound_le_top hpend
   have hstk := hEA.stackLo
   -- the stack pointer
   generalize hr : d'.regs.rsp.toNat = r at h16 hlo hbnd hra
@@ -761,10 +839,14 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have henvsp : Mx.EnvSP E.FL E.O stk (Open.bound E.I ctl) (Bridge.Flat.heapAfter hp ops) (r + 8) :=
     ⟨by omega, by omega, pend_callTop hpend _ hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
+  have hlbl' : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' E.I.base.stackLo (Open.bound E.I ctl) ops))
+      [.callIn pc.toBitVec.toNat (entryArgs fn.params fn.pflt (inXs fn.params fn.pflt d' (Open.bound E.I ctl))) ops
+        E.FL.stackLo (r + 8)] := by
+    rw [hstk, ← hr]; exact hlbl
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
   case neg =>
-    refine ⟨_, .fault, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
+    refine ⟨_, .fault, hlbl', plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
       (by omega)), ?_⟩
     refine ⟨u, un, un.funcs.idxOf fn, fn, hu, getElem?_idxOf hfm, hpcE, fun sv ra' ctl' hc => ?_,
       ?_, ?_, ?_⟩
@@ -775,41 +857,56 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   obtain ⟨b, hb⟩ := hEI.entryBlock u un fn hu hfm
   let fr := frameOf fn (E.al fn)
   let dflt : Mx.VReg → BitVec 64 := homeRegs fn (E.al fn) d'.regs.get64 M' (r + 8 - fr.size)
-  let ρ := entryRegs fn.params (inXs fn.params d' (Open.bound E.I ctl)) dflt
-  let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ (Bridge.Flat.heapAfter hp ops)
-  refine ⟨_, .run a b.body b.term stk m', hlbl, plus_one (L := E.src) (l := some _)
+  let ρ := entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt
+  let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ
+    (Bridge.Flat.heapDrop E.FL.stackLo (r + 8) (Bridge.Flat.heapAfter hp ops))
+  refine ⟨_, .run a b.body b.term stk m', hlbl', plus_one (L := E.src) (l := some _)
     (Mx.Step.callIn hresp hfind hfit hfrm henvsp hfits hb
-      (argsIn_entry dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) hlen')), ?_⟩
+      (argsIn_entry dflt fn.params fn.pflt _ (hEI.paramsNodup u un fn hu hfm) hpl hlen')), ?_⟩
   have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, by show (r + 8) % 16 = 0; omega,
     by show E.I.base.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega,
     by show (frameOf fn (E.al fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩
   have hasp : a.sp = r + 8 - fr.size := rfl
-  refine ⟨hheap.symm, hdf, hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
-  · simp only [Bool.or_eq_false_iff] at hx
-    rw [hdm]; exact hMA' x hx.2
+  have hct := Pend.chainTop hpend a.base
+  refine ⟨⟨?_, ?_, by rw [hct]; exact Nat.le_refl _, by show E.FL.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega⟩, hdf,
+    hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
+  · rw [hheap]; exact (Bridge.Flat.heapDrop_sublist _ _ _).trans (heapAfter_sublist ops hsub)
+  · intro x hx h1 h2
+    rw [hct] at h2
+    have h2' : x < r + 8 := h2
+    have := (Bridge.Flat.inHeap_heapDrop hx).2
+    omega
+  · rw [hdm]; refine hMA' x ?_
+    rcases accReserved_false hx with hx | ⟨-, hw⟩
+    · simp only [Bool.or_eq_false_iff] at hx
+      simp [Mx.envReserved, hx.2]
+    · simp [Mx.envReserved, hw]
   have hfidx : fidx E a = un.funcs.idxOf fn := by simp [fidx, a, Mx.enter, hu]
   refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
-    fun j p R hj hR => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
-  · have hj6 : j < 6 := by
-      have := (List.getElem?_eq_some_iff.mp hR).1; simpa [Backend.X64.argRegs] using this
-    have hj0 : fn.params[j]? = some p := hj
-    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) j p _ hj0 ?_
-    rw [inXs_get, hj0]
-    simp only [Option.map_some, inVal, hj6, ite_true, argRegs_get _ j R hR, Option.getD_some]
-  · have hj0 : fn.params[Backend.X64.argRegs.length + j]? = some p := hj
-    have hj' : fn.params[6 + j]? = some p := by simpa [Backend.X64.argRegs] using hj0
-    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (hall _ p hj')
+    fun q hq => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
+  · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
+    replace hpi : fn.params[i]? = some q.1 := hpi
+    replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi
+    refine entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) i q.1 _ hpi ?_
+    rw [inXs_get, hpi]
+    simp only [Option.map_some, inVal_src hsi, Option.getD_some]
+  · obtain ⟨i, hpi, hbi, hci⟩ := stackParams_getElem?.mp hj
+    replace hpi : fn.params[i]? = some p := hpi
+    replace hbi : fn.pflt[i]? = some false := hbi
+    replace hci : (fn.pflt.take i).count false = Backend.X64.argRegs.length + j := hci
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (hall _ p hpi)
     have hy' := hy
-    simp only [inVal, show ¬ 6 + j < 6 by omega, ite_false, show 6 + j - 6 = j by omega, stackIn] at hy'
+    rw [inVal_stack hbi hci] at hy'
+    simp only [stackIn] at hy'
     split at hy'
     case isFalse => cases hy'
     rename_i hle
     obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp hy'
     have hl : bs.length = p.1.bytes := (mapM_range_some _ _ hbs).1
     have hρ : a.regs p.2 = Val.zext p.1 (Mx.ofBytes bs) :=
-      entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) _ p _ hj'
-        (by rw [inXs_get, hj']; simp only [Option.map_some, hy, Option.getD_some])
+      entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) _ p _ hpi
+        (by rw [inXs_get, hpi]; simp only [Option.map_some, hy, Option.getD_some])
     rw [hρ, zext_ofBytes hl]
     have htl := hP.topLe
     refine ⟨?_, bs, ?_, rfl⟩
@@ -817,13 +914,13 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rw [hr] at hle; omega
     · show readBytes (byte d'.dmem) (r + 8 + 8 * j) p.1.bytes = some bs
       rw [← hr]; exact hbs
-  · have hρv : entryRegs fn.params (inXs fn.params d' (Open.bound E.I ctl)) dflt v = dflt v := entryRegs_other dflt fn.params _ hnp
+  · have hρv : entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt v = dflt v := entryRegs_other dflt fn.params _ hnp
     refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
     · have hS' : (E.al fn).loc v = .reg S := hS
-      show _ = entryRegs fn.params (inXs fn.params d' (Open.bound E.I ctl)) dflt v
+      show _ = entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt v
       rw [hρv]; simp only [dflt, homeRegs, hS']
     · have hk' : (E.al a.fn).loc v = .spill k := hk
-      show load64 d'.dmem (a.sp + (fctx E a).fr.spillOff k) = some (entryRegs fn.params (inXs fn.params d' (Open.bound E.I ctl)) dflt v)
+      show load64 d'.dmem (a.sp + (fctx E a).fr.spillOff k) = some (entryRegs fn.params (inXs fn.params fn.pflt d' (Open.bound E.I ctl)) dflt v)
       rw [hρv, hdm]
       obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp
         (readBytes_isSome (m := byte M') (a := a.sp + (fctx E a).fr.spillOff k) (n := 8) fun i hi8 => by
@@ -845,7 +942,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hdm]; exact Pend.congrRW hP.valid hN hpend fun y hy hy2 => hkeep y hy hy2
+    · rw [hdm]
+      refine Pend.congrW hP.valid hN hpend fun y hy hy2 hw => hkeep y (by simp [Mx.envReserved, hy, hw]) ?_
+      rcases Nat.lt_or_ge y (Open.envBound E.I ctl) with h2 | h2
+      · rw [hWW.1 y hy2 h2] at hw; cases hw
+      · exact h2
 
 
 end VerifiedCC.Proof.Emit

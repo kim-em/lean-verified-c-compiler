@@ -1421,7 +1421,7 @@ theorem union_cplx_members_defined :
 start of block 1) whose choice is not made yet. -/
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 16 8 (.object true) .unit none false) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `__real__ *p` with `p` ambiguous commits it to the object after it,
 the only one that holds a whole `double _Complex` from `p`: later
@@ -2031,24 +2031,24 @@ keeps; a `callIn` there is impossible, of any arguments (`CallInShape`),
 and no step takes one. The target is asked for in each memory it is
 judged in (`CallInMem`, issue #487). -/
 theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L m' f u d body)
-    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps (E.area log) ops m₁)
+    (ht : ∀ m', CallInMem (E.area log) m ops m' → CallInTarget L m' f u d body)
+    (huniq : ∀ m', CallInMem (E.area log) m ops m' →
       ∀ u' d' body', CallInTarget L m' f u' d' body' → u' = u ∧ body' = body)
-    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) (top : Nat) :
-    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops top) ∧
-      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) s := by
-  have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u' d' body', CallInTarget L m' f u' d' body' →
+    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) (lo top : Nat) :
+    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops lo top) ∧
+      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
+  have hnc : ∀ m', CallInMem (E.area log) m ops m' → ∀ u' d' body', CallInTarget L m' f u' d' body' →
       DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
     intro m' hm' u' d' body' h
     obtain ⟨rfl, rfl⟩ := huniq m' hm' u' d' body' h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.complex .double) = false from rfl]⟩
-  have hns : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L m' f args := by
+  have hns : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L m' f args := by
     rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' _ _ _ h] at hc; cases hc
-  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops top) := by
+  have hnv : ¬ EnvViolation L E log stk m (.callIn f args ops lo top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
@@ -2533,7 +2533,7 @@ def actC : Act := Act.start 0 cidFd cidBody
 
 def mF : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cid") .unit none false) else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
   .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy false

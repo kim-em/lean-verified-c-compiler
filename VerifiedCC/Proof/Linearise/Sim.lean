@@ -172,7 +172,7 @@ theorem recordEv_rel {ev : Event} {stk stk'} (h : StackR stk stk') :
     | internal h1 h2 h3 => exact .cons (.internal h1 h2 h3) ih
     | pending h1 h2 h3 => exact .cons (.pending h1 h2 h3) hs
 
-theorem contractOK_iff {lg : List Event} {V : C.SharedView} {ev : Event} {stk stk'} (h : StackR stk stk') :
+theorem contractOK_iff {lg : List Event} {V : C.Mem} {ev : Event} {stk stk'} (h : StackR stk stk') :
     (Cfg.ContractOK E lg V stk ev ↔ Lc.ContractOK E lg V stk' ev) := by
   cases h with
   | nil => exact Iff.rfl
@@ -248,21 +248,23 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
   | extRet r ops =>
     obtain ⟨hsh, h⟩ := h
     refine ⟨(retShape hs).1 hsh, ?_⟩
-    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, rfl, h2⟩⟩
+    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, body, term, a, stk₀, rfl, h2⟩ | h⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending hs h)⟩
     · exact .inr ⟨m₁, hm, .inr (.inl fun h' => h ((contractOK_iff hs).2 h'))⟩
     · cases hs with
       | cons hf hs' =>
         cases hf with
-        | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, h2⟩)⟩
+        | pending => exact .inr ⟨m₁, hm, .inr (.inr (.inl ⟨_, _, _, _, _, _, _, _, rfl, h2⟩))⟩
+    · exact .inr ⟨m₁, hm, .inr (.inr (.inr h))⟩
   | callIn f args ops =>
-    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, fn, h1, h3⟩⟩
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, fn, h1, h3⟩ | h⟩
     · exact .inl ⟨callInShape.1 hsh, h⟩
     · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
     · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
     · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
-      exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
+      exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inr (.inl ⟨u, lf, h1', h3⟩))⟩
+    · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inr (.inr h))⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
@@ -292,21 +294,23 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
   | extRet r ops =>
     obtain ⟨hsh, h⟩ := h
     refine ⟨(retShape hs).2 hsh, ?_⟩
-    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, k, a, stk₀, rfl, h2⟩⟩
+    rcases h with h | ⟨m₁, hm, h | h | ⟨f, args, hist, rt, dst, k, a, stk₀, rfl, h2⟩ | h⟩
     · exact .inl h
     · exact .inr ⟨m₁, hm, .inl (notPending' hs h)⟩
     · exact .inr ⟨m₁, hm, .inr (.inl fun h' => h ((contractOK_iff hs).1 h'))⟩
     · cases hs with
       | cons hf hs' =>
         cases hf with
-        | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩)⟩
+        | pending => exact .inr ⟨m₁, hm, .inr (.inr (.inl ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩))⟩
+    · exact .inr ⟨m₁, hm, .inr (.inr (.inr h))⟩
   | callIn f args ops =>
-    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, lf, h1, h3⟩⟩
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, lf, h1, h3⟩ | h⟩
     · exact .inl ⟨callInShape.2 hsh, h⟩
     · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
     · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inl fun ⟨u, fn, h'⟩ => by
         obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact h ⟨u, lf, h''⟩)⟩
-    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inr (.inl ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩))⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inr (.inr h))⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
@@ -911,12 +915,18 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
     | loop body => exact step_jump hck hinj ⟨kt, st, hk, hs, hb, rfl⟩ hstk hstep
     | instr i =>
       cases hstep with
-      | @op _ _ _ _ _ _ ρ' m' hc hx =>
+      | @op _ _ _ _ _ _ ρ' m' hc _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail hstk) (.instr hx)
-      | opUB hc hno =>
-        refine Goal.bad (.instrUB hc fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
+      | opUB hc hv hno =>
+        refine Goal.bad (.instrUB hc hv fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
         show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
+      | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
+        rw [ctx_cact] at hx
+        exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) hck (SI.skip hk) hsuf.tail (recordEv_rel hstk)) (.vol hx)
+      | volUB hv hno =>
+        refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', h.volEv, ?_⟩)
+        show VolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h
       | call hcs =>
         obtain ⟨i', s', hr, hlc⟩ := callStep_cfg hok hck hk hsuf.tail hstk hcs
         exact Goal.step hr (.call hlc)

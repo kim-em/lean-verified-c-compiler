@@ -559,10 +559,17 @@ of the bytes `raw` read as `c`: as they are, except that bytes read as a
 pointer (`.ptr`, `.fnPtr`) are held only when they are a pointer copied
 whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
 read as a pointer are an integer's (`Mem.Decode.ptrInts`,
-`Mem.Decode.fnInts`), whose conversion depends on the memory when it is
-made (the objects exposed and alive, the placement it reveals, the
-ambiguity identifier it takes), or indeterminate: none, conservatively,
-so that read is made when the compound steps. -/
+`Mem.Decode.fnInts`), whose decoding depends on the memory when it is
+made: on the bytes' own fragments, whose referents, for a fragment
+whose normalised pointer designates a block, must be alive and placed
+for the bytes to have an integer value (`RevealFrags`, `intBytes`; a
+fragment of a bare address gives its byte directly), and on the candidates for the resulting pointer (the
+objects, or for a function pointer the functions, exposed and alive, and
+for an object pointer the ambiguity identifier it takes), or
+indeterminate: none, conservatively, so that read is made when the
+compound steps (for an object pointer; no compound assignment reads a
+function pointer, C17 6.5.16.2p1, so the `.fnPtr` case is only this
+helper's conservative answer). -/
 def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
   match c with
   | .ptr | .fnPtr => (Mem.wholePtr raw).map fun _ => raw
@@ -1637,15 +1644,32 @@ format has no rule). -/
 
   The evaluations of the initialisers are indeterminately sequenced
   (6.7.9p23), and the initialisation occurs in initialiser list order
-  (p19), the frontend's order being taken as the list's (its steps are in
-  layout order; docs/C-SEMANTICS.md, *Known imprecisions*). So the
+  (p19), the frontend's order being the list's for the explicit
+  initialisers (since lean-c-frontend 63fa194), an implicit zero step at
+  its place among them (docs/C-SEMANTICS.md, *Known imprecisions*). So the
   evaluations and the writes are split: any pending store's value may be
-  evaluated, at any time before its write (`Red.litPick`), and is then
+  evaluated, at any time before its write (`Red.litPick`; one with the
+  implicit conversion as if by assignment, `convAtWrite`, only as the
+  first pending step's), and is then
   held (`Red.litEval`, `Red.litHold`); the writes are made one at a
   time, the first pending step's first (`Red.litStore`, `Red.litZero`,
-  ...), each once its value is held. A GNU range designator's stores,
-  which share one value expression, hold the value of one evaluation
-  (`litHold`), as GCC evaluates a range's value once.
+  ...), each once its value is held. A pending store whose expression
+  term equals the one just evaluated, source positions included, holds
+  that value too (`litHold`): the model's sharing rule, which is how a GNU
+  range designator's replicated value is evaluated once. Which stores
+  carry such terms is the frontend's elaboration: it gives an expression
+  its conservative classifier deems effectful (`++i`, `next()`, a
+  statement expression), in a range over more than one element, a
+  temporary instead, each such expression its own, and a literal with a
+  retained store assigning one does not start (`RangeTemp`, for
+  `litStart` and `litStartAgg`), so none of its terms is evaluated.
+  Terms the frontend synthesizes at the default position, such as the
+  remaining characters of two overridden string members, can be equal
+  without a range and are shared too, with no change in value. GCC's
+  documentation promises only that, when the range's value is
+  evaluated, its side effects are not repeated for each element (an overridden one's may be omitted altogether: GCC 11.5 makes no call of `bump` for `int a[2] = {[0 ... 1] = bump(), [0] = 0, [1] = 1};`, as C17 6.7.9p19's footnote allows),
+  and GCC can compute a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
+  computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).
 
   `.op (.compoundLit x pending) ty (k :: hs)` holds the steps not yet
   written, in order, one slot `hs[i]` for each (`litOpen` while the value
@@ -1717,12 +1741,14 @@ format has no rule). -/
   subobject has no volatile part, has an access (`accessOf`: not an
   atomic or a structure value, which `Red.litStore` cannot store) and is
   aligned for it (not a member of a packed structure placed off its
-  alignment). -/
+  alignment). A value with the frontend's implicit conversion as if by
+  assignment (`convAtWrite`) is picked only as the first pending
+  step's, whose write may follow at once (`Step.initEarly`; issue #812). -/
   | litPick {x steps hs ty fp m lv path e off sty} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
       (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target sty = some (c, al) ∧ m.Aligned (.blk b off) al) →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
-      LitSlots x ty hs →
+      LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
   /-- The value of the store being evaluated is ready: it is kept, with
@@ -1731,9 +1757,13 @@ format has no rule). -/
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
         (.op (.compoundLit x ⟨[.store path e]⟩) ty [.val v (fp ++ fp')]) m
   /-- Hold the value just evaluated for its store, and for every pending
-  store with the same value expression (`litHold`: a GNU range
-  designator's, whose value GCC evaluates once; two expressions written
-  separately differ in their source positions). No evaluation is then in
+  store with the same expression term, source positions included
+  (`litHold`, the model's sharing rule: a GNU range designator's
+  replicated value, where GCC promises only that the value's side
+  effects, when it is evaluated, are not repeated for each element;
+  expressions written separately differ in their source positions,
+  though terms the frontend synthesizes at the default position can be
+  equal). No evaluation is then in
   progress. -/
   | litHold {x steps ty path e v fp hs m} :
       LitSlots x ty hs →
@@ -1825,13 +1855,14 @@ format has no rule). -/
   declared object, the writes in the footprint as a bit-field store's
   (`bfFoot`), settled as `Red.litStore`'s write is. -/
   /-- Evaluate the value of a pending store to a bit-field whose value is
-  not held, any of them (6.7.9p23), as `Red.litPick`; the value is held
+  not held, any of them (6.7.9p23), as `Red.litPick` (a converted value
+  only as the first pending step's); the value is held
   by `Red.litEval` and `Red.litHold`. A bit-field is written byte by byte
   (`Mem.BFWrite`), so no access or alignment is asked. -/
   | litPickBF {x steps hs ty fp m lv path e off bf} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) →
-      LitSlots x ty hs →
+      LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
   /-- Write the held value of the first pending step, a store to a
@@ -1884,8 +1915,8 @@ format has no rule). -/
   `fltBack`) and stored; the value is
   the stored value (6.5.16p3). Converting back to an integer type other
   than `_Bool` is undefined if the truncated result is out of range
-  (6.3.1.4p1), or if it is a NaN or an infinity (outside 6.3.1.4p1's
-  finite values; C17 4p2) (`Conv.fltToInt`): `int i = 0; i += 3e9;`; to
+  (6.3.1.4p1), or if it is a NaN or an infinity (6.3.1.4p1: it has no
+  integral part that can be represented) (`Conv.fltToInt`): `int i = 0; i += 3e9;`; to
   `_Bool` it is a comparison with 0, always defined (6.3.1.2). A result
   `FltArith` permits that does not convert back can give an undefined
   branch (under `RedUB.fcompoundBack`'s premises, through
@@ -3388,8 +3419,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   implementation's choice (`FltArith`), not the program's, as for
   placements (docs/design/FLOATS.md, *The compound step's undefined
   branches*). `int i = 0; i += x;` with `x` a signalling NaN: the sum may
-  be `0.0`, which converts back, or a NaN, which does not (6.3.1.4p1,
-  C11 4p2). Only for a node of the slice (`FltCompoundInSlice`): a
+  be `0.0`, which converts back, or a NaN, which does not (6.3.1.4p1: a
+  NaN has no integral part that can be represented). Only for a node of the slice (`FltCompoundInSlice`): a
   conversion back outside the slice has no result for any value, and
   the node is stuck, not undefined. -/
   | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
@@ -3459,7 +3490,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`Red.convEnumFlt`) whose conversion on the compatible integer type is
   of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
   has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
-  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1, 4p2). Other kinds and
+  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1; a NaN has no
+  integral part that can be represented). Other kinds and
   types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
   floating type is `toBool`'s), are outside the slice: stuck. The kinds
   are `Red.convEnumFlt`'s. -/

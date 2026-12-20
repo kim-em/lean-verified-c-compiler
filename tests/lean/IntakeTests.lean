@@ -43,6 +43,10 @@ private def elabEw? (src : String) : Option Ast.Program :=
 private def ids? (src : String) : Option (List String) :=
   (elab? src).map fun p => (check p).toList.map (·.id)
 
+/-- The rejection identifiers of `checkAt floats`. -/
+private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
+
 /-- The `defined` masks of `--emit=data`, one per initialised object. -/
 private def masks? (src : String) : Option (List String) :=
   (elab? src).bind fun p => (Elab.staticData {} p).toOption.map fun d =>
@@ -83,9 +87,9 @@ private def initialised : String :=
 -- or that reads an object (since lean-c-frontend's decision 56,
 -- lean-c-frontend#318), goes
 -- through a `__range.N` temporary of the enclosing block (an `int` local, assigned by the first
--- store and read by the others). The semantics may perform the stores in
--- any order, so a read could precede the assignment: outside the slice
--- (Codex review of PR 15, round 1).
+-- store and read by the others). The semantics evaluates no value early
+-- while the assignment is pending (`RangeTemp`), so no read precedes it;
+-- the temporary is still outside the slice (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
 -- Refused for the temporary, and for the replicated read of it
 -- (`checkReplicated`).
@@ -137,6 +141,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n++}; return a[0] + n; }" == some []
+-- Its value, the postfix increment's, and its side effect are checked end
+-- to end against gcc by tests/intake/accept/range-one-postinc.c.
 -- Under `sizeof`, whose operand the frontend does not evaluate (C17
 -- 6.5.3.4p2) and erases: the range's temporary is left, and refused
 -- (docs/COMPLETENESS.md); a plain list leaves nothing.
@@ -144,8 +150,19 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { return sizeof((int[2]){n, n}); }" == some []
 -- The frontend's test for a temporary is syntactic: an lvalue conversion
 -- in an unevaluated arm counts (C17 6.5.15p4), so one surviving store
--- that reads nothing still has its temporary, refused.
+-- that reads nothing still has its temporary, refused; a fixed-size
+-- `sizeof` operand, which the frontend does not keep, does not.
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = 1 ? 7 : n, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = sizeof(n + 1)}; return a[0]; }" == some []
+-- Nor an unselected `_Generic` association (C17 6.5.1.1p3); a selected
+-- one that reads `n` does.
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = _Generic(0, int: 7, default: n)}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = _Generic(0, int: n, default: 7)}; return a[0]; }" ==
+  some ["slice.range", "slice.range"]
+-- A braced range into an array member, with an address in the object:
+-- accepted, where GCC 11.5 refuses it (docs/C-SEMANTICS.md, a program
+-- outside GCC's dialect; lvcc main refused it for naming `r`).
+#guard ids? "struct R { int x; int *p[1]; }; int f(void) { struct R r[2] = { [0 ... 1].p = { &r[0].x + 0 } }; return r[1].p[0] == &r[0].x; }" == some []
 -- Two ranges with temporaries: one `checkLocal` report per temporary and
 -- one `checkReplicated` report per initialiser.
 #guard ids? "int f(int n, int m) { int a[4] = {[0 ... 1] = n, [2 ... 3] = m}; return a[0]; }" ==
@@ -190,17 +207,21 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
 -- A value that names the object it initialises, which the frontend
 -- evaluates in place, at its own step (lean-c-frontend's decision 56,
--- lean-c-frontend#318). Beside a zero step it is refused
--- (`checkInitOrder`): the implicit zero's place among the stores is the
+-- lean-c-frontend#318). Beside a zero step, one that may read or modify
+-- an object is refused (`checkInitOrder`; `{a != 0}`, reading nothing, is
+-- accepted; the witness below, a write to an unstored element, is refused
+-- by `selfReadAt?` first, and `init_order_steps_rejected` isolates the
+-- zero-step rule): the implicit zero's place among the stores is the
 -- frontend's choice (6.7.9p19 leaves it open), which the intake does not
 -- rely on, though here it gives GCC's results (a write, 9, and a read
--- after the implicit zero, 0). With no zero or string step the value
--- reads the object at its place in list order: `{1, a[0]}` reads `a[0]`
--- after the store of 1 (GCC's 1), accepted (docs/C-SEMANTICS.md,
--- c17-39: C17 6.7.9p23 also allows reading it first, an unspecified
--- value).
+-- after the implicit zero, 0). With no zero or string step a read of the
+-- object is refused too (`selfReadAt?`): the semantics evaluates the
+-- values in any order (`Step.initEarly`, C17 6.7.9p23; a value with the
+-- implicit conversion as if by assignment only as the head step), so `{1, a[0]}`
+-- may read `a[0]` before the store of 1, an indeterminate value
+-- (docs/C-SEMANTICS.md, c17-147), though GCC reads it after (1).
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
-#guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
+#guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some ["slice.init-order"]
 -- A subscript spelled as a dereference, and a computed or converted
 -- index, are not constant paths (`selfPath?`): refused, for reads and
 -- writes.
@@ -221,18 +242,22 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { int a[2] = {1, n + (a != 0)}; return a[1]; }" == some ["slice.init-order"]
 -- An array compound literal of the array's type, which the frontend
 -- elaborates as the braced list (GNU, `compoundAsList?`): accepted as
--- `{1, a[0]}`, though GCC 11.5 refuses a non-constant array expression
--- for an automatic array (lvcc #829); a constant one for a block-scope
--- static array GCC accepts.
-#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == some []
+-- `{1, 2}`, though GCC 11.5 refuses an array compound literal for an
+-- automatic array, whatever its elements (lvcc #829), and refused as
+-- `{1, a[0]}` is; a constant one for a block-scope static array GCC
+-- accepts.
+#guard ids? "int f(void) { int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
+#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
-element no earlier step stored (an indeterminate value), a write to an
+element, stored by an earlier step or not (an unconverted value's read
+may be evaluated before any store, an indeterminate value; the check is
+syntactic, so a converted value's read is refused too), a write to an
 element no earlier step stored and no later step stores a nonzero
 constant into, a read and a write in one value, and any
 use that may read or modify an object after an address or a write (one
-that reads nothing, `a != 0`, is accepted: `self_read_stored_accepted`); in an object with a structure in it
+that reads nothing, `a != 0`, is accepted: `self_write_stored_accepted`); in an object with a structure in it
 (`compSelfUseAt?`, first), every value naming it that may read or modify
 an object, the structure, union and call witnesses here. -/
 theorem self_read_rejected : True := by
@@ -241,6 +266,22 @@ theorem self_read_rejected : True := by
       "struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / s.b}; return s.b; }",
       "int f(void) { int a[2] = {a[1], 1}; return a[0]; }",
       "int f(void) { int a[2] = {1, a[1]}; return a[0]; }",
+      -- A read of an element an earlier step stores, which the value may
+      -- be evaluated before (`Step.initEarly`), in each spelling.
+      "int f(void) { int a[2] = {1, a[0]}; return a[1]; }",
+      -- A character read too, whose early evaluation picks a byte
+      -- (`Mem.LoadChar.pick`): the refusal is for any element type.
+      "int f(void) { unsigned char a[2] = {1, a[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
+      "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
+      -- The test is syntactic: a read in an arm or operand that is not
+      -- evaluated is refused too (C17 6.5.15p4, 6.5.13p4), as is one
+      -- that may be.
+      "int f(void) { int a[2] = {1, 1 ? 2 : a[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, 0 && a[0]}; return a[1]; }",
+      "int f(int n) { int a[2] = {1, n ? 7 : a[0]}; return a[1]; }",
+      -- A read on the right of an assignment to another local.
+      "int f(void) { int t; int a[2] = {1, t = a[0]}; return a[1] + t; }",
       "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
       "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
       "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
@@ -252,6 +293,9 @@ theorem self_read_rejected : True := by
       "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }",
       -- A write and a read of a stored subobject in one value.
       "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+      -- A write to the current destination, which no earlier step stored
+      -- and no later step stores (C17 6.5.17p2 sequences it before the 2).
+      "int f(void) { int a[2] = {1, (a[1] = 9, 2)}; return a[1]; }",
       -- A write to a subobject a later step stores 0 into: the pinned GCC
       -- (`-O0`) zeroes the array first and skips the stores of 0, so it
       -- returns 9, list order 0; in the first value too.
@@ -265,6 +309,9 @@ theorem self_read_rejected : True := by
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), 4294967296LL, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       -- An address stored, then a read of a stored element.
       "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }",
+      -- An address stored, then a write of a stored element: refused
+      -- after the address (`dirty`), conservatively.
+      "int f(void) { void *a[2] = {a, (a[0] = 0, (void *)0)}; return a[1] != 0; }",
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), [2 ... 11] = 0}; return a[2]; }",
       -- After a write, a second value writing only is refused too.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }",
@@ -272,8 +319,9 @@ theorem self_read_rejected : True := by
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a[0]}; return a[2]; }",
       -- A compound literal of the structure's type, which the frontend
       -- elaborates as the braced list (GNU): C17 gives `s.a` the
-      -- literal's 1, the steps 9; refused for any structure, the braced
-      -- list included.
+      -- literal's 1; the steps give 9 with the second value evaluated in
+      -- place, and 1 with it evaluated early (`Step.initEarly`); refused
+      -- for any structure, the braced list included.
       "struct S { int a, b; }; int f(void) { struct S s = (struct S){1, (s.a = 9, 2)}; return 1 / (s.a == 1); }",
       "struct S { int a, b; }; int f(void) { struct S s[1] = {(struct S){1, (s[0].a = 9, 2)}}; return 1 / (s[0].a == 1); }",
       "struct S { int a, b; }; int f(void) { struct S s = {1, (s.a = 9, 2)}; return s.a; }",
@@ -290,6 +338,11 @@ theorem self_use_reasons : True := by
       (elab? src).map fun p => (check p).toList.map (·.message)
     let has (src frag : String) : Bool :=
       (msgs src).map (fun ms => ms.length == 1 && ms.all (fun m => (m.splitOn frag).length > 1)) == some true
+    -- A fixed-size `sizeof` of the object: erased by the frontend, no use.
+    unless ids? "int f(void) { int a[2] = {sizeof a != 0, (a[0] = 9, 2)}; return a[1]; }" == some [] do
+      throwError "sizeof of the object"
+    unless has "int f(void) { int a[2] = {a != 0, (a[0] = 9, 2)}; return a[1]; }" "while reading nothing" do
+      throwError "comparison before a write"
     unless has "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }" "while reading nothing" do
       throwError m!"comparison: {repr (msgs "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }")}"
     unless has "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }" "while reading nothing" do
@@ -298,8 +351,13 @@ theorem self_use_reasons : True := by
       throwError "increment"
     unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
       throwError "compound assignment"
-    -- A stored element passed by value: a form not looked into, not a
-    -- read before a store.
+    -- A write in the first value, to a member a later step stores the
+    -- nonzero 2 into: refused by the member-step check (`compSelfUseAt?`),
+    -- before the array rule could accept it.
+    unless has "int f(void) { struct S { int x, y; } s = {(s.y = 9, 1), 2}; return s.y; }" "structure or union in it names the object" do
+      throwError m!"first-value member write: {repr (msgs "int f(void) { struct S { int x, y; } s = {(s.y = 9, 1), 2}; return s.y; }")}"
+    -- A stored element passed by value: a form not looked into (the
+    -- argument's read may also come before the store, `Step.initEarly`).
     unless has "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }" "a form the slice does not look into" do
       throwError "by-value call"
     -- An admitted simple assignment inside a form not looked into, or
@@ -308,16 +366,41 @@ theorem self_use_reasons : True := by
         "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }"] do
       unless has src "a form the slice does not look into" && !has src "an initialiser has a write" do
         throwError m!"admitted write blamed: {repr (msgs src)}"
-    unless has "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }" "reads and writes the object in one value" do
-      throwError "read and write"
+    unless has "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }" "its address passed on or compared" do
+      throwError "compared address"
+    -- A read of a stored element: refused for an early read, which the
+    -- semantics allows here; the same reason, conservatively, for a read
+    -- the comma sequences after a write (C17 6.5.17p2) and for one under
+    -- an implicit conversion as if by assignment, which is evaluated only
+    -- as the head step (`convAtWrite`), after the store of 1.
+    for src in ["int f(void) { int a[2] = {1, a[0]}; return a[1]; }",
+        "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+        "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }"] do
+      unless has src "it reads the object, found syntactically and refused conservatively" do
+        throwError m!"self-read reason: {repr (msgs src)}"
+    -- The boundary the converted case stands for: its second value is
+    -- under a conversion as if by assignment (`convAtWrite`), so it is
+    -- evaluated only as the head step; the unconverted one's is not.
+    let flags (src : String) : Option (List Bool) := (elab? src).map fun p =>
+      p.functions.toList.flatMap fun f => match f.body with
+        | some { body := .block _ ss, .. } => ss.toList.flatMap fun
+            | .init "a" st => st.toList.filterMap fun
+                | .store _ v => some (VerifiedCC.C.convAtWrite v)
+                | _ => none
+            | _ => []
+        | _ => []
+    unless flags "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some [false, false] &&
+        flags "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }" == some [false, true] do
+      throwError m!"convAtWrite: {repr (flags "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }")}"
     -- No diagnostic names a compiler-internal temporary.
     let rs := (elab? "struct P { int x; }; int f(int n) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; int b[2] = {[0 ... 1] = n}; return a[0].x + b[0]; }").map
       fun p => (check p).toList.map (·.message)
     unless rs.map (fun ms => !ms.isEmpty && ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
       throwError m!"internal name: {repr rs}"
-    -- A temporary of a type outside the slice is described, not named.
-    let rt := msgs "int f(double n) { double a[2] = {[0 ... 1] = n}; return 0; }"
-    unless rt.map (fun ms => ms.any (fun m => m.startsWith "the temporary the frontend holds a GNU range designator's value in, in 'f', has type 'double'") &&
+    -- A temporary of a type outside the slice is described, not named
+    -- (`long double`: `double` is in the slice since #692's S3b).
+    let rt := msgs "int f(long double n) { long double a[2] = {[0 ... 1] = n}; return 0; }"
+    unless rt.map (fun ms => ms.any (fun m => m.startsWith "the temporary the frontend holds a GNU range designator's value in, in 'f', has type 'long double'") &&
         ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
       throwError m!"temporary type: {repr rt}"
     -- A destination computed from the object: another object modified.
@@ -327,7 +410,7 @@ theorem self_use_reasons : True := by
 
 /-- A compound literal or statement expression that does not mention the
 object initialised is refused for itself (`slice.expr`) and gets no
-self-use reason (`Expr.mentionsLocal`), also beside a permitted read; a
+self-use reason (`Expr.mentionsLocal`), also beside a permitted write; a
 read of the object through a compound literal's element (an lvalue
 conversion of a subscript of the literal, holding `a[1]`) gets one, and a
 bare statement expression reading it is refused for itself alone
@@ -339,25 +422,24 @@ theorem self_use_occurrence : True := by
       "int f(void) { int a[2] = {1, ((int[]){7})[0]}; return a[1]; }",
       "int f(void) { int a[2] = {1, (((int[]){0})[0] = 2)}; return a[1]; }",
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), ((int[]){7})[0]}; return a[2]; }",
-      "int f(void) { int a[2] = {1, a[0] + ((int[]){7})[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, (a[0] = 9, ((int[]){7})[0])}; return a[1]; }",
       "int f(void) { int a[2] = {1, ({ a[1]; 2; })}; return a[1]; }"].map ids?
     unless noOrder.all (fun r => r.map (fun ids => ids.contains "slice.expr" && !ids.contains "slice.init-order") == some true) do
       throwError m!"unrelated literal: got {repr noOrder}"
     -- The destination of an assignment is looked at for the object too:
-    -- a compound literal's element, with a read of a stored element.
-    let d := ids? "int f(void) { int a[2] = {1, (((int[]){0})[0] = a[0])}; return a[1]; }"
+    -- a compound literal's element, assigned a write of a stored element.
+    let d := ids? "int f(void) { int a[2] = {1, (((int[]){0})[0] = (a[0] = 9))}; return a[1]; }"
     unless d == some ["slice.expr"] do throwError m!"literal destination: got {repr d}"
     let c := ids? "int f(void) { int a[2] = {1, ((int[]){a[1]})[0]}; return a[1]; }"
     unless c.map (·.contains "slice.init-order") == some true do throwError m!"control: got {repr c}"
   trivial
 
-/-- In an array of scalars, a read of a stored subobject, a write to a stored
-subobject or to one a later step stores a nonzero constant into, and a
-scalar's whole-object store, which has no prefill, are accepted. -/
-theorem self_read_stored_accepted : True := by
+/-- In an array of scalars, a write to a stored subobject or to one a
+later step stores a nonzero constant into, and a scalar's whole-object
+store, which has no prefill, are accepted. -/
+theorem self_write_stored_accepted : True := by
   run_tac do
-    let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
-      "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
+    let r := ["int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
       -- A write from a later value to an element a later step stores a
       -- bare nonzero constant into.
       "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3}; return a[2]; }",
@@ -365,11 +447,20 @@ theorem self_read_stored_accepted : True := by
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- After a write, a value naming the object that reads nothing.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
-      -- The reversed subscript is a constant path too, read or written.
-      "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
+      -- A write in a conditional's arm.
+      "int f(int n) { int a[2] = {1, n ? 7 : (a[0] = 9)}; return a[1]; }",
+      -- A write on the right of an assignment to another local.
+      "int f(void) { int t; int a[2] = {1, t = (a[0] = 9)}; return a[1] + t; }",
+      -- Two writes to stored elements in one value: the second is checked
+      -- before `dirty` is set.
+      "int f(void) { int a[3] = {1, 2, (a[0] = 3, a[1] = 4, 5)}; return a[2]; }",
+      -- The reversed subscript is a constant path too.
       "int f(void) { int a[2] = {1, (0[a] = 9, 2)}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
+      -- A write after an earlier explicit store of 0 (GCC zeroes the array,
+      -- then stores the call's result into `a[0]`).
+      "int g(void); int f(void) { int a[12] = {0, (a[0] = g(), 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?
     unless r.all (· == some []) do throwError m!"got {repr r}"
   trivial
@@ -385,12 +476,12 @@ theorem self_read_stored_accepted : True := by
 #guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, &s.a[1]}; return *s.p; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, s.a + 2}; return s.p == s.a + 2; }" == some []
--- An address that may be undefined, after a call that may end the
--- execution: the frontend evaluates it in place, after `first()` (decision
--- 56), as GCC does, so accepted. If `first()` returns, the addition is
--- undefined in every order C17 6.7.9p23 allows (6.5.6p8); if it ends the
--- execution, list order is defined, where C17 also allows the addition
--- first (more defined, docs/C-SEMANTICS.md c17-39).
+-- An address that may be undefined, beside a call that may end the
+-- execution: it reads nothing, so accepted. If `first()` returns, the
+-- addition is undefined in every order C17 6.7.9p23 allows (6.5.6p8); if
+-- it ends the execution, the semantics, which evaluates the values in any
+-- order (`Step.initEarly`), has both orders, as C17 does (GCC calls
+-- `first()` first).
 #guard ids? "int first(void); struct S { int x; int *p; }; int f(void) { struct S s = {first(), &s.x + 32}; return s.x; }" == some []
 #guard ids? "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, s.a + 3}; return s.a[0]; }" == some []
 -- A GNU range replicating an address in the object: it reads nothing, so
@@ -465,13 +556,14 @@ private def intake? (src : String) : Option (List String × List String) :=
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
 #guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some false
 
-/-- A header with a helper outside the slice (a `double` parameter), one
-calling it, and a static object outside the slice. -/
+/-- A header with a helper outside the slice (a `long double` local, under
+an integer signature, so a caller's rejection can come only from the
+helper's body), one calling it, and a static object outside the slice. -/
 private def sysHdr : String :=
   "# 1 \"/usr/include/h.h\" 1 3\n" ++
-  "static inline int h_cls(double x) { return x != x; }\n" ++
-  "static inline int h_wrap(double x) { return h_cls(x); }\n" ++
-  "static double h_obj;\n" ++
+  "static inline int h_cls(int x) { long double y = x; return y != y; }\n" ++
+  "static inline int h_wrap(int x) { return h_cls(x); }\n" ++
+  "static long double h_obj;\n" ++
   "# 2 \"t.c\" 2\n"
 
 -- Unused: removed, and the rest is in the slice.
@@ -572,17 +664,17 @@ private def sharedCallSrc : String :=
   "inline int k2(void) { return hh(); }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
 
 /-- The kept inline body's other dependencies: a header function returning
-`double` that only it calls, and a header object of type `double` that
-only it reads, are kept and refused (`slice.type`, newly refused: main
+`long double` that only it calls, and a header object of type `long
+double` that only it reads, are kept and refused (`slice.type`, newly refused: main
 discarded the body; #368). -/
 private def sharedDblFnSrc : String :=
   "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
-  "# 1 \"/usr/include/h.h\" 1 3\nstatic double hd(void) { return 1.0; }\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic long double hd(void) { return 1.0; }\ninline int k2(void) __asm__(\"kk\");\n" ++
   "inline int k2(void) { return hd() != 0; }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
 
 private def sharedDblObjSrc : String :=
   "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
-  "# 1 \"/usr/include/h.h\" 1 3\nstatic double xd = 1.0;\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic long double xd = 1.0;\ninline int k2(void) __asm__(\"kk\");\n" ++
   "inline int k2(void) { return xd != 0; }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
 
 /-- An unused header function and an inline definition under another
@@ -614,15 +706,17 @@ theorem prune_shared_names : True := by
       throwError m!"the unused function's other name: got {repr (sharedNames? sharedUnusedFnSrc)}"
   trivial
 -- Used, directly or through another helper: kept and checked.
-#guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
+-- The callers' own code is in the slice, so the `slice.type` refusals are
+-- the helper's body's.
+#guard (intake? (sysHdr ++ "int f(int d) { return h_cls(d); }\n")).map (fun r =>
   r.1.contains "slice.type" && r.2.contains "h_cls" && !r.2.contains "h_wrap") == some true
 #guard (intake? (sysHdr ++ "int f(void) { return h_wrap(0); }\n")).map (fun r =>
-  !r.1.isEmpty && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
+  r.1.contains "slice.type" && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
 -- The same helper in the user's file is checked even when unused.
-#guard (intake? "static inline int h_cls(double x) { return x != x; }\nint f(void) { return 0; }\n").map
+#guard (intake? "static inline int h_cls(int x) { long double y = x; return y != y; }\nint f(void) { return 0; }\n").map
   (·.1.contains "slice.type") == some true
 -- A header function with external linkage is not removed.
-#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nint e(double x) { return 0; }\n# 2 \"t.c\" 2\n" ++
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nint e(long double x) { return 0; }\n# 2 \"t.c\" 2\n" ++
   "int f(void) { return 0; }\n")).map (fun r => r.2.contains "e" && !r.1.isEmpty) == some true
 
 /-! Kernel-checked tests on hand-built programs, the regression tests of
@@ -663,6 +757,9 @@ body is rejected. -/
 
 private def d0 : Expr := .mk (.intConst 0) dblQ .rvalue (at_ "t.c")
 private def i0 : Expr := .mk (.intConst 0) intQ .rvalue (at_ "t.c")
+/-- An operand of type `long double`, outside the slice with floats too. -/
+private def ldQ : QualType := .mk (.float .longDouble) {} none
+private def ld0 : Expr := .mk (.intConst 0) ldQ .rvalue (at_ "t.c")
 
 /-- `int f(void) { ss; return 0; }` -/
 private def inBody (ss : Array Stmt) : Program :=
@@ -674,13 +771,13 @@ theorem loops_accepted :
   decide +kernel
 
 theorem doWhile_parts_checked :
-    (idsOf (check (inBody #[.doWhile .null d0])), idsOf (check (inBody #[.doWhile (.expr d0) i0]))) =
+    (idsOf (check (inBody #[.doWhile .null ld0])), idsOf (check (inBody #[.doWhile (.expr ld0) i0]))) =
       (["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 theorem for_parts_checked :
-    (idsOf (check (inBody #[.for (some d0) none .null .none])), idsOf (check (inBody #[.for none (some d0) .null .none])),
-      idsOf (check (inBody #[.for none none (.expr d0) .none]))) = (["slice.type"], ["slice.type"], ["slice.type"]) := by
+    (idsOf (check (inBody #[.for (some ld0) none .null .none])), idsOf (check (inBody #[.for none (some ld0) .null .none])),
+      idsOf (check (inBody #[.for none none (.expr ld0) .none]))) = (["slice.type"], ["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 /-! The byte swaps and bit counts and `__builtin_unreachable` are in the
@@ -703,7 +800,7 @@ theorem trap_accepted : idsOf (check (inBody #[.expr (bi .trap #[] voidQ)])) = [
   decide +kernel
 
 theorem bit_builtin_operand_checked :
-    idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice.type"] := by
+    idsOf (check (inBody #[.expr (bi (.popcount 32) #[ld0] intQ)])) = ["slice.type"] := by
   decide +kernel
 
 /-- `__builtin_add_overflow`, `__builtin_sub_overflow` and
@@ -1107,7 +1204,7 @@ theorem switch_accepted :
   decide +kernel
 
 theorem switch_parts_checked :
-    (idsOf (check (inBody #[.switch d0 .null])), idsOf (check (inBody #[.switch i0 (.default (.expr d0))]))) =
+    (idsOf (check (inBody #[.switch ld0 .null])), idsOf (check (inBody #[.switch i0 (.default (.expr ld0))]))) =
       (["slice.type"], ["slice.type"]) := by
   decide +kernel
 
@@ -1373,8 +1470,8 @@ theorem init_order_names_rejected :
 
 /-- In an array of scalars, a value writing a stored element beside a
 zero step (an element left out) is refused by the zero and string check
-alone (`selfReadAt?` accepts the write), and a stored read beside a
-string step by the same check; with neither it is accepted. -/
+alone (`selfReadAt?` accepts the write), and so is one beside a
+string step; with neither it is accepted. -/
 theorem init_order_steps_rejected : True := by
   run_tac do
     let r := ["int f(void) { int a[3] = {1, (a[0] = 9, 2)}; return a[0]; }",
@@ -1382,9 +1479,10 @@ theorem init_order_steps_rejected : True := by
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
     let c := ids? "int f(void) { int a[2] = {1, (a[0] = 9, 2)}; return a[0]; }"
     unless c == some [] do throwError m!"control: got {repr c}"
-    -- A string step, with element paths only (the array of arrays is
-    -- refused for its type too): the zero-or-string diagnostic.
-    let ms := (elab? "int f(void) { char m[2][2] = {{1, m[0][0]}, \"x\"}; return m[0][1]; }").map fun p =>
+    -- A string step, with element paths only (the initialisation into
+    -- the array of arrays also gets `slice.init`, for each step): the
+    -- zero-or-string diagnostic.
+    let ms := (elab? "int f(void) { char m[2][2] = {{1, (m[0][0] = 9, 2)}, \"x\"}; return m[0][1]; }").map fun p =>
       (check p).toList.filter (·.id == "slice.init-order") |>.map (·.message)
     unless ms.map (fun l => l.length == 1 && l.all (fun m => (m.splitOn "zero or string step").length > 1)) == some true do
       throwError m!"string step: got {repr ms}"
@@ -1456,9 +1554,9 @@ theorem fun_align_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by
   decide +kernel
 
-/-- An internal helper outside the slice (a `double` parameter) in a
+/-- An internal helper outside the slice (a `long double` parameter) in a
 system header. -/
-private def helper : FunctionDecl := mkFn "h" "/usr/include/m.h" .internal [dblQ] #[] ret0
+private def helper : FunctionDecl := mkFn "h" "/usr/include/m.h" .internal [ldQ] #[] ret0
 private def sysM (f : String) : Bool := f == "/usr/include/m.h"
 
 theorem unused_helper_pruned :
@@ -1512,11 +1610,13 @@ theorem used_attr_helper_kept :
   decide +kernel
 
 private def usedObj : GlobalVar :=
-  { name := "o", symbol := "o", type := dblQ, linkage := .internal, status := .tentative, threadLocal := false,
+  { name := "o", symbol := "o", type := ldQ, linkage := .internal, status := .tentative, threadLocal := false,
     align := 8, attrs := { used := true }, loc := at_ "/usr/include/m.h" }
 
 theorem used_attr_object_kept :
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).1.globals.size = 1 ∧
+    (idsOf (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).2).contains
+      "slice.type" = true ∧
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
       globals := #[{ usedObj with attrs := { sectionName := some ".init_array" } }] }).1.globals.size = 1 ∧
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
@@ -1524,7 +1624,7 @@ theorem used_attr_object_kept :
   decide +kernel
 
 theorem external_header_def_checked :
-    idsOf (intake sysM (unit #[mkFn "e" "/usr/include/m.h" .external [dblQ] #[] ret0,
+    idsOf (intake sysM (unit #[mkFn "e" "/usr/include/m.h" .external [ldQ] #[] ret0,
       mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice.type"] := by
   decide +kernel
 
@@ -1737,6 +1837,41 @@ theorem bounds_used_decl7_accepted : boundsOf (usesDecl (declN 7)) = [] := by
 theorem bounds_unused_decl23_accepted : boundsOf (unitG #[] #[declN 23]) = [] := by
   decide +kernel
 
+/-- A used declaration of `ni` `int` and `nf` `double` parameters. -/
+private def declMix (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ List.replicate nf dblQ) false true, body := none, definition := .none }
+private def usesG (d : FunctionDecl) : Program :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+/-- Parameters are bounded per register class (F16, #692's S2b2b): 22
+`int` (six in registers, the rest on the stack) and eight `double` ones
+pass, a 23rd `int` or a ninth `double` is `bounds.params`, and so are
+fourteen `double`s that a total of 22 would not tell from six plus
+eight. -/
+theorem bounds_params_per_class :
+    (boundsOf (usesG (declMix 22 8)), boundsOf (usesG (declMix 23 0)), boundsOf (usesG (declMix 0 9)),
+      boundsOf (usesG (declMix 23 8)), boundsOf (usesG (declMix 0 14)), boundsOf (usesG (declMix 7 8))) =
+      ([], ["bounds.params"], ["bounds.params"], ["bounds.params"], ["bounds.params"], []) := by
+  decide +kernel
+
+private def fltQ : QualType := .mk (.float .float) {} none
+private def iptrQ : QualType := .mk (.pointer intQ) {} none
+
+/-- A used declaration of `ni` `int`s, a pointer, and `nf` `float`s. -/
+private def declPF (ni nf : Nat) : FunctionDecl :=
+  { fnSym "g" with
+    type := .mk intQ (List.replicate ni intQ ++ [iptrQ] ++ List.replicate nf fltQ) false true, body := none,
+    definition := .none }
+
+/-- `float` is of class SSE and a pointer of class INTEGER (`Slice.sseTy`):
+21 `int`s, a pointer and eight `float`s pass; a 22nd `int` next to the
+pointer, or a ninth `float`, is `bounds.params`. -/
+theorem bounds_params_float_pointer :
+    (boundsOf (usesG (declPF 21 8)), boundsOf (usesG (declPF 22 0)), boundsOf (usesG (declPF 0 9))) =
+      ([], ["bounds.params"], ["bounds.params"]) := by
+  decide +kernel
+
 -- A function has internal or external linkage (C17 6.2.2): one without a
 -- body and with no linkage (an AST the frontend never gives) is rejected
 -- like a static prototype, since its symbol would be internal with no
@@ -1924,10 +2059,16 @@ private def withGen : ExprNode → Bool → ExprNode
 -- unit's code.
 #guard ids? "int f(void) {\n#pragma GCC diagnostic push\n  return 0; }" == some ["slice.pragma"]
 #guard ids? "#pragma GCC diagnostic push\nint f(void) { return 0; }" == some []
--- `#pragma STDC FENV_ACCESS ON`: a floating operation in its scope; the
--- pragma alone, over integer code, is accepted.
-#guard has "slice.fenv" "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }"
-#guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some []
+-- `#pragma STDC FENV_ACCESS ON`: a floating operation in its scope, refused
+-- by itself (without floats, where the pragma adds no refusal) and with the
+-- pragma's file-scope refusal (`check`); the pragma alone, over integer
+-- code, is accepted without floats and, with them, refused at file scope
+-- (`fenvPragmas`).
+#guard (idsAt? false "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }").map
+  (·.contains "slice.fenv") == some true
+#guard ids? "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }" == some ["slice.fenv", "slice.fenv"]
+#guard idsAt? false "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some []
+#guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
 -- A cast of a pointer to its own type (an identity `cast`).
@@ -1978,6 +2119,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { int *v[2] = { [1] = (int *)16, [0] = 0 }; return v[0] == 0; }" == some ["slice.init-order"]
 #guard ids? "int x; int f(void) { unsigned long v[2] = { [0 ... 1] = (unsigned long)&x }; return v[0] == v[1]; }" == some ["slice.range"]
 #guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
+-- Its null pointer constant and `_Bool` neighbours are accepted
+-- (`.nullToPointer`, `.toBool`: not excluded by `Expr.readsNothing`).
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = 0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(void) { int x; int v[2] = { [0 ... 1] = (_Bool)&x }; return v[0]; }" == some []
+-- Two leaves of one braced range at their own offsets: each cast is
+-- replicated (`checkReplicated`) and the other one's sibling
+-- (`intToPtrSiblingAt?`).
+#guard ids? "int f(void) { struct S { int *p, *q; } a[2] = { [0 ... 1] = {(int *)16, (int *)32} }; return 0; }" ==
+  some ["slice.range", "slice.init-order"]
 #guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
 #guard ids? "int *p[2] = { [1] = (int *)16, [0] = 0 };" == some []
 #guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.init-order"]
@@ -2427,20 +2578,18 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 /-! ### The floats slice behind its flag (floats PR 3b-1)
 
-`check` is the intake of the language the compiler accepts, pinned off
-the floats slice (`checkAt false`); `checkAt true` admits floating
-scalars: `float` and `double` objects, parameters and results, their
+`check` is the intake of the language the compiler accepts, pinned to
+the floats slice (`checkAt true`, since #692's S3b); `checkAt false` is
+the integer slice. `checkAt true` admits floating scalars: `float` and `double` objects, parameters and results, their
 arithmetic, comparisons, conversions, truth values, compound assignments
-and increments. Arrays of them, pointers to them, qualified ones and the
-floating builtins stay outside it even with the flag. -/
+and increments. Arrays of them as objects, element accesses of them,
+pointers to them, qualified ones and the floating builtins stay outside
+it even with the flag; a structure's or a union's floating array member
+is admitted as storage. -/
 
-/-- The rejection identifiers of `checkAt floats`. -/
-private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
-  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
-
-/-- Refused by `check`, accepted by `checkAt true`. -/
+/-- Refused by `checkAt false`, accepted by `checkAt true` (`check`). -/
 private def floatsOnly (src : String) : Bool :=
-  (ids? src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
+  (idsAt? false src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
     idsAt? true src == some []
 
 #guard floatsOnly "double f(double x, double y) { return x * y + 1.0; }"
@@ -2489,6 +2638,11 @@ theorem range_float_op_rejected : True := by
     -- `!` of a floating constant: an integer result, accepted.
     let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
+    -- The integer slice (`checkAt false`; the shipped check is
+    -- `checkAt true` since #692's S3b) refuses only its floating
+    -- constants, not the range.
+    let r9 := idsAt? false "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
+    unless r9 == some ["slice.expr", "slice.expr"] do throwError m!"'!' of a constant, floats off: got {repr r9}"
     -- A floating result with no floating operation, comparison or
     -- conversion in it: the result type alone.
     let r10 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = (1 ? 1.5 : 2.5)}; return a[1].x; }"
@@ -2505,6 +2659,26 @@ theorem range_float_op_rejected : True := by
 -- Outside the floats slice too: an array of `double`, a pointer to one,
 -- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
 #guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+-- A structure's or a union's floating array member, as storage: defined
+-- and initialised; its element access needs a pointer to `double`.
+#guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
+#guard ids? "union U { double a[2]; int i; }; union U u = {{1.0, 2.0}}; int f(void) { return sizeof u.a; }" == some []
+#guard (ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }").map
+  (·.contains "slice.type") == some true
+-- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:
+-- admitted, the rounding left the default.
+#guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []
+#guard ids? "#pragma STDC FENV_ROUND FE_TONEAREST\ndouble f(double x) { return x + 1.0; }" == some []
+-- With `FENV_ACCESS ON`: `FE_DYNAMIC` elaborates, and the slice refuses the
+-- access directive (`slice.fenv`); `FE_TONEAREST` with access on, in
+-- either order, is the frontend's own error (`unsupported.pragma`).
+#guard ids? "#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ROUND FE_DYNAMIC\nint f(void) { return 0; }" == some ["slice.fenv"]
+#guard ["#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ROUND FE_TONEAREST\nint f(void) { return 0; }",
+    "#pragma STDC FENV_ROUND FE_TONEAREST\n#pragma STDC FENV_ACCESS ON\nint f(void) { return 0; }"].all fun src =>
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  let (_, ds') := Elab.elaborate {} sys tu
+  let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
+  ds.any bad || ds'.any bad
 #guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
@@ -2685,13 +2859,13 @@ theorem label_values_rejected :
 #guard (idsAt? true "enum e { A, B }; int f(void) { return (enum e)2.5 == B; }").map
   (·.contains "slice.type") == some true
 
-/-- **The pin** (`check` is `checkAt false`): a function with a `double`
-local is refused by the intake of the language the compiler accepts,
-and accepted by the floats slice's. -/
+/-- **The pin** (`check` is `checkAt true`, #692): a function with a
+`double` local is refused without floats and accepted by the intake of
+the language the compiler accepts. -/
 theorem float_unit_rejected :
-    (idsOf (check (unit #[mkFn "f" "t.c" .external []
+    (idsOf (checkAt false (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
-      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+      idsOf (check (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
   decide +kernel
 
@@ -2699,7 +2873,7 @@ theorem float_unit_rejected :
 is refused (`fenvPragmas`); without them it is not. -/
 theorem fenv_pragma_floats_rejected :
     (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
-      idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
+      idsOf (checkAt false { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
       (["slice.fenv"], []) := by
   decide +kernel
 
@@ -2791,12 +2965,36 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- 23 arguments with a trailing `double` (floats on) get both
-refusals, the count's first, so neither hides the other. -/
+/-- A variadic call's arguments are counted per register class (F16,
+#692's S2b2b): 22 `int` arguments and a named `double` (23 in all) are
+accepted, as are eight named `double`s and 22 `int`s; a ninth named
+`double` is `slice.call`, and so is a 23rd `int` next to the `double`. -/
+theorem variadic_per_class :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 9 dblQ) true true)
+        (Array.replicate 9 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 23 i0) true).rejections) =
+    ([], [], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
+/-- 23 `int` arguments and a trailing `double` (floats on) get both
+refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
+
+-- Eight named `double`s, 23 INTEGER arguments and a trailing `double`
+-- (floats on) get all three refusals: the INTEGER count's, then the SSE
+-- count's (both `slice.call`, told apart by their messages' classes), then
+-- the trailing type's.
+#guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+        (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0) true).rejections.toList.map
+      fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
+        decide ((r.message.splitOn "of class SSE").length > 1))) ==
+      [("slice.call", true, false), ("slice.call", false, true), ("slice.type", false, false)]
 
 /-- `callType` appends the trailing arguments' types and is not
 variadic; a non-variadic type is its own (`Typed.callArity`'s tests are

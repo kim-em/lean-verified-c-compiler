@@ -150,10 +150,11 @@ inductive FlexPart (cs : Array Composite) : QualType → Prop
 range of more than one element whose value has side effects (`[0 ... 1]
 = ++i`) or reads an object (`[0 ... 1] = i`, since lean-c-frontend's
 decision 56) the frontend
-evaluates the value at most once into an unnamed local `__range.N` (a
-name with a `.`, which no C identifier has), at its first surviving
-store, if any (none when overrides drop every store of the range), which
-the later ones read. With the evaluations in any order a later one could read
+evaluates each such expression leaf of the value at most once into an
+unnamed local `__range.N` (a name with a `.`, which no C identifier has),
+at the first surviving store of that leaf, if any (none when overrides
+drop every store of that leaf, whatever stores of the range's other
+leaves survive), which the leaf's later stores read. With the evaluations in any order a later one could read
 the temporary before it is assigned, so a compound literal with such a
 store is outside the domain (`Red.litStart`, `Red.litStartAgg`), as the
 intake refuses the temporary (`slice.range`). -/
@@ -162,6 +163,27 @@ def RangeTemp (steps : List InitStep) : Prop :=
     (rhs : Ast.Expr) (ty : QualType) (cat : Ast.ValueCat) (loc : SrcPos),
     steps[i]? = some (InitStep.store p (.mk (.assign (.mk (.var (.local t)) ty₁ cat₁ loc₁) rhs) ty cat loc)) ∧
     t.startsWith "__range." = true
+
+/-- Whether an initialiser's outermost node has the shape of the
+frontend's implicit conversion as if by assignment (C17 6.7.9p11,
+6.5.16.1p2: `assign`, `toBool` and the pointer conversions, not from a
+cast). A conservative test of the shape: a value whose own elaboration
+ends in such a node (a builtin's `_Bool` result, as
+`__atomic_test_and_set`'s) matches too, and is guarded though its
+initialisation converts nothing. That conversion
+belongs to the initialisation, the write, and it can fail (the missing
+value of a call, 6.9.1p12; a floating value out of the integer type's
+range, 6.3.1.4p1), so a value with it is evaluated early only as the
+head step, whose write may follow at once: evaluated behind
+an earlier pending write, its conversion would fail at a point where no
+C17 order converts it (`Step.initEarly`, `Red.litPick`; issue #812 splits
+the conversion off). -/
+def convAtWrite : Ast.Expr → Bool
+  | .mk (.conv k _ false _) _ _ _ =>
+    match k with
+    | .assign | .toBool | .nullToPointer | .pointerToPointer | .intToPointer | .pointerToInt => true
+    | _ => false
+  | _ => false
 
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
 of the initialisation steps `steps` (a store, a zero step, or a string

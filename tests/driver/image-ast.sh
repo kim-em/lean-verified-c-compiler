@@ -72,15 +72,15 @@ print(j)' "$@"; }
 # tamper IN OUT PYTHON: a copy of the JSON file IN with `r` changed.
 tamper() { py 'import json,sys; r=json.load(open(sys.argv[1])); exec(sys.argv[3]); open(sys.argv[2],"w").write(json.dumps(r, ensure_ascii=False) + "\n")' "$1" "$2" "$3"; }
 # notefield IN OUT FILE K VALUE: a copy of the image IN with field K
-# (0 the format word, 1 tag, 2 hash, 3 PIE, 4 level, 5 namespace, 6 root, 7 path)
+# (0 the format word, 1 tag, 2 hash, 3 PIE, 4 level, 5 stack-clash, 6 namespace, 7 root, 8 path)
 # of the frozen note of src/FILE replaced by VALUE, of the same length.
 notefield() {
   py 'import sys
-b = bytearray(open(sys.argv[1],"rb").read()); w = b"vcc-unit-frozen-2\x00"; k = int(sys.argv[4]); v = sys.argv[5].encode()
+b = bytearray(open(sys.argv[1],"rb").read()); w = b"vcc-unit-frozen-3\x00"; k = int(sys.argv[4]); v = sys.argv[5].encode()
 i = b.find(w)
 while i >= 0:
     f = bytes(b[i:i + 4096]).split(b"\x00")
-    if f[6:8] == [b"src", sys.argv[3].encode()] and len(f[k]) == len(v):
+    if f[7:9] == [b"src", sys.argv[3].encode()] and len(f[k]) == len(v):
         o = i + sum(len(x) + 1 for x in f[:k]); b[o:o + len(v)] = v; break
     i = b.find(w, i + 1)
 else: sys.exit(1)
@@ -113,6 +113,26 @@ cert c.json a.o.vcc.json b.o.vcc.json
 mkdir -p alone && cp app a.o.vcc.json b.o.vcc.json c.json alone/
 (cd alone && "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json) > ok3.log 2>&1 \
   && pass "check: the replay needs neither the objects nor the sources" || fail "check: alone: $(tail -2 ok3.log)"
+# The stack-clash setting (milestone 9, 7a): the sidecar replay has no
+# object, so the note it rebuilds takes the setting from the record's
+# config.codegen.stackClashProtection, under which it re-runs the
+# dynamic-allocation gate. An image of a unit compiled under the flag is
+# accepted from its record alone; that record with the setting flipped
+# rebuilds another note than the image's and is refused, and one without
+# the member (a current sidecar with the member deleted) is refused by name.
+if unit p b.c pkg bsc.o -fstack-clash-protection && link app-sc a.o bsc.o; then
+  mkdir -p alone-sc && cp app-sc a.o.vcc.json bsc.o.vcc.json alone-sc/
+  (cd alone-sc && "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc.o.vcc.json) > sc1.log 2>&1 \
+    && pass "stack-clash: an image of a unit compiled under the flag is replayed from its record alone" || fail "stack-clash: replay: $(tail -2 sc1.log)"
+  py 'import json; r=json.load(open("bsc.o.vcc.json")); r["config"]["codegen"]["stackClashProtection"]=False; json.dump(r,open("bsc-off.json","w"))'
+  refused "stack-clash: the record with the setting flipped rebuilds another note than the image's" \
+    "stack-clash setting on) has no AST record" sc2.log \
+    "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-off.json
+  py 'import json; r=json.load(open("bsc.o.vcc.json")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r,open("bsc-none.json","w"))'
+  refused "stack-clash: a current record with the setting deleted is refused" \
+    "config.codegen.stackClashProtection" sc3.log \
+    "$cc" --check-image=app-sc --ast-record=a.o.vcc.json --ast-record=bsc-none.json
+else fail "setup: the -fstack-clash-protection unit: $(cat bsc.o.log 2>/dev/null | tail -2)"; fi
 # The image's order is its link order: b.o linked before a.o puts b's
 # note first, and the certificate in that order is the one accepted.
 link app-ba b.o a.o || fail "setup: app-ba"
@@ -251,22 +271,22 @@ refused "binding: a record of the unit at another PIE level does not bind its no
 # Each logical field of the note is compared: the namespace, root or path
 # changed alone (tag, hash and PIE level kept) leaves the note unbound.
 ns=$(member b.o.vcc.json config.unitTag.namespace)
-notefield app app-ns b.c 5 "${ns%?}$( [ "${ns: -1}" = 0 ] && echo 1 || echo 0)" \
-  && notefield app app-root b.c 6 srd && notefield app app-path b.c 7 b.d || fail "setup: app-ns, app-root, app-path"
+notefield app app-ns b.c 6 "${ns%?}$( [ "${ns: -1}" = 0 ] && echo 1 || echo 0)" \
+  && notefield app app-root b.c 7 srd && notefield app app-path b.c 8 b.d || fail "setup: app-ns, app-root, app-path"
 refused "binding: a note of another namespace (tag, hash and PIE level kept) is not bound" "has no AST record" bd8.log \
   "$cc" --check-image=app-ns --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
 refused "binding: a note of another root is not bound" "the frozen unit srd/b.c" bd9.log \
   "$cc" --check-image=app-root --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
 refused "binding: a note of another path is not bound" "the frozen unit src/b.d" bd10.log \
   "$cc" --check-image=app-path --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
-has -F "PIE level 0, optimisation level O0)" < bd7.log && pass "binding: the refusal gives the note's PIE and optimisation levels" || fail "binding: no PIE or optimisation level: $(tail -1 bd7.log)"
+has -F "PIE level 0, optimisation level O0, stack-clash setting off)" < bd7.log && pass "binding: the refusal gives the note's PIE and optimisation levels" || fail "binding: no PIE or optimisation level: $(tail -1 bd7.log)"
 # The note's optimisation level changed alone (tag, hash and the rest
 # kept): unbound, and the record's own level named as the near miss.
 if notefield app app-lvl b.c 4 O1; then
   refused "binding: a note of another optimisation level is not bound, and the record's level is named" \
     "b.o.vcc.json has its tag and hash, with PIE level 0, optimisation level O0" bd11.log \
     "$cc" --check-image=app-lvl --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
-  has -F "optimisation level O1)" < bd11.log && pass "binding: the refusal gives the note's level" || fail "binding: no note level: $(tail -1 bd11.log)"
+  has -F "optimisation level O1, stack-clash setting off)" < bd11.log && pass "binding: the refusal gives the note's level" || fail "binding: no note level: $(tail -1 bd11.log)"
 else fail "setup: app-lvl"; fi
 # A frozen unit the link discarded whole (--gc-sections), between two
 # kept ones: listed, and not one of the certificate's units. (bg.c is b.c
@@ -432,6 +452,31 @@ printf 'int g(int x) { return x * 3 + 1; }\n' > gs.c
 "$cc" -nostdlib -Wl,--gc-sections a.o e.o bg.o -o lk6 $(fr a.o.vcc.json e.o.vcc.json bg.o.vcc.json) > lk6.out 2> lk6.err \
   && has "discarded frozen unit src/e.c" < lk6.out && ./lk6 \
   && pass "driver: a frozen unit the link discarded whole is listed on standard output" || fail "driver: discards: $(tail -2 lk6.err)"
+# The checked link binds the frozen note by its stack-clash setting too
+# (milestone 9, 7a): the record of the unit compiled under the flag
+# binds it; the same record with the Boolean flipped (the same assembly)
+# does not, and the link is refused.
+if [ -s bsc.o.vcc.json ] && [ -s bsc-off.json ]; then
+  "$cc" -nostdlib a.o bsc.o -o lk-sc $(fr a.o.vcc.json bsc.o.vcc.json) > lk-sc.log 2>&1 \
+    && pass "driver: a frozen unit compiled under -fstack-clash-protection is bound by its record" || fail "driver: stack-clash record: $(tail -2 lk-sc.log)"
+  refused "driver: the record with the stack-clash setting flipped does not bind the note" \
+    "stack-clash setting on) has no AST record" lk-sc2.log \
+    "$cc" -nostdlib a.o bsc.o -o lk-sc2 $(fr a.o.vcc.json bsc-off.json)
+else fail "setup: the stack-clash records for the checked link"; fi
+# An object note of the previous frozen format (vcc-unit-frozen-2, no
+# stack-clash field) with a current record: the checked link and the
+# image check refuse it by its format's name (milestone 9, 7a).
+if LC_ALL=C objcopy --dump-section .note.vcc.unit=b-note.bin b.o b-dump.o && py 'import sys,struct
+b=open(sys.argv[1],"rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4
+d=b[off:off+dsz].split(b"\0"); assert d[0]==b"vcc-unit-frozen-3" and len(d)==10
+d=[b"vcc-unit-frozen-2"]+d[1:5]+d[6:]; nd=b"\0".join(d)
+open(sys.argv[2],"wb").write(struct.pack("<III",nsz,len(nd),ty)+b[12:off]+nd+b"\0"*(-len(nd)%4))' b-note.bin b-note-old.bin \
+   && LC_ALL=C objcopy --update-section .note.vcc.unit=b-note-old.bin b.o b-old.o && link app-old a.o b-old.o; then
+  refused "driver: the checked link refuses a frozen note of the previous format by name" \
+    "format 'vcc-unit-frozen-2'" lk-old.log "$cc" -nostdlib a.o b-old.o -o lk-old $(fr a.o.vcc.json b.o.vcc.json)
+  refused "check: the image check refuses a frozen note of the previous format by name" \
+    "format 'vcc-unit-frozen-2'" ck-old.log "$cc" --check-image=app-old --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+else fail "setup: an object note of the previous frozen format"; fi
 # A record of a unit the link did not include (an archive member it took
 # no symbol from, say) is not used.
 "$cc" -nostdlib a.o b.o -o lk7 $(fr a.o.vcc.json b.o.vcc.json x.o.vcc.json) > lk7.log 2>&1 \
@@ -464,7 +509,7 @@ refused "driver: one unit's AST record given twice is refused" "is given twice" 
 if unit p b.c pkg bo1.o -O1 && member bo1.o.vcc.json config.codegen.optLevel | has -x O1; then
   "$cc" -nostdlib a.o bo1.o -o lk14 $(fr a.o.vcc.json bo1.o.vcc.json) > lk14.log 2>&1 && ./lk14 && ! has "was not run" < lk14.log \
     && pass "driver: an -O1 frozen object is checked from its -O1 AST record" || fail "driver: -O1: $(tail -2 lk14.log)"
-  refused "driver: the -O0 record does not bind an -O1 frozen note" "optimisation level O1) has no AST record" lk15.log \
+  refused "driver: the -O0 record does not bind an -O1 frozen note" "optimisation level O1, stack-clash setting off) has no AST record" lk15.log \
     "$cc" -nostdlib a.o bo1.o -o lk15 $(fr a.o.vcc.json b.o.vcc.json)
 else fail "setup: bo1.o at -O1: $(tail -2 bo1.o.log bo1.o.fx.log)"; fi
 # A level-sensitive frozen unit (p[i]'s scaled-index lea at -O1, which

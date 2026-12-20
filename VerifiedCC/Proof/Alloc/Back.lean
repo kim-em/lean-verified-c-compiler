@@ -36,15 +36,15 @@ variable {a' a : Act} {code : List Mx.Instr} {term' term : Mx.Term} {stk' stk : 
 
 theorem back_exec (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
     {ρ' : Regs} {m' : FMem} (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
-    (hex : exec (P.map (renU S)) FL (fun x => a'.reserved x || stkReserved stk' x) a' m i' = .ok (ρ', m')) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
+    (hex : exec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .ok (ρ', m')) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
-  rw [exec_renU, hrun.same.reserved, stkReserved_rel hstk] at hex
-  have hrel := exec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+  rw [exec_renU, accReserved_rel hrun.same hstk] at hex
+  have hrel := exec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
     (defs_inj (hS a.fn) hb hbody)
   rw [hex] at hrel
-  cases hsrc : exec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+  cases hsrc : exec P FL (accReserved FL a stk) a m i with
   | ok p =>
     rcases p with ⟨ρ, m''⟩
     rw [hsrc] at hrel
@@ -56,17 +56,54 @@ theorem back_exec (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.In
 
 theorem back_execWrong (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
     (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
-    (hex : exec (P.map (renU S)) FL (fun x => a'.reserved x || stkReserved stk' x) a' m i' = .wrong) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+    (hex : exec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .wrong) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
-  rw [exec_renU, hrun.same.reserved, stkReserved_rel hstk] at hex
-  have hrel := exec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+  rw [exec_renU, accReserved_rel hrun.same hstk] at hex
+  have hrel := exec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
     (defs_inj (hS a.fn) hb hbody)
   rw [hex] at hrel
-  cases hsrc : exec P FL (fun x => a.reserved x || stkReserved stk x) a m i with
+  cases hsrc : exec P FL (accReserved FL a stk) a m i with
   | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
   | wrong => exact ⟨_, Step.execWrong hsrc, .wrong⟩
+  | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+
+/-- A renamed volatile access is the original's, with its event. -/
+theorem back_vol (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
+    {ev : C.Event} {ρ' : Regs} {m' : FMem} (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .ok (ev, ρ', m')) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some ev) s1 ∧
+      SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  rw [vexec_renU, accReserved_rel hrun.same hstk] at hex
+  have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+  rw [hex] at hrel
+  cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+  | ok p =>
+    rcases p with ⟨ev₀, ρ, m''⟩
+    rw [hsrc] at hrel
+    obtain ⟨rfl, rfl, hup⟩ := hrel
+    refine ⟨_, Step.vol hsrc, .run ⟨hrun.same.with _ _, hrun.fn, ⟨l, b, pre ++ [i], hb, by simp [hbody], rfl⟩,
+      rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs hup ?_⟩ hstk⟩
+    intro d s hc
+    rw [Instr.copy_some hc] at hsrc
+    simp [vexec] at hsrc
+  | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
+  | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+
+theorem back_volWrong {i' : Mx.Instr} {is' : List Mx.Instr}
+    (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (hex : vexec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .wrong) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  rw [vexec_renU, accReserved_rel hrun.same hstk] at hex
+  have hrel := vexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+  rw [hex] at hrel
+  cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+  | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
+  | wrong => exact ⟨_, Step.volWrong hsrc, .wrong⟩
   | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
 
 /-- The callee of a renamed direct call is the renamed callee. -/
@@ -125,7 +162,7 @@ theorem back_callInt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
     (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (abiArgs a'.regs args') ρ') :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run (enter u fn' fr (frameBase a'.sp) 0 ρ' a'.heap) b'.body b'.term
         (.internal a' ret' is' term' :: stk') m) s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
@@ -144,7 +181,7 @@ theorem back_callFault {f : SymRef} {args' : List Arg} {ret' : Option (Bits × B
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term)
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : frameBase a'.sp < FL.stackLo + fr.size) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   have habi := regs_args hrun
@@ -159,7 +196,7 @@ theorem back_callBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term)
     (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn'))
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = false) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   have habi := regs_args hrun
@@ -168,16 +205,17 @@ theorem back_callBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
   rw [argsFit_renF, habi] at h3
   exact ⟨_, Step.callBad hfd h3, .wrong⟩
 
-theorem back_callExt {f : SymRef} {wit : Nat} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
+theorem back_callExt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h0 : f.internal = false) (h1 : findDirect (P.map (renU S)) a'.unit f = none) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall f.name (abiArgs a'.regs args') wit)) s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some (.extCall f.name (abiArgs a'.regs args') (min (a'.sp + Bridge.Flat.argWindow) FL.top))) s1 ∧
       SR S (.wait (.pending a' ret' is' term' :: stk') m a'.sp a'.heap) s1 := by
   obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
   obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
   rw [regs_args hrun]
   rw [hrun.same.unit, findDirect_renU, Option.map_eq_none_iff] at h1
-  exact ⟨_, Step.callExt h0 h1, sr_ext hrun hstk rfl rfl⟩
+  refine ⟨_, ?_, sr_ext hrun hstk rfl rfl⟩
+  rw [hrun.same.sp]; exact Step.callExt h0 h1
 
 theorem symAt_back {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term) :
@@ -197,7 +235,7 @@ theorem back_callIndInt {g' : VReg} {args' : List Arg} {ret' : Option (Bits × B
     (h1 : findDef (P.map (renU S)) sym = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
     (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (abiArgs a'.regs args') ρ') :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run (enter u fn' fr (frameBase a'.sp) 0 ρ' a'.heap) b'.body b'.term
         (.internal a' ret' is' term' :: stk') m) s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
@@ -215,7 +253,7 @@ theorem back_callIndFault {g' : VReg} {args' : List Arg} {ret' : Option (Bits ×
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = some (u, fn')) (h2 : FL.frame (Cfg.symOfRef u fn'.name) = some fr)
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = true) (h4 : frameBase a'.sp < FL.stackLo + fr.size) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
@@ -229,26 +267,27 @@ theorem back_callIndBad {g' : VReg} {args' : List Arg} {ret' : Option (Bits × B
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = some (u, fn'))
     (h3 : argsFit fn'.params fn'.pflt (abiArgs a'.regs args') = false) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   obtain ⟨fn, hfd, rfl⟩ := findDef_back P h1
   rw [argsFit_renF, habi] at h3
   exact ⟨_, Step.callIndBad h0 hfd h3, .wrong⟩
 
-theorem back_callIndExt {g' : VReg} {wit : Nat} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
+theorem back_callIndExt {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {sym : C.Sym} (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
     (h0 : symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym)
     (h1 : findDef (P.map (renU S)) sym = none) (h2 : sym.unit = none)
     (h3 : declFits (P.map (renU S)) sym.name args' ret' = true) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.extCall sym.name (abiArgs a'.regs args') wit)) s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some (.extCall sym.name (abiArgs a'.regs args') (min (a'.sp + Bridge.Flat.argWindow) FL.top))) s1 ∧
       SR S (.wait (.pending a' ret' is' term' :: stk') m a'.sp a'.heap) s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   rw [hsym] at h0
   rw [findDef_renU, Option.map_eq_none_iff] at h1
   rw [declFits_renU] at h3
   rw [habi]
-  exact ⟨_, Step.callIndExt h0 h1 h2 h3, sr_ext hrun hstk rfl rfl⟩
+  refine ⟨_, ?_, sr_ext hrun hstk rfl rfl⟩
+  rw [hrun.same.sp]; exact Step.callIndExt h0 h1 h2 h3
 
 theorem back_callIndWrong {g' : VReg} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     (hrun : RunRel S a' (.callInd g' args' ret' :: is') term' a code term)
@@ -257,14 +296,14 @@ theorem back_callIndWrong {g' : VReg} {args' : List Arg} {ret' : Option (Bits ×
           sym.unit ≠ none) ∨
         ∃ sym, symAt (P.map (renU S)) FL (a'.regs g').toNat = some sym ∧ findDef (P.map (renU S)) sym = none ∧
           sym.unit = none ∧ declFits (P.map (renU S)) sym.name args' ret' = false) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨g, args, ret, is, rfl, rfl, rfl, rfl, rfl, hsym, habi⟩ := symAt_back P FL hrun
   simp only [hsym, findDef_renU, Option.map_eq_none_iff, declFits_renU] at h
   exact ⟨_, Step.callIndWrong h, .wrong⟩
 
 theorem back_jmp (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {e' : Edge} {ρ' : Regs} {b' : Block}
     (hrun : RunRel S a' [] (.jmp e') a code term) (hstk : StkRel S stk' stk) (h : takeEdge a' e' = some (ρ', b')) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨e, rfl, rfl⟩ := Term.rename_jmp hrun.eterm.symm
@@ -274,13 +313,13 @@ theorem back_jmp (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {e' : Edge} 
 theorem back_br (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {w : Bits} {c : Cond} {x' : VReg} {y' : Opnd}
     {e₁' e₂' : Edge} {v : BitVec 64} {ρ' : Regs} {b' : Block}
     (hrun : RunRel S a' [] (.br w c x' y' e₁' e₂') a code term) (hstk : StkRel S stk' stk)
-    (h1 : readOp FL (fun z => a'.reserved z || stkReserved stk' z) a' m w y' = .ok v)
+    (h1 : readOp FL (accReserved FL a' stk') a' m w y' = .ok v)
     (h2 : takeEdge a' (if c.eval (low w (a'.regs x')) (low w v) then e₁' else e₂') = some (ρ', b')) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run { a' with regs := ρ' } b'.body b'.term stk' m) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨x, y, e₁, e₂, rfl, rfl, rfl, rfl, rfl⟩ := Term.rename_br hrun.eterm.symm
-  rw [hrun.same.reserved, stkReserved_rel hstk,
+  rw [accReserved_rel hrun.same hstk,
     readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))] at h1
   rw [regs_term hrun x (by simp [Mx.Term.uses])] at h2
   have he : (if c.eval (low w (a.regs x)) (low w v) then e₁.rename (S a.fn) else e₂.rename (S a.fn)) =
@@ -291,11 +330,11 @@ theorem back_br (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {w : Bits} {c
 
 theorem back_brWrong {w : Bits} {c : Cond} {x' : VReg} {y' : Opnd} {e₁' e₂' : Edge}
     (hrun : RunRel S a' [] (.br w c x' y' e₁' e₂') a code term) (hstk : StkRel S stk' stk)
-    (h1 : readOp FL (fun z => a'.reserved z || stkReserved stk' z) a' m w y' = .wrong) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+    (h1 : readOp FL (accReserved FL a' stk') a' m w y' = .wrong) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨x, y, e₁, e₂, rfl, rfl, rfl, rfl, rfl⟩ := Term.rename_br hrun.eterm.symm
-  rw [hrun.same.reserved, stkReserved_rel hstk,
+  rw [accReserved_rel hrun.same hstk,
     readOp_rename FL _ hrun.same m w y (fun v hv => regs_term hrun v (by simp [Mx.Term.uses, hv]))] at h1
   exact ⟨_, Step.brWrong h1, .wrong⟩
 
@@ -304,7 +343,7 @@ theorem back_retInt (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {v' : Opt
     (hrun : RunRel S a' [] (.ret v') a code term) (hstk : StkRel S (.internal c' ret' is' t' :: stk'') stk)
     (h1 : FrameMem a'.sp a'.base m m')
     (h2 : ResultIn c'.regs ρ' ret' (v'.map fun (w, r) => abiOf a'.fn.rflt w (low w (a'.regs r)))) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run { c' with regs := ρ', heap := a'.heap } is' t' stk'' m') s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, rfl⟩ := Term.rename_ret hrun.eterm.symm
@@ -320,8 +359,8 @@ theorem back_retInt (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {v' : Opt
 theorem back_retOut {v' : Option (Bits × VReg)} {m' : FMem} {sn : C.Snapshot}
     (hrun : RunRel S a' [] (.ret v') a code term) (hstk : StkRel S stk' stk)
     (h0 : ∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') (h1 : v' = none → a'.fn.sig.ret = none)
-    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt (.below FL) stk' a'.outSP a'.heap m' sn) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.retOut (v'.map fun (w, r) => abiOf a'.fn.rflt w (low w (a'.regs r))) sn)) s1 ∧
+    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt FL (.windows FL) stk' a'.outSP a'.heap m' sn) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some (.retOut (v'.map fun (w, r) => abiOf a'.fn.rflt w (low w (a'.regs r))) sn)) s1 ∧
       SR S (.wait stk' m' a'.outSP a'.heap) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, rfl⟩ := Term.rename_ret hrun.eterm.symm
@@ -329,14 +368,14 @@ theorem back_retOut {v' : Option (Bits × VReg)} {m' : FMem} {sn : C.Snapshot}
     hrun.same.heap]
   rw [hrun.same.sp, hrun.same.base] at h2
   rw [hrun.same.sig] at h1
-  rw [hrun.same.outSP, SnapAt, stkReserved_rel hstk] at h3
+  rw [hrun.same.outSP, hrun.same.heap, snapAt_rel hstk] at h3
   exact ⟨_, Step.retOut ((notInternal_rel hstk).mp h0) (fun hv => h1 (by rw [hv]; rfl)) h2 h3, .wait hstk⟩
 
 theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem} {sn : C.Snapshot}
     (hrun : RunRel S a' [] (.ret none) a code term) (hstk : StkRel S stk' stk)
     (h0 : ∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') (h1 : a'.fn.sig.ret = some t)
-    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt (.below FL) stk' a'.outSP a'.heap m' sn) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) (some (.retOut (some (abiOf t.isFlt (width t) y)) sn)) s1 ∧
+    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt FL (.windows FL) stk' a'.outSP a'.heap m' sn) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) (some (.retOut (some (abiOf t.isFlt (width t) y)) sn)) s1 ∧
       SR S (.wait stk' m' a'.outSP a'.heap) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, hv⟩ := Term.rename_ret hrun.eterm.symm
@@ -346,11 +385,11 @@ theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem} {sn : 
     rw [hrun.same.outSP, hrun.same.heap]
     rw [hrun.same.sp, hrun.same.base] at h2
     rw [hrun.same.sig] at h1
-    rw [hrun.same.outSP, SnapAt, stkReserved_rel hstk] at h3
+    rw [hrun.same.outSP, hrun.same.heap, snapAt_rel hstk] at h3
     exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3, .wait hstk⟩
 
 theorem back_trap (hrun : RunRel S a' [] .trap a code term) :
-    ∃ s1, Step P FL (.below FL) (.run a code term stk m) none s1 ∧ SR S .trapped s1 := by
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .trapped s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain rfl := Term.rename_trap hrun.eterm.symm
   exact ⟨_, Step.trap, .trapped⟩
@@ -360,12 +399,14 @@ end
 /-- **Every step of the renamed units is a step of the originals**, with
 the same label, to related states. -/
 theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : State} {l : Option C.Event}
-    (hr : SR S t s) (hst : Step (P.map (renU S)) FL (.below FL) t l t1) : ∃ s1, Step P FL (.below FL) s l s1 ∧ SR S t1 s1 := by
+    (hr : SR S t s) (hst : Step (P.map (renU S)) FL (.windows FL) t l t1) : ∃ s1, Step P FL (.windows FL) s l s1 ∧ SR S t1 s1 := by
   cases hr with
   | run hrun hstk =>
     cases hst with
     | exec h => exact back_exec P FL hS hrun hstk h
     | execWrong h => exact back_execWrong P FL hS hrun hstk h
+    | vol h => exact back_vol P FL hS hrun hstk h
+    | volWrong h => exact back_volWrong P FL hrun hstk h
     | callInt h1 h2 h3 h4 h5 h6 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h5 h6
     | callFault h1 h2 h3 h4 => exact back_callFault P FL hrun h1 h2 h3 h4
     | callBad h1 h3 => exact back_callBad P FL hrun h1 h3
@@ -392,7 +433,7 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
         | pending hs =>
           rw [hs.eret, resultFits_rename] at h1
           obtain ⟨ρ, hρ, hag⟩ := resultIn_back hS hs h3
-          exact ⟨_, Step.extRet h1 h2 hρ, .run (runRel_resume hs _ _ rfl hag) hstk'⟩
+          exact ⟨_, Step.extRet h1 h2 hρ, .run (runRel_resume hs _ _ (by rw [chainBase_rel hstk' hs.same.base]) hag) hstk'⟩
     | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
       rw [envResp_rel P FL hstk] at h1
       rw [EnvSP_rel hstk] at h5

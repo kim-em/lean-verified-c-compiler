@@ -1159,8 +1159,10 @@ each:
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
   character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating objects and loads are refused by the  compiler's
-  default intake today, `slice.type`; a resolved `_Bool` byte
+  through `Mem.intBytes`; floating objects and loads are in the
+  compiler's default intake since #692 S3b, reached through a structure's floating
+  member, so C2 must cover them too (`SemTestsLostFrag.float_dead`,
+  `double_dead`); a resolved `_Bool` byte
   of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
   the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
@@ -1316,10 +1318,12 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
 static initializer (`slice.init`; through lean-cc, the driver's
-`Driver.BoolInit` refuses first a scalar one with an identifier outside
-the operand of `sizeof` or an alignof, `unsigned long t = (unsigned
-long)&x;`, while `long t = (long)(int *)0;` and `long t = (long)(int
-*)sizeof x;` reach `slice.init`), and with neither conversion pure for the retained
+`Driver.BoolInit` refuses first a scalar or integer-array one naming an
+object or forming a pointer outside the operand of `sizeof` or an
+alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
+*)0;` and `long t = (long)(int *)sizeof x;`, while a structure or union
+member reaches `slice.init` if the aggregate's token check passes and
+the conversion is retained, as `(unsigned long)&x` does, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).

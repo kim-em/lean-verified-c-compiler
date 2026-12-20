@@ -25,6 +25,7 @@ import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.X64
 
 /-!
 # How the main theorems compose from the per-pass lemmas
@@ -39,7 +40,7 @@ unit's level `gs₁ = middles os lcs` (`middleAt`, `Opt.run`),
 optional rules of its options, `rulesOf`), the allocated, destructed
 units `as = ms.map prepare`, the objects `objs` and the layout `FL`
 emission gives the linked image (each `Mx.lts` with today's share of the
-stack for the environment, `Mx.EnvStack.below FL`):
+stack for the environment, `Mx.EnvStack.windows FL`):
 
 ```
 Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E: a RefinesBy up to
@@ -103,12 +104,15 @@ are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
 allocation and destruction, `Destruct.prepare_ok`) and the
 interface (`iface_lower`).
 
-**Totality's proof uses `middleAt_eq`.** `total_of_passes`,
-`Main/Total.lean` and `Main/Links.lean` read the units `middle` gives,
-through one lemma, `middleAt_totality` (`middleAt_eq`), which today's
-empty schedule discharges (by definition): Theorem 1 is proved only for a
-schedule where `middleAt_eq` holds. docs/design/OPT.md, section 2.4, and issue #770
-(PR 1b-ii-c) make it generic in the schedule, before the first pass.
+**Totality is generic in the schedule too** (docs/design/OPT.md,
+section 2.4). `total_of_passes`, `Main/Total.lean` and `Main/Links.lean`
+read the units after the passes, `middleAt o q` (`Links.mOf`), through
+the contract only: `Pre` of them (`Opt.run_pre`, `Opt.pre_middleAt`;
+`pre_middle_of_checks` for its input), emission's body-dependent facts
+over the references, which no pass adds to (`Opt.run_refs`,
+`Opt.refs_middleAt`; `Proof.Emit.post_good`), the checks after the
+middle end through x86-64's `Opt.X64Keeps` (`Opt.middleAt_x64`), and
+placeability of every emitted unit (`Placeable.emitUnit_placeable'`).
 
 The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,
 `Mx.lts`) and every lane's top-level lemma is a theorem, except the
@@ -163,10 +167,6 @@ theorem zip_selUnits (us : List (Opts × Ast.Program)) (ls : List Lc.Unit) :
     have hn : n < us.length := by simp at h₂; omega
     simp [X64.Select.selUnits, rulesOf, Proof.Emit.optsOf, X64.selectFor, middles, optsAt,
       List.getElem?_eq_getElem hn]
-
-/-- `Cfg.Ok` of the middle end's output (`Linearise.ok`, kept by SSA
-construction, `Ssa.ssa_ok`). -/
-theorem middle_ok {q : Lc.Unit} (h : Lc.Ok q) : Cfg.Ok (middle q) := Proof.Ssa.ssa_ok (Linearise.ok h)
 
 theorem map_middle (lcs : List Lc.Unit) : lcs.map middle = (lcs.map linearise).map ssa := by
   simp [middle, List.map_map, Function.comp_def]
@@ -274,14 +274,19 @@ theorem shapeExtra_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List 
 /-- **`Pre` of the passes' input** (`Proof.Opt.pre_middle`): `Lc.Ok` of the
 lowered unit, and positive slot sizes, which the check after the passes
 (`progExtra`) gives through the headers the passes keep. -/
-theorem pre_middle_of {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
-    (hp : Pipeline units lcs objs) {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : Proof.Opt.Pre (middle U) := by
-  refine Proof.Opt.pre_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)) fun fn hfn d hd => ?_
-  have hx := (hp.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))).2
+theorem pre_middle_of_checks {o : Opts} {U : Lc.Unit} (hok : Lc.Ok U) (hx : progExtra (middleAt o U) = true) :
+    Proof.Opt.Pre (middle U) := by
+  refine Proof.Opt.pre_middle hok fun fn hfn d hd => ?_
   rw [middle_eq] at hfn
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hfn
   simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
   exact ((hx _ (mem_middleAt_of hf)).1 d (by rw [postFunc_slots]; simpa using hd)).1
+
+/-- `Pre` of the passes' input of a pipeline's unit (`pre_middle_of_checks`). -/
+theorem pre_middle_of {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : Proof.Opt.Pre (middle U) :=
+  pre_middle_of_checks (hp.2.2.2.2.1 U (List.mem_of_getElem? hU))
+    (hp.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))).2
 
 /-- `Pre` of the passes' inputs of a pipeline (`passInputs`). -/
 theorem pre_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -668,9 +673,9 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
   · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2) hm₀ tr hb
 
 /-- **Theorem 2' from the chain and source progress.** Like
-`Chain.refines`, proved for any schedule whose passes meet the contract:
-it does not use totality's `middleAt_totality` (docs/design/OPT.md,
-section 2.4; issue #770 is about Theorem 1 only). -/
+`Chain.refines`, proved for any schedule whose passes meet the contract
+(totality, `total_of_passes`, is too, with x86-64's `Opt.X64Keeps` of
+each pass besides: docs/design/OPT.md, section 2.4). -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hin
   obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
@@ -702,35 +707,20 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 
 /-! ## Totality -/
 
-/-- **Totality's one use of the schedule** (issue #770, docs/design/OPT.md,
-section 2.4): the middle end at every level is `middle`, which holds by
-definition while the schedule is empty. Totality (`total_of_passes`,
-`Main/Total.lean`, `Main/Links.lean`) is proved for the units `middle`
-gives, so only for a schedule where this holds; PR 1b-ii-c (#770)
-re-proves it for any schedule whose passes meet the contract
-(`Opt.Pass.Correct`, with `Opt.run_pre` and `Opt.run_refs`) and the
-x86-64 pass list's `Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the
-output, which selection's and emission's checks need and `Pre` alone does
-not give), from emission's facts over `Opt.Refs` and placeability of the
-passes' output, and removes this lemma. The refinement chain (`Chain.refines'`) does not use
-it. -/
-theorem middleAt_totality (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := middleAt_eq o lc
-
-/-- `middles` at the units' levels is `map middle`, through
-`middleAt_totality`: for totality only. -/
-theorem middles_totality (os : List Opts) (lcs : List Lc.Unit) : middles os lcs = lcs.map middle := by
-  apply List.ext_getElem?; intro i
-  rw [getElem?_middles, List.getElem?_map]
-  cases lcs[i]? with
-  | none => rfl
-  | some U => simp only [Option.map_some, middleAt_totality]
-
+/-- **`Cfg.Ok` after the passes** of any level, for an `Lc.Ok` unit
+whose check after the passes (`progExtra`) passes: `Pre.ok` of
+`Opt.pre_middleAt` (`Opt.run_pre`) of `pre_middle_of_checks`. -/
+theorem middleAt_cfgOk {o : Opts} {q : Lc.Unit} (hok : Lc.Ok q) (hx : progExtra (middleAt o q) = true) :
+    Cfg.Ok (middleAt o q) :=
+  (Proof.Opt.pre_middleAt o (pre_middle_of_checks hok hx)).ok
 
 /-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
-totality lemmas**: `Lower.total` (lane A,
+totality lemmas**, for the units after the passes of the unit's level
+(`middleAt o q`): `Lower.total` (lane A,
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
 after lowering (`Typed`, `Scoped`: the frontend's `WellTyped` is to
-imply them), `middle_ok` (`Linearise.ok`, lane B, and `Ssa.ssa_ok`: `Cfg.Ok`), `Select.ok_of_cfgOk` (lane D,
+imply them), `middle_ok` (`Cfg.Ok` after the passes, `middleAt_cfgOk`:
+`Linearise.ok`, lane B, `Ssa.ssa_ok`, and `Opt.run_pre`), `Select.ok_of_cfgOk` (lane D,
 `Mx.Ok` from `Cfg.Ok` and `ShapeExtra`, which `lin_checks` gives: `Cfg.Ok`
 alone does not give it, a function returning the address of an
 undeclared slot passes `Lc.check` but not `ShapeExtra.check`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
@@ -741,54 +731,56 @@ the unit's options, here `NamesOk`, which the source and the tag give:
 with `checkSpec` and `namesOk'_of`), of the selected
 unit's allocation and destruction (`prepare`, as the back end emits it). The checks after
 the middle end are owed too (`lin_checks`: `ShapeExtra` and `progExtra`
-of the middle end's output for a lowered unit, from the lowering); these
+of the units after the passes for a lowered unit, from the lowering and
+x86-64's `Opt.X64Keeps`, `lin_checks_of_slice`); these
 owed premises are discharged for the intake by `Main.total_intake`
-(`Main/Total.lean`).
-Proved for the units `middle` gives, through `middleAt_totality`, so
-only for a schedule where `middleAt_eq` holds (today's, empty): issue
-#770 and docs/design/OPT.md, section 2.4. -/
+(`Main/Total.lean`), for any schedule whose passes meet the contract
+and x86-64's `Opt.X64Keeps` (docs/design/OPT.md, section 2.4). -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
     {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
-    (middle_ok : ∀ q, Lc.Ok q → CfgOk (middle q))
-    (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
-      X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true)
+    (middle_ok : ∀ o q, Lc.Ok q → progExtra (middleAt o q) = true → CfgOk (middleAt o q))
+    (lin_checks : ∀ o p q, Accepted p → lower p = .ok q →
+      X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true)
     (select_ok : ∀ o g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.selectFor o g))
-    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.selectFor o (middle q)))
+    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.selectFor o (middleAt o q)))
     (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
     ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
-  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok q hok) (lin_checks p q hp hq).1)
-    (names_ok o p q ho hp hq)
-  have hc : compileBare o p = .ok obj := compileBare_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok,
-    by rw [middleAt_totality]; exact (lin_checks p q hp hq).1, by rw [middleAt_totality]; exact (lin_checks p q hp hq).2,
-    by rw [middleAt_totality]; exact hobj⟩
+  have hl := lin_checks o p q hp hq
+  obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok o q hok hl.2) hl.1) (names_ok o p q ho hp hq)
+  have hc : compileBare o p = .ok obj :=
+    compileBare_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok, hl.1, hl.2, hobj⟩
   exact ⟨obj.toObject, by rw [compileObj_bare, hc]; rfl⟩
 
 /-- `total_of_passes`'s selection premise is discharged by lane D's
 theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
-`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones, which
+`MxOk := Mx.Unit.Ok`, and its premise `middle_ok` by `middleAt_cfgOk`:
+the remaining premises are the owed ones, which
 `Main.total_intake` discharges for the intake. -/
 example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
-    (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
-      X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true)
-    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.selectFor o (middle q)))
+    (lin_checks : ∀ o p q, Accepted p → lower p = .ok q →
+      X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true)
+    (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.selectFor o (middleAt o q)))
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
       ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
     ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj :=
-  total_of_passes lower_total intake (fun _ h => middle_ok h) lin_checks
+  total_of_passes lower_total intake (fun _ _ h hx => middleAt_cfgOk h hx) lin_checks
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 
 /-- `total_of_passes`'s premise `lin_checks`, for any totality premise
-that implies the first slice (`Proof.Lower.lin_checks_of_lower`). -/
+that implies the first slice: `ShapeExtra` and `progExtra` of the middle
+end's output (`Proof.Lower.lin_checks_of_lower`, kept by SSA
+construction), kept by the passes of every level (x86-64's
+`Opt.X64Keeps`, `Opt.middleAt_x64`). -/
 theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice.InSlice p) :
-    ∀ p q, Accepted p → lower p = .ok q →
-      X64.Select.ShapeExtra (middle q) ∧ progExtra (middle q) = true :=
-  fun p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
-    ⟨Proof.Ssa.ssa_shapeExtra h.1, Proof.Ssa.ssa_progExtra h.2⟩
+    ∀ o p q, Accepted p → lower p = .ok q →
+      X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true :=
+  fun o p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
+    Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra h.1) (Proof.Ssa.ssa_progExtra h.2)
 
 end VerifiedCC.Main

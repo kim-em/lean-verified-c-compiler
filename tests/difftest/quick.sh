@@ -32,20 +32,24 @@ out="$root/tests/out/difftest-quick"
 rm -rf "$out"; mkdir -p "$out"
 export TMPDIR=${TMPDIR:-/tmp}
 fails=0
-pass() { echo "PASS difftest: $1"; }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "difftest: N results", N the number of result lines.
+results="$out/results.count"; : > "$results"
+pass() { printf . >> "$results"; printf 'PASS difftest: %s\n' "${1//$'\n'/ }"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 # as_text: standard input as ASCII, whatever the locale: each byte that
 # is not part of valid UTF-8, and each ASCII control character but newline
 # and tab (NUL, a carriage return, DEL), shown as \xNN, and each character of valid
-# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is text
-# for tests/run.sh's grep in any locale (which drops a line it takes for
-# binary, or for invalid in its locale's encoding) and a name keeps its
-# identity. A backslash already in the input is left as it is.
+# UTF-8 past ASCII as \uNNNN (or \UNNNNNNNN), so that a FAIL line is
+# readable text in any locale (tests/run.sh's sub_harness reads the
+# result lines with grep -a, as text, so no line is dropped as binary) and
+# a name keeps its identity. A backslash already in the input is left as it is.
 as_text() { python3 -I -c 'import sys
 t = sys.stdin.buffer.read().decode("utf-8", "backslashreplace")
 sys.stdout.buffer.write("".join("\\x%02x" % ord(c) if (c < " " and c not in "\n\t") or c == "\x7f" else c if c < "\x80" else "\\u%04x" % ord(c) if c <= "\uffff" else "\\U%08x" % ord(c) for c in t).encode("ascii"))'; }
-fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_text; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }" | as_text; }
 # cut_text N: standard input (as_text's ASCII) cut to its first N bytes,
 # but never inside one of as_text's escapes: an escape that the cut would
 # split is left out whole. Only an escape that straddles the cut is left
@@ -84,7 +88,7 @@ log_reasons() {
 # The informational line every corpus run prints for each exclusion of
 # tests/MANIFEST, which used to fill the FAIL line, is the one dropped.
 corpus_drop='^difftest: corpus: excluded by tests/MANIFEST: '
-skip() { echo "SKIP difftest: $1"; }
+skip() { printf . >> "$results"; printf 'SKIP difftest: %s\n' "${1//$'\n'/ }"; }
 py() { python3 -I "$@"; }
 # The self-tests assume a two-way comparison (or bring their own stand-in
 # interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it
@@ -97,6 +101,50 @@ d = json.load(open(sys.argv[1] + "/summary.json"))
 sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 }
 field() { py -c 'import json,sys; print(eval(sys.argv[2], {"d": json.load(open(sys.argv[1] + "/summary.json"))}))' "$1" "$2"; }
+# corpus_pass NAME DIR: the PASS line of a corpus run of gcc that exited
+# 0 (its summary in DIR, its log DIR.log, NAME the corpus's name in both):
+# the slice counts and the class counts of the summary. Exit 0 means no
+# failing case, not that every case ran against the reference: a
+# compile-only or reference-rejects case exits 0 too (#748), so the line
+# counts each class rather than claiming agreement. The evidence is
+# checked first: the summary's tally of NAME must be the log's, its
+# counts positive integers of passing or inconclusive classes only
+# (difftest.py's PASSES and INCONCLUSIVE) summing to the cases in the
+# slice, with no failures; otherwise it is a failure, not a PASS line.
+corpus_pass() {
+  local text
+  if text=$(py - "$1" "$2" 2>/dev/null <<'PY'
+import json, re, sys
+name, d = sys.argv[1], sys.argv[2]
+s = json.load(open(d + "/summary.json"))
+log = open(d + ".log", encoding="utf-8", errors="replace").read()
+# The tally is read from the aggregate record only (not an exclusion
+# line, whose reason is free text from tests/MANIFEST).
+recs = re.findall(r"^difftest: corpus: (?!excluded by tests/MANIFEST: )(.*?); (\d+) tested, (\d+) failing ", log, re.M)
+assert len(recs) == 1
+per, tested, failing = recs[0]
+m = re.findall(rf"(?:^|, ){re.escape(name)}: (\d+) of (\d+) in the slice \((\d+) excluded by the (real|lexical) slice check\)", per)
+assert len(m) == 1
+excl, mode = m[0][2], m[0][3]
+m = [m[0][:2]]
+# The record's other fields agree with the summary: every selected file
+# tested, none failing, the exclusions and the slice check its own.
+assert int(tested) == len(s["selected"]) and failing == "0" and int(excl) == s["not_in_slice"][name]
+assert {"real": "frontend", "lexical": "lexical"}[mode] == s["slice_check"]
+c, t = s["counts"], s["corpora"][name]
+ok = ("agree", "compile-only", "interp-inconclusive", "reference-rejects", "uninit-dependent")
+assert m == [(str(t["in_slice"]), str(t["candidates"]))] and s["slice_check"] in ("frontend", "lexical")
+# The class counts are the summary's, so it must hold this corpus alone.
+assert set(s["corpora"]) == {name}
+assert s["failures"] == 0 and isinstance(c, dict) and all(k in ok and type(v) is int and v > 0 for k, v in c.items())
+assert sum(c.values()) == sum(v["in_slice"] for v in s["corpora"].values())
+print(f"{name}: {m[0][0]} of {m[0][1]} in the slice ({s['slice_check']} check), zero failing cases: "
+      + (", ".join(f"{v} {k}" for k, v in sorted(c.items())) or "none tested"))
+PY
+)
+  then pass "corpus $text"
+  else fail "corpus $1 with gcc exited 0 without consistent evidence (the log's slice tally, and a summary.json with that tally, no failures and only passing or inconclusive classes)"; fi
+}
 SEEDS=${DIFFTEST_QUICK_SEEDS:-0:60}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
 fcc="python3 -I $here/fault_cc.py"
@@ -104,9 +152,10 @@ icc="python3 -I $here/fake_interp.py"
 
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
-grep -E '^(PASS|FAIL) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\) difftest unit: /\1 difftest: unit: /'
-fails=$((fails + $(grep -c '^FAIL ' "$out/unit.log")))
-[ "$urc" -ne 0 ] && ! grep -q '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
+grep -aE '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
+head -c "$(grep -acE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
+fails=$((fails + $(grep -ac '^FAIL ' "$out/unit.log")))
+[ "$urc" -ne 0 ] && ! grep -aq '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
 
 # --- The compiler under test, and the slice check. The real slice check
 #     (lean-cc -fsyntax-only) is required as soon as lean-cc has a
@@ -378,8 +427,9 @@ else fail "reduction: $(tail -3 "$d.log")"; fi
 # interesting, however the compiler fails on it.
 py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["false"]; m["result"]["class"]="cut-compile-fail"; json.dump(m, open(sys.argv[2],"w"))' \
   "$case_dir/meta.json" "$out/meta-ccf.json"
-sed 's/^int dt_unit_global = /double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
-if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && ! dt check --meta "$out/meta-ccf.json" "$out/outside.c"; then
+sed 's/^int dt_unit_global = /long double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
+dt check --verbose --meta "$out/meta-ccf.json" "$out/outside.c" > "$out/outside.check" 2>&1; ost=$?
+if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && [ "$ost" -eq 1 ] && grep -q '"class": "out-of-slice"' "$out/outside.check"; then
   pass "reduction of a compile failure: an out-of-slice candidate is not interesting"
 else fail "reduction of a compile failure can leave the slice"; fi
 
@@ -457,7 +507,7 @@ cat > "$lc/ok/lib.c" <<'C'
 int twice(int x) { return x + x; }
 C
 cat > "$lc/ok/wide.c" <<'C'
-double w(double x) { return x * 2; }
+long double w(long double x) { return x * 2; }
 int main(void) { return (int)w(0); }
 C
 cp "$lc/ok/print.c" "$lc/bad/print.c"; printf 'Ho\n' > "$lc/bad/print.c.expected"
@@ -472,6 +522,60 @@ if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
    && grep -q 'dir: 3 of 4 in the slice (1 excluded by the .* slice check)' "$d.log"; then
   pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
+# The summary records each selected file's exit statuses (tests/MANIFEST,
+# docs/TESTING.md): the runs of the reference's program and of the
+# programs built by the compiler under test, for the cases that ran; none
+# for the compile-only file (#748).
+if summary "$d" "sorted((s['path'].rsplit('/', 1)[-1], s['class'], s['statuses']) for s in d['selected']) == [('lib.c', 'compile-only', {}), ('print.c', 'agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0}), ('sub.c', 'agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] and all(type(v) is int for s in d['selected'] for v in s['statuses'].values())"
+then pass "corpus mode: the summary records each selected file's exit statuses (by file)"
+else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
+# A corpus run's PASS line counts the classes: with a compile-only file it
+# says so, never that every case agreed with gcc (#748).
+# (In a subshell, its line captured: results=/dev/null keeps it out of
+# this run's result count.)
+cp_line=$(results=/dev/null corpus_pass dir "$d")
+cp_want="zero failing cases: 2 agree, 1 compile-only"
+if [ "$cp_line" = "PASS difftest: corpus dir: 3 of 4 in the slice (frontend check), $cp_want" ] \
+   || [ "$cp_line" = "PASS difftest: corpus dir: 3 of 4 in the slice (lexical check), $cp_want" ]
+then pass "corpus mode: the corpus PASS line reports the class counts, not agreement (a compile-only file is counted as one)"
+else fail "corpus mode: the corpus PASS line on a corpus with a compile-only file: $cp_line"; fi
+# corpus_pass refuses evidence that does not hold together: a failing
+# class with failures 0, a count that is not a positive integer, and a
+# summary whose tally is not the log's.
+cp_bad=0
+# Each edit keeps every other part of the evidence consistent, so that
+# only the one check it targets can refuse it.
+for edit in "del d['counts']['compile-only']; d['counts']['invalid'] = 1" "d['counts']['compile-only'] = True" \
+            "d['counts']['compile-only'] = 1.0" "d['counts']['reference-rejects'] = 0" "d['corpora']['dir']['candidates'] = 5"; do
+  rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"
+  # A fixture that could not be made is the failure, not a refusal.
+  cp "$d.log" "$out/cp-bad.log" && py -c 'import json, sys
+d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit" || cp_bad=1
+  case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
+done
+# A log record that reports a failure, beside a summary of none, is
+# refused too.
+rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"
+{ sed 's/ tested, 0 failing / tested, 1 failing /' "$d.log" > "$out/cp-bad.log" && cp "$d/summary.json" "$out/cp-bad/summary.json" \
+  && grep -qF ' tested, 1 failing ' "$out/cp-bad.log"; } || cp_bad=1
+case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
+# The three inconclusive classes are accepted and counted (a positive
+# fixture), and a tally-shaped exclusion reason in the log is not read as
+# the tally.
+rm -rf "$out/cp-inc"; mkdir -p "$out/cp-inc"
+{ echo "difftest: corpus: excluded by tests/MANIFEST: x.c: see other: 1 of 1 in the slice (a), dir: 9 of 9 in the slice (b); 9 tested, 0 failing"; cat "$d.log"; } > "$out/cp-inc.log" \
+  && py -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["counts"] = {"interp-inconclusive": 1, "reference-rejects": 1, "uninit-dependent": 1}; json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-inc/summary.json" || cp_bad=1
+case $(results=/dev/null corpus_pass dir "$out/cp-inc") in
+  "PASS difftest: corpus dir: 3 of 4 in the slice ("*" check), zero failing cases: 1 interp-inconclusive, 1 reference-rejects, 1 uninit-dependent") ;; *) cp_bad=1 ;; esac
+# The corpus success paths print corpus_pass's line, never their own.
+for cpn in c-testsuite frontend; do
+  [ "$(grep -cE "^  if dt corpus --$cpn --cc gcc --out \"\\\$d\" \\\$SL > \"\\\$d\\.log\" 2>&1; then corpus_pass $cpn \"\\\$d\"\$" "$here/quick.sh")" = 1 ] || cp_bad=1
+done
+true \
+  && ! grep -q 'all agree'' with gcc' "$here/quick.sh" || cp_bad=1
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a non-integer or zero count a tally that is not the log's and a log that reports a failure, and counts the inconclusive classes (an exclusion reason shaped like a tally aside); both corpus success paths print it"
+else fail "corpus mode: corpus_pass accepted inconsistent evidence, or a corpus success path does not print its line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,
 # never `strinit`), and the exclusion is counted and printed.
@@ -494,6 +598,16 @@ d="$out/corpus-fault"
 dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('disagree') == 1"; then pass "corpus mode detects a fault (sub-as-add)"
 else fail "corpus mode misses a fault (exit $rc)"; fi
+# The failing file's statuses are in its summary entry, as in its case.
+if py -c 'import glob, json, sys
+d = json.load(open(sys.argv[1] + "/summary.json"))
+[s] = [s for s in d["selected"] if s["class"] == "disagree"]
+[m] = [json.load(open(f))["result"] for f in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+st = s["statuses"]
+sys.exit(0 if st == m["statuses"] and s["path"] == m["path"] and set(st) == {"ref", "cut", "cut_delivered"}
+         and all(type(v) is int for v in st.values()) and st["ref"] == 0 and st["cut"] != 0 and st["cut_delivered"] != 0 else 1)' "$d" 2>/dev/null
+then pass "corpus mode: a failing file's summary entry has the exit statuses its case records (the reference program's 0; nonzero for the programs built from the faulty compiler's object and by its own link)"
+else fail "corpus mode: a failing file's summary entry lacks its case's statuses: $(field "$d" '[s for s in d["selected"] if s["class"] == "disagree"]')"; fi
 d="$out/corpus-expected"
 dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('invalid') == 1"; then pass "corpus mode checks the suite's expected output"
@@ -587,7 +701,7 @@ elif [ "$cts" = ok ]; then
   rm -rf "$alt"
   corpora+=(--c-testsuite)
   d="$out/c-testsuite-gcc"
-  if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'c-testsuite: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  if dt corpus --c-testsuite --cc gcc --out "$d" $SL > "$d.log" 2>&1; then corpus_pass c-testsuite "$d"
   else rc=$?; fail "c-testsuite with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "c-testsuite corpus not fetched (bench/fetch.sh c-testsuite)"; fi
 if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
@@ -598,7 +712,7 @@ if [ -d "$root/.lake/packages/LeanCFrontend/tests" ]; then
   elif grep -q "tests/MANIFEST records" "$out/fe-bad.log"; then pass "corpus --frontend verifies the pin and the recorded checksums"
   else fail "corpus --frontend with a wrong checksum: $(tail -1 "$out/fe-bad.log")"; fi
   d="$out/frontend-gcc"
-  if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then pass "corpus $(grep -o 'frontend: [0-9]* of [0-9]* in the slice' "$d.log") ($(field "$d" 'd["slice_check"]') check), all agree with gcc"
+  if dt corpus --frontend --cc gcc --out "$d" $SL > "$d.log" 2>&1; then corpus_pass frontend "$d"
   else rc=$?; fail "frontend corpus with gcc: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 else skip "frontend corpus (lean-c-frontend is not a dependency of this checkout)"; fi
 
@@ -659,4 +773,5 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else rc=$?; fail "$cut on the corpora: $(log_reasons "$d.log" "$corpus_drop") (the step's exit status $rc)"; fi
 fi
+echo "difftest: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

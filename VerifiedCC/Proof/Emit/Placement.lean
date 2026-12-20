@@ -74,7 +74,7 @@ theorem blocks_fold (c : SCtx) : ∀ (bl : List (IR.Label × Mx.Block)) (bs ts :
 
 /-- **The code of a function.** -/
 theorem emitFunc_eq (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
-    emitFunc o fns fi f a = entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++
+    emitFunc o fns fi f a = entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params f.pflt ++
       jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fns fi f a) 0 f.blocks ++
       trampsCode (sctxOf o fns fi f a) 0 f.blocks ++ [.label (endLabel o fi)] := by
   unfold emitFunc entryLabels
@@ -94,7 +94,7 @@ theorem blocksCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × 
 
 /-- The prefix of the function's code before the blocks. -/
 def headCode (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
-  entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++ jumpTo (blockLabel o fi f.entry)
+  entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params f.pflt ++ jumpTo (blockLabel o fi f.entry)
 
 /-- The blocks before the first one labelled `l`. -/
 def blocksBefore (l : IR.Label) : List (IR.Label × Mx.Block) → List (IR.Label × Mx.Block)
@@ -174,22 +174,33 @@ under the context's assignment. -/
 def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.fns u) fi f (E.al f)
 
 /-- The code of a call before its result's store (`callRet`): the
-stack arguments and the argument moves, for an indirect call the target
-into `r10`, then `%al := 0` (`alZero`) and the `call`, in that order.
+stack arguments and the INTEGER argument moves, for an indirect call the
+target into `r10`, the SSE argument moves, then `%al` (`alSet`) and the
+`call`, in that order. For a volatile load (`vload`), its address and
+its access, after which its code is a call's `callRet` (`instr_vload`):
+the store of a result into its destination's home, when there is one.
 Empty for other instructions. -/
 def callPre (c : SCtx) : Mx.Instr → Code
   | .call f args _ =>
-      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++
-        [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
+      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ sseMoves c.toFCtx args ++
+        [alSet (sseArgs args).length, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
   | .callInd g args _ =>
-      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
+      stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ sseMoves c.toFCtx args ++
+        [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
+  | .vload w _ a => c.addr a ++ loadAt w .rax
   | _ => []
 
 theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.call f args ret) = callPre c (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
+    c.instr (.call f args ret) =
+      callPre c (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
 
 theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.callInd g args ret) = callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
+    c.instr (.callInd g args ret) =
+      callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
+
+theorem instr_vload (c : SCtx) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instr (.vload w d a) = callPre c (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instr, SCtx.ldOp, callPre, callRet]
 
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where
@@ -214,8 +225,8 @@ structure Placed (E : ECtx) : Prop where
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
     E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) (E.fns u) fi f (E.al f) l b k
-  /-- The position just after a call's `call` instruction: after its
-`callPre`. -/
+  /-- The position just after a call's `call` instruction, or a volatile
+load's access: after its `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
     E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) i).length
@@ -229,15 +240,14 @@ structure Placed (E : ECtx) : Prop where
     ∃ ad, E.I.base.addr (symLabel (E.opts u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A
   /-- The assignment is valid for every function of the units. -/
   valid : AlValid E
-  /-- No function's signature has a floating type (`unitChecks`:
-  emission passes everything in the INTEGER registers until #692's
-  S2b2b). -/
-  intSig : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
-    f.pflt.all (!·) = true ∧ f.rflt = false
-  /-- No call passes an argument, or has a result, of class SSE
-  (`callArgsOk`, the same guard). -/
-  intCalls : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+  /-- Every call passes at most `maxArgs` INTEGER and `maxSse` SSE
+  arguments (`callArgsOk`, from `unitChecks`). -/
+  callsOk : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true
+  /-- Every `ret` of a value has the width of the function's result type
+  (`retWidthOk`, from `unitChecks`): an SSE result is 32 or 64 bits. -/
+  retsOk : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+    ∀ lb ∈ f.blocks, retWidthOk f lb.2.term = true
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=

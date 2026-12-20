@@ -140,8 +140,8 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | the volatile read before, during or after the right operand's evaluation, once the left operand's designator identifies the object and after any call in the right operand; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first, read and write consecutive |
 | `assignReread` | the footnote to 6.5.16p3 | an assignment's value (simple, compound, prefix `++`/`--`) taken from the stored value, or read back after the write, for volatile and ordinary objects; not postfix `++`/`--`, whose value is the old one (6.5.2.4p2); a compound assignment's reread stays inside its single evaluation | **fixed**: the stored value, no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | a bit-field store deferred as any store; a compound assignment's read early or late, as `order.compoundRead` | **fixed**: made at once; a compound assignment reads last |
-| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, scalar by scalar or a subobject at once (a union through its first named member, 6.7.9p10) | **fixed** for a declared object: the frontend's step order, the zero steps among the stores in layout order; an overridden initialiser not evaluated |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`, `lit_write_waits`); the last side effect stored first; an overridden initialiser not evaluated |
+| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, scalar by scalar or a subobject at once (a union through its first named member, 6.7.9p10) | **partly fixed** for a declared object: the evaluations of the retained values of one elaborated initialiser with a destination (`InitStoreOK`) in any order, a value held before its write (`Step.initEarly`, issue #688), except while a GNU range temporary's assignment is pending, and a value with the implicit conversion as if by assignment (`convAtWrite`) evaluated only after every earlier step's write (its conversion is the write's, #812); each write between whole evaluations, not between a sibling's sequence points (#812); a value the frontend hoists (`hoistSelfReads`) evaluated before every store, refused by `Slice.checkHoisted` unless it is a `hoistSafe` address; the writes in the frontend's step order (list order), the zero steps at their places among the stores; an overridden initialiser not evaluated |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | as `order.init`, for a compound literal; also the last initialiser's pending side effect before or after the literal's value is used (6.8p4) | **partly fixed**: kept initialisers may be held before their writes (`lit_both_picks`, `lit_write_waits`), one with the implicit conversion as if by assignment picked only at the head step (`Red.litPick`, `Red.litPickBF`, `convAtWrite`; `Red.litHold` still gives its result to the other stores of a GNU range); the last side effect stored first; an overridden initialiser not evaluated |
 | `order.paramWrites` | 6.9.1p10, p11 | the parameters' writes in any order, each before a variably modified parameter's bound that reads it | **fixed**: declaration order |
 | `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 for a flexible array member | the padding bytes of a stored structure or union take unspecified values: any byte, or the source's byte as a whole-representation copy leaves it, pointer fragments included; in a byte shared with a named bit-field, only the padding bits free; for the bytes from a flexible array member's offset to the end, also the destination's old bytes, or indeterminate bytes | **partly fixed**: any integer byte for whole padding bytes; padding bits shared with a bit-field kept; the fragment-preserving and indeterminate outcomes excluded |
 | `padding.member` | 6.2.6.1p7 | after a store to a union member, the bytes outside that member that correspond to another member take any value, or keep theirs, fragments included | **fixed**: unchanged |
@@ -164,11 +164,13 @@ signalling NaN generally raises an exception), so that is more-defined
 dialect behaviour (section 2), not a choice.
 
 The order of the explicit stores is not a choice. 6.7.9p19 initialises
-the explicitly initialised subobjects in list order, while the
-frontend's steps are in layout order. The intake refuses a list where
-the difference can be observable (`Slice.checkInitOrder`, until
-lean-c-frontend#166, and `Driver/VolInit.lean` for the volatile case).
-These are restrictions of the supported domain, not σ choices. The place
+the explicitly initialised subobjects in list order, and the frontend's
+steps are in list order since lean-c-frontend 63fa194 (an out-of-layout
+designation such as `{[2] = 3, [0] = 1}` writes `a[2]` first). The
+intake refuses a list where GCC's layout order can be observably
+different (`Slice.checkInitOrder`, and `Driver/VolInit.lean` for the
+volatile case). These are restrictions of the supported domain, not σ
+choices. The place
 of an omitted subobject's zeroing among those stores is a choice
 (`c17-57`), part of `order.init` and `order.litInit`.
 
@@ -327,8 +329,12 @@ closed semantics, each list of host arguments, wherever `Choice.top`
 has an initial state (`openInitA`, `closedInitA` with `ArgsMem`), σ has
 one for the same link, `LinkEnv` and arguments. The first startup choice
 that reads σ is the inline resolution (PR 4), then `C.StartsAt` and the
-startup placement (section 6), then the startup pins (#29, which
-`InitMem` takes as constraints and σ consumes at the placement point). `CLive` is the closed semantics' step check: wherever `Choice.top` has
+startup placement (section 6). On the image-specific start, the startup
+pins (#29, done by ledger decision 49:d: `ImageStart`'s `Main.pin` adds
+them on top of an `InitMem` startup memory, which asks none) are added
+before that placement point, which must honour them, and before
+`C.StartupOK` is judged; the ordinary start (`openInitA`, `closedInitA`)
+has no pins. `CLive` is the closed semantics' step check: wherever `Choice.top` has
 a `CStep` other than an idle or violation step from a state reachable
 under σ by `CStep`, boot included, σ has one.
 
@@ -434,7 +440,10 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
   at σ_gcc, and conversely;
 * the equivalence relates states through a projection that erases any
   bookkeeping PR 4 adds (origin keys, the unstable-read cache), and that
-  bookkeeping stays out of every contract input (`Mem.envView`), so both
+  bookkeeping stays out of every contract input (`Mem.sharedView` and
+  `Mem.argView` for an external contract, `Mem.sharedView` for the
+  top-level caller, `EnvSpec.topLevel`, `Mem.envView` for an `asm`
+  block's precondition), so both
   sides present the same inputs to the same contract; it is a bisimulation on related reachable states: from
   related states, each labelled transition on either side has one with
   the same label on the other, to related states (on arbitrary states it
@@ -616,7 +625,8 @@ instances lose nothing for the links it produces.
   Its legality for a run (consistency with that execution's block sizes
   and lifetimes, so `char a[n]` with `n == 1` and with `n == 2` differ) is
   checked by each guard against its witness memory.
-  Its point is the link (with, after #29, the startup pins, section 9),
+  Its point is the link (with the startup pins #29 added, `Main.pins`,
+  section 9),
   not the set of blocks present, and its outcome places every block
   origin the link can allocate (the static object or literal a block
   holds, or the allocation's site, activation path and occurrence
@@ -821,7 +831,9 @@ imprecisions*, *Less defined than C17* and *Restrictions of the supported
 domain*. Each extra behaviour is fixed first, or the construct is left
 out of the widening's domain explicitly. The known ones are VLA pointer
 updates lowered to plain assignments (met by lean-c-frontend 2ea5ed2 and
-#294), initialiser stores in layout order (lean-c-frontend#166),
+#294), initialiser stores in layout order (resolved: lean-c-frontend
+63fa194, #166, puts the explicit stores in list order; the implicit
+zero steps' placement, `c17-57`, remains a choice to widen),
 aggregate pre-zeroing of explicitly initialised members (`Step.initAgg`),
 the ended `va_list`'s `.undef` bytes, and a compound literal's
 zero-step footprint. Compound literals and backward jumps over
@@ -851,9 +863,9 @@ PR, before or alongside the milestone. Each is a place where the
 semantics has more undefined behaviour or more outcomes than the bound
 it should meet:
 
-* internal statics not pinned (#29, above): more placements than the
-  loaded image has, not more than C17 allows (6.2.4p2), so #29 removes no
-  C17 outcome from S_std;
+* internal statics not pinned (#29, above; done by ledger decision
+  49:d): they had more placements than the loaded image has, not more
+  than C17 allows (6.2.4p2), so #29 removed no C17 outcome from S_std;
 * `rmw_builtin_outcomes`, which exceeds the GNU builtin's callee-like
   contract (it adopts C17's RMW sequencing, 6.5.2.4p2, 6.5.16.2p3; ISO
   C17 does not specify the builtin), and the spurious distinct-member
@@ -911,12 +923,22 @@ a defined C99 behaviour.
   `_Bool` read (whose 0-or-1 check `Decode.bool` then applies to the
   resolved byte; `SemTestsLostFrag.bool_dead`), a wider integer load
   (`wide_dead`) and a floating one (`Decode.flt`, `Decode.cplx`;
-  `float_dead`; the compiler's default intake refuses floating objects and loads
-  today, `slice.type`) (part C2 of the fix; part C1, #532, is the
-  stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
-  `c17-143`, #514, a detached copy's byte lost when its pointee dies, and
+  `float_dead`; floating objects and loads are in the compiler's default
+  intake since #692 S3b, reachable from source through a
+  structure's floating member; `double_dead`) (part C2 of the fix; part C1, #532, is the
+  stored indeterminate bytes above; C2 addresses the byte criterion of
+  docs/C-SEMANTICS.md's `c17-143`, #514, a detached copy's byte lost
+  when its pointee dies, and
 `c17-144`, a pointer object's own byte read once its pointee is dead
-and a `__builtin_memcpy` copy of it made then; C2 must
+and a `__builtin_memcpy` copy of it made then. A pointer object whose
+bytes are not one pointer's fragments, as `p = a + 1` whose equal high
+byte was copied in from a pointer to a local that has since died, is
+not decoded whole (`Mem.Decode.ptrWhole`): today the dead fragment has
+no integer byte (`Mem.intBytes`), so the reload is `.mixed`
+(`Mem.Decode.ptrIndet`); once C2 gives that byte, the reload is rebuilt
+from the candidates (`Mem.Decode.ptrInts`). Preserving the value of the
+pointer it still represents, its provenance included, is a separate
+completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s
@@ -1024,7 +1046,7 @@ and each PR chooses its fixtures, reviewed there.
    oracle with no startup and an oracle that is sound field by field but
    not live for whole steps.
 5. **The over-approximation fixes** (section 9), one PR each, except
-   #29, which is item 6; the
+   #29, which was item 6 (done); the
    indeterminate-read fix comes before PR 3.
 
    > Note (2026-12-18, the split of the indeterminate-read fix, #267):
@@ -1047,7 +1069,8 @@ and each PR chooses its fixtures, reviewed there.
    > `indet.charRead` and padding fields are laid out so that C3's picks
    > extend them without a change of format.
 6. **The planned milestone** (section 9): placement pinning (#29, a
-   statement change), then the widening.
+   statement change, done by ledger decision 49:d: `ImageStart`'s
+   `Main.pins`), then the widening.
 
 ## 11. Open for implementing PRs
 

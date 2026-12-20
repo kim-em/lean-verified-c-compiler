@@ -169,6 +169,9 @@ structure SCtx extends FCtx where
   fns : List SymRef
   /-- The parameters of each block. -/
   params : IR.Label → List Mx.VReg
+  /-- The function's result class (`Mx.Func.rflt`; `true`: SSE, returned
+  in `%xmm0`). -/
+  rflt : Bool
 
 def kcond : Mx.Cond → CondCode
   | .e => .z | .ne => .nz | .l => .l | .le => .le | .g => .g | .ge => .ge
@@ -289,13 +292,12 @@ result moves back by `movd`, which zero-extends a binary32 result, or
 `movq` (or is converted into a general register by `cvtts*2si`); a
 comparison's result comes from the flags, and `fneg` and a same-format
 `fcvt` use general registers only.
-`%xmm13`-`%xmm15` are the only vector registers emission writes, and
-none is live after its instruction's sequence; every SSE instruction has
-register operands only, so no SSE memory operand, and no alignment,
-arises. -/
-
-/-- An SSE instruction, at 64-bit address size. -/
-def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)
+`%xmm13`-`%xmm15` are the only vector registers these sequences write,
+and none is live after its instruction's sequence; the others emission
+writes are the ABI's, `%xmm0`-`%xmm7`, just before a `call` (`sseMoves`)
+and `%xmm0` just before an epilogue (`SCtx.term`'s `ret`). Every SSE
+instruction has register operands only, so no SSE memory operand, and no
+alignment, arises. `isse` and `toX` are in `Frame.lean`. -/
 
 /-- The SSE scratch registers. -/
 def x13 : AvxReg .W128 := .xmm .mm13
@@ -306,9 +308,6 @@ def x15 : AvxReg .W128 := .xmm .mm15
 def fbits : C.FFmt → Bits
   | .f32 => .b32
   | .f64 => .b64
-
-/-- `x :=` all 64 bits of `R` (`movq`). -/
-def toX (x : AvxReg .W128) (R : Reg64) : Directive := isse (.movIn .W64 x (.reg (r64 R)))
 
 /-- `R :=` the low lane of `x` in format `f`, zero-extended (`movd`, `movq`). -/
 def ofX (f : C.FFmt) (R : Reg64) (x : AvxReg .W128) : Directive :=
@@ -459,8 +458,8 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .setcc w cc d a b =>
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
-  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
-  | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
+  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args ret
+  | .callInd f args ret => callIndSeq c.toFCtx f args ret
   | .fbin f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fbinCore f op ++ c.stV d .rax
   | .fneg f d a => c.ldV .rax a ++ fnegCore f ++ c.stV d .rax
   | .fcvt f f' d a => c.ldV .rax a ++ fcvtCore f f' ++ c.stV d .rax
@@ -469,6 +468,12 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .fsetcc f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fsetccCore f op ++ c.stV d .rax
   -- The truth value: `a != +0.0`.
   | .ftest f d a => ldImm .rcx 0 ++ c.ldV .rax a ++ fsetccCore f .ne ++ c.stV d .rax
+  -- Volatile accesses: `mov`'s and `store`'s sequences. The volatile
+  -- access, of exactly its width, is the load's read of `a` and the
+  -- store's final write of `a`; a store's memory source is an ordinary
+  -- read before it, and the homes' reads and writes are ordinary.
+  | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
+  | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]
@@ -502,7 +507,7 @@ def SCtx.term (c : SCtx) (n : Nat) : Mx.Term → Code × Code
         [i64 (w := .W64) (.cmovcc (kcond (negCond cc)) (r64 .r11) (.reg (r64 .r10))),
          i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)],
        tr t n ++ tr f (n + 1))
-  | .ret v => ((match v with | some (_, v) => c.ldV .rax v | none => []) ++ epilogue c.toFCtx, [])
+  | .ret v => (retLd c.toFCtx c.rflt v ++ epilogue c.toFCtx, [])
   | .trap => ([i64 (w := .W64) .ud2], [])
 
 end VerifiedCC.Backend.X64

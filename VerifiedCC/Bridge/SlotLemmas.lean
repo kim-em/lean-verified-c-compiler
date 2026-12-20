@@ -29,21 +29,8 @@ open C IR Flat IR.Cfg Sem
 
 /-! ### Geometry -/
 
-theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
-
-theorem frameBase_mono {x y : Nat} (h : x ≤ y) : frameBase x ≤ frameBase y := by
-  unfold frameBase; exact Nat.mul_le_mul_right _ (Nat.div_le_div_right h)
-
 theorem le_frameBase {x y : Nat} (hx : x % 16 = 0) (h : x ≤ y) : x ≤ frameBase y := by
   unfold frameBase; omega
-
-theorem stkSp_le_top {FL : FlatLayout} : ∀ {stk : List FFrame}, Nested FL stk → stkSp FL stk ≤ FL.top
-  | [], _ => Nat.le_refl _
-  | fr :: _, ⟨hf, hn⟩ => by
-    have := stkSp_le_top hn
-    have := hf.caller; have := hf.hi
-    show (fframeAct fr).base - (fframeAct fr).fl.size ≤ FL.top
-    omega
 
 theorem Fits.sp_lo {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : FL.stackLo ≤ a.sp := by
   have := h.lo; unfold FAct.sp; omega
@@ -219,13 +206,19 @@ theorem stack_avoid {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m :
 `FrameInv.reserved` from the geometry. -/
 theorem reserved_run {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
-    (hown : StackOwn FL ta m (a.live ++ stkLive stk)) (ha : ActRel FL ta m a fa) (hs : StackRel FL ta m stk fstk) :
-    Avoids ta m (runReserved fa fstk) fun _ => true := by
+    {C : List ActiveCall} (hown : StackOwn FL ta m (a.live ++ stkLive stk) C) (ha : ActRel FL ta m a fa)
+    (hs : StackRel FL ta m stk fstk)
+    (hC : ∀ b blk y, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some y →
+      ∀ i, i < blk.size → (∀ c ∈ C, ¬ c.Holds (y + i)) → accReserved FL fa fstk (y + i) = false) :
+    Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk y i hb hal _ _ hy hi
   have htop := stkSp_le_top hn
   have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16; have h4 := hf.sp_lo
-  simp only [runReserved, Bool.or_eq_false_iff]
-  rcases hown b blk y hb hal hy with hout | hl
+  rcases hown b blk y hb hal hy with hout | hl | ⟨how, -, -, hnh⟩
+  rotate_right
+  · exact hC b blk y hb hal how hy i hi (hnh i hi)
+  all_goals simp only [accReserved, runReserved, Bool.and_eq_false_iff, Bool.or_eq_false_iff]
+  all_goals refine .inl ?_
   · unfold OutStack at hout
     constructor
     · cases hr : fa.reserved (y + i)
@@ -253,15 +246,20 @@ theorem reserved_run {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m 
 /-- No live object meets a reserved byte while the environment has control. -/
 theorem reserved_wait {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m : Mem}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hn : Nested FL fstk)
-    (hown : StackOwn FL ta m (stkLive stk)) (hs : StackRel FL ta m stk fstk) :
-    Avoids ta m (stackReserved fstk) fun _ => true := by
+    {C : List ActiveCall} (hown : StackOwn FL ta m (stkLive stk) C) (hs : StackRel FL ta m stk fstk)
+    (hC : ∀ y, (∀ c ∈ C, ¬ c.Holds y) → envReserved FL fstk y = false) :
+    Avoids ta m (envReserved FL fstk) fun _ => true := by
   intro b blk y i hb hal _ _ hy hi
-  rcases hown b blk y hb hal hy with hout | hl
+  rcases hown b blk y hb hal hy with hout | hl | ⟨-, -, -, hnh⟩
   · unfold OutStack at hout
+    simp only [envReserved, Bool.and_eq_false_iff]
+    refine .inl ?_
     cases hr : stackReserved fstk (y + i)
     · rfl
     · have := stackReserved_bounds hlo hn hr; omega
-  · exact stack_avoid hlo hs hn b hl y blk i hy hb hi
+  · simp only [envReserved, Bool.and_eq_false_iff]
+    exact .inl (stack_avoid hlo hs hn b hl y blk i hy hb hi)
+  · exact hC _ (hnh i hi)
 
 end VerifiedCC.Bridge
 
@@ -281,11 +279,11 @@ theorem Keeps.back {m m' : Mem} (hk : Keeps m m') {b : BlockId} {blk' : C.Block}
     rw [h] at h''; cases h''
     exact ⟨blk, rfl, hs, hal, hkd, how⟩
 
-theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} (h : StackOwn FL ta m L)
-    (hk : Keeps m m') : StackOwn FL ta m' L := by
+theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} {C : List ActiveCall}
+    (h : StackOwn FL ta m L C) (hk : Keeps m m') : StackOwn FL ta m' L C := by
   intro b blk' x hb hal hx
-  obtain ⟨blk, hb0, hs, hal', -, -⟩ := hk.back hb
-  rw [hs]; exact h b blk x hb0 (hal' ▸ hal) hx
+  obtain ⟨blk, hb0, hs, hal', -, how⟩ := hk.back hb
+  rw [hs, how]; exact h b blk x hb0 (hal' ▸ hal) hx
 
 theorem FunInv.keeps {genv : C.Sym → Option BlockId} {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA}
     {m m' : Mem} (h : FunInv genv gs FL ta m) (hk : Keeps m m') : FunInv genv gs FL ta m' := by
@@ -350,6 +348,31 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
     grind
+
+/-- A flat volatile access keeps the stack mapped. -/
+theorem StackMapped.vinstr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
+    {ev : Event} {temps : FTemps} (hm : StackMapped FL f) (h : a.vinstr FL R W f i = some (ev, temps, f')) :
+    StackMapped FL f' := by
+  intro x h1 h2
+  have hx := hm x h1 h2
+  cases i
+  case vstore =>
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, f₁, hst, -, -, rfl⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact writeBytes_isSome hst hx
+  all_goals
+    simp only [FAct.vinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+    try grind
+
+/-- `FAct.instr` makes no volatile access. -/
+theorem FAct.instr_isVol {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f : FMem} {i : Instr}
+    {r : FTemps × FMem} (h : a.instr FL R W f i = some r) : isVol i = false := by
+  cases i <;> simp_all [FAct.instr, isVol]
 
 end VerifiedCC.Bridge
 

@@ -16,8 +16,9 @@ import VerifiedCC.Bridge.Inv
 
 docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 `VerifiedCC/Compile/Opt/Pass.lean`) must prove to join the schedule
-(`Pass.Correct`), and the schedule's guarantee from it
-(`run_refines`).
+(`Pass.Correct`), and the guarantee of passes that meet it
+(`runOn_refines`; for the schedule, `run_refines` in
+`Proof/Opt/Schedule.lean`).
 
 * `Pre`: what every pass may assume of each unit and must keep: `Cfg.Ok`,
   the blocks' parameters without duplicates, `ProgCommon`, the
@@ -30,18 +31,26 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly gs`: the steps into undefined behaviour `Opt.Refines`'
-  escapes may not use (`Proof/Opt/Refines.lean`): every one but the
-  exact list of genuine failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
-  cases on determinate operands. An exact match, a target `ub tr`
+* `ModelOnly gs`: the states from which a step into undefined behaviour
+  is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
+  every state but the genuine ones (`Proof/Opt/ModelOnly.lean`), those
+  with an operand in a listed case among the operands a successful step
+  of their next instruction or terminator needs (for a branch, its
+  condition, or the taken edge's arguments once it has a truth value),
+  whatever else fails in the step,
+  selected integer operators' undefined cases on determinate operands
+  within their types' ranges (signed `INT_MIN % -1`, among others, is
+  left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
-* `Pass.Correct`: the contract. `schedule_correct`: every pass of the
-  schedule meets it. `run_refines`: the schedule, each unit at its own
-  level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
-  `NoModelOnly` of the input.
+* `Pass.Correct`: the contract. `runOn_refines`: passes that meet it,
+  each unit at its own level, refine their input: `Sem.Refines`
+  unconditionally, and `Opt.Refines (ModelOnly gs)` under `NoModelOnly`
+  of the input, for `gs` the input units. The schedule's instances
+  (`schedule_correct`, `run_refines`, the conjunct `Main/Compose.lean`
+  consumes) are in `Proof/Opt/Schedule.lean`, which imports each pass's
+  proof.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -135,11 +144,16 @@ theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
 /-! ## The startup memory -/
 
 /-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0. -/
-def funcHead (f : Func) : Func := { f with entry := 0, blocks := [] }
+entry label of 0, without its source positions (`pos`, `declPos`:
+annotations `Header` leaves out). -/
+def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
 
 /-- A unit with its functions' blocks dropped. -/
 def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead }
+
+/-- The units' symbols are their headers'. -/
+theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by
+  simp only [Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
@@ -186,10 +200,6 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →
     Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
-
-/-- **Every pass of the schedule meets the contract.** -/
-theorem schedule_correct : ∀ P ∈ schedule, P.Correct := by
-  intro P h; simp [schedule] at h
 
 /-! ## The schedule's guarantee -/
 
@@ -295,17 +305,25 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     · exact hP.pre _ (hpre' p hp)
     · exact hpre' p hp
 
-/-- **`Opt.run_refines`**: the schedule, each unit at its own level
-(`Opt.run`), refines its input. -/
-theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
-    (hpre : ∀ p ∈ us, Pre p.2) (hst : Start (us.map (·.2)) m₀) :
-    (∀ p ∈ us, Pre (Opt.run p.1 p.2).1) ∧
-      Sem.Refines (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
-        (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
-        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
-          (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
-  simp only [run_eq_runOn]
-  exact runOn_refines schedule schedule_correct us E m₀ hpre hst
+/-- Passes that meet the contract keep `Pre`. -/
+theorem foldl_pre : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Pre (ps.foldl (fun g P => P.unit g) g)
+  | [], _, _, h => h
+  | P :: ps, hps, g, h =>
+    foldl_pre ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g h)
+
+/-- Passes that meet the contract add no reference (`Pass.Correct.refs`). -/
+theorem foldl_refs : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g k,
+    Refs (ps.foldl (fun g P => P.unit g) g) k → Refs g k
+  | [], _, _, _, h => h
+  | P :: ps, hps, g, k, h =>
+    (hps P List.mem_cons_self).refs g k (foldl_refs ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ k h)
+
+theorem runOn_pre (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} (h : Pre g) :
+    Pre (runOn ps o g) :=
+  foldl_pre _ (fun P hP => hps P (List.mem_filter.mp hP).1) g h
+
+theorem runOn_refs (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} {k : RefKey}
+    (h : Refs (runOn ps o g) k) : Refs g k :=
+  foldl_refs _ (fun P hP => hps P (List.mem_filter.mp hP).1) g k h
 
 end VerifiedCC.Proof.Opt

@@ -166,13 +166,13 @@ theorem assign_call_compound_ok (E : EnvSpec) :
 return settles the argument's write as the call's, as an internal
 return does (`Step.extRet`; the pending frame holds the argument, 4, as
 the external call encoded it), so the compound assignment stores 4. -/
-theorem ext_call_settles_by_call :
+theorem ext_call_settles_by_call (hbr : ¬ RetBreach log (memI 4)) :
     Step L2 retZeroSpec log (.wait [.pending "f" [.mk 32 4] [] intTy (.op compNode intTy [.loc (.blk 0 0) [], .hole wrFp])
         .discard .stop actA] (memI 4)) (some (.extRet (some (.mk 32 0)) []))
       (.expr (compR 0 wrFpCall) .discard .stop actA [] (memI 4)) ∧
       ∃ fp m', Red ctxA (compR 0 wrFpCall) (memI 4) (.val (.int 4) fp) m' ∧ HoldsI m' 4 := by
   refine ⟨.extRet (by simp [retZeroSpec]) .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl))
-    (.kid (i := 1) rfl .here), ?_⟩
+    (.kid (i := 1) rfl .here) hbr, ?_⟩
   compoundStep 4 4
 
 /-- `_, 4`. -/
@@ -272,13 +272,13 @@ theorem comma_before_call_compound_ok (E : EnvSpec) (m : Mem) :
 its return settles the comma's first operand as its own, as an internal
 return does (`Step.extRet`, `PlugRet`), so the compound assignment
 reads 3 and stores 3. -/
-theorem ext_comma_before_call_ok :
+theorem ext_comma_before_call_ok (hbr : ¬ RetBreach log (memI 3)) :
     Step L2 retZeroSpec log (.wait [.pending "f" [] [] intTy (compE (.seqd commaNode intTy wrFpSeq (.hole [])))
         .discard .stop actA] (memI 3)) (some (.extRet (some (.mk 32 0)) []))
       (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 0) []))) .discard .stop actA [] (memI 3)) ∧
       ∃ fp m', Red ctxA (compR 0 wrFpCall) (memI 3) (.val (.int 3) fp) m' ∧ HoldsI m' 3 := by
   refine ⟨.extRet (by simp [retZeroSpec]) .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl))
-    (.kid (i := 1) rfl (.seqd .here)), ?_⟩
+    (.kid (i := 1) rfl (.seqd .here)) hbr, ?_⟩
   compoundStep 3 3
 
 /-- `x += (x = 3) && f()` with `f` returning 4: `&&` orders the write
@@ -799,7 +799,7 @@ def ptrMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
       else if b = 1 then some (blk0 16 4 (.object true) .unit none false) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is
 settled by the comma only, so it is unsequenced with the read of `p`

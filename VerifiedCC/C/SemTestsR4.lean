@@ -86,7 +86,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -194,7 +194,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       cases hk
-      simp [onceSpec] at hpre
+      simp [onceSpec, Mem.histView, histViewOf] at hpre
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with
@@ -215,8 +215,8 @@ theorem main_ret_pre_ub :
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/
-theorem main_ret_pre_checked (s' : CState) :
-    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0)) s' := by
+theorem main_ret_pre_checked (sp : Nat) (s' : CState) :
+    ¬ CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp)) s' := by
   intro h
   cases h with
   | step hs => cases hs
@@ -500,12 +500,12 @@ call's trace (no `Beh.envBad []`: the environment's silent steps keep the
 call pending, `pending_silent_star`), so no target continuation is
 excused there, and the environment that returns at once, as the contract
 asks, continues the source execution. -/
-theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) :
+theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) (hbr : ¬ RetBreach log m) :
     ¬ Sem.Behaves (openLTS L2 putcharMustSpec) (.wait [putcharFrame k] m, log) (.envBad []) ∧
     ∃ s', Step L2 putcharMustSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun h => ?_, ⟨_, .extRet (by simp [putcharMustSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
-    (by decide) rfl rfl)) .here, fun h => by cases h⟩⟩
+    (by decide) rfl rfl)) .here hbr, fun h => by cases h⟩⟩
   cases h with
   | envBad hst hb =>
     have := pending_silent_star (stk := []) (m := m) ⟨_, _, _, _, _, _, _, _, rfl⟩ hst rfl rfl
@@ -530,7 +530,7 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
@@ -691,11 +691,11 @@ theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea
 violation** when the image's area covers it (`EnvSpec.imageArea`,
 `Mem.EnvBadOps.allocBad`): it is not permitted, and it is `envBad`. -/
 theorem env_alloc_over_unrevealed_bad :
-    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] m') ∧
-      Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
-  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
+    (¬ ∃ m', Mem.EnvOps (areaSpec.area log) unrevUnitObj [.alloc 16 8] m') ∧
+      Mem.EnvBadOps (areaSpec.area log) unrevUnitObj [.alloc 16 8] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (.inl (by decide))⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (.inl (by decide)))
 
 /-- **An allocation over the stack is a contract violation** when the
 image's area covers the stack, although the semantics knows no stack
@@ -729,7 +729,7 @@ an allocation over the units' unrevealed object is a contract violation
 theorem env_alloc_area_violation :
     EnvViolation L2 areaSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] unrevUnitObj
       (.extRet (some (.mk 32 0)) [.alloc 16 8]) :=
-  ⟨rfl, .inl env_alloc_over_unrevealed_bad.2⟩
+  ⟨rfl, .inl (env_alloc_over_unrevealed_bad log).2⟩
 
 /-! ### The environment does not see the definitions calls bound (lane A7)
 

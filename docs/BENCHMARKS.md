@@ -38,7 +38,7 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"); it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink). With `GITHUB_TOKEN` set (the tracker and nightly workflows set it on the fetch steps that fetch such files), a file pinned at a commit on raw.githubusercontent.com (a 40-digit lowercase hex commit, and owner, repository and path names of letters, digits, `_`, `.` and `-`, none `.` or `..`: every pin in `tests/MANIFEST`) is fetched through the GitHub API's contents endpoint, authenticated, as raw's unauthenticated rate limit failed the tracker's fetch; any other URL is fetched as it is, unauthenticated. The Authorization header goes to curl on its standard input (`curl -q`, so no curl configuration file is read), never in its arguments; curl runs without the token in its environment, and shell tracing is off while it is handled. Retries: a file fetched as it is is retried by curl `--retry` (exponential backoff, honouring Retry-After) on what that curl counts as transient (HTTP 408, 429, 500, 502, 503 and 504, more in newer versions, and timeouts); through the API, fetch.sh reads each response first: a 403 or 429 that GitHub marks as a rate limit waits for the latest of 60 s, its Retry-After and (no requests remaining) its x-ratelimit-reset, other HTTP 408, 429, 500, 502, 503 and 504 responses, timeouts and failed connections back off from 1 s to 120 s, and anything else fails at once. Each attempt gives up if it cannot connect within 30 s or stalls (under 1 KB/s for 60 s), and no new attempt starts more than 15 minutes after a file's first |
+| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"), and `--kind=tool` with no records named is refused; it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and compares the cached unpacked tree with that extraction: with `--verify-only` a tree that differs or is missing is refused, and otherwise it is replaced by the fresh extraction of the verified archives, so every extracted file a build uses is verified, not only the files with a recorded checksum; a fetch that may write holds a lock per record (`$BENCH_CACHE/.lock.<record>`), so fetches sharing a cache do not replace a record's files at once (the cache must be on a local file system with hard links: the lock is taken through a read-only descriptor, which NFS refuses, and a lock file is published with `ln`); and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink). With `GITHUB_TOKEN` set (the tracker and nightly workflows set it on the fetch steps that fetch such files), a file pinned at a commit on raw.githubusercontent.com (a 40-digit lowercase hex commit, and owner, repository and path names of letters, digits, `_`, `.` and `-`, none `.` or `..`: every pin in `tests/MANIFEST`) is fetched through the GitHub API's contents endpoint, authenticated, as raw's unauthenticated rate limit failed the tracker's fetch; any other URL is fetched as it is, unauthenticated. The Authorization header goes to curl on its standard input (`curl -q`, so no curl configuration file is read), never in its arguments; curl runs without the token in its environment, and shell tracing is off while it is handled. Retries: a file fetched as it is is retried by curl `--retry` (exponential backoff, honouring Retry-After) on what that curl counts as transient (HTTP 408, 429, 500, 502, 503 and 504, more in newer versions, and timeouts); through the API, fetch.sh reads each response first: a 403 or 429 that GitHub marks as a rate limit waits for the latest of 60 s, its Retry-After and (no requests remaining) its x-ratelimit-reset, other HTTP 408, 429, 500, 502, 503 and 504 responses, timeouts and failed connections back off from 1 s to 120 s, and anything else fails at once. Each attempt gives up if it cannot connect within 30 s or stalls (under 1 KB/s for 60 s), and no new attempt starts more than 15 minutes after a file's first |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. It removes from its environment, before any compiler runs, the variables that change a compiler's options behind its command line (Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`, which Clang reads in its CL mode as `clang-cl`), and records them as `protocol.unset_env`. It probes the compiler's version (`cc_version`) with the run's `--no-default-config`, if it has one, since a Clang 16 or later loads its default configuration file for `--version` too. `--help` and `--list` need no inputs |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
@@ -111,8 +111,12 @@ recognisable.
 ## Workloads
 
 Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
-licence and its evidence). The sizes are chosen so that each workload runs
-for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
+licence and its evidence). The sizes are chosen so that most workloads run
+for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
+`bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
+`lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
+there: its run rules require at least 10 s (*CoreMark and its run
+rules*).
 
 | Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
@@ -346,9 +350,18 @@ little-endian ELF section and program headers):
 - **Total loadable size** (`size.exe.load_memsz`): the sum of `MemSiz` of
   the `PT_LOAD` program headers of the linked executable, i.e. the `LOAD`
   rows of `readelf -lW`. `load_filesz` sums `FileSiz` likewise. This is the
-  target metric. It includes the C runtime start files and dynamic-linking
-  tables, which are the same for every compiler, so ratios on small
-  programs are diluted; the object metrics below are not.
+  target metric. It includes the C runtime start files the link driver
+  selects: in the pinned non-PIE baseline (above), glibc's (`crt1.o`,
+  `crti.o`, `crtn.o`) and GCC's (`crtbegin.o`, `crtend.o`); a dynamically
+  linked PIE takes `Scrt1.o`, `crtbeginS.o` and `crtendS.o` instead
+  (and `-static-pie` glibc's `rcrt1.o`); whose GCC installation can differ between compilers (on
+  the pinned machine clang links GCC 14's, while `lean-cc` links the
+  host's GCC 11's), and the dynamic-linking tables, which are much the same but
+  not identical (when inlining a copy removes a build's last call to
+  glibc's `memcpy`, it can also remove a dynamic symbol and a relocation).
+  The bytes the builds share dilute ratios on small programs, and those
+  that differ (start files, dynamic-linking tables) move them either way;
+  the object metrics below include neither.
 - **`.text`** (`size.exe.text`, `size.obj.text`): the sum of the sizes of
   allocated, executable sections (`SHF_ALLOC` and `SHF_EXECINSTR`; in
   `readelf -SW`, flags `AX`), in the executable and summed over the
@@ -367,8 +380,11 @@ Code size has one entry per distinct build: `lua-tables` and
 `run.sh` compiles `sqlite3.c` (SQLite 3.55.0 amalgamation, with the same
 defines as the speedtest1 build) to an object with the compiler under test
 and its flags, **3 times**, and reports the median wall-clock time and the
-peak RSS of the compiler process tree (from `wait4`, which includes
-reaped subprocesses such as `cc1` and `as`). The stage timed is
+peak RSS from `wait4` (`ru_maxrss`): the largest peak resident set of one
+process among the compiler and the descendants waited for in its tree
+(the driver, or `cc1` or `as` through the driver's own waits), not the sum
+of processes resident at once; the result (`max_rss_kib`) is the largest
+of the 3 runs' readings. The stage timed is
 "C source to object file", which is equivalent for `gcc -c` and
 `lean-cc -c`. Per-pass time inside `lean-cc` is reported by `lean-cc`
 itself: when the compiler accepts `--time-report=FILE` (probed with
@@ -506,8 +522,9 @@ cutoff. A row is `failed` when the compiler actually diagnoses one of the
 limits listed here, which is the compiler unable to take the source, not
 the slice refusing it. Other bounds the compiler diagnoses are the
 slice's and stay rejections: `[bounds.params]`, for one, is the
-verified subset's limit of 22 parameters, whatever their types, on
-every function defined or used and every called function type (an
+verified subset's limit of 22 parameters of class INTEGER and eight of
+class SSE, counted apart, on every function defined or used and every
+called function type (an
 unused declaration is not checked; distinct from how the ABI assigns argument
 registers, and from C17 5.2.4.1's minimum parameter count)) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
@@ -601,7 +618,8 @@ Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 
 Recorded changes, each on the `8460710b` corpus, both compilers run from
-one directory on the shared development host:
+one directory on the shared development host (M1's on the pinned
+machine):
 
 | PR | Base | `.text` bytes, base → PR | `compileUnit`, base → PR | Status changes |
 |---|---|---|---|---|
@@ -614,6 +632,8 @@ one directory on the shared development host:
 | `construct_ssa`, proofs only (SSA.md 10, PR 7c; its `lean-cc` at `f84e469f`) | `2e8c5696` | 4 091 951 → 4 091 951 (unchanged: every file's `.text` identical; measured on a base before PR 7b, and since the change is proofs only, PR 7b's figures above carry over) | 6.23 s → 6.05 s (−2.8 %, within the host's noise; load average about 60) | none (185 ok, 25 rejected in both) |
 | The first optional rules (SSA.md 10, PR 6c; its `lean-cc` at `add90634`) | `786efb64` | 4 090 549 → 3 926 842 (−163 707, −4.00 %; of the 178 files with code, 124 smaller, none larger, 54 unchanged, and 7 with no `.text` in either run; `tests/` 167 194 → 162 606, generated 3 923 355 → 3 764 236) | 6.04 s → 6.28 s (+3.9 %; load average about 85, so not separable from the host's noise; the 90 optional rules are tried at each node eligible for optional matching: straight-line instructions and tiled expressions other than temporaries, `?c` constants and direct addresses, not call or terminator roots; SSA.md 6.3, *As implemented (PR 6c)*) | none (185 ok, 25 rejected in both) |
 | `Rules.opt` off at `-O0` (OPT.md F3, milestone 8 PR 1a; its `lean-cc` at `dce4b4aa9`; `--level O0`) | `8a10ad341` (the merge base of `dce4b4aa9`) | 3 926 842 → 4 090 549 (+163 707, +4.17 %; of the 178 files with code, 124 larger, none smaller, 54 unchanged, and 7 with no `.text` in either run; `tests/` 162 606 → 167 194, generated 3 764 236 → 3 923 355: the first optional rules' row, reversed) | 6.18 s → 6.07 s (−1.9 %, within the host's noise; load average about 45 to 70); whole invocations' `wall_ns` 63.19 s → 64.59 s (+2.2 %; by set, `tests/` 25.19 s → 26.00 s, +3.2 %, generated 38.01 s → 38.59 s, +1.5 %); peak RSS (`/usr/bin/time %M`), each of the 185 files compiled once by each: the maximum 103.0 → 101.3 MB over `tests/` and 105.3 → 105.3 MB over the generated programs, per file within −3.4 % to +6.2 % | none (185 ok, 25 rejected in both) |
+| Constant folding (M1, OPT.md section 3.3, milestone 8 PR 1c, #863; its `lean-cc` at `0dcdfdb3d`; `--level O1`; on the pinned machine, `vcc-bench-ec2`, under protocol 3's idle rule: each run started at every load average at most 0.9 with no runner job, and ended at a one-minute load average at most 2, a run ending above it repeated) | `ed9d15a88` (the merge base of `0dcdfdb3d`) | 4 060 559 → 3 907 904 (−152 655, −3.76 %; of the 187 files with code, 144 smaller, none larger, 43 unchanged, and 7 with no `.text` in either run; `tests/` 167 646 → 154 615, generated 3 892 913 → 3 753 289) | 7.76 s → 7.58 s (−2.3 %); whole invocations' `wall_ns` 26.20 s → 26.24 s (+0.1 %; by set, `tests/` 7.30 s → 7.34 s, generated 18.90 s → 18.89 s); `P_0` (the PR at `--level O0`) 26.29 s; compile-time caps (`scripts/compile_caps.py --p0 PR-O0 --pr O1,O2,O3,Os,Og PR-O1 --base O1,O2,O3,Os,Og BASE-O1`, the five nonzero levels sharing one pipeline in each build): per pass +0.564 % (`tests/`) and −0.044 % (generated), all passes −0.129 % and −0.246 %: both caps hold (exit 0) | none (194 ok, 16 rejected in all three runs) |
+| 32-bit values set by a 64-bit copy (B1, OPT.md section 3.3, milestone 8 PR 2a, #895; its `lean-cc` at `732a57969`; `--level O1`; on the pinned machine, `vcc-bench-ec2`, under protocol 3's idle rule: each run started at every load average at most 0.9 with no runner job, and ended at a one-minute load average at most 2, a run ending above it repeated) | `3d5e9b36b` (the merge base of `732a57969`) | 3 908 313 → 3 546 729 (−361 584, −9.25 %; of the 188 files with code, 157 smaller, none larger, 31 unchanged, and 7 with no `.text` in either run; `tests/` 155 024 → 146 564, generated 3 753 289 → 3 400 165) | 7.57 s → 7.04 s (−7.0 %); whole invocations' `wall_ns` 26.17 s → 25.59 s (−2.2 %; by set, `tests/` 7.38 s → 7.33 s, generated 18.79 s → 18.25 s); `P_0` (the PR at `--level O0`) 26.50 s; compile-time caps (`scripts/compile_caps.py --p0 PR-O0 --pr O1,O2,O3,Os,Og PR-O1 --base O1,O2,O3,Os,Og BASE-O1`): per pass −0.641 % (`tests/`) and −2.797 % (generated), all passes −1.024 % and −4.397 %: both caps hold (exit 0) | none (195 ok, 15 rejected in all three runs) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no

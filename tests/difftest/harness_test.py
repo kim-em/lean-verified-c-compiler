@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import sys
 import tempfile
@@ -376,6 +377,576 @@ def run(d):
             f.write(src_text)
         t("corpus: " + what, difftest.classify(p, cfgc, os.path.join(d, "w-" + name), oracle=oracle)["class"] == want)
 
+    # A reference object whose symbols readelf cannot read: the external
+    # definitions cannot be compared, which is a failure, never a skip; a
+    # refusal of the compiler under test is then no result either, but its
+    # crash still fails it. The reference's symbols are read once: a read
+    # that would fail the second time changes nothing.
+    p = os.path.join(d, "lib.c")
+    real_defs = difftest.global_defs
+    ref_reads = []
+
+    def noref(obj):
+        return (None, "readelf failed (status 1): STAND-IN") if os.path.basename(obj) == "ref.o" else real_defs(obj)
+
+    def flaky(obj):
+        if os.path.basename(obj) != "ref.o":
+            return real_defs(obj)
+        ref_reads.append(obj)
+        return real_defs(obj) if len(ref_reads) == 1 else (None, "readelf failed (status 1): STAND-IN")
+
+    refuse = script(d, "cut-refuses", f"echo 'x.c:1:1: error: no [slice.x]' >&2; exit {harness.REFUSAL_EXIT}\n")
+    crash = script(d, "cut-crashes", "exit 134\n")
+    # Crashes and tool failures reported with exit 1, each after a located
+    # error (so that only the crash tells them from a refusal): gcc's
+    # internal compiler error, lean-cc's report of a crashed assembler, an
+    # uncaught exception, and an internal compiler error after 5000 bytes
+    # of diagnostics (past what the record keeps); and a compiler that
+    # cannot be started.
+    err1 = "echo 'x.c:1:1: error: no [slice.x]' >&2; "
+    ice1 = script(d, "cut-ice-exit1", err1 + "echo 'x.c:1:1: internal compiler error: in expand_expr, at expr.cc:1' >&2; exit 1\n")
+    sig1 = script(d, "cut-sig-exit1", err1 + "echo 'gcc: fatal error: Killed signal terminated program cc1' >&2; exit 1\n")
+    as1 = script(d, "cut-as-exit1", err1 + "echo \"lean-cc: 'as' failed with exit status 139\" >&2; exit 1\n")
+    unc1 = script(d, "cut-uncaught-exit1", err1 + "echo 'uncaught exception: index out of bounds' >&2; exit 1\n")
+    late1 = script(d, "cut-late-ice", "i=0; while [ $i -lt 100 ]; do echo 'x.c:1:1: error: no, padding the "
+                   "diagnostics past four thousand bytes [slice.x]' >&2; i=$((i + 1)); done; "
+                   "echo 'x.c:1:1: internal compiler error: in expand_expr, at expr.cc:1' >&2; exit 1\n")
+    # The same in other tools' real formats (as bash, gcc and clang print
+    # them): bash's padded reports of a child killed by SIGSEGV, SIGILL and
+    # SIGFPE, and its bare report of one killed by SIGTERM; clang's report
+    # of a crashed frontend; a bare internal compiler error; gcc's
+    # "confused by earlier errors" notice; and the frontend's unlocated
+    # preprocessor failure.
+    real_crashes = {
+        "bash-segv": "bash: line 1:     4 Segmentation fault      (core dumped) sh -c 'kill -SEGV $$'",
+        "bash-ill": "bash: line 1: 707273 Illegal instruction     (core dumped) sh -c 'kill -ILL $$'",
+        "bash-fpe": "bash: line 1: 715881 Floating point exception(core dumped) sh -c 'kill -FPE $$'",
+        "bash-term": "Terminated",
+        "clang-signal": "clang: error: clang frontend command failed due to signal (use -v to see invocation)",
+        "bare-ice": "internal compiler error: Segmentation fault",
+        "confused": "x.c:3:1: confused by earlier errors, bailing out",
+        "cfront-unlocated": "lean-cfront: error: the preprocessor's output exceeds its limit [cpp.output-limit]",
+        "bash-space": "compiler wrapper.sh: line 1:  1234 Segmentation fault      (core dumped) cc1 x.c",
+        "bash-hup": "bash: line 1: 1503907 Hangup                  sh -c 'kill -HUP $$'",
+        "bash-alrm": "bash: line 1: 1503945 Alarm clock             sh -c 'kill -ALRM $$'",
+        "bash-usr1": "bash: line 1: 1503978 User defined signal 1   sh -c 'kill -USR1 $$'",
+        "bash-xcpu": "bash: line 1: 1504001 CPU time limit exceeded (core dumped) sh -c 'kill -XCPU $$'",
+        "bash-quit": "bash: line 1: 1504002 Quit                    (core dumped) sh -c 'kill -QUIT $$'",
+        # (At presumed file names, and a shell script's name, with colons.)
+        "colon-ice": "Generated: parser.c:9:1: internal compiler error: in expand_expr, at expr.cc:1",
+        "colon-limit": "Generated: parser.c:9:1: error: the preprocessed text exceeds 100 bytes [cpp.output-limit]",
+        "colon-bash": "tools:v2/cc-wrapper: line 12:  4321 Segmentation fault      (core dumped) cc1 x.c",
+        "numeric-ice": "grammar.y:91: generated.c:1:9: internal compiler error: in expand_expr, at expr.cc:1",
+        "bash-io": "bash: line 1: 1504003 I/O possible            sh -c 'kill -IO $$'",
+        "bash-rt": "bash: line 1: 1504004 Real-time signal 0      sh -c 'kill -RTMIN $$'",
+        "located-limit": "x.c:3:1: error: macro expansion produced more than 20 tokens [cpp.expansion-limit]",
+        # (The frontend's located internal error and nesting limit; its
+        # unlocated failure and an uncaught exception, each quoting a
+        # located error; and GNU as's fatal error.)
+        "located-internal": "lib.c:3:7: error: internal error: a flexible array member that is not last "
+                            "[internal.flexible-array]",
+        "located-nesting": "x.c:2:1: error: expression too deeply nested (the limit is 256 levels) "
+                           "[parse.too-deeply-nested]",
+        "cfront-quoted": "lean-cfront: error: the external preprocessor failed: x.c:10:4: error: oops [cpp.failed]",
+        "uncaught-located": "uncaught exception: frontend.c:14:7: error: cannot read input",
+        "as-fatal": "/tmp/ccA1b2.s: Fatal error: can't write 24 bytes to section .text of x.o: "
+                    "'No space left on device'"}
+    real_crash_cuts = {n: script(d, "cut-" + n, err1 + "printf '%s\\n' " + shlex.quote(l) + " >&2; exit 1\n")
+                       for n, l in real_crashes.items()}
+    # Refusals, not crashes: lean-cc's subset refusal as `-c` prints it
+    # (no summary line), a located rejection in a file whose path holds a
+    # crash word, one whose presumed file name (#line) starts with a
+    # signal's name, and gcc's own rejection without a column (as
+    # -fno-show-column prints it).
+    fold1 = script(d, "cut-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                   'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
+    panicpath = script(d, "cut-panic-path", "echo '/tmp/PANIC/lib.c:1:1: error: uncaught exception: no [slice.x]' >&2; "
+                       "exit 1\n")
+    abortpath = script(d, "cut-aborted-path", "echo 'Aborted transaction.c:1:9: error: expected expression' >&2; "
+                       "exit 1\n")
+    bad_c = os.path.join(d, "nocol-bad.c")
+    with open(bad_c, "w") as f:
+        f.write("int f(void) { return 1 }\n")
+    # (gcc's fixtures run in the C locale, with gcc's default palette, so
+    # that their own output is as the checks below read it.)
+    gcc_env = "exec env LC_ALL=C GCC_COLORS='error=01;31:warning=01;35:note=01;36:caret=01;32:locus=01:quote=01' "
+    nocol = script(d, "cut-gcc-nocol", gcc_env + "gcc -fno-show-column -c " + shlex.quote(bad_c) + " -o /dev/null\n")
+    # More of gcc's own rejections, real: a missing header (a located
+    # fatal error), a colored diagnostic (-fdiagnostics-color=always), an
+    # #error whose text quotes an internal compiler error, a syntax error
+    # whose source excerpt quotes one, an #error quoting a frontend
+    # failure code, and diagnostics whose presumed file names (#line)
+    # start like a Lean panic and a shell's report.
+    src_of = {"missing-header": '#include "no-such-header-766.h"\nint f(void) { return 1; }\n',
+              "ice-in-error": "#error known diagnostic sample.c:12: internal compiler error: example\n",
+              "ice-in-excerpt": 'const char *s = "a.c:3: internal compiler error: x" x;\n',
+              "error-code": "#error recovered [cpp.failed]\n",
+              "panic-name": '#line 1 "PANIC: syntax.c"\nint x = ;\n',
+              "shell-name": '#line 1 "script: line 4: Killed helpers.c"\nint x = ;\n',
+              "numeric-name": '#line 1 "grammar.y:91: generated.c"\nint x = ;\n',
+              "bar-name": '#line 1 "|generated.c"\nint x = ;\n'}
+    gcc_rej = {}
+    for n, text in src_of.items():
+        with open(os.path.join(d, n + ".c"), "w") as f:
+            f.write(text)
+        gcc_rej[n] = script(d, "cut-gcc-" + n, gcc_env + "gcc -c " + shlex.quote(os.path.join(d, n + ".c"))
+                            + " -o /dev/null\n")
+    gcc_rej["color"] = script(d, "cut-gcc-color", gcc_env + "gcc -fdiagnostics-color=always -c " + shlex.quote(bad_c)
+                              + " -o /dev/null\n")
+    # clang's excerpt, which quotes the line as it is: a label named PANIC
+    # at the start of a line (unused, an error under -Werror).
+    clang_c = os.path.join(d, "clang-label.c")
+    with open(clang_c, "w") as f:
+        f.write("int f(void) {\nPANIC: return 1;\n}\n")
+    with open(os.path.join(d, "error-digraph.c"), "w") as f:
+        f.write("%:error recovered [cpp.failed]\n")
+    if shutil.which("clang"):
+        # (And the digraph spelling, without excerpts.)
+        gcc_rej["clang-digraph"] = script(d, "cut-clang-digraph", "exec env LC_ALL=C clang -fno-caret-diagnostics -c "
+                                          + shlex.quote(os.path.join(d, "error-digraph.c")) + " -o /dev/null\n")
+        # (And clang's #error, which it gives as the directive's tokens.)
+        gcc_rej["clang-error-code"] = script(d, "cut-clang-error-code", "exec env LC_ALL=C clang -c "
+                                             + shlex.quote(os.path.join(d, "error-code.c")) + " -o /dev/null\n")
+        gcc_rej["clang-excerpt"] = script(d, "cut-clang-excerpt", "exec env LC_ALL=C clang -Werror=unused-label -c "
+                                          + shlex.quote(clang_c) + " -o /dev/null\n")
+    # clang 15's excerpt, with no line-number gutter (whatever the clang
+    # installed here prints): the label's line as it is, then a caret.
+    clang15 = script(d, "cut-clang15-excerpt", "printf '%s\\n' " + shlex.quote(clang_c + ":2:1: error: unused label "
+                     "'PANIC' [-Werror,-Wunused-label]") + " 'PANIC: return 1;' '^~~~~~' '1 error generated.' >&2; "
+                     "exit 1\n")
+    # clang 15's report of that #error, as it prints it.
+    clang15e = script(d, "cut-clang15-error-code", "printf '%s\\n' " + shlex.quote(os.path.join(d, "error-code.c")
+                      + ":1:2: error: recovered [cpp.failed]") + " '#error recovered [cpp.failed]' ' ^' "
+                      "'1 error generated.' >&2; exit 1\n")
+    # The same without an excerpt (-fno-caret-diagnostics).
+    clang15n = script(d, "cut-clang15-noexcerpt", "printf '%s\\n' " + shlex.quote(os.path.join(d, "error-code.c")
+                      + ":1:2: error: recovered [cpp.failed]") + " '1 error generated.' >&2; exit 1\n")
+    # The frontend's refusal of an explicit hidden visibility on a C
+    # library name; and a refusal after lean-cc -v's banner and steps.
+    fehidden = script(d, "cut-fe-hidden", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                      "printf 'lean-cc: %s: %smemset is outside the verified subset%s [driver.hidden-library]\\n' "
+                      '"$src" ' + shlex.quote(difftest.FE_HIDDEN_BEFORE) + " "
+                      + shlex.quote(difftest.FE_HIDDEN_AFTER.replace("%", "%%")) + " >&2; exit 1\n")
+    verbose = script(d, "cut-verbose-refusal", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; '
+                     "done; printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
+                     "'Target: x86_64-pc-linux-gnu' 'Host toolchain (preprocessing, assembly and linking):' "
+                     "'gcc (GCC) 11.5.0' >&2; printf ' lean-cc -cc1 %s -o /tmp/x.s\\n' \"$src\" >&2; "
+                     'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
+    # The frontend's unlocated warning (the external preprocessor's
+    # unrecognised output, over two lines, and a note), then a refusal.
+    warnfold = script(d, "cut-warn-folded-rem", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; '
+                      "prev=$a; done; printf '%s\\n' 'lean-cfront: warning: cc1: some output' 'that goes on "
+                      "[cpp.output]' 'note: a note' >&2; "
+                      'printf \'lean-cc: %s:1:9: %s\\n\' "$src" ' + shlex.quote(harness.FOLDED_REM_MSG) + ' >&2; exit 1\n')
+    # A compile that exits 0 and writes a text file as its object; and one
+    # that writes its object and exits 0 after a Lean panic whose message
+    # reads like a located error.
+    textobj = script(d, "cut-text-object", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                     'echo not an object > "$o"\n')
+    panicdiag = script(d, "cut-panic-diag", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                       'gcc -c ' + shlex.quote(p) + ' -o "$o" && echo "PANIC at Foo.bar VerifiedCC.X:1:2: error: '
+                       'cannot read the input" >&2\n')
+    # The frontend's unlocated warning quoting a located error, then a
+    # failure with no error of its own: a failure, not a refusal.
+    uwarn = script(d, "cut-unlocated-warning-quote", "echo 'lean-cfront: warning: reference to source.c:2:1: error: is "
+                   "only an example [cpp.warning]' >&2; echo 'as: error: cannot write the object' >&2; exit 1\n")
+    # A warning's text, or an excerpt, that quotes a located error, then a
+    # failure with no located error of its own: a failure, not a refusal.
+    quoted1 = script(d, "cut-quoted-error", "echo 'x.c:1:2: warning: expected format worker.c:1: error: example' >&2; "
+                     "echo '    1 | worker.c:1: error: example' >&2; echo 'as: error: cannot write the object' >&2; "
+                     "exit 1\n")
+    # gcc in the caller's locale (French, where installed): the compile
+    # whose diagnostics are parsed runs in the C locale.
+    fr_cut = script(d, "cut-gcc-locale", "exec gcc -c " + shlex.quote(bad_c) + " -o /dev/null\n")
+    fr_ok = b"erreur" in harness.run([fr_cut], timeout=120, env=dict(os.environ, LC_ALL="fr_FR.utf8"))[2]
+    gcc_rej_out = {n: harness.run([x], timeout=120) for n, x in gcc_rej.items()}
+    # lean-cc's hidden-library refusal, which only -c prints, of the input.
+    hidden1 = script(d, "cut-hidden-lib", 'src=; prev=; for a in "$@"; do [ "$prev" = -c ] && src=$a; prev=$a; done; '
+                     "printf 'lean-cc: %s: memset%soutside the verified subset%s [driver.hidden-library]\\n' "
+                     '"$src" ' + shlex.quote(difftest.HIDDEN_LIB_BEFORE) + " "
+                     + shlex.quote(difftest.HIDDEN_LIB_AFTER.replace("%", "%%")) + " >&2; exit 1\n")
+    # A compile that writes its object and exits 0, but reports a Lean
+    # panic (which can return a default value and let lean-cc go on).
+    panic0 = script(d, "cut-panic-exit0", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                    'gcc -c ' + shlex.quote(p) + ' -o "$o" && echo "PANIC at Foo.bar VerifiedCC.X:1:2: oops" >&2\n')
+
+    def cfg_of(cut):
+        return difftest.Config([cut], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    cfg_refuse, cfg_crash = cfg_of(refuse), cfg_of(crash)
+    try:
+        difftest.global_defs = noref
+        c = difftest.classify(p, cfgc, os.path.join(d, "w-lib-noref"))
+        c_refuse = difftest.classify(p, cfg_refuse, os.path.join(d, "w-lib-noref-refuse"))
+        c_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-noref-crash"))
+        c_ice1 = difftest.classify(p, cfg_of(ice1), os.path.join(d, "w-lib-noref-ice1"))
+        c_exit1 = {n: difftest.classify(p, cfg_of(x), os.path.join(d, "w-lib-noref-" + n))["class"]
+                   for n, x in (("as", as1), ("uncaught", unc1), ("late", late1), ("signal", sig1),
+                                ("folded-rem", fold1), ("panic-path", panicpath), ("panic-exit0", panic0),
+                                ("aborted-path", abortpath), ("gcc-nocol", nocol), ("hidden-lib", hidden1),
+                                ("quoted-error", quoted1), ("clang15-excerpt", clang15), ("clang15-error-code", clang15e), ("clang15-noexcerpt", clang15n),
+                                ("fe-hidden", fehidden), ("verbose-refusal", verbose),
+                                ("unlocated-warning-quote", uwarn),
+                                ("warn-folded-rem", warnfold), ("text-object", textobj), ("panic-diag", panicdiag),
+                                *(("gcc-" + n, x) for n, x in gcc_rej.items()), *real_crash_cuts.items())}
+        c_panic0 = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0"))
+        c_panic0_want = difftest.classify(p, cfg_of(panic0), os.path.join(d, "w-lib-noref-panic0-want"),
+                                          want="cut-compile-fail")
+        nocol_st, _, nocol_err = harness.run([nocol], timeout=120)
+        c_late = difftest.classify(p, cfg_of(late1), os.path.join(d, "w-lib-noref-late-raw"))
+        fr_env = os.environ.get("LC_ALL")
+        os.environ["LC_ALL"] = "fr_FR.utf8"
+        try:
+            c_fr = difftest.classify(p, cfg_of(fr_cut), os.path.join(d, "w-lib-noref-fr"))["class"]
+        finally:
+            if fr_env is None:
+                del os.environ["LC_ALL"]
+            else:
+                os.environ["LC_ALL"] = fr_env
+        c_nolaunch = difftest.classify(p, cfg_of(os.path.join(d, "no-such-cc")), os.path.join(d, "w-lib-noref-nl"))
+        difftest.global_defs = flaky
+        c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
+    finally:
+        difftest.global_defs = real_defs
+    t("corpus: an unreadable reference object fails the definitions' comparison, not skips it",
+      c["class"] == "invalid" and "reference's object" in c.get("why", "")
+      and c.get("why", "").endswith("readelf failed (status 1): STAND-IN"))
+    # An output readelf cannot read: the reason names readelf, with its
+    # status and diagnostic.
+    junk = os.path.join(d, "junk.o")
+    with open(junk, "wb") as f:
+        # An x86-64 relocatable object's first 20 bytes, and no more.
+        f.write(b"\x7fELF\x02\x01\x01" + bytes(9) + (1).to_bytes(2, "little") + (62).to_bytes(2, "little"))
+    jw = difftest.object_problem(junk, {})
+    # The real readelf on a real object whose symbol table extends past the
+    # end of the file: GNU readelf exits 0, but reports the error, which
+    # is a failure, for the output and for the reference; the intact
+    # object (and an empty set of definitions) is the control.
+    good_c, good_o, cut_sym = (os.path.join(d, n) for n in ("symtab.c", "symtab.o", "symtab-cut.o"))
+    with open(good_c, "w") as f:
+        f.write("int f(void) { return 1; }\nint g = 3;\n")
+    st_gcc = harness.run(["gcc", "-c", good_c, "-o", good_o], timeout=120)[0]
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    shoff = int.from_bytes(elf[0x28:0x30], "little")
+    shentsize, shnum = int.from_bytes(elf[0x3a:0x3c], "little"), int.from_bytes(elf[0x3c:0x3e], "little")
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:  # SHT_SYMTAB
+            elf[o + 0x18:o + 0x20] = (len(elf) + 0x10000).to_bytes(8, "little")
+    with open(cut_sym, "wb") as f:
+        f.write(elf)
+    good_defs, good_why = difftest.global_defs(good_o)
+    bad_defs, bad_why = difftest.global_defs(cut_sym)
+    empty_o = os.path.join(d, "empty.o")
+    with open(os.path.join(d, "empty.c"), "w") as f:
+        f.write("static int h(void) { return 0; }\n")
+    harness.run(["gcc", "-c", os.path.join(d, "empty.c"), "-o", empty_o], timeout=120)
+    t("global_defs: readelf's error on a symbol table past the end of the file is a failure, though it exits 0",
+      st_gcc == 0 and good_why is None and set(good_defs) == {"f", "g"}
+      and bad_defs is None and "extends past end of file" in bad_why and bad_why.startswith("readelf failed (status 0)")
+      and difftest.object_problem(cut_sym, {}) is not None
+      and difftest.global_defs(empty_o) == ({}, None) and difftest.object_problem(empty_o, {}) is None)
+    # A symbol whose name is past the string table: readelf prints
+    # `<corrupt>`, silently, and exits 0; a failure, not a name.
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            off_, size_ = int.from_bytes(elf[o + 0x18:o + 0x20], "little"), int.from_bytes(elf[o + 0x20:o + 0x28], "little")
+            for j in range(off_, off_ + size_, 24):
+                if elf[j + 4] >> 4 == 1:  # STB_GLOBAL
+                    elf[j:j + 4] = (0x7fffffff).to_bytes(4, "little")
+    corrupt_o = os.path.join(d, "corrupt-name.o")
+    with open(corrupt_o, "wb") as f:
+        f.write(elf)
+    cn_defs, cn_why = difftest.global_defs(corrupt_o)
+    t("global_defs: a symbol name readelf prints as <corrupt> is a failure",
+      cn_defs is None and "could not read a symbol's name" in cn_why and "<corrupt>" in cn_why)
+    # A symbol table whose size is zeroed: readelf exits 0 and reports no
+    # entries (nm "no symbols"); a failure, not an object defining
+    # nothing, for the output and for the reference, which defines f and g.
+    with open(good_o, "rb") as f:
+        elf = bytearray(f.read())
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            elf[o + 0x20:o + 0x28] = bytes(8)
+    zero_o = os.path.join(d, "zero-symtab.o")
+    with open(zero_o, "wb") as f:
+        f.write(elf)
+    zero_defs, zero_why = difftest.global_defs(zero_o)
+    zero_ref = script(d, "ref-zero-symtab", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                      "cp " + shlex.quote(zero_o) + " \"$o\"\n")
+    real_ref = harness.REFERENCE
+    harness.REFERENCE = [zero_ref]
+    try:
+        r_zero = difftest.classify(good_c, cfgc, os.path.join(d, "w-zero-symtab"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("global_defs: a symbol table readelf reports with 0 entries is a failure, for the output and the reference",
+      zero_defs is None and "contains 0 entries" in zero_why
+      and (difftest.object_problem(zero_o, {}) or "").startswith("cannot read the output's symbols: ")
+      and r_zero["class"] == "invalid" and "contains 0 entries" in r_zero.get("ref_symbols", ""))
+    # The same reference with a run oracle: nm finds no main in it, which
+    # is no evidence of a file that is not a whole program: its symbols
+    # are unreadable (invalid), or the compiler under test's crash fails.
+    ora = {"expected": b"", "merge": False, "exit0": True}
+    harness.REFERENCE = [zero_ref]
+    try:
+        r_zero_ora = difftest.classify(good_c, cfgc, os.path.join(d, "w-zero-symtab-ora"), oracle=ora)
+        r_zero_ora_crash = difftest.classify(good_c, cfg_crash, os.path.join(d, "w-zero-symtab-ora-crash"), oracle=ora)
+    finally:
+        harness.REFERENCE = real_ref
+    t("corpus: with a run oracle, an unreadable reference symbol table is invalid, or a crash of the compiler under "
+      "test, not a file that defines no main",
+      r_zero_ora["class"] == "invalid" and "contains 0 entries" in r_zero_ora.get("ref_symbols", "")
+      and r_zero_ora_crash["class"] == "cut-compile-fail" and "status 134" in r_zero_ora_crash.get("why", ""))
+    # A symbol table whose type is overwritten (SHT_PROGBITS), in an
+    # object defining no external symbol: nm says "no symbols" and readelf
+    # lists no table, both exiting 0; the reference's failure, never an
+    # object that defines nothing (empty.o, intact, is the control).
+    with open(empty_o, "rb") as f:
+        elf = bytearray(f.read())
+    e_shoff = int.from_bytes(elf[0x28:0x30], "little")
+    e_shentsize, e_shnum = int.from_bytes(elf[0x3a:0x3c], "little"), int.from_bytes(elf[0x3c:0x3e], "little")
+    for i in range(e_shnum):
+        o = e_shoff + i * e_shentsize
+        if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+            elf[o + 4:o + 8] = (1).to_bytes(4, "little")  # SHT_PROGBITS
+    notab_o = os.path.join(d, "no-symtab.o")
+    with open(notab_o, "wb") as f:
+        f.write(elf)
+    notab_defs, notab_why = difftest.global_defs(notab_o)
+    notab_ref = script(d, "ref-no-symtab", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                       "cp " + shlex.quote(notab_o) + " \"$o\"\n")
+    harness.REFERENCE = [notab_ref]
+    try:
+        r_notab = difftest.classify(os.path.join(d, "empty.c"), cfgc, os.path.join(d, "w-no-symtab"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("global_defs: an object whose symbol table readelf does not list is a failure; with it as the reference, "
+      "an object defining nothing is invalid, not compile-only",
+      notab_defs is None and notab_why
+      and harness.run(["readelf", "-s", "-W", notab_o], timeout=60)[0] == 0
+      and r_notab["class"] == "invalid" and r_notab.get("ref_symbols") == notab_why
+      and difftest.global_defs(empty_o) == ({}, None))
+    # An object with no symbols at all, as lean-cc writes for a unit that
+    # only declares (`typedef int T;`: no .symtab, GNU as writes none): it
+    # defines nothing, which is no failure (skipped without a built lean-cc).
+    lcc = os.path.join(HERE, "..", "..", ".lake", "build", "bin", "lean-cc")
+    if os.access(lcc, os.X_OK):
+        decl_c, decl_o = os.path.join(d, "decl-only.c"), os.path.join(d, "decl-only.o")
+        with open(decl_c, "w") as f:
+            f.write("typedef int T;\n")
+        decl_st = harness.run([lcc, "-c", decl_c, "-o", decl_o], timeout=300)[0]
+        t("object_problem: lean-cc's object for a unit that only declares (no symbol table) defines nothing",
+          decl_st == 0 and difftest.global_defs(decl_o) == ({}, None) and difftest.object_problem(decl_o, {}) is None
+          and b"SYMTAB" not in harness.run(["readelf", "-S", "-W", decl_o], timeout=60)[1])
+    else:
+        t("object_problem: lean-cc's object for a unit that only declares (skipped: no built lean-cc)", True)
+    # A damaged table in an output (good_o, which defines f and g, its last
+    # entry damaged): a partial last entry, a nameless global, a global
+    # turned local past sh_info, and a bad section index. readelf exits 0
+    # for each; each is a failure, never an object defining f alone.
+    with open(good_o, "rb") as f:
+        good_elf = bytes(f.read())
+
+    def damaged(how):
+        elf = bytearray(good_elf)
+        stro = shoff + int.from_bytes(elf[0x3e:0x40], "little") * shentsize
+        stroff = int.from_bytes(elf[stro + 0x18:stro + 0x20], "little")
+
+        def sec_name(o):
+            n = stroff + int.from_bytes(elf[o:o + 4], "little")
+            return bytes(elf[n:elf.index(0, n)])
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if int.from_bytes(elf[o + 4:o + 8], "little") == 2:
+                off_, size_ = int.from_bytes(elf[o + 0x18:o + 0x20], "little"), int.from_bytes(elf[o + 0x20:o + 0x28], "little")
+                last = off_ + size_ - 24
+                if how == "partial":
+                    elf[o + 0x20:o + 0x28] = (size_ - 1).to_bytes(8, "little")
+                elif how == "nameless":
+                    elf[last:last + 4] = bytes(4)
+                elif how == "local":
+                    elf[last + 4] = elf[last + 4] & 0xf
+                elif how == "badndx":
+                    elf[last + 6:last + 8] = (1024).to_bytes(2, "little")
+                elif how == "infopast":
+                    # (sh_info past every entry: all of them locals.)
+                    elf[o + 0x2c:o + 0x30] = (size_ // 24).to_bytes(4, "little")
+                elif how == "null0":
+                    elf[off_ + 8:off_ + 16] = (1).to_bytes(8, "little")
+                elif how == "noname":
+                    elf[o:o + 4] = bytes(4)
+                elif how == "spacename":
+                    n = stroff + int.from_bytes(elf[o:o + 4], "little")
+                    elf[n:n + 8] = b".sym ab\0"
+                elif how == "twonamed":
+                    # (.comment named .symtab too, still PROGBITS.)
+                    for j in range(shnum):
+                        c = shoff + j * shentsize
+                        if sec_name(c) == b".comment":
+                            elf[c:c + 4] = elf[o:o + 4]
+                elif how == "dynsym":
+                    # (The table retyped and renamed: a .dynsym alone.)
+                    elf[o + 4:o + 8] = (11).to_bytes(4, "little")
+                    n = stroff + int.from_bytes(elf[o:o + 4], "little")
+                    elf[n:n + 8] = b".dynsym\0"
+                elif how == "both":
+                    # (.comment made a .dynsym listing the same entries.)
+                    for j in range(shnum):
+                        c = shoff + j * shentsize
+                        if sec_name(c) == b".comment":
+                            elf[c + 4:c + 8] = (11).to_bytes(4, "little")
+                            elf[c + 0x18:c + 0x40] = elf[o + 0x18:o + 0x40]
+        path = os.path.join(d, f"damaged-{how}.o")
+        with open(path, "wb") as f:
+            f.write(elf)
+        return path
+    dmg = {how: difftest.global_defs(damaged(how)) for how in ("partial", "nameless", "local", "badndx", "dynsym", "both",
+                                                               "noname", "spacename", "twonamed", "infopast", "null0")}
+    t("global_defs: a partial last entry, a nameless global, a local past sh_info, a bad section index, a .dynsym "
+      "alone, a .dynsym beside the .symtab, a symbol table with no name or a name with a space, and a second "
+      "section named .symtab, sh_info past a global, and an entry 0 that is not the null symbol are failures, not a "
+      "table defining fewer symbols",
+      all(defs_ is None and why_ for defs_, why_ in dmg.values())
+      and all(difftest.object_problem(damaged(how), {"f": good_defs["f"]}) is not None for how in dmg))
+    # With the reference's symbols unreadable, a compile that exits 0 with
+    # an object whose symbol table is damaged (its header sound), or with
+    # a text file for an object, fails the compiler under test, and a
+    # reduction for cut-compile-fail keeps it.
+    dmg_cut = script(d, "cut-damaged-object", 'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done; '
+                     "cp " + shlex.quote(damaged("partial")) + ' "$o"\n')
+    try:
+        difftest.global_defs = noref
+        c_dmg = {(n, w): difftest.classify(p, cfg_of(x), os.path.join(d, f"w-lib-noref-own-{n}-{w}"), want=w)["class"]
+                 for n, x in (("damaged", dmg_cut), ("text", textobj)) for w in (None, "cut-compile-fail")}
+    finally:
+        difftest.global_defs = real_defs
+    # A .symtab whose entry size is not 24 (readelf's listing, otherwise
+    # the real one's, through a stand-in run).
+    real_run = difftest.harness.run
+
+    def es16(argv, **kw):
+        st_, out_, err_ = real_run(argv, **kw)
+        return st_, re.sub(rb"(?m)^(\s*\[\s*\d+\] \.symtab\s+SYMTAB\s+[0-9a-f]+ [0-9a-f]+ [0-9a-f]+) 18 ",
+                           rb"\1 10 ", out_), err_
+    try:
+        difftest.harness.run = es16
+        es_defs, es_why = difftest.global_defs(good_o)
+    finally:
+        difftest.harness.run = real_run
+    t("global_defs: a .symtab whose entry size is not 24 bytes is a failure, so reported",
+      es_defs is None and "entry size is 16 bytes, not 24" in (es_why or ""))
+    real_gd = difftest.global_defs
+    try:
+        difftest.global_defs = lambda obj: (None, "readelf failed (status timeout): ")
+        own_timeout = difftest.own_problem(damaged("partial"))
+        difftest.global_defs = lambda obj: (None, "readelf failed (status -9): ")
+        own_signal = difftest.own_problem(damaged("partial"))
+    finally:
+        difftest.global_defs = real_gd
+    t("own_problem: readelf's timeout or death by a signal is not the object's defect",
+      own_timeout is None and own_signal is None)
+    t("corpus: with an unreadable reference object, an output with a damaged symbol table or no ELF header fails "
+      "the compiler under test, also in a reduction",
+      all(v == "cut-compile-fail" for v in c_dmg.values()))
+    # The whole probe sequence on a real unreadable reference object: a
+    # stand-in reference compiler writes an ELF header and nothing more.
+    # nm cannot read it; the file is invalid, the reference's failure,
+    # unless the compiler under test crashed.
+    ref_stub = script(d, "ref-truncated", "o=; while [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=$2; shift; done; "
+                      "head -c 20 " + shlex.quote(junk) + " > \"$o\"\n")
+    real_ref = harness.REFERENCE
+    harness.REFERENCE = [ref_stub]
+    try:
+        r_ok = difftest.classify(p, cfgc, os.path.join(d, "w-lib-trunc"))
+        r_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-trunc-crash"))
+    finally:
+        harness.REFERENCE = real_ref
+    t("corpus: a real reference object nm cannot read is invalid, or cut-compile-fail when the compiler under test "
+      "crashed (status kept)",
+      r_ok["class"] == "invalid" and "nm failed (status 1)" in r_ok.get("why", "")
+      and r_crash["class"] == "cut-compile-fail" and "status 134" in r_crash.get("why", ""))
+    t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
+      jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
+      and "readelf:" in jw and "nm failed" not in jw)
+    t("corpus: with an unreadable reference object, a refusal is invalid and a crash of the compiler under test fails",
+      c_refuse["class"] == "invalid" and "reference's object" in c_refuse.get("why", "")
+      and c_crash["class"] == "cut-compile-fail" and "status 134" in c_crash.get("why", ""))
+    t("corpus: with an unreadable reference object, a crash reported with exit 1, and a compiler that cannot be "
+      "started, fail the compiler under test",
+      c_ice1["class"] == "cut-compile-fail" and "status 1" in c_ice1.get("why", "")
+      and c_exit1 == {"as": "cut-compile-fail", "uncaught": "cut-compile-fail", "late": "cut-compile-fail",
+                      "signal": "cut-compile-fail", "panic-exit0": "cut-compile-fail",
+                      "folded-rem": "invalid", "panic-path": "invalid", "aborted-path": "invalid",
+                      "gcc-nocol": "invalid", "hidden-lib": "invalid", **{"gcc-" + n: "invalid" for n in gcc_rej},
+                      "quoted-error": "cut-compile-fail", "clang15-excerpt": "invalid", "clang15-error-code": "invalid", "clang15-noexcerpt": "invalid",
+                      "fe-hidden": "invalid", "verbose-refusal": "invalid",
+                      "unlocated-warning-quote": "cut-compile-fail", "warn-folded-rem": "invalid",
+                      "text-object": "cut-compile-fail", "panic-diag": "cut-compile-fail",
+                      **{n: "cut-compile-fail" for n in real_crashes}}
+      and c_crash.get("ref_symbols") == "readelf failed (status 1): STAND-IN"
+      and c_nolaunch["class"] == "cut-compile-fail")
+    t("corpus: gcc's real rejections the fixtures stand on: exit 1, a located fatal error for the missing header, "
+      "styling for the colored one, and the internal-compiler-error text in the #error and the excerpt",
+      all(st_ == 1 for st_, _, _ in gcc_rej_out.values())
+      and re.search(rb"(?m)^" + re.escape(os.path.join(d, "missing-header.c").encode()) + rb":1:\d+: fatal error: ",
+                    gcc_rej_out["missing-header"][2]) is not None
+      and b"\x1b[" in gcc_rej_out["color"][2]
+      and re.search(rb"(?m)^" + re.escape(os.path.join(d, "ice-in-error.c").encode())
+                    + rb":1:\d+: error: #error .*internal compiler error",
+                    gcc_rej_out["ice-in-error"][2]) is not None
+      and re.search(rb"(?m)^ *1 \| .*internal compiler error", gcc_rej_out["ice-in-excerpt"][2]) is not None
+      and re.search(rb"(?m)^PANIC: syntax\.c:1:\d+: error: ", gcc_rej_out["panic-name"][2]) is not None
+      and re.search(rb"(?m)^script: line 4: Killed helpers\.c:1:\d+: error: ", gcc_rej_out["shell-name"][2]) is not None
+      and b"error: #error recovered [cpp.failed]" in gcc_rej_out["error-code"][2]
+      and re.search(rb"(?m)^grammar\.y:91: generated\.c:1:\d+: error: ", gcc_rej_out["numeric-name"][2]) is not None
+      and re.search(rb"(?m)^\|generated\.c:1:\d+: error: ", gcc_rej_out["bar-name"][2]) is not None
+      and (not shutil.which("clang") or re.search(rb"(?m)^" + re.escape(os.path.join(d, "error-code.c").encode())
+                                                  + rb":1:\d+: error: recovered \[cpp\.failed\]$",
+                                                  gcc_rej_out["clang-error-code"][2]) is not None
+                                        and re.search(rb"(?m)^" + re.escape(os.path.join(d, "error-digraph.c").encode())
+                                                      + rb":1:\d+: error: recovered \[cpp\.failed\]$",
+                                                      gcc_rej_out["clang-digraph"][2]) is not None)
+      and (not shutil.which("clang") or re.search(rb"(?m)^\s*(\d+ \| )?PANIC: return 1;$", gcc_rej_out["clang-excerpt"][2]) is not None))
+    t("corpus: the decisive crash line is kept in the result, though it comes after the record's cut",
+      c_late["class"] == "cut-compile-fail" and "internal compiler error" in c_late.get("cut_crash", "")
+      and "internal compiler error" not in c_late["cut_compile"]["stderr"])
+    t("corpus: the compile of the compiler under test is parsed in the C locale" + ("" if fr_ok else
+      " (skipped: gcc gives no French diagnostics here)"), c_fr == "invalid" if fr_ok else True)
+    cunit_src = open(os.path.join(drv, "CUnit.lean")).read()
+
+    def lean_esc(x):
+        return x.replace("\\", "\\\\").replace('"', '\\"')
+    fe_src = open(os.path.join(drv, "Frontend.lean")).read()
+    t("corpus: the hidden-library refusals' texts are Driver/CUnit.lean's and Driver/Frontend.lean's",
+      'subsetRefusal .hiddenLibrary path s!"{n}' + lean_esc(difftest.HIDDEN_LIB_BEFORE) + '" "'
+      + lean_esc(difftest.HIDDEN_LIB_AFTER) + '"\n' in cunit_src
+      and 'subsetRefusal .hiddenLibrary path s!"' + lean_esc(difftest.FE_HIDDEN_BEFORE) + '{n} is " "'
+      + lean_esc(difftest.FE_HIDDEN_AFTER) + '")\n' in fe_src
+      and '  | .hiddenLibrary => "hidden-library"' in refusal_src)
+    t("corpus: gcc's rejection without a column (-fno-show-column) is a located rejection, exit 1",
+      nocol_st == 1 and re.search(rb"(?m)^" + re.escape(bad_c.encode()) + rb":1: error: ", nocol_err) is not None)
+    t("corpus: a compile that exits 0 with a panic keeps its output in the result, and a reduction for "
+      "cut-compile-fail keeps it",
+      c_panic0["class"] == "cut-compile-fail" and "PANIC at" in c_panic0.get("cut_compile", {}).get("stderr", "")
+      and c_panic0_want["class"] == "cut-compile-fail")
+    # The reference tool's diagnostic (its STAND-IN marker) is exported to
+    # the raw result only: not to the case's meta.json, nor to the record
+    # the log and summary are made from.
+    fin_raw, fin_out = os.path.join(d, "fin-raw"), os.path.join(d, "fin-out")
+    _, fin_rec, fin_case = difftest.finish_corpus_file(p, "dir", {"corpus": "dir", "path": p, **c}, cfgc, fin_out, fin_raw)
+    fin_raw_text = "".join(open(os.path.join(fin_raw, n_)).read() for n_ in os.listdir(fin_raw))
+    t("corpus: the reference's unreadable-symbols diagnostic is in --raw-out's result, not in meta.json or the log",
+      '"ref_symbols": "readelf failed (status 1): STAND-IN"' in fin_raw_text
+      and "STAND-IN" not in open(os.path.join(fin_case, "meta.json")).read()
+      and "STAND-IN" not in json.dumps(fin_rec) and fin_rec["class"] == "invalid")
+    t("corpus: the reference object's symbols are read once",
+      c_once["class"] == "compile-only" and len(ref_reads) == 1)
+
     # --- An inconclusive verdict on a corpus program leaves gcc no oracle.
     unsup = script(d, "interp-unsup", 'echo \'{"status": "unsupported"}\'\n')
     p = os.path.join(d, "sub.c")
@@ -499,6 +1070,12 @@ def run(d):
     t("corpus: an exported result has the reason and statuses but no diagnostic or output",
       "SOURCE_LINE" not in red and "PROGRAM_OUTPUT" not in red and '"reference does not compile"' in red
       and '"ref": 0' in red)
+    t("corpus: an exported result keeps each status under its own step (cut and cut_delivered distinct)",
+      difftest.redact({"corpus": "dir", "path": "p.c", "sha256": "0" * 64, "class": "disagree",
+                       "ref": {"status": 0}, "cut": {"status": 3}, "cut_delivered": {"status": 5}})["statuses"]
+      == {"ref": 0, "cut": 3, "cut_delivered": 5})
+    t("corpus: an exported result with no step reached has empty statuses, not none (one shape in the summary and meta.json)",
+      difftest.redact({"corpus": "dir", "path": "p.c", "sha256": "0" * 64, "class": "slice-check-error", "why": "x"})["statuses"] == {})
 
     # --- The compiler-under-test probe: a refusal is exit 1 with the message.
     for body, want, what in (

@@ -15,28 +15,35 @@ import VerifiedCC.Proof.Asm.CheckSpec
 `total_of_passes` (`Main/Compose.lean`) with every premise discharged:
 the lowering's totality (`Proof.Lower.total`, from the first slice,
 `Bounds`, `Names`, `Typed` and `Scoped`), the middle end's and selection's
-(`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
+(`middleAt_cfgOk`: `Linearise.ok`, `Ssa.ssa_ok` and `Opt.run_pre`;
+`Select.ok_of_cfgOk`), the
 checks after the middle end (`lin_checks_of_slice`, with
-`Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
+`Ssa.ssa_shapeExtra`, `Ssa.ssa_progExtra` and the x86-64 pass list's
+`Opt.X64Keeps`, `Opt.middleAt_x64`), and emission's (`Emit.total'`, from the asm
 library's checker's specification, proved here for the pinned checker
 (`checkSpec`, `Proof/Asm/CheckSpec.lean`), `NamesOk'` of the
 selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`;
-the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
-with `Placeable.emitUnit_placeable`, both kept by register allocation
-and SSA destruction: `Destruct.namesOk'_prepare`,
-`Destruct.unitChecks_prepare`, `Destruct.prepare_ok`). The statement's
+the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`,
+both kept by register allocation and SSA destruction:
+`Destruct.namesOk'_prepare`, `Destruct.unitChecks_prepare` (for a fixed
+list of sections: here the prepared unit's emitted sections, whose
+placeability `Placeable.emitUnit_placeable'` gives), `Destruct.prepare_ok`). The statement's
 link conjunct follows from the first (`Links.total_of_compiles`: the
 compiled objects of linked units link, `Main/Links.lean`).
 
-The proofs read the units `middle` gives, through
-`middleAt_totality` (`Main/Compose.lean`), so they use `middleAt_eq`,
-which today's empty schedule discharges: totality is proved only for a
-schedule where `middleAt_eq` holds. Issue #770 (PR
-1b-ii-c; docs/design/OPT.md, section 2.4) makes it generic in the
-schedule: `Opt.run_pre`, `Opt.run_refs`, the x86-64 pass list's
-`Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the output), emission's
-facts over `Opt.Refs`, and placeability of the passes' output.
+The proofs read the units after the passes of each unit's level
+(`middleAt o q`) through the contract only (docs/design/OPT.md, section
+2.4), so totality holds for any schedule whose passes meet it and
+x86-64's `Opt.X64Keeps`: `Opt.run_pre` (`Pre`, so `Cfg.Ok` and
+`ProgCommon`'s call and return typing), `Opt.run_refs` (no reference is
+added, so emission's facts on the bodies, stated over `Opt.Refs`,
+`Proof.Emit.KeyGood`, carry over: `Proof.Emit.post_good`),
+`Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the output), and
+placeability of every emitted unit (`Placeable.emitUnit_placeable'`).
 -/
+
+-- Totality is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 namespace VerifiedCC.Main
 
@@ -48,9 +55,9 @@ satisfying `Opts.TagOk`, and the objects of such units, each of a tag
 satisfying `Opts.TagOk` and the tags distinct, that link as C units,
 link with any
 foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
-section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved only for a
-schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
-section 2.4). -/
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved for any
+schedule whose passes meet the contract and `Opt.X64Keeps`
+(docs/design/OPT.md, section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
   Links.total_of_compiles <| total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
@@ -58,7 +65,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
       X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
     (fun _ h => ⟨h.1.2.1, h.1.2.2⟩)
-    (fun _ h => middle_ok h)
+    (fun _ _ h hx => middleAt_cfgOk h hx)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
     (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (Placeable.emitUnit_placeable' _ _ _)⟩)
@@ -78,7 +85,7 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hr
     exact ⟨⟨hr.1.1, ht, hs⟩, hr.1.2, hr.2⟩
   · rintro ⟨⟨h1, ht, hs⟩, h2, hn⟩
-    refine Proof.Lower.sourceCheckAt_of (fl := false) ?_ ht hs
+    refine Proof.Lower.sourceCheckAt_of (fl := true) ?_ ht hs
     unfold Proof.Lower.sourceRejectionsAt
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append]
     exact ⟨⟨h1, h2⟩, hn⟩
@@ -88,8 +95,8 @@ the lowering refuses a unit `sourceCheck` does not accept, so a unit
 that compiles satisfies the totality premise's source predicates,
 `Intake ∧ Bounds ∧ Names` (not the tag premise), among them `Intake`, the
 premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
-schedule meeting the contract, unlike totality: issue #770,
-docs/design/OPT.md, section 2.4).
+schedule meeting the contract, and totality for any meeting the contract
+and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section 2.4).
 docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}

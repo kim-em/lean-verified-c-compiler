@@ -85,6 +85,8 @@ def Instr.tag : Instr → String
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"
   | .fconv .. => "fconv"
+  | .vload (t := t) .. => s!"vload {reprStr t}"
+  | .vstore (t := t) .. => s!"vstore {reprStr t}"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -413,10 +415,10 @@ interface with the environment; a used one does. -/
 -- The escaping shape of docs/design/CONCURRENCY.md 1.4 N8(c): the address is published, and padding follows `c`.
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { { l: ; struct S s = { 1, 2 }; publish(&s); if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
 #guard rejections "struct S { char c; int x; }; void publish(struct S *p); int f(int n) { goto l; { m: ; struct S s = { 1, 2 }; l: publish(&s); if (!n) { n = 1; goto m; } return s.x; } }" = ["slice.jump-init", "slice.goto-reinit"]
--- (The second value names `a`; the frontend evaluates it in place, after
--- the store of `n`, since lean-c-frontend's decision 56, so no
--- `slice.init-order`.)
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
+-- (The second value reads `a`, which the semantics may do before the
+-- store of `n`, `Step.initEarly`, so `slice.init-order` too:
+-- `Slice.selfReadAt?`.)
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
@@ -1227,7 +1229,7 @@ theorem lower_readonly_nonconst :
 `Typed` asks every global object to have a positive size (C17
 6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
 constraint violation): the startup memory's blocks of the units' objects
-then have positive sizes (`SliceFacts.init`). -/
+then have positive sizes (`objPos_init`). -/
 
 def arrTy (n : Nat) : Ast.QualType := .mk (.array intTy (.fixed n)) {} none
 
@@ -1360,6 +1362,19 @@ theorem typed_callArity :
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0],
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0, i0]) =
     (false, true, true, false, true, false) := by
+  decide +kernel
+
+/-- `Typed.callArity` counts a variadic call's arguments per register
+class: 22 `int`s and eight named `double`s pass, a ninth `double` or a
+23rd `int` does not. -/
+theorem typed_callArity_per_class :
+    let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
+    let dQ : Ast.QualType := .mk (.float .double) {} none
+    let d0 : Ast.Expr := .mk (.intConst 0) dQ .rvalue { file := "t.c", line := 1, col := 1 }
+    (Frontend.Typed.callArity (.mk intTy (List.replicate 8 dQ) true true) (Array.replicate 8 d0 ++ Array.replicate 22 i0),
+      Frontend.Typed.callArity (.mk intTy (List.replicate 9 dQ) true true) (Array.replicate 9 d0),
+      Frontend.Typed.callArity (.mk intTy [dQ] true true) (#[d0] ++ Array.replicate 23 i0)) =
+    (true, false, false) := by
   decide +kernel
 
 theorem typed_funType_proto :
@@ -1713,20 +1728,20 @@ a `switch`'s `case`. -/
 /- A call converts a `float` argument to the parameter's `double`. -/
 #guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]
-/- Without the flag the lowering refuses floating types, and `lower`
-rejects them. -/
+/- Without the flag the lowering refuses floating types; `lower`, at the
+compiler's pin (`true`, #692), accepts them. -/
 #guard bodyTagsAny "double f(double x) { return x; }" "f" =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"the parameter 'x' has a type outside the lowering's\""]
-#guard rejections "double f(double x) { return x; }" != []
+#guard rejections "double f(double x) { return x; }" = []
 
-/-- `Typed.check` and `Typed.checkAt true` of a source. -/
+/-- `Typed.checkAt false` and `Typed.checkAt true` of a source. -/
 def typedAt (src : String) : Option (Bool × Bool) :=
   match parse src with
-  | .ok p => some (Frontend.Typed.check p, Frontend.Typed.checkAt true p)
+  | .ok p => some (Frontend.Typed.checkAt false p, Frontend.Typed.checkAt true p)
   | .error _ => none
 
-/- The typing facts: pinned off the floats slice (`Typed.check`), and
-with it (`Typed.checkAt true`). -/
+/- The typing facts: off the floats slice (`Typed.checkAt false`), and
+with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 #guard typedAt "double f(double x, double y) { return x * y + 1.0; }" = some (false, true)
 #guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
   some (false, true)
@@ -1751,10 +1766,10 @@ def dblFn : Ast.FunctionDecl :=
 
 def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn] }
 
-/-- **The typing facts' pin** (`Typed.check` is `checkAt false`): a
-floating result is refused by the typing facts of the language the
-compiler accepts, and accepted by the floats slice's. -/
-theorem typed_check_pin : (Frontend.Typed.check dblUnit, Frontend.Typed.checkAt true dblUnit) = (false, true) := by
+/-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
+floating result is refused off the floats slice, and accepted by the
+typing facts of the language the compiler accepts. -/
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
   decide
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating

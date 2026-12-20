@@ -65,8 +65,11 @@ def versionString : String := "0.1.0"
 def versionBanner : String :=
   s!"lean-cc {versionString} (lean-verified-c-compiler)\n" ++
   "Milestone 3: C input in the slice is compiled by the verified pipeline (lean-c-frontend, compileUnit);\n" ++
-  "the linked-image check runs on freestanding (-nostdlib) links.\n" ++
-  "Target: x86_64-pc-linux-gnu. Assembler, linker and preprocessor: the host gcc.\n"
+  "the linked-image check runs on the final links, hosted or freestanding, that docs/DRIVER.md\n" ++
+  "(Checking separate links) says it covers.\n" ++
+  "Target: x86_64-pc-linux-gnu. Assembler and linker: the host gcc. Preprocessor: lean-c-frontend's\n" ++
+  "for the C it compiles, the host gcc's for -E, -M and the other preprocessing-only modes,\n" ++
+  "for the side pass of -save-temps and -H, and for assembly with preprocessing (.S).\n"
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). A file that is already being expanded
@@ -151,6 +154,9 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
+    -- The dynamic-allocation gate under `-fstack-clash-protection`, from the
+    -- setting the unit record names (`CUnit.recordOf`).
+    if let some e := CUnit.dynAllocRefusal i.path o.codegen.stackClashProtection p then die e
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
@@ -449,6 +455,7 @@ structure FrozenArgs where
   optLevel : OptLevel := .O0
   functionSections : Bool := false
   dataSections : Bool := false
+  stackClashProtection : Bool := false
   pie : Option Nat := none
 
 /-- The arguments of `lean-cc --compile-frozen` (docs/DRIVER.md, *Frozen
@@ -457,7 +464,9 @@ units*), or why they are not: the inputs (`--ast=`, `--pinned-record=`,
 the PIE level (`-fno-pie` and its spellings, `-fpie`, `-fPIE`, the last
 given, which must be), the optimisation level (the last given, `-O0`
 with none: the level the unit is compiled at), the section flags (as the
-driver takes them: provenance), and `-fvisibility=default`; nothing
+driver takes them: provenance), `-f[no-]stack-clash-protection` (the
+last given: recorded in the note, and the dynamic-allocation gate's
+setting, `CUnit.dynAllocGate`), and `-fvisibility=default`; nothing
 else. -/
 def frozenArgs (args : List String) : Except String FrozenArgs := do
   -- The documents, the package and the record are given once each (a
@@ -489,6 +498,8 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
         go { a with functionSections := x == "-ffunction-sections" } seen rest
       else if x == "-fdata-sections" || x == "-fno-data-sections" then
         go { a with dataSections := x == "-fdata-sections" } seen rest
+      else if x == "-fstack-clash-protection" || x == "-fno-stack-clash-protection" then
+        go { a with stackClashProtection := x == "-fstack-clash-protection" } seen rest
       else
         let lvl : Option OptLevel := match x with
           | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
@@ -608,7 +619,8 @@ def frozenMain (args : List String) (responseFiles : List String := []) : IO UIn
       if let some e ← astRecordDestRefusal? d isRec then die e
     let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
     let settings : Frozen.Settings :=
-      { pie, optLevel := a.optLevel, functionSections := a.functionSections, dataSections := a.dataSections }
+      { pie, optLevel := a.optLevel, functionSections := a.functionSections, dataSections := a.dataSections,
+        stackClashProtection := a.stackClashProtection }
     let out ← match Frozen.compile input settings with
       | .ok o => pure o
       | .error e => die (if e.startsWith "lean-cc:" then e else s!"lean-cc: --compile-frozen: {e}")
@@ -1037,7 +1049,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .ok fz => pure fz
               | .error e => die s!"lean-cc: {out}: {e}"
             let some sc := sidecars.find? (·.note == fz)
-              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level): give its AST record with -fvcc-frozen-record="
+              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}, stack-clash setting {if fz.stackClash then "on" else "off"}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level, with another -f[no-]stack-clash-protection another stack-clash setting): give its AST record with -fvcc-frozen-record="
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
                                         pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level }
             continue

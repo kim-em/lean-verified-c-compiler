@@ -98,6 +98,30 @@ def ops : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
 
+/-- Volatile accesses (milestone 4, volatile part (c)), at the byte
+level (`Mx.vexec`; each `vol` is one access of exactly its width, its
+bytes little-endian):
+```
+a := vol read16(p + 2)        -- zero-extended to 64 bits
+vol write8(p, low8(a))
+q := vol read64(p)
+vol write16(p + 5, read16(p + 4))   -- a memory source, read first; overlapping
+c := vol read32(&vcount)      -- zero-extended to 64 bits
+return q + c + a              -- 64-bit wrapping additions
+```
+-/
+def volx : Mx.Func where
+  name := { name := "volx" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.vload .b16 (v 1) { base := .reg (v 0), disp := 2 },
+    .vstore .b8 { base := .reg (v 0) } (.reg (v 1)), .vload .b64 (v 2) { base := .reg (v 0) },
+    .vstore .b16 { base := .reg (v 0), disp := 5 } (.mem { base := .reg (v 0), disp := 4 }),
+    .vload .b32 (v 3) { base := .sym { name := "vcount", internal := true } },
+    .alu .add .b64 (v 4) (v 2) (.reg (v 3)), .alu .add .b64 (v 5) (v 4) (.reg (v 1))], term := .ret (some (.b64, v 5)) })]
+
 def unit1 : Mx.Unit where
   target := "x86_64-linux"
   globals := [
@@ -105,13 +129,17 @@ def unit1 : Mx.Unit where
       init := some #[.int 4 7] },
     { name := { name := "table" }, size := 24, align := 8, readOnly := true,
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
-    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
+    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] },
+    -- `volx`'s volatile 32-bit datum, bit 31 set (so a narrower read or
+    -- a sign extension shows in the result).
+    { name := { name := "vcount", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 0x89ABCDEF] }]
   -- Of the calls' widths (`callDeclared`).
   decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none }, variadic := false },
             { name := { name := "ext_small" },
               sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none },
               variadic := false }]
-  funcs := [add3, twice, sumto, ops]
+  funcs := [add3, twice, sumto, ops, volx]
 
 def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
@@ -147,6 +175,51 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
   "\tcall \"unit-1.twice\""
 #guard encTag "a_b" ≠ encTag "a.b"
+
+/-- A volatile load's code is a `mov` from memory's, and a volatile
+store's a `store`'s: the volatile access, of its width, is the load's
+read of `a` and the store's final write of `a` (`SCtx.instr`; the
+emission proof's `simAt_vload`, `simAt_vstore`). -/
+theorem vload_code (c : SCtx) (w : IR.Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instr (.vload w d a) = c.instr (.mov w d (.mem a)) := rfl
+theorem vstore_code (c : SCtx) (w : IR.Bits) (a : Mx.Addr) (o : Mx.Opnd) :
+    c.instr (.vstore w a o) = c.instr (.store w a o) := rfl
+
+/-- A volatile access's external symbols are references of the code
+(`instrExtRefs`, so an undefined one the unit declares hidden is
+emitted hidden, `undefVis`): a load's
+address, a store's address and memory source; not an internal one. -/
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "e" } }) = ["e"] := by decide
+example : instrExtRefs (.vstore .b32 { base := .sym { name := "e" } } (.mem { base := .sym { name := "f" } })) =
+    ["e", "f"] := by decide
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "vcount", internal := true } }) = [] := by decide
+
+def volv : Mx.Func where
+  name := { name := "volv" }
+  sig := { params := [], ret := none }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [.vload .b32 (v 0) { base := .sym { name := "e" } },
+    .vstore .b32 { base := .sym { name := "f" } } (.mem { base := .sym { name := "g" } })], term := .ret none })]
+
+/-- Hidden undefined objects `e`, `f`, `g` referred to only by volatile
+accesses (a load's address; a store's address and memory source), and
+`h`, hidden and referred to by nothing. -/
+def volVisUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := ["e", "f", "g", "h"].map fun n =>
+    { name := { name := n }, size := 4, align := 4, readOnly := false, init := none }
+  decls := []
+  funcs := [volv]
+  visAttrs := [("e", true), ("f", true), ("g", true), ("h", true)]
+
+def volVisOf (n : String) : Option VerifiedAsm.Visibility :=
+  ((emitUnit opts1 volVisUnit spillAll).asm.symbols.find? (·.name == n)).map (·.visibility)
+
+-- The three are emitted hidden; the unreferenced one stays default.
+#guard volVisOf "e" == some .hidden && volVisOf "f" == some .hidden && volVisOf "g" == some .hidden
+#guard volVisOf "h" == some .default
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/
@@ -418,9 +491,9 @@ theorem global_align_cases :
       unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
   decide +kernel
 
-/-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
-in registers, sixteen on the stack) and every declaration has at most
-22 parameters (`unitChecks`'s declaration check; lane E6): 23
+/-! Every call passes at most 22 INTEGER arguments (`callArgsOk`,
+`maxArgs`: six in registers, sixteen on the stack; SSE ones are bounded
+apart, eight) and every declaration has at most 22 INTEGER parameters (`unitChecks`'s declaration check; lane E6): 23
 arguments, or a declaration of 23 parameters, are refused, directly
 or indirectly, although the asm library's checker accepts the
 program. -/
@@ -438,15 +511,150 @@ def vdeclN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl := { declN n with variadic := t
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23) none]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) none]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
--- at the new count bound, the SSE guards still refuse: an SSE argument
--- (the last, on the stack), and an SSE result, used or discarded
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 21 ++ [⟨.b64, true, v 0, true⟩]) none]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isNone
+/-! The two classes are counted apart (`callArgsOk`, `regsFit`): next to
+22 INTEGER arguments, eight SSE ones (`%xmm0`-`%xmm7`) pass and a ninth
+is refused (no SSE argument goes on the stack); an SSE argument or
+result is 32 or 64 bits (`sseWidthOk`), so one of 8 or 16 bits is
+refused; an SSE result passes, used or discarded. -/
+def sseN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b64, true, v 0, true⟩
+
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22 ++ sseN 8) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (sseN 8 ++ argsN 22) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22 ++ sseN 9) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (sseN 9) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 23 ++ sseN 1) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b32, true, v 0, true⟩] none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b16, true, v 0, true⟩] none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [⟨.b8, true, v 0, true⟩] none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, some (v 0)))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, true, none))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [] (some (.b32, true, some (v 0)))]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) [] (some (.b16, true, some (v 0)))]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
+
+/-! A declaration's or a defined function's parameters fit per class
+(`regsFit`): 22 INTEGER (six in registers, the rest on the stack) and
+eight SSE pass, a 23rd INTEGER or a ninth SSE one is refused. -/
+def declF (ni nf : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "extF" }, variadic := false,
+    sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) } }
+
+/-- A defined function of `ni` `int` and `nf` `double` parameters,
+returning a `double` constant's register (zero). -/
+def fltFunUnit (ni nf : Nat) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) },
+              slots := [],
+              params := (List.range ni).map (fun i => (.b32, v i)) ++ (List.range nf).map (fun i => (.b64, v (ni + i))),
+              entry := 0,
+              blocks := [(0, { params := [], body := [.mov .b64 (v (ni + nf)) (.imm 0)],
+                               term := .ret (some (.b64, v (ni + nf))) })] }]
+
+#guard (emit opts1 (badUnit .b32 [] [declF 22 8]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [] [declF 0 9]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declF 23 0]) spillAll).toOption.isNone
+#guard (emit opts1 (fltFunUnit 6 8) spillAll).toOption.isSome
+#guard (emit opts1 (fltFunUnit 22 8) spillAll).toOption.isSome
+#guard (emit opts1 (fltFunUnit 0 9) spillAll).toOption.isNone
+#guard (emit opts1 (fltFunUnit 23 1) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 23]) spillAll).toOption.isNone
 #guard (emit opts1 (badUnit .b32 [] [declN 22]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).toOption.isSome
+
+/-! The placements, in signature order, with a distinct register for
+each parameter or argument: six `int`s, a `double`, an `int`, a
+`double`, an `int`. The six `int`s take `rdi`-`r9`, the `double`s
+`%xmm0` and `%xmm1`, and the two `int`s after the sixth the stack
+eightbytes 0 and 1 (counting INTEGER positions only, so the `double`
+between them takes no slot); for a call the same, through `stackArgs`'
+`(intArgs args).drop 6` and `sseMoves`' pairing with `xmmRegs`. -/
+def mixFl : List Bool := List.replicate 6 false ++ [true, false, true, false]
+def mixPs : List (VerifiedCC.IR.Bits × Mx.VReg) := (List.range 10).map fun i => (if i = 6 ∨ i = 8 then .b64 else .b32, v i)
+def mixArgs : List Mx.Arg := (List.range 10).map fun i => ⟨if i = 6 ∨ i = 8 then .b64 else .b32, true, v i, i = 6 ∨ i = 8⟩
+
+#guard (paramSrcs mixPs mixFl).map (fun (p, q) => (p.2, q)) ==
+  [(v 0, .gpr .rdi), (v 1, .gpr .rsi), (v 2, .gpr .rdx), (v 3, .gpr .rcx), (v 4, .gpr .r8), (v 5, .gpr .r9),
+    (v 6, .xmm .mm0), (v 8, .xmm .mm1)]
+#guard (stackParams mixPs mixFl).zipIdx.map (fun (p, j) => (p.2, j)) == [(v 7, 0), (v 9, 1)]
+#guard ((intArgs mixArgs).drop argRegs.length).zipIdx.map (fun (a, j) => (a.reg, 8 * j)) == [(v 7, 0), (v 9, 8)]
+#guard ((sseArgs mixArgs).zip xmmRegs).map (fun (a, r) => (a.reg, r)) == [(v 6, .mm0), (v 8, .mm1)]
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) mixArgs none]) spillAll).toOption.isSome
+
+/-- A function of the mixed signature returning a `float`: it calls
+`v 0` with the mixed arguments, keeping a `float` result, then with no
+arguments, discarding a `double` result, and returns the kept one. -/
+def mixUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := mixFl.map (fun b => if b then .flt .f64 else .cint), ret := some (.flt .f32) },
+              slots := [], params := mixPs, entry := 0,
+              blocks := [(0, { params := [],
+                               body := [.callInd (v 0) mixArgs (some (.b32, true, some (v 10))),
+                                        .callInd (v 0) [] (some (.b64, true, none))],
+                               term := .ret (some (.b32, v 10)) })] }]
+
+/-- The printed lines of a unit's emitted code (empty if emission fails). -/
+def asmLines (u : Mx.Unit) : List String :=
+  match emit opts1 u spillAll with
+  | .ok o => o.asm.print.splitOn "\n"
+  | .error _ => []
+
+/-- `xs` occurs in `ys` as consecutive lines. -/
+def hasRun (xs ys : List String) : Bool :=
+  (List.range (ys.length + 1)).any fun i => (ys.drop i).take xs.length == xs
+
+/-! The emitted moves of `mixUnit` (its frame, `Frame.size`, is 224
+bytes with the return address's slot, so the prologue subtracts 216 and
+the entry `rsp + 8` is `224(%rsp)`): the prologue reads `%xmm0` and `%xmm1` into
+the two `double`s' homes and the two stack `int`s from the entry
+eightbytes 0 and 1, `224` and `232`; the call stores the stack `int`s
+at the outgoing eightbytes 0 and 8, moves the `double`s into `%xmm0`
+and `%xmm1`, sets `%al` to 2, and reads the kept `float` from `%xmm0`,
+zero-extended from 32 bits; the call discarding its result moves
+nothing out of `%xmm0` after it; the return moves the `float` into
+`%xmm0`. -/
+#guard hasRun ["\tmovq %xmm0, %rax", "\tmovq %rax, 160(%rsp)", "\tmovq %xmm1, %rax", "\tmovq %rax, 144(%rsp)",
+  "\tlea 224(%rsp), %rcx", "\tmovl (%rcx), %eax", "\tmovq %rax, 152(%rsp)",
+  "\tlea 232(%rsp), %rcx", "\tmovl (%rcx), %eax", "\tmovq %rax, 136(%rsp)"] (asmLines mixUnit)
+#guard hasRun ["\tmovq 152(%rsp), %rax", "\tmovq %rax, (%rsp)", "\tmovq 136(%rsp), %rax", "\tmovq %rax, 8(%rsp)"]
+  (asmLines mixUnit)
+#guard hasRun ["\tmovq 160(%rsp), %rax", "\tmovq %rax, %xmm0", "\tmovq 144(%rsp), %rax", "\tmovq %rax, %xmm1",
+  "\tmovq $2, %rax", "\tcall *%r10", "\tmovq %xmm0, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 128(%rsp)"]
+  (asmLines mixUnit)
+#guard hasRun ["\txorl %eax, %eax", "\tcall *%r10", "\tmovq 128(%rsp), %rax", "\tmovq %rax, %xmm0"] (asmLines mixUnit)
+
+/-- A call whose `double` argument comes before the sixth INTEGER one
+(five `int`s, a `double`, an `int`), keeping a `double` result. -/
+def mixArgs2 : List Mx.Arg :=
+  (List.range 7).map fun i => ⟨if i = 5 then .b64 else .b32, true, v i, i = 5⟩
+
+def mixUnit2 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := (List.range 7).map (fun i => if i = 5 then .flt .f64 else .cint), ret := some (.flt .f64) },
+              slots := [], params := mixArgs2.map (fun a => (a.w, a.reg)), entry := 0,
+              blocks := [(0, { params := [],
+                               body := [.callInd (v 0) mixArgs2 (some (.b64, true, some (v 11)))],
+                               term := .ret (some (.b64, v 11)) })] }]
+
+/-! Its emitted moves: the prologue stores `%r8` (the fifth `int`), then
+`%xmm0` (the `double`), then `%r9` (the sixth INTEGER parameter, the
+seventh overall); the call loads the fifth `int` into `%r8` and the
+sixth INTEGER argument into `%r9`, the `double` into `%xmm0`, sets `%al`
+to 1, and stores the kept `double` result from `%xmm0` at its full
+width (`movq` then the store, no 32-bit zero-extension). -/
+#guard hasRun ["\tmovq %r8, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 192(%rsp)", "\tmovq %xmm0, %rax",
+  "\tmovq %rax, 184(%rsp)", "\tmovq %r9, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 176(%rsp)"] (asmLines mixUnit2)
+#guard hasRun ["\tmovq 192(%rsp), %r8", "\tmovq 176(%rsp), %r9", "\tmovq 224(%rsp), %r10", "\tmovq 184(%rsp), %rax",
+  "\tmovq %rax, %xmm0", "\tmovq $1, %rax", "\tcall *%r10", "\tmovq %xmm0, %rax", "\tmovq %rax, 136(%rsp)"]
+  (asmLines mixUnit2)
 
 /-- 23 arguments to a call, direct or indirect, or a declaration of
 23 parameters fail emission's checks; 22 pass, as do six. -/

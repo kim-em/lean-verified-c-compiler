@@ -53,12 +53,17 @@ this file.
 Units `units` (each with its options, among them the unit tag) compile
 (`compile`); their objects, placed at `bases`, link with the foreign
 components `foreign` (GCC output, the C library, the startup files) into
-`L` (`Link.link`, which checks symbol resolution and the unit tags'
-distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
+`L` (`Link.link`, which checks symbol resolution and that the labels
+surviving resolution are distinct, `duplicateLabel`: it sees only labels,
+not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
-the boundary's addresses and a guard of at least a page, and every object
-our units declare and the foreign components define at least as large as
-their declarations, `Open.objsFit`); and the environment `E` keeps its
+the boundary's addresses and a guard of at least a page; for the
+interface's sized objects, `F.objs`, the sizes of their foreign
+definitions, `Open.objsFit`, a size comparison only (the matching
+symbol's existence is `declsFit`'s); the placement of the foreign
+definitions of `F.objs` and of the external functions, and the
+addresses and alignments of `F.objAligns`, `Open.declsFit`; and the extents of the volatile
+objects, `F.vols`, `Open.volsFit`; each as its definition states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
@@ -138,10 +143,15 @@ is final: an environment that acts at the top level and then never
 calls in or ends the process (reading the units' exported state for ever
 after the last return) has those operations in no trace, and the
 statements say nothing about them (docs/C-SEMANTICS.md, *Restrictions*,
-10). Nor do they cover a foreign function handing out the address of a
-foreign global that no unit declares: it is in the footprint, so its
-announcement is a violation, and the pointer has no provenance in the
-source (*Restrictions*, 8 (d)).
+10). Nor do they cover every use of the address of a foreign global
+that a foreign function hands out when startup gave the global no block
+(no unit declares and uses it under any name) and no earlier
+announcement gave it one: announcing it is a bad operation where the
+announcement's span meets the footprint (`C.Mem.EnvBadOps.allocBad`,
+when the operations reach it), and the pointer, unannounced, is rebuilt
+from the candidate blocks at the return (`C.OfAbi.ptr`,
+`C.Mem.IntToPtr`), so a later use can fail where C17 defines it
+(*Restrictions*, 8 (d), which gives the cases).
 
 Nor do they cover a real execution past its first access below the
 initial mapping of Linux's main stack: the stack `st` is fixed, its guard
@@ -155,7 +165,9 @@ image's read-only data hull, which `Open.Ops.alloc` refuses
 
 Theorem 2' is stated for units that pass the intake check (`Intake`): the
 first slice (`Slice.InSlice`, which `lower` decides, rejecting the unit
-otherwise) and the facts `Frontend.Typed` and `Proof.Progress.Scoped`,
+otherwise; with the floats slice, `float` and `double` scalars, since
+#692's S3b pinned `Slice.check` and `Typed.check` to `checkAt true`, see
+docs/TRUST.md, *The floats slice's flag*) and the facts `Frontend.Typed` and `Proof.Progress.Scoped`,
 which the frontend's elaboration guarantees and the pipeline checks after
 lowering (`Compile.checkLowered`, an internal error if they fail). Lane A
 proves progress of the source (`C.progress_units`) under `Typed` and
@@ -222,7 +234,8 @@ before the foreign components `foreign`, into `L`, a link of profile
 executable (`Link.link`; a shared object's link ignores it; the open
 semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
-statements hold of whatever it computes. -/
+statements hold of whatever it computes. The proved instances of the
+statements (`Main`) are for `Compile.compileObj`. -/
 def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
     (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (prof : Link.Profile := .exe) : Prop :=
@@ -247,8 +260,8 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 (`C.Linked.statics`): its name for a symbol of external linkage,
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
-gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
-whose emission is later work). -/
+gives the symbols, as `ifaceOf`'s entries, and the literals: a literal's
+symbol `.str.N` gives the label `tag..str.N`, #695). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
@@ -276,12 +289,25 @@ to be at different addresses: whether two blocks may share storage is the
 memory model's (`C.Mem.Consistent`), so the read-only storage that C17
 lets identical string literals share (6.4.5p7) needs no change here.
 
-So a pointer that a foreign component stores in its data at startup (a
-relocated `int *p = &x;`, `x` its private static object) is an integer
-here, of no provenance, and the foreign component's private storage has
-no block: dereferencing such a pointer in our units is undefined in the
-source, and outside the slice-1 guarantee (docs/TRUST.md;
-docs/C-SEMANTICS.md, known restrictions). -/
+So a pointer that a foreign component stores at startup in an object our
+units declare and use (a relocated `int *p = &x;`, `p` a symbol whose
+source block the environment owns, the blocks whose bytes `ImageMem`
+constrains) is integer bytes here, of no provenance. A unit's load of
+those unchanged bytes as an object pointer rebuilds a pointer by
+`C.Mem.IntToPtr`'s candidate rule (`C.Mem.Cand`), in the load's pointer
+decode (`C.Mem.Decode`). When no block satisfies `C.Mem.Cand` at the
+load (as can happen for `x` the component's private static object), the
+pointer has empty provenance, and an otherwise supported load or store
+through it in our
+units is undefined in the source, and outside the slice-1 guarantee
+(docs/TRUST.md; docs/C-SEMANTICS.md, *Restrictions*, 7). When the
+pointed-to object is instead an external one that only the foreign
+component defines and a unit declares and uses (`a` in a foreign
+`int a[2]; int *p = a + 1;`), its startup block (`C.InitMem.blocks`,
+`C.InitBlock.objEnv`) is shared and exposed (`C.ExportReach.sym`,
+`C.InitMem.sharedIff`, `exposedShared`), so it is a candidate for an
+address inside it, under that rule (docs/TRUST.md, *The source's initial
+state*). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
   m.next = (srcOf T units).statics.length ∧
   (∀ b s blk a, (srcOf T units).statics[b]? = some s → m.blocks b = some blk → blk.addr = some a →
@@ -307,13 +333,16 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
-memory of the statements' initial states (`ImageStart`). For the
+memory of the statements' defined initial states (`ImageStart`'s
+`.wait [] (pin T units L m)`; where `C.StartupOK` fails, the initial
+state is `.wrong` instead). For the
 compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
 statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
 and for a startup memory `m` with `C.InitMem` and `ImageMem`, it has a
-consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
-`Main.imageStart_consistent` for `ImageStart`'s initial states (issue
-#733). -/
+consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`. For
+`ImageStart`'s initial states, `Main.imageStart_consistent` gives, under
+the same premises, either branch: `.wrong`, or `.wait [] m'` with a
+consistent placement of `m'` (issue #733). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
@@ -587,8 +616,9 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
-most 22 parameters per defined function, used declaration and called
-function type; objects and initialisers below
+most 22 parameters of class INTEGER and 8 of class SSE, counted apart,
+per defined function, used declaration and called function type;
+objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
 literal's `.str.N` an initialiser takes the address of, an ASCII
 identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with

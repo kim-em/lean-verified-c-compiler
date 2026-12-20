@@ -17,8 +17,9 @@ What milestone 7 leaves open, and where each item now lives:
   (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
   floating temporary with no definition is allowed);
   `Ssa.construct_ssa` is stated under
-  `FloatSsa` for that reason, until floats are renamed once selection
-  takes them (3.4). That was separate from emptying the refused list:
+  `FloatSsa` for that reason. Selection takes floating block parameters
+  since #692's S3a; `FloatSsa` stays until a later change renames
+  floats (3.4). That was separate from emptying the refused list:
   the empty list did not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
@@ -125,13 +126,12 @@ name the PR that proved it (*proved, PR n*).
   loads and stores pass selection's checks) reaches the allocator
   outside machine SSA: `SsaTests.floatTwice` passes `checkLinearised`
   after construction, and selection gives its floating temporary's
-  register two definitions. Only a `Cfg` unit given to the back end
-  directly can do so today: the C pipeline produces no floating
-  temporary, since the intake refuses floating values at run time (a
-  constant the frontend folds, as in `int g = 0.5 + 0.25 > 0;`, is an
-  integer before the intake) and the lowering has floats off
-  (`Compile/Lower.lean`, `styOf?`), until the floats slice turns them
-  on. Chordality and the
+  register two definitions. The C pipeline can do so too since #692's
+  S3b turned the floats slice on: a conditional of floating type, as in
+  `double f(int c, double a, double b) { return c ? a : b; }`, allocates
+  one floating temporary before the branch and assigns that same
+  temporary in each arm (`Compile/Lower.lean`, `.cond`).
+  Chordality and the
   colouring's optimality then do not apply to it; the allocator's
   refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
@@ -571,16 +571,16 @@ what the code does.
   gets a parameter for each temporary live at its start that is not one
   of its own parameters.
 * **Floating temporaries are not renamed** (`Env.get` reads version 0
-  for them, and no join gets a parameter for one): selection refuses a
-  floating block parameter or edge argument (`FuncExtra.fltFree`), so
-  renaming them would make the pipeline refuse units it accepts. A
-  floating temporary keeps its definitions and uses as they are, so the
+  for them, and no join gets a parameter for one). Selection refused a
+  floating block parameter or edge argument when construction was
+  written; it takes them since #692's S3a, and renaming floating
+  temporaries is a later change. A floating temporary keeps its definitions and uses as they are, so the
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
   so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
-  floating temporaries satisfy that (`FloatSsa`), until floats are
-  renamed once selection takes them.
+  floating temporaries satisfy that (`FloatSsa`), until a later change
+  renames floats (selection takes them since #692's S3a).
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -638,10 +638,9 @@ ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
   interface lemmas in `Proof/Iface/*`, are stated for the units after
-  the passes (`middles`, docs/design/OPT.md, section 2.1), while the
-  interface lemmas totality uses (`select_linearise`,
-  `unit_select_linearise`) stay over `middle`, as totality does
-  (section 2.4 there, issue #770).
+  the passes (`middles`, docs/design/OPT.md, section 2.1), as are
+  totality's (`select_middleAt`, `unit_select_middleAt`; section 2.4
+  there).
 * **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
@@ -1321,12 +1320,13 @@ structure Rule where
 ```
 
 **Straight-line code.** `Mx.Straight` is the subtype of `Mx.Instr`
-without `call` and `callInd` (terminators are not instructions). So a
-tile, optional or baseline, contains no call, even for a source whose
+without `call`, `callInd` and the volatile accesses `vload` and
+`vstore` (terminators are not instructions). So a tile, optional or
+baseline, contains no call and no volatile access, even for a source whose
 evaluation is undefined. Emission's checks on calls (argument counts)
 can then never refuse a tile, and an optional rule cannot introduce a
-compile-time failure (PLAN.md's totality requirement). Calls are
-`FixedRule`s (6.2).
+compile-time failure (PLAN.md's totality requirement). Calls and the
+volatile accesses are `FixedRule`s (6.2).
 
 **The operands' shape** (`Operands.Shaped m k o`) is what the tiler
 produces, whether or not the source evaluates:
@@ -1536,7 +1536,8 @@ instructions are proved against Kraken once, in emission.
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
 expression, but by the three cases of the address lowering before the
-rules (`Select.selAddr`), kept as they are: a
+rules (`Select.tileHoleR`; the volatile accesses' fixed rules use the
+same cases, `Rules.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1549,17 +1550,20 @@ tests include a load and a store at a symbol and at a slot, whose
 selected code must have no `lea`, as today's does not.
 
 Each of today's expression tiles (`Select.selExpr`) and straight-line
-instruction tiles (the cases of `selInstr` other than calls) becomes a
+instruction tiles (the cases of `selInstr` other than calls and, since
+volatile part (c)'s c-1b-ii, the volatile accesses) becomes a
 **baseline rule**: one constructor at one typed signature, no side
 condition, with the proof that `Select.correct`'s per-tile lemmas
 already contain, under `Legal` (`ShapeExtra`, as today: the pipeline
 checks it, `checkLinearised`). Coverage is likewise over the legal
 signatures, so the baseline has no gap for a legal program. Rules are only for code that `Mx.exec` runs:
 `Rule.code` is a list of `Mx` instructions, and `RuleSound` is stated
-over `Mx.exec`. **Calls and terminators are outside the rule table.** A
-call's `Mx` instruction is a step of its own (`Mx.Step.callInt` and
-`callExt` suspend the frame; `exec` is stuck on it), and a terminator is
-an `Mx.Term`, a transfer of control. Their lowering stays the tiler's
+over `Mx.exec`. **Calls, terminators and volatile accesses are outside
+the rule table.** A call's `Mx` instruction is a step of its own
+(`Mx.Step.callInt` and `callExt` suspend the frame; `exec` is stuck on
+it), a terminator is an `Mx.Term`, a transfer of control, and a
+volatile access is a step labelled with its event (`Mx.Step.vol`; `exec`
+is stuck on it). Their lowering stays the tiler's
 fixed, proved lowering (today's `selInstr` call case and `selTerm`),
 with `Select.correct`'s existing lemmas; only their operand expressions
 are tiled by rules.
@@ -1599,21 +1603,24 @@ and `Cfg.Term`; so `Sigs.all` is exhaustive, and an omitted signature,
 of a terminator say, fails `sigs_complete` rather than passing
 unnoticed. `coverage` checks that some baseline rule covers each table
 signature (those of expressions and straight-line instructions) with no
-side condition. Calls, terminators and the lifetime erasures, outside
-the table of tiles, are **fixed baseline rules**: a second kind of rule,
+side condition. Calls, the volatile accesses (`vload`, `vstore`),
+terminators and the lifetime erasures, outside the table of tiles, are **fixed baseline rules**: a second kind of rule,
 `FixedRule`, whose lowering is a function of the operation and whose
 soundness is a simulation-step lemma (a call suspends the frame, a
-terminator transfers control: neither is a straight-line `Mx.exec`
-run, so `RuleSound` cannot state them), proved for every argument list
-(stated over `List`, as `Select.correct`'s are today). The baseline is
-`Rules.baseline` together with `Rules.fixed : List FixedRule`, and
+terminator transfers control, a volatile access is a step labelled with
+its event, run by `Mx.vexec`: none is a straight-line `Mx.exec`
+run, so `RuleSound` cannot state them): `item_call`, proved for every
+argument list (stated over `List`, as `Select.correct`'s are today), the
+terminators' `item_*`, and `item_vol`, for any address and stored value. The baseline is
+`Rules.baseline` together with `Rules.fixed : List AFixed` (`AFixed`
+is `Σ s, FixedRule s`), and
 `fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
 checks the second kind as `coverage` checks the first. The selector
-lowers these operations only through `Rules.fixedFor : FixedSig →
-FixedRule`, defined by exhaustive matching, with `fixedFor_mem :
-fixedFor s ∈ Rules.fixed` and `(fixedFor s).covers s`. These are the
+lowers these operations only through `Rules.fixedFor : (s : FSig) →
+FixedRule s`, defined by exhaustive matching, with `fixedFor_mem :
+s ∈ Sigs.fixed → ⟨s, fixedFor s⟩ ∈ Rules.fixed`. These are the
 same checked link that `baselineFor` gives the table. A call, a
-terminator or a lifetime erasure is therefore lowered by the very
+terminator, a lifetime erasure or a volatile access is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
 = Sigs.table.map .table ++ Sigs.fixed.map .fixed`, the two theorems give every IR operation
@@ -1635,7 +1642,7 @@ sequence, for the table's operations or for the fixed ones. Selection's totality
 **As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
 `s : TSig` (expressions and straight-line instructions), `.fixed s`
 with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
-the terminators); `sigOf` is the method of a class
+the terminators, and the volatile accesses by type); `sigOf` is the method of a class
 (`HasSig`), with an instance for each of `Expr t`, `IR.Instr`,
 `Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
 (`FixedRule s`, whose lowering takes the signature's node type
@@ -1651,21 +1658,13 @@ section 9), and S2b2a made the calls and returns fixed signatures at
 every scalar result type, whose rules record the SSE class of a
 floating argument and result (`Mx.Arg.flt`, the call's result class)
 and whose return's class is the function's result type's; so every
-signature is lowered. The pipeline still refuses, before selection, a
-unit with a floating operation, or a floating type in a call's
-signature, an edge's arguments or a returned value
-(`FuncExtra.fltFree`, part of `ShapeExtra`; `checkLinearised`), and
-`Select.correct` assumes it, until #692's S3. The floating operations'
-table signatures (`OpSig.isFltOp`) and those recorded types are exactly
-what that check refuses: `fltFree_expr`, `fltFree_instr` and
-`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
-`termFltFree` as "no node has a floating operation's signature" and no
-floating type in a call's signature, an edge's argument types or a
-returned value; `funcFltFree` adds the function's signature (its
-parameter and result types), its parameters' types and its blocks'
-parameter types. A floating temporary, `set`, `load`, `store`
-or `init` is a table signature: `fltFree` admits it, and its baseline
-tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+signature is lowered. Since #692's S3a the pipeline's check before
+selection (`ShapeExtra`, `checkLinearised`) has no floating condition,
+and `Select.correct` covers floating code. Since S3b the compiler lowers
+with the floats slice, so lowered code has floating operations and
+floating types in call signatures (the flag-off invariant `exprFltFree`,
+`instrFltFree`, `sigFltFree` is gone). A floating temporary, `set`,
+`load`, `store` or `init` is a table signature, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
 the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
 node and then on every type it records (`table_complete`, and
@@ -1767,7 +1766,8 @@ settled details:
   (`StkRel`) carries its own saved witness, which the return uses.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
-  than tile by tile; a straight-line instruction's symbols are
+  than tile by tile (a volatile access's direct symbol or slot address
+  from `selAddr_in`); a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
 * Scratch numbering (PR 7a). `Select.selInstr`, `selTermK` and the
@@ -1785,14 +1785,14 @@ settled details:
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
   the proof is otherwise unchanged. What is proved is refinement
   (`Select.correct_with`, which held under the old numbering too) and,
-  per table rule, `ScratchSsa` (the fixed lowerings of calls and
-  terminators, `FixedRule`, carry no such proof); that no scratch
+  per table rule, `ScratchSsa` (the fixed lowerings of calls,
+  terminators and volatile accesses, `FixedRule`, carry no such proof); that no scratch
   register is written twice in a whole function is not a theorem. Tests
   check it on fixtures (`SelectTests.scratchDefs`): across a block
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
   past a value return (`retF`), through both edges of a branch
   (`branchF`), into and past a copy's chunks (`copyF`), and restarted
-  for each function of a unit (`select allU`). A test also checks,
+  for each function of a unit (`selectWith [] allU` and `select allU`). A test also checks,
   on the compiled code, that `selBlock` calls the accumulator version
   of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
   applies only to code compiled after it).
@@ -1852,8 +1852,22 @@ optional rules, in list order:
   integer type) for a literal constant `c`: `b op' c` with `op'` the
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
   and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
-  (`ptrCmp`) and floating operations (refused before selection) match
-  neither swap rule.
+  (`ptrCmp`) and floating operations match neither swap rule.
+* `set64` (milestone 8, OPT.md B1), `x := e` at a 32-bit integer type
+  (either signedness) whose value's tile gives a register (a temporary,
+  a conversion of one to the same or a narrower width, or a computed
+  value; the side condition `setRegSide`, by `regTiled`, leaves a
+  constant, and a same-width or narrowing conversion of one, to the
+  baseline's one `Mx` `mov` of the immediate): one 64-bit `mov` of that
+  register (`copy64Code`; the baseline: a 32-bit `mov`, which emission
+  writes as a zero-extension, `movl %eax, %eax`, between the moves from
+  and to the homes). When colouring gives `x` and the source one
+  register, the 64-bit copy is a self-move that destruction drops
+  (`Destruct.dropSelf`). Proved at 32 bits: the copy leaves the source's
+  upper half in `x`'s register, and `RegsOn` relates only a register's
+  low bits to its temporary, so nothing selection's proof relies on
+  reads `x` as zero-extended. `char` and `short` keep the baseline
+  (OPT.md section 3.3, *B1*).
 
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
@@ -1871,15 +1885,17 @@ from its home, not from an x86 immediate encoding. On the corpus
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. With `Rules.opt` (every level but `-O0`, where
 `X64.rulesFor` gives no optional rule, since milestone 8's PR 1a), the
-tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
-`binSwap` and `cmpSwap` at each integer type) at every node the tiler
+tiler tries all 92 rules (`ptrAddImm`, `ptrAddLea`, `binSwap` and
+`cmpSwap` at each integer type, and `set64` at each 32-bit one) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and
 terminators included, except a temporary (a leaf), a constant a
 `?c` hole binds, and a symbol or slot an `?a` hole binds (`tileHoleR`
 makes it the memory operand's base directly, so a load's or store's
-direct address costs no scan). A call's or terminator's own root takes its fixed
-lowering and tries none.
+direct address costs no scan). A call's, terminator's or volatile
+access's own root takes its fixed lowering and tries none; a volatile
+store's value expression, and a volatile access's address other than
+a symbol or slot, are tiled as any operand, optional rules included.
 
 ## 7. Liveness: one solver, two languages
 
@@ -1940,9 +1956,9 @@ milestone 8's PR 1b-i the pipeline runs the passes of each unit's level
 between SSA construction and selection (`compileWith`). Since PR 1b-ii-a
 the proof composition follows it: selection, the bridge and emission are
 stated over the units after the passes (`middles`), and `Opt.run_refines`
-links them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
-`middle` and is proved only for a schedule where `middleAt_eq` holds
-(docs/design/OPT.md, section 2.4, issue #770).
+links them to `gs'` (docs/design/OPT.md, section 2.1). Since PR 1b-ii-c
+totality reads the units after the passes too (docs/design/OPT.md,
+section 2.4).
 
 ### 8.1 The chain
 
@@ -2014,12 +2030,15 @@ definition.
 ### 8.3 The pipeline and totality
 
 ```lean
-def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError B.Obj := do
+def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Program) :
+    Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := ssa (linearise lc)
-  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1)
-  B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
+  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
+  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  pure (B.report obj r.2)
+-- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as
@@ -2027,17 +2046,31 @@ COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
 preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
 `ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
-the whole check) and `progExtra` through `ssa` (for `checkLinearised x64`,
-whose rows 8 and 9 in `docs/COMPLETENESS.md` stay, now after
-construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
-`Alloc.unit` and `Destruct.unit`.
+the whole check) and `progExtra` through `ssa` and the level's passes
+(for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
+stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
+and `Mx.Ok`, `NamesOk'`, `unitChecks` through
+`Alloc.unit` and `Destruct.unit`. The compiler's schedule's passes
+(`Opt.schedule`, through `compileWith`) also add no reference
+(`Opt.run_refs`), which carries the reference facts of
+emission's name and call checks on the selected unit, stated over the
+references the lowering gave; and they preserve `Pre`
+(`Opt.run_pre`), which supplies the call and return typing. Together
+these give `Proof.Emit.post_good`; placeability is separate, a fact of the
+emitted sections (`Placeable.emitUnit_placeable'`).
 
 Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, for selection's optional rules only, and both branches are
-proved (`Select.correct_units` over each unit's `rulesFor`). The main
+option, for selection's optional rules (`Select.correct_units` over
+each unit's `rulesFor`), and since PR 1c for the middle end's passes
+too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
+branches of each are proved. `compileWithPasses` also takes any pass
+list, which tests use to supply unchecked passes (a pass adding a
+reference to slot 999 is refused by `Backend.ready`, `noShape` in
+tests/lean/DriverTests.lean); the general preservation results hold
+only for passes that meet their obligations. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline

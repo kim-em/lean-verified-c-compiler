@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CopyFacts
 
 /-!
 # The lowering of expressions does not fail on `Typed` expressions
@@ -36,6 +37,8 @@ def sty : Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
   | .void => .ptr
+  -- Only a pointer's target, never a value's type (`Slice.Ty.arr`).
+  | .arr _ _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -62,8 +65,8 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
   · rename_i q _ _
-    cases h' : Slice.QualType.slice? q <;> simp [h'] at h
-    exact .inr ⟨q, _, rfl, h.symm⟩
+    obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨q, σ, rfl, h.symm⟩
   · cases h
 
 /-- A slice type is no structure or union (those are only pointees). -/
@@ -76,12 +79,18 @@ theorem slice_ne_voidTy {q : QualType} (h : Slice.QualType.slice? q = some .void
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
+/-- A slice type is not an array (which is only a pointee). -/
+theorem slice_ne_arr {q : QualType} {t : Ty} {n : Nat} (h : Slice.QualType.slice? q = some (.arr t n)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
 /-- A pointer of the slice: to a structure or union, to `void`, or to a
-slice type. -/
+slice type or an array of a fixed, positive length of them
+(`Slice.QualType.elem?`). -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
       (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
-      ∃ τ', Slice.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
+      ∃ τ', Slice.QualType.elem? q = some τ' ∧ τ = .ptr τ' := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case composite c =>
@@ -248,6 +257,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | ptr _ => simp [Typed.arithOk] at hk
   | comp _ => simp [Typed.arithOk] at hk
   | void => simp [Typed.arithOk] at hk
+  | arr _ _ => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -356,6 +366,40 @@ def ValOk (ty : QualType) (r : Option AExpr) : Prop :=
 theorem valOk_some {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? ty = some τ → v.1 = sty τ) :
     ValOk ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
+/-- The lowering of a scalar assignment: the address, the value, the
+store. -/
+theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
+    rvalueNode X ty (.assign l r) fl = (do
+      let a ← lvalue X l fl
+      let t ← styOf X.T l.ty fl
+      let v ← asTy t (← needVal (← rvalue X r fl))
+      emitI (.store a v (← alignOfQ X.T l.ty))
+      pure (some ⟨t, v⟩)) := by
+  rw [rvalueNode.eq_def]; dsimp only; split
+  · rename_i hc; exact absurd hc (h _)
+  · rfl
+
+/-- The lowering of a structure assignment `l = e` (`e` under its lvalue
+conversion): the two addresses, then the `copy` of the structure's size. -/
+theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c : ValueCat}
+    {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
+    (hok : Frontend.Slice.copyOk X.P.composites k = true) :
+    rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe) rty c lc)) fl = (do
+      let a ← lvalue X l fl
+      let b ← lvalue X e fl
+      match C.objSize X.T X.P.composites l.ty.ty with
+      | some n =>
+        emitI (.copy a b n)
+        pure none
+      | none => fail "a structure assignment of unknown size") := by
+  rw [rvalueNode]; split
+  · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hok, if_true]; rfl
+  · rename_i hc; exact absurd h (hc k)
+
+/-- The left operand of a structure assignment has no lowered scalar type. -/
+theorem styOf?_comp {T : Target} {k : Nat} {fl : Bool} : styOf? T (.composite k) fl = none := by
+  cases fl <;> rfl
+
 theorem valOk_none {ty : QualType} (h : Slice.QualType.slice? ty = none) : ValOk ty none :=
   fun τ hτ => by rw [h] at hτ; cases hτ
 
@@ -366,6 +410,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
+  · exact .inr rfl
   · exact .inr rfl
   · exact .inr rfl
   · exact .inr rfl
@@ -481,6 +526,41 @@ theorem sigOf?_fl {T : Target} {f : FunType} (h : Typed.funTypeOk f = true) {fl 
   cases t with
   | void => rfl
   | _ => simp only [styOf?_true hr]
+
+/-- A type the flag-off lowering takes, the flag-on one takes alike. -/
+theorem styOf?_mono {T : Target} {c : CType} {x : Sty} (h : styOf? T c = some x) :
+    styOf? T c true = some x := by
+  cases c with
+  | int k => cases k <;> simpa [styOf?] using h
+  | _ => simp [styOf?] at h ⊢ <;> exact h
+
+/-- A signature at either flag is the flag-on one. -/
+theorem sigOf?_atTrue {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    sigOf? T f true = some s := by
+  cases fl
+  · have key : ∀ (l : List QualType) r, l.mapM (fun q => styOf? T q.ty) = some r →
+        l.mapM (fun q => styOf? T q.ty true) = some r := by
+      intro l
+      induction l with
+      | nil => intro r h; exact h
+      | cons q qs ih =>
+        intro r h
+        simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at h ⊢
+        obtain ⟨a, ha, b, hb, rfl⟩ := h
+        exact ⟨a, styOf?_mono ha, b, ih b hb, rfl⟩
+    unfold sigOf? at h ⊢
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨ps, hps, h⟩ := h
+    refine ⟨ps, key _ _ hps, ?_⟩
+    generalize f.ret.ty = t at h ⊢
+    cases t with
+    | void => exact h
+    | _ =>
+      simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨x, hx, h⟩ := h
+      exact ⟨x, styOf?_mono hx, h⟩
+  · exact h
 
 /-! ### Typing facts as slice types -/
 

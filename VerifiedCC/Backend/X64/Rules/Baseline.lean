@@ -17,8 +17,8 @@ its code (`Backend/X64/Rules/Code.lean`); their proofs are in
 
 `baselineFor s` is the rule of signature `s`, by exhaustive matching on
 `s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
-rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions and the
-terminators.
+rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions, the
+terminators and the volatile accesses.
 
 Owner: lane D.
 -/
@@ -499,6 +499,27 @@ def retRule (t : Sty) : FixedRule (.ret (some t)) where
 
 def trapRule : FixedRule .trap := { name := "trap", lower := fun _ _ k => (([], .trap), k) }
 
+/-- A volatile load (volatile part (c)): its address (`selAddr`, as
+`load`'s `?a` hole is tiled), then one `vload` of the type's width into
+the destination's register. A table rule's code (`Rule.code`, of
+`Mx.Straight`) cannot contain a volatile access, so no tile fuses it
+into another instruction's memory operand, merges it with another access
+or drops it. -/
+def vloadRule (t : Sty) : FixedRule (.vload t) where
+  name := "vload"
+  lower := fun T (x, p) k =>
+    let (ia, a, k₁) := selAddr T p k
+    (ia ++ [.vload (Mx.width t) (tempReg x) a], k₁)
+
+/-- A volatile store: its address and its value (as `store`'s `?a` and
+`?e` holes are tiled), then one `vstore` of the type's width. -/
+def vstoreRule (t : Sty) : FixedRule (.vstore t) where
+  name := "vstore"
+  lower := fun T (p, v) k =>
+    let (ia, a, k₁) := selAddr T p k
+    let (iv, o, k₂) := T t v k₁
+    (ia ++ iv ++ [.vstore (Mx.width t) a o], k₂)
+
 /-- The fixed rule of a signature. -/
 def fixedFor : (s : FSig) → FixedRule s
   | .callDirect r => callDirectRule r
@@ -510,6 +531,8 @@ def fixedFor : (s : FSig) → FixedRule s
   | .ret none => retNoneRule
   | .ret (some t) => retRule t
   | .trap => trapRule
+  | .vload t => vloadRule t
+  | .vstore t => vstoreRule t
 
 /-- The fixed rules, in the order of `Sigs.fixed`. -/
 def fixed : List AFixed := Sigs.fixed.map fun s => ⟨s, fixedFor s⟩

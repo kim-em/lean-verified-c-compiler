@@ -496,8 +496,9 @@ proof.
 **Milestone 8.** Passes that let the target hold fewer objects than the
 source (register promotion, dead-object elimination, scalar replacement,
 tail calls) keep these obligations for the observations the pass
-matches (for `Opt.Refines`'s separate premise about model-only failures,
-see OPT.md):
+matches (for the separate premise about model-only failures,
+`NoModelOnly`, which `Opt.Refines.trans` and the schedule's
+`Opt.Refines` conclusion take, see OPT.md):
 
 * **Recorded comparisons** that a matched observation depends on
   (`observe` can record adjacency of unrevealed blocks).
@@ -521,9 +522,14 @@ see OPT.md):
   bounded-run premise or a change to the oracle's design.
 * **R1a still applies to an oversized dead object.**
 * **Memory a contract can see.** See docs/design/OPT.md: a relation
-  that lets memory differ must make it equal wherever the environment, a
-  callee or a contract can run (section 2.3), and removing or splitting
-  slots above the bridge is left out (section 10).
+  that lets memory differ must, wherever the environment or a callee
+  can run, keep, in the direction of refinement, what the `Cfg`
+  semantics observes there (the top-level caller's contract on the
+  shared view, `Cfg.ContractOK` with `Mem.sharedView`; the environment's
+  operations on memory and the returns' snapshots; what a callee or
+  later unit code reads), not the whole memory (section 2.3), and
+  removing or splitting slots above the bridge is left out (section
+  10).
 
 Letting the bridge's `MemInv` admit source blocks without a target
 address is part of that work, not all of it.

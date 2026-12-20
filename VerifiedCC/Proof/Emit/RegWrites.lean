@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Target.StackProbed
-import VerifiedCCSpec.Target.X64.Lift
+import VerifiedCCSpec.Target.Lift
 
 /-!
 # The register classifier against Kraken (milestone 11, S1b1)

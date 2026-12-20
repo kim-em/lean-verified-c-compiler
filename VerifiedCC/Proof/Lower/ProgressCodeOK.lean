@@ -312,7 +312,7 @@ theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n ta
     exact ((condR_plain hc).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))).append
       (lowStep_plain hst).allOK
   | forStep => exact AllOK.nil
-  | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
+  | ret _ _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
   | init _ _ _ ho hi hk _ =>
     exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_allOK hi).append (lowK_allOK hk hs))
   | switchCond hb hk => exact AllOK.cons (switch_stOK _ hb hs) (lowK_allOK hk hs)

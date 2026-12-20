@@ -223,7 +223,7 @@ example (E : C.EnvSpec) (log : List C.Event) (s' : State × List C.Event) (l : O
 /-- And it has such a step: into `.wrong`, by `Cfg.Step.opUB`. -/
 example (E : C.EnvSpec) (log : List C.Event) :
     (Cfg.lts gs E).step (.run [.op (.set tx (.bin .div (i32 1) (i32 0)))] .trap a stk m, log) none (.wrong, log) :=
-  ⟨.opUB rfl fun ⟨_, _, h⟩ => instrStep_none ⟨_, List.mem_singleton_self _, div_zero _ _⟩ h, by simp⟩
+  ⟨.opUB rfl rfl fun ⟨_, _, h⟩ => instrStep_none ⟨_, List.mem_singleton_self _, div_zero _ _⟩ h, by simp⟩
 
 /-- Each listed reason, through `Genuine` on an instruction: overflow of
 `+` and `*`, `INT_MIN / -1`, `%` by zero, `-INT_MIN`, a count out of

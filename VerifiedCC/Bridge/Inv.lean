@@ -100,10 +100,74 @@ def fmemOf : FState → FMem
 /-- `[x, x + n)` lies outside the stack and the 16 bytes below it. -/
 def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + 16 ≤ FL.stackLo ∨ FL.top ≤ x
 
+/-! ### The units' calls in progress -/
+
+/-- A call out's layout witness (`C.Event.extCall`'s `sp`) for a pending
+call made with stack pointer `sp`: the end of its argument window, cut
+at the top of the stack (`Flat.inWindow`; `Abi.outWitness` on the
+machine). -/
+def outWit (FL : FlatLayout) (sp : Nat) : Nat := min (sp + argWindow) FL.top
+
+/-- The units' calls in progress of a call stack, innermost first, below
+a chain of activations whose outermost one so far has frame base `b` and
+which waits for a call out with witness `out`, if it does: each chain of
+activations entered by one call in (`C.ActiveCall`: the stack's bottom,
+the frame base of the activation the call in entered, the witness of the
+call out it waits for). -/
+def callsOf (FL : FlatLayout) (out : Option Nat) (b : Nat) : List FFrame → List ActiveCall
+  | [] => [⟨FL.stackLo, b, out⟩]
+  | .internal a .. :: stk => callsOf FL out a.base stk
+  | .pending a .. :: stk => ⟨FL.stackLo, b, out⟩ :: callsOf FL (some (outWit FL a.sp)) a.base stk
+
+/-- The units' calls in progress while the environment has control with
+call stack `stk`: those of the pending call out's chain and below (none
+if no call out is pending). -/
+def waitCalls (FL : FlatLayout) : List FFrame → List ActiveCall
+  | .pending a .. :: stk => callsOf FL (some (outWit FL a.sp)) a.base stk
+  | _ => []
+
+/-- **The units' calls in progress in a flat state**, as the block
+semantics reads them off the trace (`C.activeCalls`, `Inv.calls`). -/
+def flatCalls (FL : FlatLayout) : FState → List ActiveCall
+  | .run a _ _ stk _ => callsOf FL none a.base stk
+  | .wait stk _ _ _ => waitCalls FL stk
+  | _ => []
+
+/-- The calls in progress the trace `log` records are those of the flat
+state `t`, while it runs or waits (`flatCalls`). -/
+def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
+  match t with
+  | .run .. | .wait .. => activeCalls log = flatCalls FL t
+  | _ => True
+
+/-- The activation's frame keeps its bottom `argWindow` bytes free of
+slots, below its return address (`FrameLayout.WF.out`, for a function
+that may call out): while its call out is pending they are the
+environment's (`Flat.inWindow`). -/
+def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
+  argWindow + 8 ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
+
+/-- Every pending call's activation has room for the argument window. -/
+def PendRoom : List FFrame → Prop
+  | [] => True
+  | .internal .. :: stk => PendRoom stk
+  | .pending a .. :: stk => a.Room ∧ PendRoom stk
+
+/-- Every pending call of a flat state's call stack has room for its
+argument window, and the environment has control only between calls of
+the units (`Flat.NotInternal`). -/
+def StkRoom : FState → Prop
+  | .run _ _ _ stk _ => PendRoom stk
+  | .wait stk _ _ _ => PendRoom stk ∧ NotInternal stk
+  | _ => True
+
 /-- Every live block is outside the stack, or one of the live slot
-instances `L`. -/
-def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) : Prop :=
-  ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L
+instances `L`, or an allocation of the environment (a stack buffer it
+announced) at or above the stack's bottom, of positive size, outside the stack every call
+in progress `C` holds (`C.ActiveCall.Holds`). -/
+def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List ActiveCall) : Prop :=
+  ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L ∨
+    (blk.owner = .envHeap ∧ FL.stackLo ≤ x ∧ 0 < blk.size ∧ ∀ i, i < blk.size → ∀ c ∈ C, ¬ c.Holds (x + i))
 
 /-- The stack is mapped. (Not the 16 bytes below it: in a loaded image
 they are the start of the unmapped guard, `X64.Loaded.guard` with
@@ -145,6 +209,9 @@ structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H 
   /-- The environment's live allocations lie outside the symbols' extents. -/
   apart : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
     ∀ i, i < blk.size → ¬ InSym gs FL (x + i)
+  /-- The environment's live allocations have revealed addresses (it
+  announces each one at its address, `C.Mem.EnvOps.alloc`). -/
+  revealed : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → blk.addr.isSome = true
 
 /-! ### Function blocks -/
 
@@ -198,8 +265,9 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
 
 /-! ### The environment's allocations
 
-The flat environment may not allocate over `Owned` memory (the stack and
-the 16 bytes below it, the units' defined objects, their functions):
+The flat environment may not allocate over `Owned` memory (the 16 bytes
+below the stack, the units' defined objects, their functions; the stack
+itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
 function of the environment that they declare), which the flat machine
@@ -225,10 +293,15 @@ structure Inv (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) 
   reach : ∃ tr, Sem.Star (Cfg.lts gs E) (.wait [] m₀, []) tr (s, log)
   rel : StateRel gs FL ta t s
   geo : Geo FL t
-  own : StackOwn FL ta (memOf s) (liveOf s)
+  own : StackOwn FL ta (memOf s) (liveOf s) (flatCalls FL t)
   fn : FunInv (genvOf gs) gs FL ta (memOf s)
   code : CodeOf gs s
   mapped : StackMapped FL (fmemOf t)
   heap : HeapInv gs FL ta (memOf s) (heapOf t)
+  /-- The calls in progress the trace records are the flat state's. -/
+  calls : CallsOK FL log t
+  /-- Every pending call has room for its argument window; the
+  environment has control only between calls of the units. -/
+  room : StkRoom t
 
 end VerifiedCC.Bridge

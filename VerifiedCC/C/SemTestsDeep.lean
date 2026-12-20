@@ -145,7 +145,7 @@ def oneBlk : Block :=
     exposed := false, born := 0, died := none, volatile := [] }
 
 def mFullR : Mem :=
-  { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some oneBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some oneBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`mFullR` has a placement, but `oneBlk` has no `Mem.Reveal`**
@@ -171,7 +171,7 @@ theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, m
 def mFullV : Mem :=
   { blocks := fun b => if b = 0 then some fullBlk
       else if b = 1 then some { oneBlk with size := 4, align := 4, volatile := [(0, 4)] } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- In `mFullV`, block 1, whatever its bytes, cannot be revealed (the
 reveal cause of `init_zero_vol_full_ub`). -/
@@ -295,7 +295,7 @@ def ptrSh : Block :=
 not revealed and not shared. -/
 def mSh : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some ptrSh else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mSh_no_reveal : ¬ ∃ m' a, mSh.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -346,7 +346,7 @@ def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.bl
 /-- `mSh` with `fragSh` in place of `ptrSh`. -/
 def mFr : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mFr_no_reveal : ¬ ∃ m' a, mFr.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -396,7 +396,7 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v
 comparison on a block other than the fragment's. -/
 def mFrU : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
-      else if b = 3 then some oneBlk else none, next := 4, clock := 1, vaSlots := fun _ _ => none,
+      else if b = 3 then some oneBlk else none, next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false, constraints := [⟨.blk 3 0, .addr (BitVec.ofNat 64 (2 ^ 48)), true⟩] }
 
 /-- See `Mem.ByteMayRead` (mutant `rf-bytemayread-own`). -/
@@ -618,7 +618,7 @@ theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a 
     cases hs
     cases hd with
     | val h => exact ofAbi_not_bool2 h rfl rfl
-  | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, hops⟩
+  | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, Proof.CStep.envOps_noAlloc hops (by simp)⟩
 
 /-- **`Step.envPlaceUB`'s witness for a return**: `g` returns the
 `_Bool` 1 with `env_read_place_ub`'s read. -/
@@ -630,7 +630,7 @@ theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) 
       (fun p i hm _ => by
         simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
       (mFr_may_read v) fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
-    (mFr_no_envOps v)
+    (fun ⟨m₁, h⟩ => mFr_no_envOps v ⟨m₁, Proof.CStep.envOps_noAlloc h (by simp)⟩)
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
 
@@ -655,7 +655,7 @@ def rcY : Block :=
 def mRc : Mem :=
   { blocks := fun b => if b = 0 then some rcL else if b = 1 then some rcH else if b = 2 then some rcX
       else if b = 3 then some rcY else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x` and `y` both need `[8, 16)`: no bounded placement. -/
 theorem rc_unbounded : ¬ ∃ pl, Mem.Consistent mRc pl ∧ Mem.Bounded mRc pl := by
@@ -844,7 +844,7 @@ def fragOob : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.b
 
 def mOob : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragOob else if b = 2 then some oneBlk
-      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment of `fragOob` has no `ExposeFrags` (see `PtrToInt`). -/
 theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁ := by
@@ -890,7 +890,7 @@ def alBlk : Block := { oneBlk with size := 8, align := 8 }
 /-- `mFr` with `alBlk` as block 2. -/
 def mFr8 : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some alBlk
-      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else none, next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The byte `mFr8` shares at `2 ^ 47 - 8`. -/
 theorem fr8_sharedAt {b : BlockId} {blk : Block} {base : Nat}
@@ -951,7 +951,7 @@ def intSh : Block :=
     born := 0, died := none, volatile := [], shared := true }
 
 def mInt : Mem :=
-  { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
+  { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 /-- **This `envStep` read of `mInt` is not `.wrong`** (see
@@ -959,7 +959,7 @@ def mInt : Mem :=
 theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mInt) (some (.envStep [.read 1 7])) .wrong := by
   intro h
-  have hok : ∃ m₁, mInt.EnvOps ({} : EnvSpec).imageArea [.read 1 7] m₁ :=
+  have hok : ∃ m₁, mInt.EnvOps (({} : EnvSpec).area log) [.read 1 7] m₁ :=
     ⟨_, .read ⟨0, intSh, 1, mInt, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, .other (fun _ _ h => by cases h) .nil,
       .inl rfl, .done fun b blk _ hb => by
         rcases b with _ | b
@@ -995,7 +995,7 @@ def chZ : Block :=
 def mCh : Mem :=
   { blocks := fun b => if b = 0 then some chL else if b = 1 then some chH else if b = 2 then some chX
       else if b = 3 then some chY else if b = 4 then some chZ else none,
-    next := 5, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The value returned: `&x`. -/
 def vCh : Val := .ptr (.blk 2 0)

@@ -47,6 +47,8 @@ def instrSlots : IR.Instr → List SlotId
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
   | .farith _ _ a b => exprSlots a ++ exprSlots b
   | .fconv _ a => exprSlots a
+  | .vload _ p _ _ => exprSlots p
+  | .vstore p v _ => exprSlots p ++ exprSlots v
 
 /-- The symbols an expression names. -/
 def exprSyms : {t : Sty} → Expr t → List SymRef
@@ -66,6 +68,8 @@ def instrSymsIR : IR.Instr → List SymRef
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSyms p ++ exprSyms q
   | .farith _ _ a b => exprSyms a ++ exprSyms b
   | .fconv _ a => exprSyms a
+  | .vload _ p _ _ => exprSyms p
+  | .vstore p v _ => exprSyms p ++ exprSyms v
   | .call .. => []
 
 /-! ### Code naming slots and symbols of given sets -/
@@ -321,6 +325,17 @@ theorem selArgs_in (opt : List Rule) : ∀ (es : List AExpr) (k : Nat), (∀ a �
     simp only [selArgs]
     exact (toReg_selExpr_in opt e k (h _ (List.mem_cons_self ..))).append
       (selArgs_in opt es _ fun a ha => h a (List.mem_cons_of_mem _ ha))
+
+/-- A pointer as an address (`selAddr`, a volatile access's): its code
+and the address name only what the pointer names. -/
+theorem selAddr_in (opt : List Rule) (p : Expr .ptr) (k : Nat) (he : ExprIn S G p) :
+    CodeIn S G (selAddr (ET opt) p k).1 ∧ (∀ s ∈ (selAddr (ET opt) p k).2.1.slots, S s) ∧
+      (∀ g ∈ (selAddr (ET opt) p k).2.1.refSyms, G g) := by
+  unfold selAddr
+  split
+  · exact ⟨CodeIn.nil, by simp [Mx.Addr.slots], fun g hg => he.2 g (by simpa [Mx.Addr.refSyms, exprSyms] using hg)⟩
+  · exact ⟨CodeIn.nil, fun s hs => he.1 s (by simpa [Mx.Addr.slots, exprSlots] using hs), by simp [Mx.Addr.refSyms]⟩
+  · exact ⟨toReg_selExpr_in opt _ k he, by simp [Mx.Addr.slots], by simp [Mx.Addr.refSyms]⟩
 
 /-- A straight-line instruction's tile names only what the instruction
 names, and has no call. -/

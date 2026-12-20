@@ -25,9 +25,14 @@ out="$root/tests/out/abi-quick"
 rm -rf "$out"; mkdir -p "$out"
 export TMPDIR=${TMPDIR:-/tmp}
 fails=0
-pass() { echo "PASS abi: $1"; }
-fail() { fails=$((fails+1)); echo "FAIL abi: $1"; }
-skip() { echo "SKIP abi: $1"; }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "abi: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$out/results.count"; : > "$results"
+pass() { printf . >> "$results"; printf 'PASS abi: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL abi: %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP abi: %s\n' "${1//$'\n'/ }"; }
 py() { python3 -I "$@"; }
 abi() { py "$here/abi.py" "$@"; }
 SEEDS=${ABI_QUICK_SEEDS:-0:100}
@@ -325,4 +330,22 @@ else
   if [ "$rc" -eq 0 ]; then pass "varargs calls: lean-cc's checked link of its caller with the GCC callee's objects"
   else fail "varargs calls: lean-cc's checked link (exit $rc): $(head -3 "$vo/checked.out")"; fi
 fi
+# 22 INTEGER arguments and a double (#692, S3b; tests/abi/s3-22int-double,
+# `abi.py s3`): caller.c, compiled by the compiler under test, calls the
+# GCC-compiled g22 (sixteen INTEGER arguments on the stack, the double in
+# %xmm0), the variadic v (a named double, 22 INTEGER trailing arguments;
+# its %al from 1 to 8) and g68 (six INTEGER and eight SSE arguments), its
+# own static s22 of g22's type and s30 (22 INTEGER and eight SSE
+# arguments), and defines h22 and h68, which GCC code calls. The same caller built by gcc -O0 is the reference.
+so="$out/s3"; mkdir -p "$so"
+abi s3 --cc "gcc -O0" > "$so/gcc.out" 2>&1; rc=$?
+if [ "$rc" -eq 0 ]; then pass "22 INTEGER arguments and a double: gcc -O0 reference"
+else fail "22 INTEGER arguments and a double: gcc -O0 reference (exit $rc): $(head -3 "$so/gcc.out")"; fi
+if [ "$prc" -ne 0 ]; then skip "22 INTEGER arguments and a double: compiler under test does not compile C"
+else
+  abi s3 --cc "$cut" > "$so/cut.out" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "22 INTEGER arguments and a double: $cut caller and callee with GCC code, and a GCC variadic callee"
+  else fail "22 INTEGER arguments and a double: $cut (exit $rc): $(head -3 "$so/cut.out")"; fi
+fi
+echo "abi: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

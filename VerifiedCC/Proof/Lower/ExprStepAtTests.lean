@@ -332,6 +332,9 @@ def ppI : Instr → String
     s!"{d}call {c}({", ".intercalate (args.map ppA)})"
   | .farith (f := f) x op a b => s!"t{x.idx}:{tyS (.flt f)} := farith {ctor (reprStr op)}({ppE a}, {ppE b})"
   | .fconv (f' := f') x a => s!"t{x.idx}:{tyS (.flt f')} := fconv({ppE a})"
+  | .vload (t := t) x p al ch =>
+    s!"t{x.idx}:{tyS t} := vload{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
+  | .vstore (t := t) p v al => s!"vstore<{tyS t}> {ppE p} {ppE v} @{al}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

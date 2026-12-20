@@ -620,7 +620,7 @@ callee's read does not join. -/
 def blkA7 : Block :=
   { size := 12, align := 16, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
-def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
 def kBody : Cont := .endBlock [0] .stop
@@ -790,7 +790,7 @@ def blkB : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
     died := none, volatile := [] }
 /-- `n` holds 2; the bound is not set yet on this pass. -/
-def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- The bound after the store of 2. -/
 def mNB : Mem := (mN.commit (.blk 1 0) true).update 1 (Mem.setBytes blkB 0 ((bytesOfInt 8 2).map .int))
 
@@ -929,7 +929,7 @@ def blkB3 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 3 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
 /-- `n` holds 1; the bound holds 3. -/
-def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def soE : Ast.Expr := .mk (.vlaSizeof vlaTy szE) ulongTy .rvalue default
 def soOp (k : RExpr) : RExpr := .op (.vlaSizeof vlaTy szE) ulongTy [k]
@@ -2191,5 +2191,152 @@ theorem vm_rmw_call_waits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     by simp [RExpr.rmwOpen, rmwOpenList, heldRead, SemTestsEvalOrder.readyAdd], _,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
       (.pendFire rfl rfl)⟩
+
+/-! ### Dynamic allocations: `hasDynAlloc`, the predicate of the stack-clash gate
+
+`hasDynAlloc` (`C/Vla.lean`) finds a `vlaAlloc` and a recognised
+`__builtin_alloca` call (`IsAlloca`) at any depth of any function of
+the unit, and nothing in a unit without one. -/
+
+/-- A function whose body is `s`. -/
+def dynFn (s : Stmt) : FunctionDecl := { (default : FunctionDecl) with body := some { params := #[], locals := #[], body := s } }
+
+/-- A unit with the embedder builtins `bs`, the functions `fs` and the
+other identifiers' functions `shared`. -/
+def dynUnit (bs : Array BuiltinDecl) (fs : Array FunctionDecl) (shared : Array FunctionDecl := #[]) : Program :=
+  { unitU with builtins := bs, functions := fs, sharedFunctions := shared }
+
+/-- `__builtin_alloca(12)`. -/
+def allocaCallE : Ast.Expr := .mk (.builtin .embedder #[sizeE] allocaName false) voidPtrTy .rvalue default
+
+/-- A synthetic `vlaAlloc` of `sizeE` bytes (as for `int a[n]`) in a
+statement expression of type `int`, `({ int a[n]; 2; })`. -/
+def vlaStmtExprE : Ast.Expr := .mk (.stmtExpr #[] #[.vlaAlloc "a" sizeE 4] (some idxE)) intTy .rvalue default
+
+/-- `*(char *)__builtin_alloca(12)`-like: an lvalue whose operand is the
+allocation (an `asm` output must be an lvalue). -/
+def allocaLvalE : Ast.Expr := .mk (.deref allocaCallE false) intTy .lvalue default
+
+/-- A unit with `__builtin_alloca` declared, but no dynamic allocation,
+has none; the static unit of these tests (`unitV`) neither. -/
+theorem dyn_static_unit :
+    hasDynAlloc (unitV #[allocaDecl]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.while idxE (.block #[] #[.expr idxE, .ret (some idxE)]))]) = false := by
+  decide
+
+/-- A `vlaAlloc` nested in a loop's block, after another statement. -/
+theorem dyn_vla_nested :
+    hasDynAlloc (dynUnit #[] #[dynFn (.while idxE (.block #[] #[.expr idxE, .vlaAlloc "a" sizeE 4]))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in a statement expression, in a `return`'s value. -/
+theorem dyn_vla_stmtExpr :
+    hasDynAlloc (dynUnit #[] #[dynFn (.ret (some (.mk (.comma idxE vlaStmtExprE) intTy .rvalue default)))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in the second function of the unit, and in an inline
+definition (`inlineOnly`, C17 6.7.4p7) of `sharedFunctions`. -/
+theorem dyn_vla_other_function :
+    hasDynAlloc (dynUnit #[] #[dynFn .null, dynFn (.label "l" (.vlaAlloc "a" sizeE 4))]) = true ∧
+      hasDynAlloc (dynUnit #[] #[dynFn .null]
+        #[{ dynFn (.vlaAlloc "a" sizeE 4) with definition := .inlineOnly, isInline := true }]) = true := by
+  decide
+
+/-- A `__builtin_alloca` call in a declaration's initialiser, nested in a
+comma, and in a bound expression, in a conditional's operand. -/
+theorem dyn_alloca_nested :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.block #[] #[.init "p" #[.store #[] (.mk (.comma idxE allocaCallE) voidPtrTy .rvalue default)]])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.vlaBound "n"
+        (.mk (.cond idxE sizeE (.mk (.comma allocaCallE sizeE) ulongTy .rvalue default)) ulongTy .rvalue default))]) = true := by
+  decide
+
+/-- A `__builtin_alloca` node is the allocation only in a unit whose
+first embedder declaration of the name is `allocaDecl` (`IsAlloca`, the
+frontend's first-match lookup): not with no declaration (the frontend
+gives no such node then), not with another signature (`allocaInt`, an
+embedder registering the name with an `int` parameter), not when that
+one comes first, and so when `allocaDecl` comes first. A name-only
+comparison fails these. -/
+theorem dyn_alloca_needs_decl :
+    hasDynAlloc (dynUnit #[] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt, allocaDecl] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl, allocaInt] #[dynFn (.expr allocaCallE)]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr allocaCallE)]) = true := by
+  decide
+
+/-- Each of the other places an allocation can be is a route of its own:
+a compound literal's initialiser, a statement expression's result, an
+`asm` output and an `asm` input, a bound in a type name
+(`vlaBoundExpr`), and a nested static initialiser of `globals` and of
+`sharedGlobals`. -/
+theorem dyn_alloca_other_routes :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.compoundLit "cl" #[.store #[] allocaCallE]) voidPtrTy .lvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.stmtExpr #[] #[] (some allocaCallE)) voidPtrTy .rvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[allocaLvalE] #[])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[] #[idxE, allocaCallE])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.vlaBoundExpr "n" allocaCallE idxE) intTy .rvalue default))]) = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar allocaCallE]], flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        sharedGlobals := #[{ (default : GlobalVar) with init := some { typed := .union 0 (.scalar allocaCallE), flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar idxE]], flat := #[] } }] } = false := by
+  decide
+
+/-- An expression statement of `e`, in a unit declaring `__builtin_alloca`. -/
+def dynE (e : Ast.Expr) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr e)])
+
+/-- The statement `s`, in a unit declaring `__builtin_alloca`. -/
+def dynS (s : Stmt) : Bool := hasDynAlloc (dynUnit #[allocaDecl] #[dynFn s])
+
+/-- Each route below, with `x` in that child only and every other
+operand static: a call's callee and an argument after the first, a
+non-`alloca` builtin's argument, a conditional's middle operand, a bound
+expression's second operand, each operand and the stride of each
+variably modified pointer operation, the third operand of a
+compare-exchange. -/
+def routeEs (x : Ast.Expr) : List Ast.Expr :=
+  [.mk (.call x #[] default false) intTy .rvalue default,
+   .mk (.call idxE #[idxE, x] default false) intTy .rvalue default,
+   .mk (.builtin .embedder #[x] "__builtin_other" false) intTy .rvalue default,
+   .mk (.cond idxE x idxE) voidPtrTy .rvalue default,
+   .mk (.vlaBoundExpr "n" sizeE x) intTy .rvalue default,
+   .mk (.vmPtrAdd x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrAdd idxE x idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrAdd idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.vmPtrDiff x idxE idxE) intTy .rvalue default,
+   .mk (.vmPtrDiff idxE x idxE) intTy .rvalue default,
+   .mk (.vmPtrDiff idxE idxE x) intTy .rvalue default,
+   .mk (.vmPtrIncDec true true x idxE) voidPtrTy .rvalue default,
+   .mk (.vmPtrIncDec true true idxE x) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign x idxE idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE x idxE false) voidPtrTy .rvalue default,
+   .mk (.vmPtrCompoundAssign idxE idxE x false) voidPtrTy .rvalue default,
+   .mk (.atomicCompareExchange idxE idxE x false .seqCst .seqCst false false) intTy .rvalue default]
+
+/-- The statements `if` (its else branch), `do` (its condition), `for`
+(its step), `switch` through `default` and through `case`, a computed
+`goto` and a `vlaExit`'s jump, with `x` in that child only. -/
+def routeSs (x : Ast.Expr) : List Stmt :=
+  [.ite idxE .null (.expr x), .doWhile .null x, .for none (some x) .null .none,
+   .switch idxE (.block #[] #[.case 1 1 .null, .default (.expr x)]),
+   .switch idxE (.case 1 1 (.expr x)), .computedGoto x, .vlaExit #["a"] (.ret (some x))]
+
+/-- Every route of `routeEs` and `routeSs` finds the allocation in its
+child, and the same route with that child static (`idxE`) has none, so
+a route that is dropped, or one that always answers yes, fails here. -/
+theorem dyn_routes_isolated :
+    (routeEs allocaCallE).all dynE = true ∧ (routeEs idxE).all (!dynE ·) = true ∧
+      (routeSs allocaCallE).all dynS = true ∧ (routeSs idxE).all (!dynS ·) = true ∧
+      dynS (.switch idxE (.case 1 1 (.vlaAlloc "a" sizeE 4))) = true := by
+  decide
+
+/-- The node kind matters, not the name: `__builtin_alloca` named by a
+variable, or by a builtin of another kind, is no allocation. -/
+theorem dyn_name_not_node :
+    dynE (.mk (.var (.global allocaName)) voidPtrTy .lvalue default) = false ∧
+      dynE (.mk (.builtin .vaEnd #[idxE] allocaName false) (.mk .void {} none) .rvalue default) = false := by
+  decide
 
 end VerifiedCC.C.SemTestsVla

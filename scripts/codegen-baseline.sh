@@ -286,8 +286,32 @@ if not ns or not all(type(n) is int and n > 0 for n in ns):
 print(sum(ns))
 PY
 
-# `%.0f`, not `%d`: mawk's `%d` saturates at 2^31 - 1 (doubles are exact far beyond any total here).
-median() { sort -n | awk '{a[NR]=$1} END {if (NR % 2) printf "%.0f\n", a[(NR+1)/2]; else printf "%.0f\n", int((a[NR/2] + a[NR/2+1]) / 2)}'; }
+# The median and the totals are computed in Python's integers, exactly:
+# awk's numbers are doubles (which cannot represent every integer above
+# 2^53, outside GNU awk's -M) and mawk's `%d` saturates at 2^31 - 1.
+# median: of the integers on standard input, one per line (the lower
+# middle's and the upper middle's mean, rounded down, for an even count).
+cat > "$work/median.py" <<'PY'
+import sys
+v = sorted(int(l) for l in sys.stdin.read().split("\n") if l.strip())
+if not v:
+    sys.exit("no readings")
+n = len(v)
+print(v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) // 2)
+PY
+median() { python3 -I "$work/median.py"; }
+# total.py ROWS LEVEL: the TOTAL row, the sums of the `ok` rows' columns
+# (read as bytes: a file name need not be UTF-8).
+cat > "$work/total.py" <<'PY'
+import sys
+n, t = 0, [0, 0, 0]
+for l in open(sys.argv[1], "rb").read().split(b"\n"):
+    f = l.split(b"\t")
+    if len(f) == 5 and f[1] == b"ok":
+        n += 1
+        t = [a + int(b) for a, b in zip(t, f[2:])]
+print("TOTAL(%d ok)\t%s\t%d\t%d\t%d" % (n, sys.argv[2], *t))
+PY
 
 rows="$work/rows"
 : > "$rows"
@@ -420,8 +444,8 @@ while IFS= read -r f; do
     status=$this
   done
   if [ "$status" = ok ]; then
-    # Each median is checked before the row is written: a failed `sort`
-    # or `awk` inside the command substitution would otherwise be masked
+    # Each median is checked before the row is written: a failure of
+    # median.py inside the command substitution would otherwise be masked
     # by the `printf`.
     if ! cu=$(median < "$work/cu") || ! wall=$(median < "$work/wall") \
        || ! [[ $cu =~ ^[1-9][0-9]*$ ]] || ! [[ $wall =~ ^[1-9][0-9]*$ ]]; then
@@ -438,7 +462,7 @@ done < "$list"
 {
   printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n'
   sort "$rows"
-  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t%s\t%.0f\t%.0f\t%.0f\n", n, lvl, t, c, w}' lvl="$level" "$rows"
+  python3 -I "$work/total.py" "$rows" "$level"
 } > "$work/table"
 if [ -n "$out" ]; then cat "$work/table" > "$out"; else cat "$work/table"; fi
 if [ -s "$work/failures" ]; then

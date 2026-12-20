@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.Sem
+import VerifiedCC.C.SemTests
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof
@@ -258,7 +259,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -282,7 +283,7 @@ holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -307,7 +308,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -358,7 +359,7 @@ history leaves). -/
 def irM (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
       else if b = 2 then some (blkAt 0x120) else none,
-    next := 3, clock := 3, ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    next := 3, clock := 3, retMasks := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
 
 /-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
@@ -755,7 +756,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -933,7 +934,8 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
       (.stmt .skip .stop a [] m) ∧
     Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
       (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
-  ⟨.extRet .nil .void, .extRet .nil .void⟩
+  ⟨.extRet .nil .void (C.RetBreach.nil _),
+    .extRet .nil .void (by simp [C.RetBreach, C.activeCalls, C.ActiveCall.next])⟩
 
 /-! ### Pointer-to-integer conversion -/
 
@@ -942,7 +944,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -1015,7 +1017,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/
@@ -1063,5 +1065,187 @@ address the bytes spell if there is one, else the bare address;
 `Mem.Decode.fnIndet`); an unmarked one reads the chunk of its IR type. -/
 theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
     LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
+
+/-! ### Volatile event values (`VolVal`) -/
+
+/-- `memArr` with block 0 placed at `0x1000`. -/
+def memArrA : Mem := memArr.update 0 { arr with addr := some 0x1000 }
+
+/-- An integer's event bits are its pattern at the type's width: `-1` at
+`signed char` is `0xff` (two's complement, the profile's representation,
+C17 6.2.6.2p2), and in no other memory or bits
+(`indet` is only for values with no event value). -/
+theorem lc_volVal_int : VolVal memArr (.int .b8 true) (.int (-1)) memArr 0xff ∧
+    ∀ m' x, VolVal memArr (.int .b8 true) (.int (-1)) m' x → m' = memArr ∧ x = 0xff :=
+  ⟨.int, fun _ _ h => by cases h with | int => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
+
+/-- A pointer's are its address, its block revealed: `&a[1]` with `a`
+at `0x1000` is `0x1004`, not the block's `0x1000`. -/
+theorem lc_volVal_ptr : VolVal memArrA .ptr (.ptr (.blk 0 4)) memArrA 0x1004 :=
+  .ptr (p := .blk 0 4) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr])
+    (by simpa [Mem.norm] using Mem.RevealPtr.blk (.known (blk := { arr with addr := some 0x1000 })
+      (by simp [memArrA, memArr, Mem.update]) rfl rfl))
+    (by simp [Mem.norm, Mem.ptrAddr, memArrA, memArr, Mem.update, arr])
+
+/-- ... and only those bits, with no other memory: `indet` does not
+apply to a live pointer. -/
+theorem lc_volVal_ptr_only (m' : Mem) (x : BitVec 64) (h : VolVal memArrA .ptr (.ptr (.blk 0 4)) m' x) :
+    m' = memArrA ∧ x = 0x1004 := by
+  cases h with
+  | ptr _ hr ha =>
+    simp only [Mem.norm] at hr ha
+    rcases hr with ⟨hr'⟩
+    rcases hr' with ⟨hb, -, -⟩ | ⟨hb, -, hadr, -⟩
+    · simp [Mem.ptrAddr, memArrA, memArr, Mem.update, arr] at ha
+      subst ha; exact ⟨rfl, rfl⟩
+    · simp [memArrA, memArr, Mem.update] at hb; subst hb; simp at hadr
+  | indet h => exact absurd (by simp [VolDef, Mem.norm, Mem.LivePtr, Mem.isAlive, memArrA, memArr, Mem.update, arr]) h
+
+/-- A null pointer's bits are zero (the profile's null pointer, C17
+6.3.2.3p3), with no block placed, and nothing else. -/
+theorem lc_volVal_null : VolVal memArr .ptr (.ptr (.addr 0)) memArr 0 ∧
+    ∀ m' x, VolVal memArr .ptr (.ptr (.addr 0)) m' x → m' = memArr ∧ x = 0 := by
+  refine ⟨.ptr (p := .addr 0) trivial .addr rfl, fun m' x h => ?_⟩
+  cases h with
+  | ptr _ hr ha =>
+    simp only [Mem.norm] at hr ha
+    cases hr
+    simp only [Mem.ptrAddr, Option.some.injEq] at ha
+    subst ha; exact ⟨rfl, rfl⟩
+  | indet h => exact absurd trivial h
+
+/-- An unplaced block is placed by the event's reveal: `&a[1]` with `a`
+not yet placed has the bits `0x1004` with `a` placed at `0x1000`, and
+`a` stays unexposed (the reveal is not an exposure). -/
+theorem lc_volVal_ptr_fresh : VolVal memArr .ptr (.ptr (.blk 0 4))
+      (memArr.update 0 { arr with addr := some 0x1000 }) 0x1004 ∧
+    ((memArr.update 0 { arr with addr := some 0x1000 }).blocks 0).map (·.exposed) = some false := by
+  refine ⟨.ptr (p := .blk 0 4) (by simp [Mem.norm, Mem.LivePtr, Mem.isAlive, memArr, arr])
+    (by simpa [Mem.norm] using Mem.RevealPtr.blk (Mem.Reveal.fresh (m := memArr) (b := 0) (blk := arr) (a := 0x1000) rfl rfl rfl
+      ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
+        have h0 : memArr.blocks b' = none := ite_eq_right_iff.2 fun h => absurd h hne
+        rw [h0] at hb'; cases hb'),
+        _, (C.SemTests.placement_one arr 0x1000 (by decide) (by decide) (by decide) (by simp [arr]) :
+          Mem.Placement (C.SemTests.mem1 arr) _), rfl⟩))
+    (by simp [Mem.norm, Mem.ptrAddr, Mem.update, arr]), by simp [Mem.update, arr]⟩
+
+/-- Every result of that event value leaves `a` unexposed: no rule of
+`VolVal` exposes the block it reveals. -/
+theorem lc_volVal_ptr_unexposed (m' : Mem) (x : BitVec 64) (h : VolVal memArr .ptr (.ptr (.blk 0 4)) m' x) :
+    (m'.blocks 0).map (·.exposed) = some false := by
+  cases h with
+  | ptr _ hr _ =>
+    simp only [Mem.norm] at hr
+    rcases hr with ⟨hr'⟩
+    rcases hr' with ⟨hb, -, -⟩ | ⟨hb, -, -, -⟩
+    · rfl
+    · simp [memArr] at hb; subst hb; simp [Mem.update, arr]
+  | indet => rfl
+
+/-- `a` after `a[1] = 7`: `memArr'` is the one-block memory of its new
+bytes. -/
+def arr7 : Block := Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)
+
+theorem memArr'_eq : memArr' = C.SemTests.mem1 arr7 := by
+  simp only [memArr', Mem.update, memArr, C.SemTests.mem1, arr7]
+  congr 1; funext b; by_cases h : b = 0 <;> simp [h]
+
+/-- A volatile store `*t1 = 7` with `t1 = &a[1]` and `a` unplaced: it
+writes the bytes of 7 at offset 4 (`Mem.Store`), places `a` (here at
+`0x1000`), and its event is a write of 7's bits at `0x1004`, the base
+plus the offset (C17 6.5.16.1p2, 6.7.3p7). -/
+theorem lc_vstore_event :
+    VolInstrStep ctxArr ρ₁ (.vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr
+      (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ (memArr'.update 0 { arr7 with addr := some 0x1000 }) := by
+  refine .store (q := .blk 0 4) (v := .int 7) (b := 0) (off := 4) (by decide) (by decide)
+    (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
+      (by simp [memArr]) rfl rfl)
+    (Mem.Reveal.fresh (m := memArr') (b := 0) (blk := arr7) (a := 0x1000) (by simp [memArr', Mem.update, arr7]) rfl rfl
+      ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' _ _ => (by
+        have h0 : memArr'.blocks b' = none := by simp [memArr', Mem.update, memArr, hne]
+        rw [h0] at hb'; cases hb'),
+        _, (memArr'_eq ▸ C.SemTests.placement_one arr7 0x1000 (by decide) (by decide) (by decide)
+          (by simp [arr7, Mem.setBytes, arr]) : Mem.Placement memArr' _), rfl⟩)
+    .int
+
+/-- A volatile access one internal frame above a pending external call
+records its event in that call's history, after what is there (as
+`C.Step.vol`), and in no other frame's. -/
+theorem lc_vol_records {i : Instr} {k k₁ k₂ k₃ : Cont} {a a₁ a₂ a₃ : Act} {m m' : Mem} {ev e₀ e₁ : Event}
+    {ρ' : Cfg.Temps} {E : EnvSpec} {log : List Event} (h : VolInstrStep (a.ctx []) a.temps i m ev ρ' m') :
+    Lc.Step [] E log (.stmt (.instr i) k a [.internal none k₁ a₁, .pending "f" [] [e₀] none none k₂ a₂,
+        .pending "g" [] [e₁] none none k₃ a₃] m) (some ev)
+      (.stmt .skip k { a with temps := ρ' } [.internal none k₁ a₁, .pending "f" [] [e₀, ev] none none k₂ a₂,
+        .pending "g" [] [e₁] none none k₃ a₃] m') :=
+  .vol h
+
+/-! ### Failed volatile accesses go wrong by `volUB`, and only they -/
+
+/-- `*t1 = 7` (`t1 = &a[1]`), and `t2 := *t1`. -/
+def vsRO : Instr := .vstore (.temp (t := .ptr) ⟨1⟩) (ci 7) 4
+def vlE : Instr := .vload (t := .cint) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 .plain
+
+/-- A memory with no block. -/
+def memE : Mem := { memArr with blocks := fun _ => none }
+
+/-- The volatile store into the `const` array has no step (`Mem.Store`:
+C17 6.7.3p6), as the plain store's (`lc_init_const`) ... -/
+theorem lc_vstore_ro_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vsRO memRO ev ρ' m' := by
+  rintro ⟨ev, ρ', m', h⟩
+  cases h with
+  | store hp _ hs _ _ =>
+    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+    cases hp
+    cases hs with
+    | mk hr hb hw _ =>
+      have : memRO.norm (.blk 0 4) = .blk 0 4 := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' =>
+        simp only [memRO, ite_true, Option.some.injEq] at hb' hb
+        subst hb'
+        subst hb
+        simp [arrRO, Block.isWritable] at hw
+
+/-- ... nor has a volatile load of an object that does not exist
+(C17 6.5.3.2p4) ... -/
+theorem lc_vload_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vlE memE ev ρ' m' := by
+  rintro ⟨ev, ρ', m', h⟩
+  cases h with
+  | load _ hL _ _ => cases hL with | mk _ hb _ => simp [memE] at hb
+
+/-- ... so each goes wrong, by `volUB` ... -/
+theorem lc_vol_fail_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec} {log : List Event}
+    (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    Lc.Step [] E log (.stmt (.instr vsRO) k a stk memRO) none .wrong ∧
+    Lc.Step [] E log (.stmt (.instr vlE) k a stk memE) none .wrong :=
+  ⟨.volUB rfl (by rw [hc, ht]; exact lc_vstore_ro_none), .volUB rfl (by rw [hc, ht]; exact lc_vload_none)⟩
+
+/-- ... while the defined store into the writable array
+(`lc_vstore_event`) has no silent step to `.wrong`: not `instrUB` (it is
+volatile), not `volUB` (it has a step). -/
+theorem lc_vstore_not_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec} {log : List Event}
+    (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    ¬ Lc.Step [] E log (.stmt (.instr vsRO) k a stk memArr) none .wrong := by
+  intro h
+  cases h with
+  | instrUB _ hv _ => cases hv
+  | volUB _ hn => rw [hc, ht] at hn; exact hn ⟨_, _, _, lc_vstore_event⟩
+  | call hcs => cases hcs
+  | callUB hcl _ => cases hcl
+
+/-- A `double`'s are its bits, at 64, and nothing else; so are a
+`float`'s, at 32. -/
+theorem lc_volVal_f64 (b : BitVec 64) : VolVal memArr (.flt .f64) (.f64 b) memArr b ∧
+    ∀ m' x, VolVal memArr (.flt .f64) (.f64 b) m' x → m' = memArr ∧ x = b :=
+  ⟨.f64, fun _ _ h => by cases h with | f64 => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
+theorem lc_volVal_f32 (b : BitVec 32) : VolVal memArr (.flt .f32) (.f32 b) memArr b ∧
+    ∀ m' x, VolVal memArr (.flt .f32) (.f32 b) m' x → m' = memArr ∧ x = b :=
+  ⟨.f32, fun _ _ h => by cases h with | f32 => exact ⟨rfl, rfl⟩ | indet h => exact absurd trivial h⟩
+
+/-- An indeterminate value has any bits (`indet`; the source access is
+undefined, `C.VolAbi` giving it none). -/
+theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef memArr x :=
+  .indet (by simp [VolDef])
 
 end VerifiedCC.IR.Lc.SemTests

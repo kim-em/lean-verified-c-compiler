@@ -54,7 +54,7 @@ the lowering (`LowerTests.lean`) do not reach:
   either of the sums C permits: a sum of `+0.0` reaches the store, which
   is C's step to `0` (`Red.fcompound`), and a quiet-NaN sum leaves the
   `ftoi` back with no step, so the redex is undefined (`fcompStage_stuck`,
-  `RedUB.fcompoundBack`; C17 4p2 with 6.3.1.4p1);
+  `RedUB.fcompoundBack`; C17 6.3.1.4p1);
 - `float x = 0x1p24f; x += -16777217.0;` goes from the lowered load to
   the store through the flag-indexed interfaces (`enter_fcompound`,
   `MidHAt.step`, the `fconv` both ways): the sum is the `double` `-1.0`,
@@ -409,9 +409,9 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (h
       (by simp [C.WriteClash])
 /-- The other choice: the sum is a quiet NaN. The `ftoi` back to `int`
 has no step, so the redex is undefined (`fcompStage_stuck`, by
-`RedUB.fcompoundBack`). C17 6.3.1.4p1 defines the conversion of finite
-values only; a NaN's has no definition, so it is undefined by C17 4p2,
-this profile not claiming Annex F (`docs/design/FLOATS.md`). -/
+`RedUB.fcompoundBack`). Under C17 6.3.1.4p1 a NaN has no integral part
+that can be represented, so its conversion is undefined, this profile
+not claiming Annex F (`docs/design/FLOATS.md`). -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
@@ -481,7 +481,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `fconv` to `double`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
@@ -544,7 +544,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fcompound hT hty hv hal .itof .ftoi hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `itof` to `double`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _ (fltConvR_of_lcv .itof (by rw [hx]; exact itof_three))
@@ -628,7 +628,7 @@ theorem fcomp_nan_path {z : BitVec 64}
     enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.fconv (v := .f64 0) (by simp [Expr.eval, hx]) (.f64f64 (a := (0 : BitVec 64)) (r := (0 : BitVec 64)) (cv64 _)))
@@ -748,7 +748,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
@@ -784,7 +784,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact hwr
   have hw' : C.RedWrong ⟨L, A⟩ h' m → Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m :=
-    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
         (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
@@ -819,7 +819,7 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
-  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, hu⟩
+  have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `farith`, subtracting `1.0f`
   rcases (MidHAt.step hT hw hpos hM₁).1 _ _

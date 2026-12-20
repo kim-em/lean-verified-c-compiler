@@ -589,7 +589,7 @@ theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 written byte 7, as on a second pass through its declaration). -/
 def dBlk : Block := blk0 1 1 (.object true) .unit none false (.int 7)
 def rdMem : Mem :=
-  { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`unsigned char d = c;` copies the `.undef` it read** (`c17-2`): the
@@ -903,11 +903,12 @@ theorem frontend_regLike_erased2 : True := by
 
 def erasedAsmSrc : String :=
   "int f(void) {\n" ++
-  "  unsigned char c, d, e;\n" ++
+  "  unsigned char c, d, e, g;\n" ++
   "  (void)sizeof ({ __asm__ (\"\" : \"=m\" (c)); 0; });\n" ++
   "  (void)_Generic(0, int: 0, default: ({ __asm__ (\"\" :: \"m\" (d)); 0; }));\n" ++
   "  (void)sizeof ({ __asm__ (\"\" :: \"rm\" (e)); 0; });\n" ++
-  "  return c + d + e;\n" ++
+  "  (void)sizeof ({ __asm__ (\"\" :: \"mi\" (g)); 0; });\n" ++
+  "  return c + d + e + g;\n" ++
   "}\n"
 
 /-- The locals of `erasedAsmSrc`'s `f` by source name, with whether each
@@ -921,7 +922,8 @@ def erasedAsmLikes : Except String (List (String × Bool × Bool)) :=
 
 /-- **An erased `asm` operand** (`c17-148`): a memory-only operand of an
 `asm` in a statement expression that is not evaluated (`c` under
-`sizeof`, `d` in an unselected `_Generic` association) leaves no trace in
+`sizeof`, `d` in an unselected `_Generic` association, and an input
+allowing memory or an immediate and no register, `g`, `"mi"`) leaves no trace in
 the body, but the frontend marks its object `notRegisterable` (since
 lean-c-frontend#312, 4d074b96), so neither is taken as `register`-like,
 as GCC requires a memory operand's object to have an address. An erased
@@ -932,7 +934,7 @@ theorem frontend_regLike_erased_asm : True := by
     match erasedAsmLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      for n in ["c", "d"] do
+      for n in ["c", "d", "g"] do
         match got.find? (·.1 == n) with
         | some (_, r, mk) => unless !r && mk do throwError m!"{n}: register-like {r}, marked {mk}"
         | none => throwError m!"no local {n} in {got}"

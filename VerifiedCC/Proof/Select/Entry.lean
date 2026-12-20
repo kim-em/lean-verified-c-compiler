@@ -56,85 +56,98 @@ theorem ofAbi_eq {t : Sty} {a : C.AbiVal} {v : BitVec t.width} (h : Cfg.ofAbi t 
     · rename_i hw; subst hw; simp only [Option.some.injEq] at h; subst h; rfl
     · cases h
 
+/-- A flat value's ABI value (`Cfg.FVal.abi`) has its type's `Mx` width
+and class, of either class. -/
+theorem argsFit_cons (t : Sty) (v : BitVec t.width) (r : VReg) (ps : List (Bits × VReg)) (fl : List Bool)
+    (vs : List C.AbiVal) :
+    argsFit ((Mx.width t, r) :: ps) (t.isFlt :: fl) (Cfg.FVal.abi ⟨t, v⟩ :: vs) = argsFit ps fl vs := by
+  cases t with
+  | flt f => cases f <;> rfl
+  | ptr => rfl
+  | int w sg => simp [Cfg.FVal.abi, argsFit, Sty.isFlt, Mx.width]
+
+/-- An ABI value that fits a parameter of type `t`'s width and class is
+a flat value of type `t`. -/
+theorem ofAbi_of_fit (t : Sty) (r : VReg) (ps : List (Bits × VReg)) (fl : List Bool) (a : C.AbiVal)
+    (vs : List C.AbiVal) (h : argsFit ((Mx.width t, r) :: ps) (t.isFlt :: fl) (a :: vs) = true) :
+    (∃ x, Cfg.ofAbi t a = some x) ∧ argsFit ps fl vs = true := by
+  cases t with
+  | flt f =>
+    cases f <;> cases a <;> simp [argsFit, Sty.isFlt, Mx.width] at h <;>
+      · obtain ⟨rfl, h⟩ := h; exact ⟨⟨_, by simp [Cfg.ofAbi] <;> first | exact ⟨rfl, rfl⟩ | rfl⟩, h⟩
+  | int w sg =>
+    cases a <;> simp [argsFit, Sty.isFlt, Mx.width] at h
+    obtain ⟨rfl, h⟩ := h; exact ⟨⟨_, by simp [Cfg.ofAbi] <;> first | exact ⟨rfl, rfl⟩ | rfl⟩, h⟩
+  | ptr =>
+    cases a <;> simp [argsFit, Sty.isFlt, Mx.width] at h
+    obtain ⟨rfl, h⟩ := h; exact ⟨⟨_, by simp [Cfg.ofAbi] <;> first | exact ⟨rfl, rfl⟩ | rfl⟩, h⟩
+
+/-- Registers hold a flat value's ABI value when they hold the value at
+its type's `Mx` width, of either class. -/
+theorem argsIn_cons (t : Sty) (v : BitVec t.width) (r : VReg) (ps : List (Bits × VReg)) (vs : List C.AbiVal)
+    (ρ : Regs) :
+    ArgsIn ((Mx.width t, r) :: ps) (Cfg.FVal.abi ⟨t, v⟩ :: vs) ρ ↔ low (Mx.width t) (ρ r) = toW v ∧ ArgsIn ps vs ρ := by
+  cases t with
+  | flt f => cases f <;> exact ⟨fun ⟨_, h1, h2⟩ => ⟨h1, h2⟩, fun ⟨h1, h2⟩ => ⟨rfl, h1, h2⟩⟩
+  | _ => exact ⟨fun ⟨_, h1, h2⟩ => ⟨h1, h2⟩, fun ⟨h1, h2⟩ => ⟨rfl, h1, h2⟩⟩
+
+/-- The shape of a value of type `t` at its `Mx` width and class. -/
+theorem shapeOf_width (t : Sty) : shapeOf t.isFlt (Mx.width t) = Cfg.shapeOf t := by
+  cases t with
+  | flt f => cases f <;> rfl
+  | _ => rfl
+
 theorem ofAbiList_fit : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal} {vs : List FVal},
-    ps.all (!·.2.isFlt) = true → Cfg.ofAbiList (ps.map (·.2)) args = some vs →
+    Cfg.ofAbiList (ps.map (·.2)) args = some vs →
       argsFit (pparams ps k) (pflts ps) args = true ∧ args = vs.map Cfg.FVal.abi ∧ vs.map (·.1) = ps.map (·.2)
-  | [], _, [], vs, _, h => by simp only [List.map_nil, Cfg.ofAbiList, Option.some.injEq] at h; subst h; exact ⟨rfl, rfl, rfl⟩
-  | [], _, _ :: _, _, _, h => by simp [Cfg.ofAbiList] at h
-  | _ :: _, _, [], _, _, h => by simp [Cfg.ofAbiList] at h
-  | (s, t) :: ps, k, a :: args, vs, hF, h => by
-      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
+  | [], _, [], vs, h => by simp only [List.map_nil, Cfg.ofAbiList, Option.some.injEq] at h; subst h; exact ⟨rfl, rfl, rfl⟩
+  | [], _, _ :: _, _, h => by simp [Cfg.ofAbiList] at h
+  | _ :: _, _, [], _, h => by simp [Cfg.ofAbiList] at h
+  | (s, t) :: ps, k, a :: args, vs, h => by
       simp only [List.map_cons, Cfg.ofAbiList, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq] at h
       obtain ⟨v, hv, vs', hvs, rfl⟩ := h
-      obtain ⟨h1, h2, h3⟩ := ofAbiList_fit ps (k + 1) hF.2 hvs
+      obtain ⟨h1, h2, h3⟩ := ofAbiList_fit ps (k + 1) hvs
       have ha := ofAbi_eq hv
       subst ha
-      refine ⟨?_, by simp [h2], by simp [h3]⟩
-      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, hF.1, argsFit,
-        Bool.and_eq_true, beq_iff_eq]
-      exact ⟨by cases t with | flt => cases hF.1 | _ => rfl, h1⟩
+      exact ⟨(argsFit_cons t v (paramReg k) (pparams ps (k + 1)) (pflts ps) _).trans h1, by simp [h2],
+        by simp [h3]⟩
 
 theorem argsFit_of_types : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVal},
-    ps.all (!·.2.isFlt) = true → vs.map (·.1) = ps.map (·.2) →
-      argsFit (pparams ps k) (pflts ps) (vs.map Cfg.FVal.abi) = true
-  | [], _, [], _, _ => rfl
-  | [], _, _ :: _, _, h => by simp at h
-  | _ :: _, _, [], _, h => by simp at h
-  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, hF, h => by
-      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
+    vs.map (·.1) = ps.map (·.2) → argsFit (pparams ps k) (pflts ps) (vs.map Cfg.FVal.abi) = true
+  | [], _, [], _ => rfl
+  | [], _, _ :: _, h => by simp at h
+  | _ :: _, _, [], h => by simp at h
+  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, h => by
       simp only [List.map_cons, List.cons.injEq] at h
       obtain ⟨rfl, h⟩ := h
-      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, hF.1, argsFit,
-        Bool.and_eq_true, beq_iff_eq]
-      exact ⟨by cases t' with | flt => cases hF.1 | _ => rfl, argsFit_of_types ps (k + 1) hF.2 h⟩
+      exact (argsFit_cons t' v (paramReg k) (pparams ps (k + 1)) (pflts ps) _).trans
+        (argsFit_of_types ps (k + 1) h)
 
 /-- The shapes of the selected parameters are the flat ones'. -/
-theorem pparams_shapes : ∀ (ps : List (SlotId × Sty)) (k : Nat), ps.all (!·.2.isFlt) = true →
+theorem pparams_shapes : ∀ (ps : List (SlotId × Sty)) (k : Nat),
     List.zipWith (fun p f => shapeOf f p.1) (pparams ps k) (pflts ps) = (ps.map (·.2)).map Cfg.shapeOf
-  | [], _, _ => rfl
-  | (s, t) :: ps, k, hF => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
-    have ih := pparams_shapes ps (k + 1) hF.2
+  | [], _ => rfl
+  | (s, t) :: ps, k => by
+    have ih := pparams_shapes ps (k + 1)
     simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, List.zipWith_cons_cons] at ih ⊢
-    rw [ih, hF.1]
-    cases t with
-    | flt f => cases hF.1
-    | int w sg => rfl
-    | ptr => rfl
+    rw [ih, shapeOf_width]
 
 /-- Arguments of the selected parameters' shapes (`Mx.ArgsShape`) are of
 the flat parameters' (`Cfg.ArgsFit`). -/
-theorem argsFit_of_argsShape {ps : List (SlotId × Sty)} {args : List C.AbiVal} (hF : ps.all (!·.2.isFlt) = true)
+theorem argsFit_of_argsShape {ps : List (SlotId × Sty)} {args : List C.AbiVal}
     (h : ArgsShape (pparams ps 0) (pflts ps) args) : Cfg.ArgsFit (ps.map (·.2)) args := by
-  unfold ArgsShape at h; unfold Cfg.ArgsFit; rw [← pparams_shapes ps 0 hF]; exact h
+  unfold ArgsShape at h; unfold Cfg.ArgsFit; rw [← pparams_shapes ps 0]; exact h
 
 theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal},
-    ps.all (!·.2.isFlt) = true → argsFit (pparams ps k) (pflts ps) args = true →
-      ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
-  | [], _, [], _, _ => ⟨[], rfl⟩
-  | [], _, _ :: _, _, h => by simp [pparams, pflts, argsFit] at h
-  | _ :: _, _, [], _, h => by simp [pparams, pflts, argsFit] at h
-  | (s, t) :: ps, k, .sse .. :: _, hF, h => by
-      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
-      simp [pparams, pflts, argsFit, hF.1] at h
-  | _ :: _, _, .agg _ :: _, _, h => by simp [pparams, pflts, argsFit] at h
-  | (s, t) :: ps, k, .mk n x :: args, hF, h => by
-      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
-      simp only [pparams, pflts, List.zipIdx_cons, List.map_cons, hF.1, argsFit, Bool.and_eq_true,
-        beq_iff_eq] at h
-      obtain ⟨hn, h⟩ := h
-      obtain ⟨vs, hvs⟩ := argsFit_ofAbiList ps (k + 1) hF.2 h
-      cases t with
-      | flt f => cases hF.1
-      | int w sg =>
-        have hw : n = (Sty.int w sg).width := hn
-        subst hw
-        exact ⟨⟨_, x⟩ :: vs, by simp [Cfg.ofAbiList, Cfg.ofAbi, hvs]⟩
-      | ptr =>
-        have hw : n = Sty.ptr.width := hn
-        subst hw
-        exact ⟨⟨_, x⟩ :: vs, by simp [Cfg.ofAbiList, Cfg.ofAbi, hvs]⟩
+    argsFit (pparams ps k) (pflts ps) args = true → ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
+  | [], _, [], _ => ⟨[], rfl⟩
+  | [], _, _ :: _, h => by simp [pparams, pflts, argsFit] at h
+  | _ :: _, _, [], h => by simp [pparams, pflts, argsFit] at h
+  | (s, t) :: ps, k, a :: args, h => by
+      obtain ⟨⟨x, hx⟩, h⟩ := ofAbi_of_fit t (paramReg k) (pparams ps (k + 1)) (pflts ps) a args h
+      obtain ⟨vs, hvs⟩ := argsFit_ofAbiList ps (k + 1) h
+      exact ⟨⟨t, x⟩ :: vs, by simp [Cfg.ofAbiList, hx, hvs]⟩
 
 theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ ρ' : Regs},
     (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
@@ -158,20 +171,16 @@ theorem paramReg_inj {i j : Nat} (h : paramReg i = paramReg j) : i = j := by
   have := congrArg VReg.id h; simp only [paramReg] at this; omega
 
 theorem argsIn_exists : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVal},
-    ps.all (!·.2.isFlt) = true → vs.map (·.1) = ps.map (·.2) → ∃ ρ, ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) ρ
-  | [], _, [], _, _ => ⟨fun _ => 0, trivial⟩
-  | [], _, _ :: _, _, h => by simp at h
-  | _ :: _, _, [], _, h => by simp at h
-  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, hF, h => by
-      simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
+    vs.map (·.1) = ps.map (·.2) → ∃ ρ, ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) ρ
+  | [], _, [], _ => ⟨fun _ => 0, trivial⟩
+  | [], _, _ :: _, h => by simp at h
+  | _ :: _, _, [], h => by simp at h
+  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, h => by
       simp only [List.map_cons, List.cons.injEq] at h
       obtain ⟨rfl, h⟩ := h
-      obtain ⟨ρ, hρ⟩ := argsIn_exists ps (k + 1) hF.2 h
-      refine ⟨ρ.set (paramReg k) ((toW v).setWidth 64), ?_⟩
-      simp only [pparams, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi_nf hF.1, ArgsIn]
-      obtain ⟨hh, hl⟩ := (argsIn_head (t := t') (r := paramReg k) (ρ := ρ.set (paramReg k) ((toW v).setWidth 64))
-        (x := v)).2 (by simp [Regs.set_same, low_setWidth])
-      refine ⟨hh, hl, ?_⟩
+      obtain ⟨ρ, hρ⟩ := argsIn_exists ps (k + 1) h
+      refine ⟨ρ.set (paramReg k) ((toW v).setWidth 64), (argsIn_cons t' v (paramReg k) _ _ _).2 ⟨?_, ?_⟩⟩
+      · simp [Regs.set_same, low_setWidth]
       · refine ArgsIn.congr (fun p hp => ?_) hρ
         obtain ⟨i, hi, he⟩ := mem_pparams hp
         rw [he, Regs.set_other _ _ (fun e => by have := paramReg_inj e; omega)]
@@ -248,14 +257,14 @@ theorem length_mxBytesOf (w : Bits) (v : BitVec 64) : (Mx.bytesOf w v).length = 
 /-- A store of an argument into its parameter slot does what
 `bindParams`'s write does: the slot lies in the frame, outside every
 reserved byte, and the frame's bytes writable (`hro`). -/
-theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
     {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) (hfl : fl.WF fn)
-    (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, R x = true → a.reserved x = true ∨ a.base ≤ x)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true) :
     ∀ (ps : List (SlotId × Sty)) (k : Nat) {m m' : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
       ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) a.regs →
       Cfg.bindParams (Cfg.slotAddrAt fl a.base) m ps vs = some m' →
-      execs P FL (fun x => a.reserved x || stkR x) a m
+      execs P FL R a m
         ((ps.zipIdx k).map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))) =
         .ok (a.regs, m')
   | [], _, m, m', vs, _, _, hb => by
@@ -297,21 +306,21 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
           rw [hfr, ho]
           simp only [Bool.and_eq_true, decide_eq_true_eq]
           omega
-        have hR : touches (fun x => a.reserved x || stkR x) (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length
+        have hR : touches R (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length
             = false := by
           rw [hlen]
           refine touches_false fun i hi => ?_
-          simp only [Act.reserved, hin_slot i hi, Bool.not_true, Bool.and_false, Bool.false_or]
           rw [Bool.eq_false_iff]
           intro h'
-          have := hstk _ h'
-          omega
+          rcases hstk _ h' with h' | h'
+          · simp [Act.reserved, hin_slot i hi] at h'
+          · omega
         have hW : touches (fun x => !writable P FL a.heap x) (a.base - o)
             (Mx.bytesOf (width t') (a.regs (paramReg k))).length = false := by
           rw [hlen]
           refine touches_false fun i hi => ?_
           rw [hro _ (by omega) (by omega)]; rfl
-        have hst : Mx.storeBytes (fun x => a.reserved x || stkR x) (fun x => !writable P FL a.heap x) m (a.base - o)
+        have hst : Mx.storeBytes R (fun x => !writable P FL a.heap x) m (a.base - o)
             (Mx.bytesOf (width t') (a.regs (paramReg k))) = .ok m₁ := by
           unfold Mx.storeBytes
           rw [hR, hW, hbytes]
@@ -326,16 +335,17 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
 /-- The entry block's code: the registers of the temporaries live at the
 entry zero, the
 arguments in their parameter slots, as `bindParams` stores them. -/
-theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
     {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt fn) (hfr : a.frame = fl)
-    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base)
+    (hstk : ∀ x, R x = true → a.reserved x = true ∨ a.base ≤ x)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true)
     (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :
-    ∃ ρ', execs P FL (fun x => a.reserved x || stkR x) a m (entryBlock fn).body = .ok (ρ', m') ∧
+    ∃ ρ', execs P FL R a m (entryBlock fn).body = .ok (ρ', m') ∧
       RegsOn (entryTemps fn) (ofFTemps FTemps.zero) ρ' := by
-  obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := fun x => a.reserved x || stkR x) (m := m) fn a
+  obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := R) (m := m) fn a
   refine ⟨ρz, ?_, hon⟩
   simp only [entryBlock]
   rw [execs_append hz]

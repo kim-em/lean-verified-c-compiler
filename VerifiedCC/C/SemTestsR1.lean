@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.InitOrderFacts
 
 /-!
 # Regression tests of the C semantics: the first review of PR 10
@@ -457,6 +458,70 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToFlt _ hsrc => cases hsrc
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `unsigned char buf[8]; (int *)buf`, the direct spelling the intake
+admits since #755 PR 2 (C-SEMANTICS `c17-129`): `buf`'s block has
+recorded alignment 1 and no revealed address, so a permitted placement
+puts it at an odd address, and the conversion has no step, where C17
+defines it in the placements that align `buf` (6.3.2.3p7). -/
+def charArrObj : Mem := mem1 (blk0 8 1 (.object true) .unit none false)
+
+def ucharQT : QualType := .mk (.int .uchar) {} none
+
+theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- The other half of the mixed case: a placement at 8, aligned for
+`int`, is permitted too, so the loss is of an execution C17 defines
+(6.3.2.3p7), not of a value misaligned in every placement. -/
+theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+  refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
+  simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+    Option.getD]
+  decide
+
+/-- `unsigned char buf[8]; unsigned char *b = buf; (struct S *)b` for a
+`struct S` of the unit of alignment 4 (`struct S { int x; }`), the
+spelling the intake admits since #755 PR 3 (`Slice.checkCompCast`
+refused it; C-SEMANTICS `c17-129`; tests/lean/VoidPtrTests
+`voidptr_outside`, where the bare decay `(struct S *)buf` stays
+`slice.conv`): as `direct_narrow_unrevealed_ub`, a permitted placement puts
+`buf` at an odd address and the conversion has no step, where C17
+defines it in the placements that align `buf` (6.3.2.3p7; the placement
+at 8 of `charArrObj_aligned_placement` aligns it for 4 too). -/
+theorem direct_struct_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
+    (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer (.mk (.composite c) {} none))
+      (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by simp [addsQuals, ucharQT, QualType.ty, CType.same])
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, hc, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`
@@ -476,7 +541,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
@@ -526,20 +591,111 @@ def e1 : Ast.Expr := ex (.intConst 1)
 
 def st1 : InitStep := .store #[.element 1] e1
 
-/-- The initialisation occurs in initialiser list order (C11 6.7.9p19):
-the first step is the only one taken, its initialiser evaluated just
-before its store. 6.7.9p23 leaves the evaluations indeterminately
-sequenced; list order is one of the orders it allows (a refinement,
-docs/C-SEMANTICS.md, *Known imprecisions*). -/
+/-- The initialisation occurs in initialiser list order (C11 6.7.9p19),
+and 6.7.9p23 leaves the evaluations of the values indeterminately
+sequenced: from the two steps, the first initialiser is evaluated just
+before its store (`Step.initStore`), or either one is evaluated and held,
+its store to wait for its turn (`Step.initEarly`). No other step is
+taken. -/
 theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) l s) :
-    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m := by
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st1])
+        k a stk m ∨
+      s = .expr (.src e1) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m := by
   unfold st0 at h
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
-    rfl
+    exact .inl rfl
+  | initEarly heq =>
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr (.inl rfl)
+    · unfold st1 at h; cases h; exact .inr (.inr rfl)
+
+/-- The second initialiser is evaluated first: an execution C17 6.7.9p23
+allows (`int a[2] = { f(), g() }` may call `g` first). -/
+theorem init_second_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
+      (.expr (.src e1) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m) :=
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl⟩)
+    (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi) (by decide)
+
+/-- **The first value may be held too** (issue #688), so that a later
+value can still be evaluated before the first write: in `int a[2] =
+{seed(a), probe()}`, C17 allows `seed`, `probe`, then the two writes. -/
+theorem init_first_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
+      (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st1])
+        k a stk m) :=
+  .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl⟩)
+    (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi) (by decide)
+
+/-- **A held write waits for the sibling's evaluation** (issue #812): at
+the start of the second value's evaluation, the first one held, no step
+starts the held value's write (nor does any later expression step: the
+held write is a statement rule, `Step.initSlotsHeld`), so it comes after
+the whole second evaluation, never between two of its sequence points,
+which C17 6.7.9p23 also allows (a fidelity gap, not a loss of definedness:
+docs/C-SEMANTICS.md, *The order of an initialiser's writes*). When #812
+lands, this test is to be inverted. -/
+theorem init_held_write_waits (E : EnvSpec) (b : BlockId) (k k' : Cont) (a a' : Act) (stk stk' : List Frame)
+    (m m' : Mem) (e : Ast.Expr) (v₀ : Val) (fp₀ : Footprint) (l : Option Event) :
+    ¬ Step L2 E log (.expr (.src e) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v₀ fp₀]
+      #[.element 1] e1 []) k a stk m) l (.expr (.val v₀ fp₀) (.init b 0 intTy) k' a' stk' m') := by
+  intro h
+  generalize hs : State.expr (.val v₀ fp₀) (.init b 0 intTy) k' a' stk' m' = s' at h
+  cases h with
+  | call _ hc _ => subst hs; cases hc
+  | _ => cases hs
+
+/-- **Then the second value, before the first write**: with the first
+value held, a step starts evaluating the second (`Step.initSlotsEarly`);
+the writes are later, in list order (`Step.initSlotsHeld`). -/
+theorem init_second_after_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp, .step st1] k)
+        a stk m) none
+      (.expr (.src e1) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp] #[.element 1] e1 [])
+        k a stk m) :=
+  .initSlotsEarly (pre := [.held #[.element 0] (ex (.intConst 0)) v fp]) (post := []) rfl
+    (.inl ⟨4, intTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | i <;> simp [InitSlot.pendingSteps, st1, e1, ex] at hi) (fun h => absurd h (by decide))
+
+/-- Its value is then held, and the first store still comes first: from
+the held state the first step is taken (`Step.initSlotsStep`), its
+initialiser then evaluated and stored before the held value's store
+(`Step.initSlotsHeld`), or the first value is evaluated and held too
+(`Step.initSlotsEarly`). The held value is not written first. -/
+theorem init_held_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) l s) :
+    s = .stmt .null (.initRest b tableTy [st0] (.initSlots b tableTy [.held #[.element 1] e1 v fp] k)) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.held #[.element 1] e1 v fp]) k a stk m := by
+  cases h with
+  | initSlotsStep => exact .inl rfl
+  | initSlotsEarly heq =>
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
+    · unfold st0 at h; cases h; exact .inr rfl
+    · cases h
+
+/-- **The first slot's value may be evaluated early too**
+(`Step.initSlotsEarly`), ahead of an already held later value: a step
+starts its evaluation, its write to wait for it to be held. -/
+theorem init_slots_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) none
+      (.expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.held #[.element 1] e1 v fp]) k a stk m) :=
+  .initSlotsEarly (pre := []) (post := [.held #[.element 1] e1 v fp]) rfl
+    (.inl ⟨0, intTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | i <;> simp [InitSlot.pendingSteps, st0, ex] at hi) (by decide)
 
 /-- And it is taken. -/
 theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
@@ -548,25 +704,226 @@ theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   .initStore rfl (fun _ h => nomatch h)
 
 /-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
-step does not overtake it (6.7.9p19); the store's initialiser is the
-only step. -/
+step does not overtake it (its place after the store is the frontend's,
+[c17-57]; C17 6.7.9p10, p21 give its value); the store's initialiser is
+evaluated, just before its store or held for it. -/
 theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, .zero #[.element 1]] k) a stk m) l s) :
-    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m := by
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0))
+        [.step (.zero #[.element 1])]) k a stk m := by
   unfold st0 at h
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
-    rfl
+    exact .inl rfl
+  | initEarly heq =>
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
+    · cases h; exact .inr rfl
+    · cases h
+
+/-! The order of the values' evaluations (C17 6.7.9p23, issue #688):
+any store's value may be evaluated before the steps ahead of it, and is
+then held until its store's turn; a value with the implicit conversion
+as if by assignment (`convAtWrite`) only as the head step's
+(`init_conv_waits`). -/
+
+def e2 : Ast.Expr := ex (.intConst 2)
+
+def st2 : InitStep := .store #[.element 2] e2
+
+/-- **Any later value, not only the next one's**: `a[2]`'s initialiser is
+evaluated first, `a[0]`'s and `a[1]`'s steps still ahead. -/
+theorem init_third_first (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1, st2] k) a stk m) none
+      (.expr (.src e2) (.initHold b tableTy [.step st0, .step st1] #[.element 2] e2 []) k a stk m) :=
+  .initEarly (pre := [st0, st1]) (post := []) rfl (.inl ⟨8, intTy, rfl⟩)
+    (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+        rcases i with _ | _ | _ | i <;> simp [st0, st1, st2, e1, e2, ex] at hi) (by decide)
+
+/-- **The value is held** in its store's slot (`Step.initHoldV`). -/
+theorem init_hold_keeps (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.expr (.val v fp) (.initHold b tableTy [.step st0] #[.element 1] e1 []) k a stk m) none
+      (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) :=
+  .initHoldV
+
+/-- **Once a value is held, any later pending value** with no implicit
+conversion may be evaluated too (`Step.initSlotsEarly`), past the held
+one (a converted one waits, `init_slots_conv_waits`). -/
+theorem init_slots_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp, .step st2] k) a stk m) none
+      (.expr (.src e2) (.initHold b tableTy [.step st0, .held #[.element 1] e1 v fp] #[.element 2] e2 []) k a stk m) :=
+  .initSlotsEarly (pre := [.step st0, .held #[.element 1] e1 v fp]) (post := []) rfl
+    (.inl ⟨8, intTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | _ | i <;> simp [InitSlot.pendingSteps, st0, st2, e2, ex] at hi) (fun h => absurd h (by decide))
+
+/-- **A held value at the head is stored** into its subobject, as by
+`Step.initStore` once evaluated (`Step.initSlotsHeld`). -/
+theorem init_held_store (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (v : Val) (fp : Footprint) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 1] e1 v fp] k) a stk m) none
+      (.expr (.val v fp) (.init b 4 intTy) (.initSlots b tableTy [] k) a stk m) :=
+  .initSlotsHeld rfl (fun _ h => nomatch h)
+
+/-- **No slot left**: the initialisation is done (`Step.initSlotsNil`). -/
+theorem init_slots_done (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step L2 E log (.stmt .null (.initSlots b tableTy [] k) a stk m) none (.stmt .null k a stk m) :=
+  .initSlotsNil
+
+def st9 : InitStep := .store #[.element 9] e1
+
+/-- **Only a value whose store has a destination is evaluated early**
+(`InitStoreOK`): `a[9]` of `int a[4]` names no subobject, so from
+`{0, [9] = 1}`'s steps only the first store's value is evaluated. -/
+theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st9] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st9] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step st9])
+        k a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    exact .inl rfl
+  | initEarly heq hok =>
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr rfl
+    unfold st9 at h
+    cases h
+    have h9 : subobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
+    have b9 : bfSubobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
+    rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
+    · cases hsub.symm.trans h9
+    · cases hbf.symm.trans b9
+
+/-- A value with the frontend's implicit conversion as if by assignment
+(6.7.9p11, 6.5.16.1p2) to `int`, of `x`. -/
+def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+
+/-- The store of `cv x` to `a[1]`. -/
+def stc (x : Ast.Expr) : InitStep := .store #[.element 1] (cv x)
+
+/-- **A converted value behind an earlier pending write waits**
+(`convAtWrite`): in `long a[2] = { (exit(0), 0), mark() };` the
+conversion of `mark()`'s value belongs to `a[1]`'s initialisation, after
+`exit(0)` in every C17 order, so if `mark` returns without a value (its
+use undefined, 6.9.1p12) the program still exits. From the steps of
+`{0, x}`, with `x` of another arithmetic type (its implicit conversion,
+6.7.9p11), the first step takes the first store (written at once or
+held), never the second. -/
+theorem init_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, stc x] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [stc x] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step (stc x)])
+        k a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    exact .inl rfl
+  | initEarly heq _ _ hc =>
+    rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
+    · cases h; exact .inr rfl
+    unfold stc at h
+    cases h
+    exact nomatch hc rfl
+
+/-- The double constant `1e30`, out of `int`'s range. -/
+def big : Ast.Expr := .mk (.floatConst (.binary64 0x46293E5939A08CEA)) (.mk (.float .double) {} none) .rvalue default
+
+/-- **Nor a floating value converted to an integer type**: in `int a[2]
+= { (exit(0), 0), 1e30 };` the conversion of `1e30` is undefined
+(6.3.1.4p1) but belongs to `a[1]`'s initialisation (6.7.9p11), after
+`exit(0)`. C17 may evaluate the constant first and never convert it; the
+model, whose conversion is the value's outermost node, does not evaluate
+the second value first at all. -/
+theorem init_conv_float_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, stc big] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [stc big] k) a stk m ∨
+      s = .expr (.src (ex (.intConst 0))) (.initHold b tableTy [] #[.element 0] (ex (.intConst 0)) [.step (stc big)])
+        k a stk m :=
+  init_conv_waits (E := E) (b := b) (k := k) (a := a) (stk := stk) (m := m) (x := big) (l := l) (s := s) (h := h)
+
+/-- **A converted value at the head is still evaluated early**: it is
+the head step, so its write may follow at once and its
+conversion is where the C17 order that writes it at once makes it;
+holding it lets the later values be evaluated before its write. -/
+theorem init_conv_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) :
+    Step L2 E log (.stmt .null (.initRest b tableTy [.store #[.element 0] (cv x), st1] k) a stk m) none
+      (.expr (.src (cv x)) (.initHold b tableTy [] #[.element 0] (cv x) [.step st1]) k a stk m) :=
+  .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | _ | i <;> simp [st1, e1, cv, ex] at hi) (fun _ => rfl)
+
+/-- **Among the slots too** (`Step.initSlotsEarly`): with the first value
+held but not written, the converted second value is not evaluated; it
+waits for the first write (`Step.initSlotsHeld`). -/
+theorem init_slots_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) (v : Val) (fp : Footprint) :
+    ¬ Step L2 E log (.stmt .null (.initSlots b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp, .step (stc x)] k)
+        a stk m) none
+      (.expr (.src (cv x)) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v fp] #[.element 1] (cv x) [])
+        k a stk m) := by
+  intro h
+  cases h with
+  | initSlotsEarly _ _ _ hc => exact nomatch hc rfl
+
+/-- **Behind an implicit zero step too**: in `int a[2] = {[1] = x}`, with
+`x` of another arithmetic type, the zero step of `a[0]` comes first, so
+the converted value is not evaluated before it (`convAtWrite`: the head
+step is the zero's). -/
+theorem init_conv_waits_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) :
+    ¬ Step L2 E log (.stmt .null (.initRest b tableTy [.zero #[.element 0], stc x] k) a stk m) none
+      (.expr (.src (cv x)) (.initHold b tableTy [.step (.zero #[.element 0])] #[.element 1] (cv x) []) k a stk m) := by
+  intro h
+  generalize hs : State.expr (.src (cv x)) _ k a stk m = s at h
+  cases h with
+  | initEarly heq _ _ hc =>
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, -⟩
+    · cases h
+    · unfold stc at h; cases h; exact nomatch hc rfl
+  | _ => cases hs
+
+/-- `int *`, and the array `int *a[2]`. -/
+def intPtrTy : QualType := .mk (.pointer intTy) {} none
+def ptrTableTy : QualType := .mk (.array intPtrTy (.fixed 2)) {} none
+
+/-- An explicit conversion, `(int *)n`, written as a cast. -/
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intPtrTy .rvalue default
+
+/-- **An explicit cast is the value's own** (6.5.4, not the
+initialisation's conversion): in `int *a[2] = {0, (int *)n}` (the first value's
+conversion left out) the second
+value, a cast, is still evaluated early, behind the first pending write
+(`convAtWrite` is false for a conversion from a cast). -/
+theorem init_cast_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (x : Ast.Expr) :
+    Step L2 E log (.stmt .null (.initRest b ptrTableTy [st0, .store #[.element 1] (castE x)] k) a stk m) none
+      (.expr (.src (castE x)) (.initHold b ptrTableTy [.step st0] #[.element 1] (castE x) []) k a stk m) :=
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨8, intPtrTy, rfl⟩)
+    (by
+      rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
+      rcases i with _ | _ | i <;> simp [st0, castE, ex] at hi) (by simp [convAtWrite, castE])
 
 /-! ### Returning from `main` -/
 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog log) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog (Mem.empty.histView log)) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
     (sp : Nat) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
@@ -635,7 +992,7 @@ theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off 
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -720,7 +1077,7 @@ def mE : Mem :=
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -744,7 +1101,7 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mE]; intro hb; repeat' split at hb

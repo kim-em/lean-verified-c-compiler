@@ -71,7 +71,7 @@ inductive Access where
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
-  | callIn  (pc : Nat) (a : ArgState) (top : Nat) (ops : List EnvOp)  -- top: the free stack's end
+  | callIn  (pc : Nat) (a : ArgState) (lo top : Nat) (ops : List EnvOp)  -- lo: the stack's bottom; top: Open.bound (the return slot's limit; unlisted changes use Open.envBound)
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
   | mem     (xchg : Bool) (accs : List Access)     -- the data accesses of one instruction of ours, in order;
                                                    -- xchg: the instruction is an xchg with a memory operand (§7)
@@ -141,7 +141,7 @@ holds the return address and the second is empty.
 
 ## 3. `Open.lean` after the change
 
-**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they are):
+**Steps** (the machine, the guard and fault rules, and `Ops`/`EnvMem`/`Scribble` stay as they were at decision 50's switch; `Scribble` has since kept the live recorded allocations, `Open.FreeStack`, #645 PR C1):
 
 - `exec`: an instruction of ours (`pc` in our `.text`, `ourText I`, from the
   link's pieces). The label is `none` if the step makes no data access, and
@@ -178,12 +178,14 @@ holds the return address and the second is empty.
   which `AbiMatch` matches to `C.Event.extRet v ops` with `RetAt v d'`,
   as it matches `retOut` (below).
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
-  address satisfying `ForeignRet`. It is labelled `.callIn pc d' (bound I ctl) ops`.
-  `bound I ctl` is the end of the free stack, where a callback's return
+  address satisfying `ForeignRet`. It is labelled `.callIn pc d' I.base.stackLo (bound I ctl) ops`.
+  `bound I ctl` is the end of the geometric stack window (not checked
+  against the live recorded allocations), where a callback's return
   slot must lie: our pending frames, if any, lie above it. The event
   carries it so that `ArgsInAt` reads a callback's stack arguments only
-  from the free stack. The stack memory the environment may change
-  (`EnvMem`) ends higher, at `envBound I ctl`, the end of a pending call
+  from the geometric window below it. The stack memory the environment
+  may change (`EnvMem`, outside the live recorded allocations,
+  `Open.FreeStack`) ends higher, at `envBound I ctl`, the end of a pending call
   out's argument window (section 4).
   Only the guards that depend on the callee's signature go, with the entry
   list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
@@ -209,17 +211,17 @@ holds the return address and the second is empty.
   arguments it carries (a read that disagrees with memory before any
   violation makes it impossible instead: §4, *Open for PR C*, *Call-ins
   at non-exported entries*), and the emission proof
-  uses the canonical `callIn fa [] ops` (`ArgsInAt []` holds of every
+  uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`ArgsInAt []` holds of every
   machine call). The match is then not unique: another argument list
   whose layout the machine data satisfies matches too. Narrowing it to
   the canonical payload is follow-up #518. The three cases are disjoint:
-  - `¬ CallInTarget`: `callIn fa vs ops`, with any `vs`, canonically
+  - `¬ CallInTarget`: `callIn fa vs ops lo top`, with any `vs`, canonically
     `[]`;
   - `CallInTarget` but not `DefCovered` (its result and variadicity from
     its type, its parameters from its body, with or without a prototype;
     Codex's seventh, ninth and tenth reviews of PR #260):
     `callInUncovered fa ops`;
-  - otherwise, `callIn fa vs ops` with the callee's shapes.
+  - otherwise, `callIn fa vs ops lo top` with the callee's shapes.
 - `retOut`: labelled `.retOut s.data`, the machine data, the data
   memory included, which `AbiMatch` matches to `C.Event.retOut v mem`
   with `RetAt v` and `mem = X64.byte d.dmem` (the snapshot, #36;
@@ -459,9 +461,9 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp,  .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
                                             a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0 ∧
                                             sp = outWitness a top  -- the layout witness (#645, PR B)
-  | .callIn fa vs ops w, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
-                                            w = inWitness a        -- the layout witness (#645, PR B)
-  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
+  | .callIn fa vs ops lo w, .callIn pc a lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
+                                            lo = lo' ∧ w = inWitness a  -- the layout witness (#645, PRs B, C1)
+  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
   | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
                                             -- the snapshot (#36; IMAGE-CHECK.md, PR 1)
@@ -527,9 +529,9 @@ Notes:
   `sv.rsp + 8 + argWindow` for every compiled call, whose frame holds the
   window below the top, `envBound_pend`; the bound of `Scribble` in
   `extRet`, `envStep`, and in `callIn`, `exit` and `abort` while a call
-  out is pending). `Open.bound`, the end of the free stack where a call
-  in's return slot may lie and the `bound` its event carries, is
-  unchanged. The window gives the environment more freedom than the
+  out is pending; outside the live recorded allocations, `Open.FreeStack`).
+  `Open.bound`, the geometric limit below which a call in's return slot
+  may lie and the `bound` its event carries, is unchanged. The window gives the environment more freedom than the
   psABI does, which only strengthens the theorem, provided our code keeps
   nothing there across a call. A function that may call out
   (`Frame.callsOut`: an indirect call, or a direct call of an
@@ -538,10 +540,24 @@ Notes:
   D3), has its outgoing argument
   area, `Frame.outArea` = 128 bytes, at the bottom of its frame,
   `[rsp, rsp + 128)` during the body, below the edge buffer. Those bytes
-  are emission's own (`Mx.Act.reserved`), so the simulation relation
-  asks nothing of them (`Proof/Emit/ArgWindow.lean`:
+  are emission's own (`Mx.Act.reserved`) while the function runs. While
+  its call out is pending they are the environment's argument window:
+  the suspended frames read nothing there, so rebuilding them asks
+  nothing of those bytes (`Proof/Emit/ArgWindow.lean`:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
-  `envBound_window`, `Pend.congrRW`). The compiler's bound follows: at
+  `envBound_window`, `SimMem`'s `Pend.congrW`). A stack buffer the
+  environment announces there that `Mx` still records is a live
+  allocation, whose bytes the relation keeps equal (`Mx.accReserved`,
+  `MemAgree` while the program runs, `WaitAgree` outside `E.O.free`
+  while the environment has control, the snapshot `SnapAt`); one the
+  source forgot at a return to the chain or a call in
+  (`Bridge.Flat.heapDrop`) is no longer an allocation: its bytes are
+  what the current reservations make them (in every running state from
+  the return on, equal wherever `Mx.accReserved` is false, as below the
+  resumed frame or in a later frame's ordinary slots, while the bytes
+  the resumed frame reserves, such as the returning call's own outgoing
+  area, may differ; in a later wait, outside `Mx.envReserved`, agreeing
+  in the mapping on `E.O.free` and byte for byte elsewhere). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types
@@ -702,7 +718,7 @@ Notes:
   entry (the middle of a function), or at a static function's entry
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
-  violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
+  violation, matched by the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`CallInTarget`
   fails). `AbiMatch` compares the address and the ordered operation
   lists of the canonical event; eligibility, and whether the
   source has the event, are `C.EnvViolation`'s, which checks the
@@ -736,7 +752,7 @@ Notes:
   by C2 via AbiMatch"). It is excused, but explicit in the violation
   list. The lower languages do the same where no function is, and call
   in at any function of the units. C2 must turn this violation back
-  into a real guarantee. §3's canonical `callIn fa [] ops` does not do
+  into a real guarantee. §3's canonical `callIn fa [] ops stackLo (Abi.inWitness d)` does not do
   that by itself: it is still the environment's violation, which excuses
   the rest of the trace. So C2's design must say how a machine call in at
   a static function's address is matched, for example by the target
@@ -900,24 +916,33 @@ The trusted guarantee is in `AccsMatch`:
   `AccsMatch.skip` already allows.
 
 - **Objects, not just addresses** (Codex's twenty-eighth review of PR
-  #230). A `vol` event names an address. Today's `ImageMem` fixes the
-  addresses of revealed blocks only, so the source can reveal one
+  #230). A `vol` event names an address. `ImageMem` fixed the
+  addresses of revealed blocks only, so the source could reveal one
   unshared `static volatile int` at another's linked address, and a
-  target reading the wrong object still matches. *Ruled during PR C2's
-  planning (option a): the remedy is #29's*, which pins every symbol's
-  block, revealed or not, to its link address with recorded placement
-  facts (`Main.pins`), once the chain lemmas take a memory with such
-  facts. The set of volatile objects is the one `volRangesOf` already
-  takes from the source and the link. Until #29 the guarantee for an
-  unshared static volatile object is per address, not per object, a
-  TRUST.md Known restriction from PR C2c on; the slice refuses
-  `volatile`, so no compiled unit has one.
+  target reading the wrong object still matched. *Ruled during PR C2's
+  planning (option a): the remedy is #29's*, which pins the block of
+  every static object whose label the link places, revealed or not, to
+  that address with recorded
+  placement facts (`Main.pins`). #29 is done (ledger decision 49:d):
+  `ImageStart`'s memory carries the pins (`Main.pin`). The set of
+  volatile objects is the one `volRangesOf` already takes from the
+  source and the link, and the guarantee for an unshared static volatile
+  object is per object over the bytes of its range inside its pinned
+  block (for an object of no C size the range is the symbol's extent,
+  `volsFit`, which need not be the size of the block
+  `C.InitBlock.objEnv` gives it, and the bytes past the block are
+  matched by address only; before #29 it was per address, a TRUST.md
+  Known restriction from PR C2c on); the slice refuses `volatile`, so no
+  compiled unit has one.
 
 So the guarantee is exact for the static volatile objects
 `Open.volRangesOf` selects (those our units define, or declare and use;
 a foreign unit's own `static volatile int`, which no compiled unit
 declares, gets no range, so extra accesses to it are not excluded), per
-address until #29 (above), with the `xchg` rule:
+object since #29 on the bytes where a selected range and its object's
+pinned block overlap (above; a target access outside every selected
+range is not excluded), with the `xchg`
+rule:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
 that faults, as permitted, makes none of the source's later accesses. If
@@ -934,19 +959,36 @@ covers, against extra accesses, exactly the static ranges `volRangesOf`
 selects. Its limits are those of that selection: an automatic volatile
 object, a volatile access to an object not defined volatile
 (`*(volatile int *)&x`), a foreign unit's own static volatile object no
-unit declares, and, until #29, an unshared static volatile object as an
-object rather than an address (above). This is the P3 audit's "(a)
+unit declares (before #29, also an unshared static volatile object as
+an object rather than an address, above). This is the P3 audit's "(a)
 without a table". It compares
 target accesses only with the static ranges, never with source-volatile
 addresses tracked along the trace, which is the cost 50:b wanted to avoid.
 
 A volatile read-modify-write (`v += 1`, in decision 26's order) may match
-one `add [m], 1`, whose `OutA` lists a read and then a write. This is now
-allowed. Today `Step.vol` refuses it.
+one `add [m], 1`, whose `OutA` lists a read and then a write.
+The source's step for it (`Step.volRMW`) makes a volatile read event
+and then a volatile write event (`SemTestsVolRMW.vol_add_step_trace`),
+and `Abi.AccsMatch` matches the two accesses to them, one `vol` case
+each (`AbiTests.evMatch_rmw`, on a given list of accesses); before C2c,
+the target's `Step.vol` refused such an instruction. The two halves are
+tested apart: no test yet takes the accesses of an actual `add [m], 1`
+step through `Open.memLabel` into `Abi.EvMatch` (#840).
 
-While the compiler has no volatile objects (`NoVol`), `volRanges = []` and
-every access is erasable, so the emission proof's obligation is only "the
-label is a `mem` event" (or none).
+Before C2c, while the compiler had no volatile objects (`NoVol`), an
+ordinary instruction's step was silent. From C2c an instruction's
+accesses form one `mem` label. The ranges are the link's, not one
+unit's: `Correctness.abiCtx` takes them from every unit of the
+statement (`Open.volRangesOf`), so a unit with no volatile object still
+runs beside the volatile objects another unit defines, and an unmatched
+access of its own to one of them ends its block with `forbidden`, not
+`skip`. Only when the context's `volRanges` is empty does `AccsMatch`
+erase every access that performs no source volatile event (`skip`), so
+that matching such an instruction against an empty block of source
+events asks only that the label be a `mem` event (or that there be
+none). A volatile access the source does make, such as
+`*(volatile int *)&g` to an ordinary `int g`, is still a source event,
+matched by `vol` whatever the ranges.
 
 From PR C2c, `Open.lts` makes one `.mem xchg accs` event per instruction
 of ours that makes data accesses (`Open.memLabel`), holding all of that
@@ -1102,7 +1144,7 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
 - **Restriction: inbound `va_list`s (Q4 a).** A call in to a callable
   definition (`CallInTarget` holds) with a `va_list` parameter is
   `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
-  `callIn fa [] ops` instead, so the three cases stay disjoint (Codex's
+  `callIn fa [] ops stackLo (Abi.inWitness d)` instead, so the three cases stay disjoint (Codex's
   twentieth review of PR #230). The restriction also covers *indirect*
   handoffs, which no signature reveals. The environment can pass `&ap` as
   a `void *` to a covered callback that casts it back. So `va_arg`,

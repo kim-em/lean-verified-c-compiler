@@ -15,7 +15,9 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
-# a failed step's log not reported whole and in order,
+# a failed step's log not reported whole and in order, a rebuild's
+# unchecked link hidden by the initial build's checked one in a shared
+# time report,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -102,9 +104,12 @@ mkdir "$base/reltmp"
   && ok "make_workspace resolves a relative TMPDIR to an absolute path (a private 0700 directory)" || bad "make_workspace: a relative TMPDIR"
 (TMPDIR="$base/with space" make_workspace 2>/dev/null) && bad "make_workspace accepts a TMPDIR with a space" || ok "make_workspace refuses a TMPDIR with whitespace"
 mkdir -p "$base/pubwork/sub" "$base/pubout"; echo log > "$base/pubwork/sub/a.log"; echo secret > "$base/secret"; ln -s "$base/secret" "$base/pubwork/b.log"
-publish_results "$base/pubwork" "$base/pubout"
-[ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] \
-  && ok "publish_results copies the logs as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
+echo '{}' > "$base/pubwork/sub/lean-link-times.jsonl"; echo x > "$base/pubwork/sub/other.jsonl"
+mkdir "$base/pubwork/sub2"; ln -s "$base/secret" "$base/pubwork/sub2/lean-link-times.jsonl"
+publish_results "$base/pubwork" "$base/pubout" && [ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] \
+  && [ -f "$RESULTS/sub/lean-link-times.jsonl" ] && [ ! -L "$RESULTS/sub/lean-link-times.jsonl" ] && cmp -s "$RESULTS/sub/lean-link-times.jsonl" "$base/pubwork/sub/lean-link-times.jsonl" \
+  && ! [ -e "$RESULTS/sub2/lean-link-times.jsonl" ] && ! [ -L "$RESULTS/sub2/lean-link-times.jsonl" ] && ! [ -e "$RESULTS/sub/other.jsonl" ] \
+  && ok "publish_results copies the logs and the time report as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
 # Sixth review: a link to a directory whose name ends in a newline; a
 # workspace parent others could change; a directory put in the place of a
 # created one; logs that cannot be published.
@@ -146,9 +151,9 @@ for s in run selftest; do
 done
 
 # --- Failures judged per invocation (lean-cc-wrap.sh records them).
-# Outside the first slice (a floating-point type); do, for, break and
-# continue, and structures and unions, are in it since milestone 4.
-printf 'double f(double x) { return x; }\n' > "$out/rej.c"
+# Outside the slice: `long double`, which stays refused now that float
+# and double are in the slice (#692's S3b, #878).
+printf 'long double f(long double x) { return x; }\n' > "$out/rej.c"
 # Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
 # that crashes, one that fails silently.
 mkdir "$out/crashing" "$out/silent"
@@ -346,6 +351,153 @@ objects_by_lean "empty" "$D" 1 "$L"; expect fail "objects_by_lean: no objects wh
 newdir rebuilt; touch "$D/a.o"; sleep 1; touch "$D/stamp"; sleep 1; mkdir "$D/sub"; touch "$D/sub/b.o"
 rebuilt_after "stale" "$D" "$D/stamp" 2; expect fail "rebuilt_after: an object older than the header change fails"
 touch "$D/a.o"; rebuilt_after "fresh" "$D" "$D/stamp" 2; expect pass "rebuilt_after: every object rebuilt passes"
+
+# --- A build's own links ran the linked-image check: read from the lines
+#     that build appended to the time report (times_mark, link_checked),
+#     since Autoconf's and Meson's initial builds and rebuilds append to
+#     one report (#748).
+newdir times; T="$D/lean-link-times.jsonl"
+tl_line() { # PROG CHECKED: a time-report line of a link of PROG, with a check-image pass or not
+  printf '{"args":["a.o","-o","%s","--time-report=x"],"passes":[{"pass":"host:link","ns":1}%s],"peak_rss_kb":1}\n' \
+    "$1" "$([ "$2" = 1 ] && printf ',{"pass":"check-image","ns":1}')"
+}
+[ "$(times_mark "$T")" = 0 ] && ok "times_mark: a report not yet written marks 0 lines" || bad "times_mark: a missing report: $(times_mark "$T")"
+{ tl_line ./demo 1; tl_line test-mini 1; } > "$T"; m=$(times_mark "$T")
+{ tl_line ./demo 0; tl_line sub/test-mini 1; } >> "$T"
+[ "$m" = 2 ] && ok "times_mark: the lines written so far (2)" || bad "times_mark: $m lines, not 2"
+# A report that exists but cannot be read (a directory here) is no mark.
+mkdir "$D/unreadable.jsonl"
+um=$(times_mark "$D/unreadable.jsonl" 2>/dev/null) && bad "times_mark: an unreadable report gives the mark \"$um\"" \
+  || { [ -z "$um" ] && ok "times_mark: a report that cannot be read fails, with no mark" || bad "times_mark: an unreadable report printed \"$um\""; }
+link_checked "$T" "$m" demo && bad "link_checked: a rebuild's unchecked link of demo passes on the initial build's checked one" \
+  || ok "link_checked: a rebuild's link with no check-image pass fails, whatever the initial build's link ran"
+link_checked "$T" "$m" test-mini && ok "link_checked: a rebuild's checked link passes" || bad "link_checked: the rebuild's checked link of test-mini fails"
+link_checked "$T" 0 demo && bad "link_checked: one unchecked link of demo among checked ones passes" \
+  || ok "link_checked: every link of the program in the build's lines must have the check-image pass"
+link_checked "$T" 4 demo && bad "link_checked: a build that appended no link of demo passes" || ok "link_checked: no link of the program after the mark fails"
+link_checked "$T" 4 test-mini && bad "link_checked: a build that appended no link of test-mini passes on an earlier build's checked one" \
+  || ok "link_checked: only the lines after the mark count (test-mini, checked before it and not after, fails)"
+link_checked "$T" 3 test-mini && ok "link_checked: the mark is exact (the checked link on the line after it passes)" || bad "link_checked: an off-by-one mark"
+# A missing report is its own status (4), not "no link".
+lc_rc=0; link_checked "$D/no-such.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 4 ] && ok "link_checked: a missing report is status 4" || bad "link_checked: a missing report gives status $lc_rc"
+# A mark that is not a line count (times_mark failed) is refused, never
+# read as 0: T5's only checked links are before its mark.
+T5="$D/t5.jsonl"; { tl_line demo 1; tl_line test-mini 1; } > "$T5"
+link_checked "$T5" 0 demo || bad "link_checked: T5's checked link of demo fails from line 0"
+lc_rc=0; link_checked "$T5" "" demo || lc_rc=$?
+[ "$lc_rc" = 2 ] && ok "link_checked: an empty mark is refused (status 2), not read as 0" || bad "link_checked: an empty mark gives status $lc_rc"
+lc_rc=0; link_checked "$T5" x demo || lc_rc=$?
+[ "$lc_rc" = 2 ] && ok "link_checked: a mark that is not a number is refused (status 2)" || bad "link_checked: the mark x gives status $lc_rc"
+lc_rc=0; link_checked "$T5" 01 demo || lc_rc=$?
+[ "$lc_rc" = 2 ] && ok "link_checked: a mark with a leading zero is refused (status 2), not read as octal" || bad "link_checked: the mark 01 gives status $lc_rc"
+# The mark in the other direction: an unchecked link before it does not
+# fail a checked one after it.
+T3="$D/t3.jsonl"; { tl_line demo 0; tl_line demo 1; } > "$T3"
+link_checked "$T3" 1 demo && ok "link_checked: an unchecked link before the mark does not fail a checked one after it" || bad "link_checked: a pre-mark link counted"
+# Every link, not the last: a checked link after an unchecked one, or
+# after a malformed line, still fails.
+{ tl_line demo 0; tl_line demo 1; } > "$T3"
+link_checked "$T3" 0 demo && bad "link_checked: an unchecked link followed by a checked one passes" || ok "link_checked: an unchecked link fails the report even when a checked one follows"
+{ printf '{"args":"","passes":[]}\n'; tl_line demo 1; } > "$T3"
+link_checked "$T3" 0 demo && bad "link_checked: a malformed line followed by a checked link passes" || ok "link_checked: a malformed line fails the report even when a checked link follows"
+tl_line notdemo 1 >> "$T"
+link_checked "$T" 4 demo && bad "link_checked: a link of notdemo counts as one of demo" || ok "link_checked: another program whose name ends in the name is not a link of it"
+# A compile whose output is named like the program is not a link of it; a
+# link whose last -o names another file is not; a joined -oFILE is.
+T2="$D/t2.jsonl"
+{ printf '{"args":["-c","probe.c","-o","demo"],"passes":[{"pass":"host:assemble","ns":1}],"peak_rss_kb":1}\n'
+  printf '{"args":["-M","probe.c","-o","demo"],"passes":[],"peak_rss_kb":1}\n'; tl_line demo 1; } > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: a compile or -M record with -o demo (no host:link) is not an unchecked link of demo" || bad "link_checked: a compile record counted as a link"
+{ tl_line demo 1; printf '{"args":["a.o","-Xlinker","-S","-o","demo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with -Xlinker -S, beside a checked one, passes" || ok "link_checked: a link is told by its host:link pass, not its options (-Xlinker -S: an unchecked link, beside a checked one, fails)"
+printf '{"args":["a.o","-o","demo","-o","other"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: a link whose last -o is another file counts as one of demo" || ok "link_checked: the last -o is the link's output"
+printf '{"args":["a.o","-o","demo","-Xlinker","-orphan-handling=place"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: an -Xlinker operand that begins with -o is the linker's, not the output (a checked link of demo passes)" || bad "link_checked: -Xlinker -orphan-handling=place taken for -o"
+{ tl_line demo 1; printf '{"args":["a.o","-o","demo","-L","-objects"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link of demo with -L -objects passes beside a checked one" || ok "link_checked: -L's operand is not an -o (an unchecked link of demo with -L -objects, beside a checked one, fails)"
+# A record whose bytes are not UTF-8 is malformed, not repaired.
+printf '{"args":["a.o","-o","demo","\377"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$D/badutf8.jsonl"
+lc_rc=0; link_checked "$D/badutf8.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 3 ] && ok "link_checked: a record that is not UTF-8 is malformed (status 3)" || bad "link_checked: a non-UTF-8 record gives status $lc_rc"
+# A last record without its newline: no mark, and malformed for the reader.
+tl_line demo 1 | tr -d '\n' > "$D/unterminated.jsonl"
+um=$(times_mark "$D/unterminated.jsonl") && bad "times_mark: a report whose last record has no newline marks $um" || ok "times_mark: a report whose last record has no newline fails"
+lc_rc=0; link_checked "$D/unterminated.jsonl" 0 demo || lc_rc=$?
+[ "$lc_rc" = 3 ] && ok "link_checked: a last record without its newline is malformed (status 3)" || bad "link_checked: an unterminated record gives status $lc_rc"
+{ tl_line demo 1; printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with a joined -odemo, beside a checked -o demo, passes" || ok "link_checked: a joined -odemo is a link of demo (unchecked, beside a checked -o demo: fails)"
+printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: a checked link with a joined -odemo passes" || bad "link_checked: a checked joined -odemo link fails"
+{ tl_line demo 1; printf '{"args":"","passes":[]}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: a JSON line of the wrong shape is ignored" || ok "link_checked: a JSON line that is not a report line's shape fails"
+printf 'not json\n' >> "$T"
+link_checked "$T" 2 test-mini && bad "link_checked: a report line that is not JSON is ignored" || ok "link_checked: a report line that is not a report line fails"
+
+# The three toy builds pass image_checks the mark taken before the build it
+# checks: in run.sh, each image_checks call's MARK is "$tmark", and each
+# part sets tmark=$(times_mark ...) on its build's or rebuild's
+# new_invocations line (an active one, not a comment), after its last
+# configure or setup (which links probes into the same report) and before
+# that build.
+if python3 -I - "$here/run.sh" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+parts = re.split(r"\n# -{10,} *(\w+)\n", t)
+names = dict(zip(parts[1::2], parts[2::2]))
+want = {"Autoconf": ("inv-rebuild", "timeout 1800 make check > rebuild.log"), "CMake": ("inv-build", "timeout 1800 cmake --build lean"),
+        "Meson": ("inv-rebuild", "timeout 1800 ninja > rebuild.log")}
+initial = {"Autoconf": 'timeout 1800 make -j$jobs check > check.log', "Meson": "timeout 1800 meson compile -C lean > lean-build.log"}
+ic_body = re.search(r"^image_checks\(\) \{\n(.*?)^\}", t, re.M | re.S)[1]
+assert re.search(r'^ +own_link_checked "\$name" "\$times" "\$mark" "\$\(basename "\$p"\)"$', ic_body, re.M) and "link_checked" not in ic_body.replace("own_link_checked", "")
+for part, (inv, build) in want.items():
+    b = names[part]
+    calls = re.findall(r'^ *image_checks \w+ (?:"[^"]*" ){5}"\$tmark" "[^"]*"$', b, re.M)
+    # An active line (not a comment), after the part's last configure
+    # before the build and before the build.
+    marks = [m.start() for m in re.finditer(rf'^[ \t]*new_invocations "\$d" {inv}[^\n]*; tmark=\$\(times_mark "\$d/lean-link-times\.jsonl"\) \|\| fail "{part.lower()}: [^"\n]+"\n', b, re.M)]
+    ic = b.find("image_checks ")
+    assert len(calls) == 1 and len(marks) == 1 and b.count(build) == 1 and marks[0] < b.index(build) < ic and b.count("tmark=") == 1, part
+    cfgs = [m.start() for m in re.finditer(r"\.\./src/configure |meson setup |-S src -B ", b) if m.start() < b.index(build)]
+    assert cfgs and max(cfgs) < marks[0], part
+    # A rebuild's mark follows the initial build too, whose links would
+    # otherwise count for it.
+    if part in initial:
+        assert b.count(initial[part]) == 1 and b.index(initial[part]) < marks[0], part
+PY
+then ok "run.sh: each toy build's image_checks gets the mark taken before the build it checks (Autoconf's and Meson's rebuild, CMake's build), a failed mark a failure"
+else bad "run.sh: an image_checks call without its build's mark"; fi
+
+# image_checks's verdict (own_link_checked) on the shared report: the
+# rebuild's unchecked link of demo fails though the initial build's was
+# checked; the rebuild's checked test-mini passes.
+T4="$D/t4.jsonl"; { tl_line ./demo 1; tl_line test-mini 1; tl_line ./demo 0; tl_line sub/test-mini 1; } > "$T4"
+own_link_checked "shared" "$T4" 2 demo; expect fail "own_link_checked: the rebuild's unchecked link fails on the shared report"
+own_link_checked "shared" "$T4" 2 test-mini; expect pass "own_link_checked: the rebuild's checked link passes on the shared report"
+# The mark reaches link_checked: on T5 (checked links before line 2,
+# none after) a mark of 2 fails and 0 passes, so a mark dropped to 0
+# anywhere between image_checks's argument and link_checked shows. Through
+# own_link_checked, then through image_checks itself (run.sh's, its replay
+# and level steps stubbed).
+own_link_checked "t5" "$T5" 2 demo; expect fail "own_link_checked: a build with no link after the mark fails, though checked links precede it"
+own_link_checked "t5" "$T5" 0 demo; expect pass "own_link_checked: T5's checked link passes from line 0"
+own_link_checked "t5" "$T5" "" demo
+[[ $verdict == "fail: "*"could not be checked: no line count"* ]] && ok "own_link_checked: a failed mark has its own diagnostic" || bad "own_link_checked: a failed mark: $verdict"
+verdict=""
+{ tl_line demo 1; printf '{"args":"","passes":[]}\n'; } > "$T2"
+own_link_checked "malformed" "$T2" 0 demo
+[[ $verdict == "fail: "*"is not a time-report line"* ]] && ok "own_link_checked: a malformed report has its own diagnostic" || bad "own_link_checked: a malformed report: $verdict"
+verdict=""
+ic_own() { # MARK: how many of image_checks's two own-link verdicts on T5 are failures
+  ( eval "$(sed -n '/^image_checks() {$/,/^}$/p' "$here/run.sh")"
+    pass() { printf 'pass: %s\n' "$1"; }; fail() { printf 'fail: %s\n' "$1"; }
+    ctl() { return 0; }; compile_level() { CL_WHY=stubbed; return 1; }; cc=:
+    image_checks stub "$D" "$D" "$D/demo" "$D/test-mini" "$T5" "$1" "$D" ) | grep -c "^fail: stub: the build's own link of"
+}
+icm2=$(ic_own 2); icm0=$(ic_own 0)
+[ "$icm2" = 2 ] && [ "$icm0" = 0 ] && ok "image_checks: its MARK reaches the own-link check (T5: both links fail after line 2, pass from 0)" \
+  || bad "image_checks: own-link failures on T5: $icm2 from line 2 (want 2), $icm0 from line 0 (want 0)"
 
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"

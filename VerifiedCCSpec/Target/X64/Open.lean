@@ -49,9 +49,13 @@ the volatile accesses (`Abi.AccsMatch`).
 * **Calls in** (`callIn`), *by address*: the environment transfers to any
   address of our code, after its operations, pushing a return address
   `ra` of its choice that `ForeignRet` admits, with the stack pointer
-  aligned within the free stack and the direction flag clear. The event
-  carries the address, the machine data and the end of the free stack
-  (`bound`). Which addresses are functions the environment may call, and
+  aligned within the stack below the geometric limit (`[stackLo,
+  bound)`; it is not checked against `FreeStack`) and the direction flag
+  clear. The event
+  carries the address, the machine data, the bottom of the stack
+  (`stackLo`, which `Abi.AbiMatch` gives the C event's layout witness)
+  and the geometric limit `bound` (the end of a pending call out's
+  return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); a call in elsewhere is the environment's violation
   there (`C.EnvViolation`) when the operations it bundles are permitted
@@ -107,19 +111,32 @@ environment may (`Scribble`):
   and, while a call out is pending, of the stack bytes above its return
   slot up to `envBound`, its argument window: at most `argWindow` (128)
   bytes, fewer when the stack's top is nearer (the callee owns its stack
-  arguments, psABI §3.2.3);
+  arguments, psABI §3.2.3), but no byte of a live recorded allocation
+  there (`FreeStack`: a stack buffer it announced keeps its contents but
+  for listed writes, as any allocation does);
 * change, map or unmap any byte that is *private* to it (`Private`): below
-  `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
-  bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
+  `2 ^ 47` (the target's canonical lower half, `X64.Canonical`, which is
+  also the bound that `C.Mem.Bounded` puts on a placement,
+  `C.Mem.addrBound`; not every C placement is bounded), outside the code, the guard and the stack, outside the bytes
   the units' objects may occupy (`Image.visible`: our units' pieces, and
-  the extent of every object symbol the units declare), and outside every
+  the extent of every object symbol the units declare and some unit
+  uses), and outside every
   live recorded allocation. This is the C library's own state (its static
-  data, its heap's bookkeeping, its other mappings) and every foreign
-  object no unit declares (a GCC unit's `count`, which its `next()`
-  increments: an unlisted change, PR 21's sixth review), which no C
-  object of the source semantics occupies, so the C semantics never sees
-  it. The ranges reserved against the environment's allocations
-  (`footprint`) are wider: every object symbol's extent.
+  data, its heap's bookkeeping, its other mappings) and the bytes, outside
+  those ranges, of every foreign object that no unit declares and uses (a
+  GCC unit's `count`, which its `next()`
+  increments: an unlisted change, PR 21's sixth review). `Private` is
+  a condition on target ranges only; that no C object of the source
+  semantics occupies such a byte is a separate correspondence, a fact of
+  the related source and target states the proofs use, not of this
+  predicate. For the startup blocks, `Main.ImageMem` and the loader
+  checks do not establish it in every case: for an object every
+  declaration of which lacks a size, the source's block has a size the
+  environment chooses, which can cover bytes past the symbol's recorded
+  extent that are private here; `compileObj` refuses units that use
+  such an object (`Main.pin_consistent`). The ranges reserved against the environment's allocations
+  (`footprint`) are wider: the extent of every object symbol the linked
+  symbol table keeps (none for a symbol of size 0).
 
 `Image.visible`, from the interface's objects, is the one input from the
 source to the open steps (`Step`), and it is not about the ABI: it is the
@@ -164,7 +181,10 @@ structure Iface where
   /-- The objects our units declare, no unit defines and some unit uses
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
-  `LinkLoaded.declsFit`). -/
+  `LinkLoaded.declsFit`). An object declared only without a size
+  (an array of unknown length that no declaration with a size
+  completes) is not here: it is in
+  `objAligns` alone, whose extent neither check establishes. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects that have no size (an array of
   unknown length, C17 6.7.6.2p4), by label, with their alignment and
@@ -173,7 +193,15 @@ structure Iface where
   included (`LinkLoaded.declsFit`), and is a positive whole number of
   elements of each (`objEnv`, for an element of scalar size; `1`
   otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
-  the symbol's size before using it as the extent. -/
+  the symbol's size before using it as the extent. For an object that
+  only these declarations declare (none gives it a size, so `objs` does
+  not list it), `declsFit` checks only the address's alignment, (d), and
+  `objsFit` nothing: its block's size is the environment's choice, not
+  tied to the symbol's extent (whenever volatile ranges are selected,
+  `volsFit` checks the symbol's extent, whether or not the object is
+  volatile, and for one with a volatile part `volRangesOf` takes that
+  extent as its volatile range; it checks the block's size in neither
+  case). -/
   objAligns : List (Label × Nat × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
   our units define, or declare and use, by label (`volsOf`; it does not
@@ -278,12 +306,21 @@ image `L.toImage st`; our code is our `.text` pieces, the foreign code
 the foreign `.text` pieces; the units' objects may lie in our units'
 pieces and in the extent of every object symbol of the symbol table that
 the interface declares (its address and `.size`: a foreign object our
-units declare without defining it, `F.objs`, `F.objAligns`). A foreign
-object no unit declares (a GCC unit's own `static int count;`, or a
-global only foreign code names) is not among them: its bytes are private
-to the environment (`Private`), so the environment may change them
-unlisted (PR 21's sixth review). It is still part of the loaded image's
-footprint (`footprint`), which the environment never allocates over. -/
+units declare without defining it and some unit uses, `F.objs`,
+`F.objAligns`). A foreign object that no unit declares and uses (a GCC
+unit's own `static int count;`, a global only foreign code names, or one
+our units declare but never use) contributes no visible extent under its
+own name: its bytes are private to the environment where `Private` holds
+of them (canonical, below `2 ^ 47`, and outside the `.text` hull
+`[codeLo, codeHi)`, the guard, the
+stack, our pieces, every other visible extent, such as a declared and
+used alias's at the same address, and every live recorded allocation),
+so the environment may change those bytes unlisted (PR 21's sixth
+review). Its symbol's extent is still part of
+the loaded image's footprint (`footprint`) when the linked symbol table
+keeps the symbol with a nonzero size, and the statements take an
+environment that never allocates over the footprint (`E.imageArea`
+covers it). -/
 def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   base := L.toImage st
   ourText := ourTextOf L
@@ -351,15 +388,27 @@ def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
   a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
+/-- The stack bytes the environment may change unlisted while it has
+control (`Scribble`): those of `[stackLo, bound)` (the steps pass
+`envBound`, the free stack and a pending call out's argument window)
+outside every live recorded allocation. A stack buffer the environment
+announced (`EnvOp.alloc` of stack bytes, docs/design/CODE-MODELS.md,
+section 10, *The caller's objects on the same stack*) is a shared object
+while it lives: it keeps its contents but for listed writes, like any
+other allocation. -/
+def FreeStack (I : Image) (heap : Heap) (bound : Nat) (a : Nat) : Prop :=
+  I.base.stackLo ≤ a ∧ a < bound ∧ ¬ InRanges heap a
+
 /-- What the environment may do to memory unlisted while it has control:
-bytes of the stack below `bound` (`[stackLo, bound)`: the steps pass
-`envBound`, the free stack and a pending call out's argument window) may
-hold anything (staying
-mapped or unmapped as they were); private bytes may hold anything, and be
-mapped or unmapped; every other byte is unchanged. -/
+bytes of the free stack (`FreeStack`: the stack below `bound`, outside
+the live allocations) may hold anything (staying mapped or unmapped as
+they were, even if also private, which a `bound` past the stack's top
+would allow; the steps' bounds never pass it); private bytes outside
+`FreeStack` may hold anything, and be mapped or unmapped; every other
+byte is unchanged, a live stack buffer's included. -/
 def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
-  ∀ a, (I.base.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte m a).isSome) ∧
-    (¬ (I.base.stackLo ≤ a ∧ a < bound) → ¬ Private I heap a → byte m' a = byte m a)
+  ∀ a, (FreeStack I heap bound a → (byte m' a).isSome = (byte m a).isSome) ∧
+    (¬ FreeStack I heap bound a → ¬ Private I heap a → byte m' a = byte m a)
 
 /-- Remove the first recorded allocation at `a`. -/
 def unrecord (a : Nat) : Heap → Heap
@@ -395,17 +444,19 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
 
 /-- Memory after the environment had control, changing the stack below
 `bound` (the steps pass `envBound`: the free stack and a pending call
-out's argument window): its unlisted changes (`Scribble`), its listed operations in order
-(`Ops`), and its unlisted changes again, private to it as the operations
-left its allocations. -/
+out's argument window) outside the live recorded allocations
+(`FreeStack`): its unlisted changes (`Scribble`, over the heap `h`
+before the operations), its listed operations in order (`Ops`), and its
+unlisted changes again (over the heap `h'` the operations left). -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
     Prop :=
   ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
 
 
-/-- The bound of the free stack while the environment has control: the
-end of the pending call's return slot, or the top of the stack (as
-`X64.bound`). -/
+/-- The geometric limit of a call in's return slot while the environment
+has control: the end of the pending call's return slot, or the top of
+the stack (as `X64.bound`). Unlisted changes use `envBound` and
+`FreeStack`. -/
 def bound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
@@ -423,15 +474,16 @@ call out (docs/design/ABI-MATCH.md §4). -/
 def argWindow : Nat := 128
 
 /-- The end of the stack bytes the environment may change, unlisted,
-while it has control (`Scribble`'s stack interval; private bytes are
-apart): the pending call out's return slot and its
+while it has control (`Scribble`'s stack interval, outside the live
+recorded allocations, `FreeStack`; private bytes are apart): the pending call out's return slot and its
 argument window (`argWindow`), but never beyond the top of the stack (a
 call whose return slot ends near the top, such as the exit processing
 after `main` returns, `exitCtl`, has a shorter window: the bytes at and
 above the top are not the stack's, and may be objects the units see); or
-the top of the stack. `bound`, the end of the free stack where the
-environment may place a call in's return slot, stays at the return
-slot's end. -/
+the top of the stack. `bound`, the end of the geometric stack window
+where the environment may place a call in's return slot (not checked
+against the live recorded allocations), stays at the return slot's
+end. -/
 def envBound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => min (sv.rsp.toNat + 8 + argWindow) I.base.top
   | _ => I.base.top
@@ -554,7 +606,8 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   `X64.Step.extRet`). The `%xmm` registers, all caller-saved (psABI
   §3.2.1), and every other register not in `Saved` hold anything. The
   environment may have changed the free stack and the call's argument
-  window (`envBound`). -/
+  window (`envBound`) outside the live recorded allocations
+  (`FreeStack`). -/
   | extRet {s sv ra dest ctl h ops m' h' d'} :
       EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
@@ -562,7 +615,8 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
   /-- **A call in**: the environment transfers to the address `pc` of our
   code, after its memory operations, with a stack pointer of its choice
-  whose return slot lies in the free stack below `bound I ctl`, with
+  whose return slot lies in `[stackLo, bound I ctl)` (the geometric
+  interval, not `FreeStack`), with
   `rsp + 8` a multiple of 16, and holds a return address `ra` that
   `ForeignRet` admits, the direction flag clear and any values in the
   other registers, the `%xmm` ones included. These are the environment's
@@ -575,7 +629,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
       d'.dmem = m' → d'.df = false →
-      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' (bound I ctl) ops))
+      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' I.base.stackLo (bound I ctl) ops))
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra :: ctl) h')
   /-- Our code returns to the environment: control reaches the return
   address of the innermost call in, with the callee-saved registers and
@@ -594,7 +648,7 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   /-- During an external call, the environment makes memory operations
   and observable I/O and keeps control: the call stays pending, and the
   memory is as they leave it (with the free stack and the call's argument
-  window changed as `envBound` allows). -/
+  window changed as `envBound` and `FreeStack` allow). -/
   | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops))
         (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')
@@ -689,19 +743,34 @@ its size is the symbol table's. The check asks:
   missing-address strengthening makes the driver accept no fewer images.
   (The image check's object-kind rule is a refusal of its own: a
   contract does not make a foreign `STT_OBJECT` a function.)
-* (d) every object of `F.objAligns` (a declaration without a size, of an
-  object `F.objs` lists from its other declarations, with alignment
-  `al`) has an address that is a multiple of `al > 0`.
+* (d) every entry of `F.objAligns` has an address that is a multiple of
+  its alignment `al > 0`. An entry comes from a unit's merged
+  declaration of a symbol (its `GlobalVar`, which the frontend merges
+  over the unit's declarations: two non-defining declarations of `a` in
+  one unit, of type `int[]` and then `int[4]`, are one sized entry) whose type has no size there (`C.objSize` is
+  `none`, the rule: for example an array of unknown length, or an object
+  of a structure or union type incomplete in that unit, C17 6.2.5p22, or
+  a complete type the model gives no size, such as an enumerated type,
+  which `scalarSize` does not cover), for a symbol no unit
+  defines and some unit uses; that unit's declaration need not be used,
+  and another unit's sized declaration may put the symbol in `F.objs`
+  too.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
 
-An image failing it is rejected, which is sound: a foreign definition
-incompatible with the units' declarations (of the other kind, smaller,
-less aligned, or overlapping another declared object) makes the program
-undefined (C17 6.2.7p2: all declarations of an object or function shall
-have compatible types; 6.7.5p7: declarations of an object in different
-units with different alignment specifiers). Decidable, so a link check
-can establish it. -/
+An image failing it is rejected, which is sound, since the theorems
+assume it. The check is the loader model's restriction, on symbol kinds,
+sizes and addresses rather than C types, so a failure is not by itself
+undefined C. Some failures are (a definition of the other kind, or
+incompatible with a declaration, C17 6.2.7p2: all declarations of an
+object or function shall have compatible types; declarations of an
+object in different units with inequivalent alignment specifiers, C17
+6.7.5p8), but the section rules, an object in a foreign piece that is
+not `.text`, (a), and a function's label in a foreign `.text` piece,
+(c), are the model's alone (C17 prescribes no ELF section), and a
+misaligned address does not show which alignment specifiers the
+definition was written with. Decidable, so a link check can establish
+it. -/
 def declsFit (L : Link.Linked) (F : Iface) : Bool :=
   (F.objs.all fun (l, n, al) => decide (0 < al) &&
     match addrNat L l with
@@ -808,21 +877,47 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s�
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the
-16 bytes below it (`[stackLo - 16, top)`: the System V red zone of the
-environment's frame below the units' stack is not the environment's to
-allocate over while the units run on it), the `.text` hull (`Image.codeLo`,
+16 bytes below it (`[stackLo - 16, top)`: a modelled margin below the
+units' stack, which the environment may not allocate over while the
+units run on it), the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
-of every object of the symbol table (`objRanges`: a foreign object our
-units declare lies there, `objsFit`, and so does every foreign object no
-unit declares, which is not in `Image.visible`, so the environment may
-change it unlisted, but not allocate over it). The statements take an environment
+of every object symbol the symbol table keeps (`objRanges`, the
+symbol's address and size: the declared extent of a sized foreign
+object our units declare and use lies there, by `declsFit`, which gives
+it an object symbol at its address, together with `objsFit`, which makes
+that symbol at least the declared size; a declaration with no size
+reserves only what its symbol, if any, has; and a foreign object no unit
+declares and uses whose symbol the link keeps lies there too, which contributes no extent to
+`Image.visible` under its own name, so the environment may change its
+bytes unlisted where `Private` holds of them, but not allocate over it; a symbol
+of size 0 reserves no byte, and an object with no symbol in the linked
+table none). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
-docs/C-SEMANTICS.md, *The environment*). So a foreign function cannot
-announce such an undeclared global (`EnvOp.alloc`) when it returns its
-address: the pointer has no provenance in the source, and the guarantee
-ends there (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
-8 (d)). -/
+docs/C-SEMANTICS.md, *The environment*). So when a foreign function
+returns the address of such a global, the outcome depends on the
+response and the contract. A response that announces a span meeting its reserved extent
+(`EnvOp.alloc`) can be a target step (`Step.extRet`). In the source, for
+a return of admissible shape whose operations before the allocation are
+permitted, the allocation meets the image's area, so it is a bad
+operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
+check), and the guarantee ends at that return (`envBad`). A response
+without an announcement can itself violate a contract that requires the
+announcement, and is then `envBad` at the return when it has an
+admissible shape and its entire operation list is permitted
+(`ForeignStaticTests.unannounced_envBad`, with no operations; a return
+with a read reporting the wrong value of a determinate shared byte
+before any violation has no source step, while one whose operations
+fail only to place a pointer fragment is undefined, `Step.envPlaceUB`,
+`Mem.EnvPlaceFail`), and a return can be
+`envBad` for other reasons (its operations' verdict, `EnvBadOps`, or a
+held range it breaches, `RetBreach`). A return that takes `C.Step.extRet`
+decodes the returned pointer in the memory after its operations, by the
+candidate rule (`C.OfAbi.ptr`, `C.Mem.Cand`), which can give a block
+other than the global's; when it finds none, the pointer loses the
+original's provenance, and the guarantee ends where a later use needs
+it (PR 21's seventh review;
+docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
@@ -934,7 +1029,7 @@ the call never returns (`Dest.noReturn`). `sv` is as at the return of
 `main`, but for its `rsp`: the stack pointer at the entry of the
 synthetic call, `rsp - 8` (where a `call exit` would have pushed its
 return address), as the pending frame of every call out records it
-(`Step.callOut`), so the free stack during `exit` (`bound`: `sv.rsp + 8`)
+(`Step.callOut`), so the geometric limit during `exit` (`bound`: `sv.rsp + 8`)
 ends at the startup code's `rsp`, and exit processing can change the
 startup code's stack at and above it only in the argument window, up to
 `envBound`: `min (rsp + argWindow) top`, empty when that `rsp` is the
@@ -973,11 +1068,11 @@ return of `main` is exit processing with the status in `%eax`
 (5.1.2.2.3; `X64Event.mainExit`), after which the environment has
 control with that call pending (`exitCtl`). -/
 inductive CStep (I : Image) : CState → Option X64Event → CState → Prop
-  | boot {s₀ s sv ra h d top} : I.base.addr "main" = some s.pc →
-      Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d top [])) (.run s [.env sv ra] h) →
+  | boot {s₀ s sv ra h d lo top} : I.base.addr "main" = some s.pc →
+      Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d lo top [])) (.run s [.env sv ra] h) →
       CStep I (.start s₀) none (.run (.run s [.env sv ra] h))
   | step {t l t'} : Step I t l t' →
-      (∀ f d top ops s h, l = some (.callIn f d top ops) → t ≠ .wait s [] h) →
+      (∀ f d lo top ops s h, l = some (.callIn f d lo top ops) → t ≠ .wait s [] h) →
       (∀ d ops s sv ra dest ctl h, l = some (.extRet d ops) → NoReturn I dest →
         t ≠ .wait s (.ext sv ra dest :: ctl) h) →
       (∀ d s h, l = some (.retOut d) → t' ≠ .wait s [] h) →

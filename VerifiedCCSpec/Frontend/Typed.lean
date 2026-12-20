@@ -220,11 +220,13 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
 parameters' number), and a call through a variadic type at most
-`Slice.maxCallArgs` (`Slice.checkVaArgs`; `Bounds` bounds the others
-through their callee's declaration). -/
+`Slice.maxCallArgs` of class INTEGER and `Slice.maxSseArgs` of class
+SSE (`Slice.checkVaArgs`; `Bounds` bounds the others through their
+callee's declaration). -/
 def callArity (fty : FunType) (args : Array Expr) : Bool :=
   args.size == (callType fty args).params.length &&
-    (!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))
+    (!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&
+      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs))
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -463,7 +465,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .comma a b, fl => expr X a fl && expr X b fl &&
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e, fl => lvalue X e fl && qIsPtr ty
-  | .assign l r, fl => lvalue X l fl && isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l
+  -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
+  -- of a designator, typed as one, not as a value.
+  | .assign l r, fl => lvalue X l fl && (isScalar l && expr X r fl && tyOf r == tyOf l && QualType.slice? ty == tyOf l ||
+      aggAssignOk X l r ty fl)
   | .compoundAssign op k l r ct c₁ c₂ _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l &&
       expr X r fl && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&
       (compoundConv c₁ c₂ && !qIsBool l.ty)
@@ -493,6 +498,22 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _, fl => expr X d fl && expr X s fl && expr X n fl && memcpyPtrOk d &&
       memcpyPtrOk s && (Slice.memcpyLen? n).isSome && qIsVoidPtr ty
   | _, _ => false
+
+/-- A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
+`C.Red.assignAgg`), as the slice has it (`Slice.aggAssignShape`,
+`Slice.copyOk`): `l`, the assignment and `r` are of one structure type
+of the unit's table that the slice assigns, `r` is the lvalue
+conversion of a designator `e` of that type, and neither designator is
+volatile. Its value has no slice type: the slice admits it only where
+the value is discarded, and `Typed` asks a value of a slice type
+everywhere else. -/
+def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) : Bool :=
+  match r with
+  | .mk (.conv .lvalue e _ _) rty _ _ =>
+    match l.ty.ty with
+    | .composite c => lvalue X e fl && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
+    | _ => false
+  | _ => false
 
 /-- A designator the lowering takes the address of. -/
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
@@ -870,8 +891,10 @@ length is greater than zero, so `int a[0]` is a constraint violation).
 (Every global's alignment being a positive power of two is the source
 restriction `Bounds.alignPow2`: the frontend's `WellTyped` does not
 state it, so it is not a typing fact; PR 21's fourth review.) An unused declaration takes no part in the program, so it
-may have a type without a size here (a `double`, or an array of unknown
-length). -/
+may have a type without a size here, `C.objSize` being `none` (a
+`long double` object declared and not defined, whose type has no format
+in the model and so no `C.objSize` on `x86_64_linux`, though
+`C.layoutSize` gives it 16, or an array of unknown length). -/
 def checkAt (floats : Bool) (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
@@ -883,11 +906,10 @@ def checkAt (floats : Bool) (p : Program) : Bool :=
   usedDeclsOk p floats
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
-without the floats slice. With `Slice.check`, the one place the floats
-flag is pinned: the compiler does not compile floating code yet
-(docs/design/FLOATS.md, *Status (floats PR 3b-1)*); when it does, this
-becomes `checkAt true`. -/
-def check (p : Program) : Bool := checkAt false p
+with the floats slice. With `Slice.check`, the one place the floats
+flag is pinned: the compiler compiles floating code since #692's S3b
+(docs/design/FLOATS.md, section 16). -/
+def check (p : Program) : Bool := checkAt true p
 
 end VerifiedCC.Frontend.Typed
 
@@ -897,7 +919,7 @@ namespace VerifiedCC.Frontend
 def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
-lowering (`Typed.check`), without the floats slice (`TypedAt false`):
+lowering (`Typed.check`), with the floats slice (`TypedAt true`):
 those of the language the compiler accepts. -/
 def Typed (p : LeanCFrontend.Ast.Program) : Prop := Typed.check p = true
 

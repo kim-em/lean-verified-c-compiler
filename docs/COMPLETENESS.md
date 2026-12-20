@@ -45,20 +45,21 @@ and totality owes it.
 |---|---|---|---|---|
 | 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice.check p)` when the check finds a reason | documented rejection | the premise `Slice.InSlice p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice.lean` documents every reason) |
 | 1a | `Compile/Lower.lean`, `lower` | `.rejected` with `slice.abi` (`Slice.checkCovered`): a function definition outside the ABI relation's domain (`C.DefCovered`; in practice a `va_list` parameter), part of `Slice.check` | documented rejection | the premise `Slice.InSlice p`. Lifted when `AbiMatch` covers the excluded parameter or result (decision 50, docs/design/ABI-MATCH.md, section 4: `DefCovered` widens with each new case of `AbiMatch`, such as the abstract `va_list` of PR F) |
-| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds` (every defined function, used declaration and called function type at most 22 parameters, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds p` (`Frontend/Bounds.lean`) |
+| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds` (every defined function, used declaration and called function type at most 22 parameters of class INTEGER and eight of class SSE, counted apart, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds p` (`Frontend/Bounds.lean`) |
 | 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, or a block-scope static's `name.N` with `Names.nameOk name` and `name` not `str`; distinct) | documented rejection | the premise `Names p` (`Frontend/Names.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
 | 3 | `Compile/Lower.lean`, `lower` (`Compile.sourceCheck`) | `.internal "lower"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise `Intake` (which has both; `WellTyped` with `InSlice` implies them, as row 6) |
-| 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | emission's totality (`Emit.total'`, from `NamesOk'` of the selected unit and the tag, COMPILER-ARCH.md section 8; `Main.total_intake`) |
-| 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a problem | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (`hn`) |
-| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions (`e.defs`), checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 3a | `Compile/Lower.lean`, `Lower.unit` (after row 3) | `.internal "lower"` from the lowering's own failure branches: `liftOpt` for a slot (local) or kept global with no object size, a parameter type or definition signature outside the lowering's (`styOf?`, `sigOf?`), and a kept global with a volatile part; and `fail` for malformed input outside its scope (an operand of an unexpected type, a `goto` to a missing label, a `continue` outside a loop, an expression or statement it does not lower) | proved unreachable | `Lower.unit_ok` (`Proof/Lower/Total.lean`), from `Frontend.TypedAt` and no kept global of a volatile part (`Frontend.Bounds.checkGlobal`), through `Lower.total` (lane A), whose premises (`InSlice`, `Bounds`, `Names`, `Typed`, `Scoped`) are the totality premises |
+| 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) for the selected unit, against the sections emission gives the prepared unit (`X64.emitUnit o (X64.prepare m) X64.place`), placeable by `Placeable.emitUnit_placeable'`; then `Destruct.unitChecks_prepare` carries the checks across register allocation and SSA destruction, for those fixed sections, to the prepared unit that `emit` checks: `Main.total_intake` |
+| 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a structural problem (`emit`'s first check; the code-model check, `X86Asm.Program.checkCodeModel`, is not run: docs/design/COMPILER-ARCH.md, section 3.5) | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (its hypothesis hn) |
+| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
-| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`; `Main.lin_checks_of_slice`, which `Main.compile_total` uses, with the empty schedule's `middleAt o lc = middle lc` by definition, `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`) is the preservation lemma available |
-| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which emission's frame layout needs, `FrameLayout.WF`, and `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`; `Main.lin_checks_of_slice`, with the empty schedule's `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` is the preservation lemma available |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes and once `x64.ready` (row 8) has succeeded | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which emission's frame layout needs, `FrameLayout.WF`, and `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments, positive and dividing 16, from `Typed.func`'s facts on each parameter and local that gets a slot (`var_facts`, `Proof/Lower/LinChecks.lean`) and then `CStep.localAlign_ok` (lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`) and through the schedule by `Proof.Opt.middleAt_x64`: `Main.lin_checks_of_slice` |
 
-Totality as a whole (emission and linking included) is proved only for
-a schedule where `middleAt_eq` holds, today's empty one
-(docs/design/OPT.md, section 2.4; issue #770).
+Totality as a whole (emission and linking included) is proved for any
+schedule whose passes meet the contract and x86-64's `Opt.X64Keeps`
+(docs/design/OPT.md, section 2.4).
 Totality is stated for unit tags satisfying `Opts.TagOk` (a premise of `TotalStatement`: a plain label starting
 with a letter or `_`, not `__vcc_…`); the driver chooses them from the
 file's stem with the hash of the resolved path appended, sanitized as
@@ -639,62 +640,73 @@ structural comparison of `Ast.Program`).
      elaborates a compound literal of the structure's type as the list it
      holds (GNU, `compoundAsList?`), and `struct S s = (struct S){1, (s.a
      = 9, 2)};` gives `s.a == 1` in C17 (the literal is its own object,
-     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps (GCC gives 9 too). Main
-     refused these too. Lifting it needs the frontend to keep the
+     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps with the second value
+     evaluated in place (GCC gives 9 too), 1 with it evaluated early
+     (`Step.initEarly`). Main
+     refused these two, whose write is in a later value; it accepted the
+     first-value spelling `struct S { int x, y; } s = {(s.y = 9, 1), 2};`,
+     which its hoisting check did not look at, and which this check
+     refuses, a deliberate narrowing (C17 6.5.17p2, 6.7.9p19). Lifting it needs the frontend to keep the
      literal's origin in the steps, and then the rules below for
      structures.
-  2. *A read of a subobject no earlier step stored*, in an array of
-     scalars: `{a[1], 1}`, `{1, a[1]}` and a variable index (`{1, a[i]}`,
-     which may be `a[1]`) are refused; `int a[2] = {1, a[0]};` is
-     accepted. The stored paths the check keeps are those of earlier
-     `.store` steps only, and a variable index is not resolved, so the
-     refusal is wider than an indeterminate read: in `{[1] = a[0]}` the
-     pinned frontend's zero step for `a[0]` comes first and the read
-     gives 0 in the steps (C17 6.7.9p19 does not fix when the implicit
-     zero is made relative to the evaluation, 6.7.9p23), and `{1, a[i]}`
-     with `i == 0` reads the stored 1. Where no step has stored the
-     subobject, and no earlier value has written it (`{(a[2] = 9, 1),
-     a[2], 3}` reads 9, refused for the read after a write), the read is
-     of an indeterminate value (no prefill for an
-     array of scalars, `Step.initS`; a structure would read the
-     prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
-     possibly unspecified value). Lifting it needs three things: the
-     intake relying on the indeterminate-value rules (`c17-147`) for a
-     read before any step, and for structures a prefill that keeps the
-     indeterminate bytes of the subobjects the initialiser stores; the
-     zero and string steps among the stored paths, under the zero-or-string-step refusal of the entry above (their place relative to the value need not
-     be GCC's); and, for a variable index, a proof that it selects a
-     stored element. A value that reads another object and only compares
-     the object's address (`{1, n + (a != 0)}`) is refused too: the
-     whole value is not pure, and `Expr.selfUsesStored` takes no address
-     of the object as a use; lifting it means recognising an address
-     test that publishes nothing inside an otherwise impure value. Passing the object's address on (`{1,
-     f(&a[1])}`) is refused too, and needs more than that: the callee may
-     write through the pointer, and `int a[12] = {1, put(&a[2]), 0, ...};`
-     with `put` storing 9 gives 9 under the pinned GCC (which zeroes the
-     array first and makes no store of the 0) and 0 in list order, so its
-     lift needs the escape analysis of refusal 4 and the store agreement
-     of refusal 3 as well. A read of a stored element is also refused
-     inside an expression form `Expr.selfUsesStored` does not descend
-     through: a call's argument passed by value (`int a[2] = {1,
-     id(a[0])};`, which publishes no address) and pointer arithmetic
-     (`int *a[2] = {&n, a[0] + 1};`, one past `n`, 6.5.6p7-p8). Those
-     verdicts are conservative; lifting them needs `selfUsesStored` to
-     look through those forms (a call by value only for its non-pointer
-     arguments, the call itself being checked as for any value), not
-     the indeterminate-value rules. So is a constant index the path
-     recognizer (`Slice.Expr.selfPath?`) does not take, which wants a
-     literal index node under a dereference the frontend marks as a
-     subscript: `{1, a[(int)0]}`, `{1, a[1 - 1]}` and `{1, *(a + 0)}`
-     are refused, `{1, a[0]}` and `{1, 0[a]}` accepted, for reads and
-     assignment destinations alike; lifting that needs a value-preserving
+  2. *A read of the object*, in an array of scalars: every value naming
+     the object that reads it is refused, `{a[1], 1}`, `{1, a[1]}`, a
+     variable index (`{1, a[i]}`) and `int a[2] = {1, a[0]};` alike. The
+     semantics evaluates an initialiser's values in any order, each just
+     before its store or earlier (`Step.initEarly`, C17 6.7.9p23; since
+     lvcc #688; a value with the implicit conversion as if by assignment,
+     `convAtWrite`, only as the head step), so even a read of an element
+     an earlier step stores may come before that store in an unconverted
+     value (the test is syntactic, so `long a[2] = {1L, a[0] != 0};`,
+     whose converted value is evaluated after the store of `1L`, is
+     refused too), and before its store an element holds an
+     indeterminate value (no prefill for an array of scalars,
+     `Step.initS`, unless another value's write stored it; a structure
+     would read the prefill's 0, unless another value's write changed it,
+     `Step.initAgg`, where C17 has an indeterminate, possibly unspecified
+     value), whose use the semantics makes undefined where C17 gives an
+     unspecified value for a multi-byte integer element (`c17-147`:
+     copying it into another element is defined, a later use needing its
+     value, such as returning it, is not; a character element's read
+     picks a byte instead, defined, and is refused all the same). The pinned frontend and GCC 11.5 at
+     `-O0` evaluate `{1, a[0]}`'s `a[0]` after the store of 1 and give 1.
+     Main refused it as well, for the frontend's hoisting of the value
+     before every store (`Slice.checkHoisted`, retired with lean-c-frontend's
+     decision 56). Lifting it needs the intake relying on the
+     indeterminate-value rules once `c17-147` is lifted (#574), and for
+     structures a prefill that keeps the indeterminate bytes of the
+     subobjects the initialiser stores; or a proof that the read comes
+     after the store in every execution the semantics has. Where a write
+     sequenced before the read has written the subobject, in an earlier
+     value or in the same one (`{(a[2] = 9, 1), a[2], 3}` reads 9 when
+     each value is evaluated in place, as in GCC, and may read `a[2]`
+     before the write; `{(a[1] = 9, a[1]), 3}` reads 9 in every order,
+     the comma sequencing the read, 6.5.17p2), the refusal stands too (the first for a read
+     after an earlier value's write, the second for the read). A value
+     that reads another object and only compares the object's address
+     (`{1, n + (a != 0)}`) is refused too: the whole value is not pure,
+     and `Expr.selfUsesStored` takes no address of the object as a use;
+     lifting it means recognising an address test that publishes nothing
+     inside an otherwise impure value. Passing the object's address on
+     (`{1, f(&a[1])}`) is refused too, and needs more than that: the
+     callee may write through the pointer, and `int a[12] = {1,
+     put(&a[2]), 0, ...};` with `put` storing 9 gives 9 under the pinned
+     GCC (which zeroes the array first and makes no store of the 0) and 0
+     in list order, so its lift needs the escape analysis of refusal 4
+     and the store agreement of refusal 3 as well. A write's destination
+     must be a constant path the path recognizer
+     (`Slice.Expr.selfPath?`) takes, a nonnegative index that elaborates
+     to an integer constant node under a dereference the frontend marks
+     as a subscript: `{1, (a[(int)0] = 9, 2)}`, `{1, (a[1 - 1] = 9, 2)}`
+     and `{1, (*(a + 0) = 9, 2)}` are refused, `{1, (a[0] = 9, 2)}` and
+     `{1, (0[a] = 9, 2)}` accepted; lifting that needs a value-preserving
      recognition of constant indices and of the dereference spelling
      (6.5.2.1p2).
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
-     steps stored or ones a later step stores a value into that
+     `.store` steps stored (a string step's bytes do not count) or ones a later step stores a value into that
      elaborates to a nonzero integer constant with no conversion node
-     (an `.intConst`: a literal, an enumeration constant, a `_Generic`
+     (an `.intConst`, for example a literal, an enumeration constant, a folded `__builtin_constant_p`, a `_Generic`
      selecting one; `3U` into an `int` element does not count, though
      its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
      since GCC at `-O0` zeroes a large array first and leaves out its
@@ -713,28 +725,37 @@ structural comparison of `Ast.Program`).
      case.
   4. *A value naming the object that may read or modify an object, after
      a stored value naming it that reads nothing, or after a write*
-     (`dirty`): a value reads or writes, not both (`{1, (a[0] = 9,
-     a[0])}`), and after any stored value naming the object that reads
-     nothing (an address, `{a, a[0]}`, and conservatively a value computed
-     from one, `{a != 0, 1, a[0]}`) or after a write, a later value naming
-     the object must itself read nothing (`{1, (a[0] = 9, 2), a[0]}` and
-     `{1, (a[0] = 9, 2), (a[1] = 5, 3)}` are refused, though list order
-     fixes their values; `{1, (a[0] = 9, 2), a != 0}` is accepted), since the slice tracks neither pointers stored in the
+     (`dirty`): after any stored value naming the object that reads
+     nothing (an address, `void *a[2] = {a, (a[0] = 0, (void *)0)};`, and
+     conservatively a value computed from one, `{a != 0, (a[0] = 9, 2)}`)
+     or after a write, a later value naming the object must itself read
+     nothing (`{1, (a[0] = 9, 2), (a[1] = 5, 3)}` is refused; `{1, (a[0]
+     = 9, 2), a != 0}` is accepted), since the slice tracks neither pointers stored in the
      object nor which bytes a write to a union member leaves unspecified
-     (6.2.6.1p7). Lifting it needs that tracking.
+     (6.2.6.1p7). Lifting it for values that read nothing of the object
+     and only write known scalar elements, as in `{1, (a[0] = 9, 2),
+     (a[1] = 5, 3)}` (no pointer stored, no union), needs an argument that
+     the writes' orders the semantics has agree with GCC's; lifting it for
+     pointer-mediated reads or overlapping union accesses needs that
+     tracking.
   A whole-object store (a scalar's initialiser, `int x = x + 1;`) is not
   checked: it has no prefill.
 * **GNU range designators whose value reads an object**
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
-  a range's value in a `__range.N` temporary when it reads an object, not
+  a range's value, in a function's body (at file scope it makes none), in
+  a `__range.N` temporary when it reads an object, not
   only when it has side effects, both by a syntactic test (an lvalue
-  conversion anywhere in it, an unevaluated operand included:
+  conversion among the operands the frontend's traversal keeps, both arms
+  of a conditional included, a fixed-size `sizeof` operand or an
+  unselected `_Generic` association not:
   `[0 ... 1] = 1 ? 7 : n, [1] = 2` gets a temporary, refused, though its
   one surviving store reads nothing, C17 6.5.15p4; lifting that is the
   frontend's, testing only evaluated operands): the first surviving store of each
-  such leaf assigns its temporary and the leaf's later stores read it, so the value is evaluated
-  at most once. It does so only for a range of more than one element
+  such leaf assigns its temporary and the leaf's later stores read it, so each such leaf is evaluated
+  at most once, while the value's other expression leaves are still
+  repeated at each element (`[0 ... 1] = {n++, (int *)16}` holds `n++`
+  and repeats the cast). It does so only for a range of more than one element
   (`[0 ... 0] = n` is one store, accepted), with one temporary for each
   such expression leaf of the range's value (`[0 ... 1] = {n, m}` gets
   two, each refused; `[0 ... 1] = s` with a structure `s` gets one of the
@@ -749,10 +770,15 @@ structural comparison of `Ast.Program`).
   refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
   replicated reads (`checkReplicated`), is refused for the temporary too
   (`tests/lean/IntakeTests.lean`, the range guards). A range with no
-  temporary repeats each leaf of its value at each element (an
-  expression as a store, a string as a string step, `{}` as a zero
-  step); the intake accepts the repeated expression stores only when
-  every evaluation gives one value (`Slice.checkReplicated`, for an
+  temporary repeats each leaf of its value at each element (and one with
+  a temporary repeats its other leaves), in an
+  automatic object's steps (an expression as a store, a string as a
+  string step, `{}` as a zero step; a static object's range is in its
+  typed initialiser and flattened data); the intake accepts the repeated expression stores only when
+  every defined evaluation gives one value within an execution, with
+  the choices already made in it (`[0 ... 2] = 1 / 0` is
+  accepted: the check does not show an evaluation defined;
+  `Slice.checkReplicated`, for an
   automatic object; a static one's typed initialiser is checked
   recursively, `Slice.checkStaticInit`, and its flattened values by
   `Slice.checkGlobal`, so `unsigned long p[2] = {[0 ... 1] = (unsigned
@@ -789,14 +815,27 @@ structural comparison of `Ast.Program`).
   intake recognising) a temporary nothing accesses; the same holds for a
   range whose stores the overrides all drop (`struct P a[2] = {[0 ... 1]
   = s, [0] = {3}, [1] = {4}};`, refused for its temporary alone, which
-  gets no `slice.init` advice). That is a smaller lift than a live
+  gets no `slice.init` advice). Removing an unused temporary suffices
+  only when the initialiser was erased or every store of the range was
+  replaced; a partial override of a braced range's elements also needs the
+  surviving values and effects shown to agree with GCC, or the recorded
+  divergence (C-SEMANTICS, *Known imprecisions*) carried into the
+  admitted programs: with `struct P { int x, y; }`, `{[0 ... 1] =
+  {bump(), 7}, [0].x = 2, [1].x = 3}` has a dead temporary, yet its steps
+  store 7 into both `y` members, which GCC 11.5 at `-O0` leaves zero, and
+  `{[0 ... 1] = {bump(), 7}, [0].y = 5, [1] = {3, 4}}` has a live one
+  whose steps call `bump()`, which GCC does not (each gets exactly one
+  `slice.range`). That is a smaller lift than a live
   temporary's: lifting the refusal of a temporary that is accessed means
   admitting it: its assignment in the first surviving store and its
   reads in the later ones, with the temporary named by nothing else, and
   for a structure-valued range the whole-structure assignment and reads
   as well; lifting the
-  second needs the replicated value shared, or shown to have one
-  result.
+  second needs the replicated value shared, or shown safe to repeat:
+  one result, and the same definedness, effects and observable state and
+  future behaviour as a single evaluation (not equal memory records: a
+  repeated pointer comparison records an equal constraint twice; a direct AST client's `(ticks++, 7)` has one result but
+  increments twice).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a source-path driver refusal outside `compileUnit`, which

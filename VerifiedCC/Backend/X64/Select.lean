@@ -14,7 +14,8 @@ docs/design/COMPILER-ARCH.md, *Instruction selection*; docs/design/SSA.md,
 section 6. A total function with no error type: every operation of
 `Cfg` at every type is lowered by a rule (`Backend/X64/Rules.lean`), a
 baseline rule of the table (`Rules.baselineFor`, by its signature) or a
-fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators), so
+fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators,
+volatile accesses), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
@@ -231,10 +232,13 @@ def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat 
   | .fixed _ => ([], k)
 
 /-- The tile of an instruction from scratch index `k`, and the next free
-index: a call by its fixed rule, any other instruction by its rule. -/
+index: a call or a volatile access by its fixed rule, any other
+instruction by its rule. -/
 def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
   | .call dst (.direct f) sig args, k => (fixedFor (.callDirect sig.ret)).lower (ET opt) (dst, f, args) k
   | .call dst (.indirect p) sig args, k => (fixedFor (.callInd sig.ret)).lower (ET opt) (dst, p, args) k
+  | .vload (t := t) x p _ _, k => (fixedFor (.vload t)).lower (ET opt) (x, p) k
+  | .vstore (t := t) p v _, k => (fixedFor (.vstore t)).lower (ET opt) (p, v) k
   | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
@@ -279,6 +283,18 @@ theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr)
         [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := rfl
 
+theorem selInstr_vload (opt : List Rule) {t : Sty} (x : Temp t) (p : Expr .ptr) (al : Nat) (q : LoadKind)
+    (k : Nat) :
+    selInstr opt (.vload x p al q) k =
+      ((selAddr (ET opt) p k).1 ++ [.vload (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1],
+        (selAddr (ET opt) p k).2.2) := rfl
+
+theorem selInstr_vstore (opt : List Rule) {t : Sty} (p : Expr .ptr) (v : Expr t) (al : Nat) (k : Nat) :
+    selInstr opt (.vstore p v al) k =
+      ((selAddr (ET opt) p k).1 ++ (ET opt t v (selAddr (ET opt) p k).2.2).1 ++
+        [.vstore (Mx.width t) (selAddr (ET opt) p k).2.1 (ET opt t v (selAddr (ET opt) p k).2.2).2.1],
+        (ET opt t v (selAddr (ET opt) p k).2.2).2.2) := rfl
+
 theorem selTerm_jump (opt : List Rule) (e : Cfg.Edge) (k : Nat) :
     selTerm opt (.jump e) k = ((selEdge (ET opt) e k).1, .jmp (selEdge (ET opt) e k).2.1) := rfl
 
@@ -303,11 +319,13 @@ theorem selInst_free (opt : List Rule) (ss : List SlotId) (k : Nat) : selInst op
 
 theorem selInst_op (opt : List Rule) (i : IR.Instr) (k : Nat) : selInst opt (.op i) k = selInstr opt i k := rfl
 
-/-- Any instruction other than a call is tiled by its rule. -/
-theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (k : Nat) :
-    selInstr opt i k = tileInstr opt i k := by
+/-- Any instruction other than a call or a volatile access is tiled by
+its rule. -/
+theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
+    (hv : Cfg.isVol i = false) (k : Nat) : selInstr opt i k = tileInstr opt i k := by
   cases i with
   | call => exact absurd rfl (hi _ _ _ _)
+  | vload | vstore => cases hv
   | _ => rfl
 
 theorem selBody_nil (opt : List Rule) (k : Nat) : selBody opt [] k = ([], k) := rfl
@@ -469,11 +487,114 @@ def entryBlock (f : Cfg.Func) : Mx.Block :=
     body := zeroTemps f ++ paramStores f,
     term := .jmp { target := f.entry, args := [] } }
 
+/-! ### Positions (M11 D1b1)
+
+The positions of the selected code (`Mx.Func.pos`, `IR/Pos.lean`): each
+instruction of a `Cfg` instruction's tile has that instruction's
+position, and the instructions and terminator of a terminator's tile the
+terminator's. The tiles are those of `selBlocks`: the same rules, from
+the same scratch index (`selPosBody_length`, `selPosBlocks_shape`). The new entry block (the
+prologue: `zeroTemps`, `paramStores`) has no position. -/
+
+/-- The positions of `selBody opt is k`, from the positions `ps` of `is`. -/
+def selPosBody (opt : List Rule) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat
+  | [], _, k => ([], k)
+  | i :: is, ps, k =>
+    let r := selInst opt i k
+    let t := selPosBody opt is ps.tail r.2
+    (List.replicate r.1.length ps.head?.join ++ t.1, t.2)
+
+theorem selPosBody_length (opt : List Rule) : ∀ (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat),
+    (selPosBody opt is ps k).1.length = (selBody opt is k).1.length ∧ (selPosBody opt is ps k).2 = (selBody opt is k).2
+  | [], _, _ => ⟨rfl, rfl⟩
+  | i :: is, ps, k => by
+    obtain ⟨h1, h2⟩ := selPosBody_length opt is ps.tail (selInst opt i k).2
+    simp only [selPosBody, selBody_cons, List.length_append, List.length_replicate, h1, h2]
+    all_goals constructor <;> first | rfl | trivial
+
+/-- `selPosBody` with an accumulator (as `selBodyTR`). -/
+def selPosBodyTR (opt : List Rule) :
+    List Cfg.Inst → List (Option LinePos) → Nat → Array (Option LinePos) → List (Option LinePos) × Nat
+  | [], _, k, acc => (acc.toList, k)
+  | i :: is, ps, k, acc =>
+    let r := selInst opt i k
+    selPosBodyTR opt is ps.tail r.2 (acc ++ Array.replicate r.1.length ps.head?.join)
+
+theorem selPosBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat)
+    (acc : Array (Option LinePos)) :
+    selPosBodyTR opt is ps k acc = (acc.toList ++ (selPosBody opt is ps k).1, (selPosBody opt is ps k).2) := by
+  induction is generalizing ps k acc with
+  | nil => simp [selPosBodyTR, selPosBody]
+  | cons i is ih => simp [selPosBodyTR, selPosBody, ih]
+
+def selPosBodyImpl (opt : List Rule) (is : List Cfg.Inst) (ps : List (Option LinePos)) (k : Nat) :
+    List (Option LinePos) × Nat := selPosBodyTR opt is ps k #[]
+
+/-- The compiled code runs `selPosBodyTR`. -/
+@[csimp] theorem selPosBody_eq_selPosBodyImpl : @selPosBody = @selPosBodyImpl := by
+  funext opt is ps k
+  simp [selPosBodyImpl, selPosBodyTR_eq]
+
+/-- The positions of `selBlock opt b k`, from those of `b`'s body, `bp`,
+and terminator, `tp`, with the next scratch index. -/
+def selPosBlock (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos) (k : Nat) :
+    BlockPos × Nat :=
+  let bk := selPosBody opt b.body bp k
+  let tk := selTermK opt b.term bk.2
+  ({ body := bk.1 ++ List.replicate tk.1.1.length tp, term := tp }, tk.2)
+
+theorem selPosBlock_length (opt : List Rule) (b : Cfg.Block) (bp : List (Option LinePos)) (tp : Option LinePos)
+    (k : Nat) : (selPosBlock opt b bp tp k).1.body.length = (selBlock opt b k).1.body.length ∧
+      (selPosBlock opt b bp tp k).2 = (selBlock opt b k).2 := by
+  obtain ⟨h1, h2⟩ := selPosBody_length opt b.body bp k
+  simp only [selPosBlock, selBlock, List.length_append, List.length_replicate, h1, h2]
+  all_goals constructor <;> first | rfl | trivial
+
+/-- The positions of `selBlocks opt bs k`, from the table `t` of `bs`. -/
+def selPosBlocks (opt : List Rule) (t : PosIndex) : List (IR.Label × Cfg.Block) → Nat → PosTable
+  | [], _ => []
+  | (l, b) :: bs, k =>
+    let r := selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k
+    (l, r.1) :: selPosBlocks opt t bs r.2
+
+/-- **The table has the selected blocks' shape**: one entry per block, in
+order, with as many body positions as the block has instructions. -/
+theorem selPosBlocks_shape (opt : List Rule) (t : PosIndex) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
+    (selPosBlocks opt t bs k).map (fun lb => (lb.1, lb.2.body.length)) =
+      (selBlocks opt bs k).map (fun lb => (lb.1, lb.2.body.length))
+  | [], _ => rfl
+  | (l, b) :: bs, k => by
+    obtain ⟨h1, h2⟩ := selPosBlock_length opt b (t.bodyOf l b.body.length) (t.termOf l) k
+    simp only [selPosBlocks, selBlocks, List.map_cons, h1, h2, selPosBlocks_shape opt t bs]
+
+/-- `selPosBlocks` with an accumulator (as `selBlocksTR`). -/
+def selPosBlocksTR (opt : List Rule) (t : PosIndex) :
+    List (IR.Label × Cfg.Block) → Nat → Array (IR.Label × BlockPos) → PosTable
+  | [], _, acc => acc.toList
+  | (l, b) :: bs, k, acc =>
+    let r := selPosBlock opt b (t.bodyOf l b.body.length) (t.termOf l) k
+    selPosBlocksTR opt t bs r.2 (acc.push (l, r.1))
+
+theorem selPosBlocksTR_eq (opt : List Rule) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
+    (acc : Array (IR.Label × BlockPos)) : selPosBlocksTR opt t bs k acc = acc.toList ++ selPosBlocks opt t bs k := by
+  induction bs generalizing k acc with
+  | nil => simp [selPosBlocksTR, selPosBlocks]
+  | cons lb bs ih => obtain ⟨l, b⟩ := lb; simp [selPosBlocksTR, selPosBlocks, ih]
+
+def selPosBlocksImpl (opt : List Rule) (t : PosIndex) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : PosTable :=
+  selPosBlocksTR opt t bs k #[]
+
+/-- The compiled code runs `selPosBlocksTR`. -/
+@[csimp] theorem selPosBlocks_eq_selPosBlocksImpl : @selPosBlocks = @selPosBlocksImpl := by
+  funext opt t bs k
+  simp [selPosBlocksImpl, selPosBlocksTR_eq]
+
 def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0 }
+    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0,
+    pos := selPosBlocks opt f.pos.index f.blocks 0, declPos := f.declPos }
 
 end Select
 
@@ -483,8 +604,7 @@ any list of sound optional rules) only for a unit with both of
 well-formedness: every edge to a block of the function, with its arity,
 the entry block, declared slots, parameters matching the signature) and
 `ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
-declared slots, and `FuncExtra`, which includes `funcFltFree`: no
-floating operation, and no floating type where the ABI would pass it). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+declared slots, and `FuncExtra`). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
 pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
 refuses a unit without `ShapeExtra` (`checkLinearised`) before
 selecting. Called directly on a unit without either, `selectWith` may give

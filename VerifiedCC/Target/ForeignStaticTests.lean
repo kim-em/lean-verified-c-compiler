@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Proof.CStep.Mem
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -32,11 +33,12 @@ at 4096:
   `unannounced_envBad`: under it, the return without the announcement is
   a contract violation of the environment (`envWrong`), not undefined
   behaviour of the units;
-* target: `announce_target`: the same operations are a listed operation
-  sequence of the target's environment (`Open.Ops`) over the loaded bytes
-  `7, 0, 0, 0` outside the read-only data, recording the allocation and
-  leaving every byte as it was: the real execution, with these operations
-  as its trace, is a target behaviour.
+* target: `announce_target`, a test of the target's memory-operation
+  relation: the same operations are a listed operation sequence of the
+  target's environment (`Open.Ops`) over the loaded bytes `7, 0, 0, 0`
+  outside the read-only data, recording the allocation and leaving every
+  byte as it was. It is not a target return step: those facts hold of a
+  machine state with no pending return as well.
 -/
 
 namespace VerifiedCC.Target.ForeignStaticTests
@@ -187,7 +189,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [] 0, .callIn 0x10 [] [] 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -208,7 +210,10 @@ call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
     (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
-  exact ⟨_, _, .extRet announce_allowed hops (.val (hofs _ _)) .here⟩
+  have hA : ∀ x, getSpec.area [.extCall "get" [] 0] x → getSpec.imageArea x :=
+    fun _ h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls, ActiveCall.next] at hc
+  exact ⟨_, _, .extRet announce_allowed (Proof.CStep.envOps_mono hA hops) (.val (hofs _ _)) .here
+    (by simp [RetBreach, activeCalls, ActiveCall.next])⟩
 
 /-- **Under `getSpec`, the unannounced return is the environment's
 violation**: the step exists, and every step on that response goes to
@@ -218,12 +223,12 @@ theorem unannounced_envBad (m : Mem) :
       ∀ s', Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
   refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
-  · simp [ContractOK, getFrame, getSpec, announceOps]
+  · simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf]
   · cases h with
-    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
+    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps, Mem.histView, histViewOf] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
-    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf] at hc
 
 /-! ### The target side -/
 

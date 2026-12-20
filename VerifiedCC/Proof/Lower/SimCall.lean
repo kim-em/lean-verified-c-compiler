@@ -27,7 +27,7 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   clause, which C checks at the calling unit's edition (the contracts
   see `Mem.sharedView`, without the `extDefs` only C's memory records). So
   `Lc`'s undefined call is C's (`C.Step.callUB`);
-* `call_reach`, the `call` of `StmtFacts`: an
+* `call_reach`, the calls of `stmtAt_reach`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
   (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
@@ -46,9 +46,6 @@ received types of the callee's parameters slice as the declared ones
 (`SF.defIncomingAt`, from `Slice.checkFunction` at the flag), and the
 units' calls have types with ABI values (`Progress.argList_noAbiAt`,
 `funType_noAbiAt`).
-
-`stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
-`call_reach` and the target's progress (`rel_progress`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -76,7 +73,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     (fty : FunType) (vp : C.Val) (vs : List C.Val) (fps : List C.Footprint) : Prop :=
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
-    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std (C.Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView ∧
+    C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre (L.profile a.unit).std (C.Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView ∧
     C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
@@ -211,7 +208,7 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   rw [hm.blocks, hb'] at hb; cases hb
   exact ⟨rfl, hk⟩
 
-/-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`). -/
+/-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
 theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
@@ -243,7 +240,9 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
   cases h with
   | instr hi => cases hi
-  | instrUB hc _ => simp [Cfg.isCall] at hc
+  | instrUB hc _ _ => simp [Cfg.isCall] at hc
+  | vol hv => cases hv
+  | volUB hv => cases hv
   | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hinfo) hno
   | call hcall => ?_
   cases hcall with
@@ -283,7 +282,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       rw [← hm₁.eq_withExt] at hta'
       -- The precondition sees the memory after sharing, at the placement this
       -- call chose: where it fails there, C's call is undefined (`callPreUB`).
-      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog log)
+      by_cases hpre : (E.contract symL).pre ((srcL ps).profile a.unit).std (C.Event.eraseLog ((m₂L.withExt m₁.extDefs).histView log))
           (vs.map (m₂L.withExt m₁.extDefs).argView) (m₂L.withExt m₁.extDefs).sharedView
       case neg =>
         exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callPreUB (L := srcL ps) (E := E) (log := log)
@@ -302,20 +301,5 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
-
-/-- **`StmtFacts`, from the steps at statements**: the calls are
-`call_reach`, the progress `rel_progress`. -/
-theorem stmtFacts_of (F : ExprFacts)
-    (hstmt : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
-      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t') :
-    StmtFacts F where
-  stmt := hstmt
-  call := by
-    intro ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
-    exact call_reach hS hms hinv hR h
-  progress := by
-    intro ps us _ hS E i t s h hf
-    exact rel_progress F hS h hf
 
 end VerifiedCC.Proof.Lower
