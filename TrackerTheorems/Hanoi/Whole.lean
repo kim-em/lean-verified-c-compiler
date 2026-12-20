@@ -310,6 +310,7 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨name, hname, rfl, rfl, -⟩ := objDefs_cases o hs hd
     rw [objSize_static o name hname] at hn; cases hn
     exact ⟨_, initBytes_static o name hname, by simp⟩
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 end
 
