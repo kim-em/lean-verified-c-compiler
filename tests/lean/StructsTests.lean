@@ -668,6 +668,12 @@ theorem link_common_vol_alone :
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2
 
+-- Different common alignments are reported as such in either order (the
+-- smaller first fails `alignDef` before the commons check).
+#guard [[C.SemTestsCommon.gc, C.SemTestsCommon.gc16], [C.SemTestsCommon.gc16, C.SemTestsCommon.gc]].all fun gs =>
+  (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf (gs.map fun g =>
+    C.SemTestsLinkAttrs.unitOf #[g] #[]))).getD "").splitOn "differ in alignment").length == 2
+
 -- So is a disagreement on `_Thread_local` (a third unit's thread-local
 -- declaration of `c`).
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[],

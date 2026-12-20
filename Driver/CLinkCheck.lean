@@ -1245,6 +1245,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
         else
           s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+      -- Different common alignments fail `alignDef` (in `symOKPre`) when
+      -- the smaller one is first: say so in either order.
+      else if !commonsBaseB L s then
+        s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

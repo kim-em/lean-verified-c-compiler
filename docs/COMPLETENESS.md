@@ -300,7 +300,9 @@ or more common definitions, it computes them, once per definition, to
 compare each with the first, only when no definition has a volatile part at any depth (a walk of the composites the type
 holds, each once), where they are empty and no range is built per array
 element, and otherwise refuses the link, with a
-diagnostic naming #979 (`link_commons_vol`, `link_commons_big` in
+diagnostic naming #979 when that is the reason reported (a
+`_Thread_local` disagreement, or a difference in alignment, initialiser
+or size, is reported first; `link_commons_vol`, `link_commons_big` in
 `tests/lean/StructsTests.lean`). This is a limit of the check, not of
 the semantics: the check's `true` answer is the one proved, and the
 links it refuses, such as two common `volatile int c;` (one alone is
