@@ -2900,9 +2900,10 @@ def CType.boolHeld : CType → Bool
   | _ => false
 
 mutual
-/-- The type holds a type the semantics does not model at any depth
-through pointers, arrays and function types: a complex or atomic type
-(the semantics has no values of either: a restriction). -/
+/-- The type holds a type the slice does not admit at any depth
+through pointers, arrays and function types: a complex or atomic type.
+The semantics has rules for both (`Complex.lean`, `Atomic.lean`); the
+slice refuses them until the compiler supports them: a restriction. -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -3511,8 +3512,12 @@ member naming an enumerated type, or holding a complex or atomic type
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
-type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
-but not of those reached through a pointer member. An unused declaration's type
+type with its compatible integer type too, 6.7.2.2p4), so the comparison
+is not what this keeps out: the semantics has no load of an enumerated
+member object, and the slice admits no complex or atomic type until the
+compiler supports them (`CType.unmodelled`). `memberOk` keeps these
+members out of the entries held by value but not of those reached
+through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
