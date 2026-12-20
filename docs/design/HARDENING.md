@@ -963,7 +963,8 @@ design note before its first PR*.
   2. each is followed by a touch of the new `%rsp`, the final partial
      step included, before any further downward adjustment;
   3. every restore of `%rsp` (a VLA's release, a dynamic epilogue)
-     moves it upward, within the stack.
+     moves it upward or leaves it unchanged, never down without the
+     probing sequence (coordinator ruling, 20 Dec: "never downward").
 
   A later C error cannot undo a probe that has already run, so with
   valid entry and stack premises this is PLAN's "the probes provably
@@ -1015,21 +1016,19 @@ design note before its first PR*.
     Tests: a release ending two VLAs (one page and two pages, three
     steps), and a return with live VLAs above an earlier `alloca`.
 
-  **The upper bound (clause 3's "within the stack") is not settled by
-  this state-local argument.** An `add` from near `top` leaves `%rsp`
-  above it. `RspSafe` allows that, and `StackFrontier`, which checks
-  only the lower frontier, does not see it. The open machine's `callIn`
-  may also enter any compiled address (`OurCode`). S1b2's static
-  guarantee has the same scope for the static epilogue's `add`. The
-  upper bound for every executed restore, the static tail of a dynamic
-  epilogue included, needs a linked-execution proof, which does not
-  exist yet. So S2b lifts `CUnit.dynAllocGate` only once all three
-  clauses are proved, and the page steps and the gate stay until then.
-  Whether clause 3 asks the upper bound of a corrupted execution, which
-  S1b2 does not prove of static code either, is raised with the
-  coordinator. Tests: the corrupted-count regression asserts the
-  upward move and reports the upper bound as unclaimed, and a callback
-  entry at a compiled restore pins the `callIn` boundary.
+  **Upward overshoot is outside the claim.** A corrupted mark or anchor
+  can make a release overshoot `top` upward (an `add` from near `top`
+  leaves `%rsp` above it, which `RspSafe` allows and `StackFrontier`,
+  checking only the lower frontier, does not see). That cannot skip the
+  guard, so clause 3 does not exclude it. Such a corruption is undefined
+  behaviour at the source, and the stack premise does not protect
+  against it, so S2b claims nothing about it, matching S1b2's scope for
+  the static epilogue's `add`. An upper bound for every executed
+  restore would need a linked-execution proof; it is a P3 follow-up
+  (#917), not on S2b's path. Tests: the corrupted-mark regression
+  asserts the upward move, and a callback entry at a compiled restore
+  (the open machine's `callIn` may enter any compiled address,
+  `OurCode`) pins that the move is still upward.
 
   The anchor's `mov %rbp, %rsp` and the release's `mov` of a mark into
   `%rsp` then do not occur in protected code. The anchor stays for
@@ -1117,8 +1116,7 @@ design note before its first PR*.
     the later of S2b and 7c, as the 7a row specifies);
   - the gate's refusal of a dynamic unit under the flag before S2b.
 
-  Once all three clauses are proved, the upper bound included (above),
-  `CUnit.dynAllocGate` lifts for protected dynamic units. A corrupted
+  Once S2b is proved, `CUnit.dynAllocGate` lifts for protected dynamic units. A corrupted
   mark can only make a release go further upward, never skip the guard
   page downward.
 
@@ -1769,7 +1767,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b, with its page-step sequences and the reservation policy, relaxes both premises to "protected, or no dynamic allocation" and lifts the refusal once all three clauses are proved (the upper bound needing a linked-execution proof); in a link with an unprotected dynamic unit it covers the other sections only; until then every unit with a dynamic allocation stays refused under the flag; dynamic reservations under the flag become page-granular (an estimate until measured on the VLA corpus) |
+| `-fstack-clash-protection` | accepted, the guarantee (S1b2); no code change; recorded in both unit notes and the AST record and reconstructed on replay, and a unit with a dynamic allocation refused under it by a driver gate every path re-runs (milestone 9's 7a; vacuous for every compiled body, as the profile, the intake and the frontend refuse every dynamic allocation in them; #880's `sharedFunctions` case aside, frozen or in a supplied AST record) | From milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, `compileObj_stackProbed` and `Main.StackFrontierStatement` carry the no-dynamic-allocation premise (`¬ hasDynAlloc`), and `emit_stackProbed` a no-dynamic-frame premise on the `Mx.Unit`, connected through lowering; S2b, with its page-step sequences and the reservation policy, relaxes both premises to "protected, or no dynamic allocation" and lifts the refusal once S2b is proved (an upward overshoot from a corrupted mark is outside the claim); in a link with an unprotected dynamic unit it covers the other sections only; until then every unit with a dynamic allocation stays refused under the flag; dynamic reservations under the flag become page-granular (an estimate until measured on the VLA corpus) |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |

@@ -1734,16 +1734,16 @@ regression at the raw boundary). The admission PR it names is
 S2b needs S1b2, S2a and 7b. Its guarantee is a machine-only property
 (Kim, ledger 173 E: a; coordinator ruling, 20 Dec): every executed
 downward `%rsp` adjustment is at most 4096 bytes and is followed by a
-touch of the new `%rsp`, and every restore moves `%rsp` upward within
-the stack, with no source qualifier. A restore from a saved mark or
+touch of the new `%rsp`, and every restore moves `%rsp` upward or
+leaves it unchanged, never downward, with no source qualifier. A restore from a saved mark or
 anchor (this note's releases and dynamic epilogues) cannot be proved
 upward once memory may be corrupted, so 7a's refusal stays for every
 unit with a dynamic allocation compiled with `-fstack-clash-protection`
 until S2b's page-step sequences (HARDENING.md §5, S2b; coordinator
 ruling, 20 Dec) make every protected dynamic reservation and release a
-state-local `StackProbed` form (the gate lifting once all three
-clauses are proved, the upper bound needing a linked-execution proof,
-HARDENING.md §5, S2b; a link with an unprotected dynamic unit is
+state-local `StackProbed` form (the gate lifting once S2b is proved;
+clause 3 is "never downward", an upward overshoot from a corrupted
+mark being outside the claim, HARDENING.md §5, S2b; a link with an unprotected dynamic unit is
 covered in its other sections only): under the flag each reservation is rounded up to
 whole pages and made by `sub $4096` steps, each followed by a probe,
 and each release by `add $4096` steps; the cost, page-granular
@@ -2063,9 +2063,9 @@ milestone 11 closes.
   (Kim, ledger 173 E: a; coordinator ruling, 20 Dec), with no source-UB
   qualifier; under `-fstack-clash-protection` S2b uses page-step
   sequences (coordinator ruling, 20 Dec), lifting 7a's refusal once
-  all three clauses are proved. Open: clause 3's upper bound, which the
-  state-local argument does not give (HARDENING.md §5, S2b), raised with
-  the coordinator. Open: the page-granularity cost, an estimate until measured on
+  S2b is proved; clause 3 is "never downward" (coordinator ruling, 20
+  Dec), an upward overshoot from a corrupted mark outside the claim, its
+  upper bound a P3 follow-up (#917). Open: the page-granularity cost, an estimate until measured on
   the VLA corpus once 7b runs.
 * **The indeterminate-bound inventory** (section 3.4, #574): the list
   of VLA spellings (a declarator, parameter or type-name bound, a value
