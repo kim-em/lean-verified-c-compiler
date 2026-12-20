@@ -199,9 +199,15 @@ contract of the function called, at that call.
 that refers to no composite has home unit 0, as `Libc.putchar` fixes it,
 and `ExtDefOK` compares that index exactly. A type that refers to a
 composite (`fputs`'s `FILE *`) has as home the first unit whose own
-tables give the function a prototyped type compatible with the
-contract's, with `FILE` the structure type of that unit's tables the
-type refers to. That is a fact the AST keeps; which header the
+tables give the function a prototyped type compatible with glibc's. The
+reference is not taken from a unit: the contract's type comes from
+`<stdio.h>` elaborated on its own, in the library's own type table
+(PLAN.md, *Contract libraries*), where `FILE` is `struct _IO_FILE`. A
+unit with `typedef struct stream FILE;` and matching declarations of
+`fputs` and `stdout` agrees with itself, but its `FILE` is a different
+tag, incompatible with glibc's (C17 6.2.7p1, 6.7.6.1p2), so it is no
+home and `WorldFits` refuses it; an incomplete `struct _IO_FILE` is the
+positive fixture. That compatibility is a fact the AST keeps; which header the
 declaration came through is not (`DeclProvenance` records the file, not
 the include chain), so it is not part of the rule. A unit with only a
 compatible non-prototype declaration does not count (C17 6.2.7,
@@ -223,7 +229,8 @@ of `S` of the right kind. The entry has exactly one definition, an
 exported function that is not variadic, inside the ABI relation's domain
 (`DefCovered`); `stdout` is an object that the units declare, do not
 define and use, with type `FILE *` (compatible with glibc's `extern FILE
-*stdout`, C17 6.2.7p2), so its extent is `sizeof (FILE *)`, 8 bytes.
+*stdout`, checked against the library's own elaboration of
+`<stdio.h>` as in section 3.1; C17 6.2.7p2), so its extent is `sizeof (FILE *)`, 8 bytes.
 The hosted start matches `main`'s definition: `.main` for `int
 main(void)`, `.argv rest` for `int main(int, char **)` (C17
 5.1.2.2.1p1). A world
@@ -242,15 +249,16 @@ def SymsAt (S : C.Linked) (W : World) (c₀ : C.State × List C.Event) (syms : S
 
 - **A world that does not fit fails the theorem.** So does a link that is
   not well formed: `(S os).WF` is the template's first conjunct. Units
-  with incompatible declarations of a symbol in the link's `syms` (one
-  used or defined) make `C.openInit` unsatisfiable (C17 6.2.7p2, 6.9p5),
+  with declarations of a symbol in the link's `syms` (one used or
+  defined) that are incompatible under `Linked.CompatTy` make `C.openInit` unsatisfiable (C17 6.2.7p2, 6.9p5),
   so the universal conjunct alone would be vacuous; `Realizable`, which
   needs an `openInit` witness, would also fail, but the explicit
   conjunct states the requirement directly. Declarations of a symbol
   nothing uses or defines are not in `syms`, and `Linked.WF`'s
   `sameObjType` and `sameFunType` do not see them: `extern int x;` and
   `extern float x;` with `x` unused is accepted, more defined than C17
-  (docs/C-SEMANTICS.md, c17-71). So the rejection fixture uses `x`.
+  (docs/C-SEMANTICS.md, c17-71). So the rejection fixture uses `x`, and
+  asserts that `WF` fails, directly.
   `Main.compile_safe` needs `WF` too, as fib's `machine_run` shows.
 - **A missing or misspelt name fails the theorem.** `WorldFits` is a
   conjunct of the C theorem, not a premise (section 3.3), and is proved
@@ -290,7 +298,9 @@ def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : 
 def MachineSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
   -- today's MachineSpecOf with `[(o, program)]` replaced by `os.zip units`,
   -- under `UnitOpts os units`, and `Common.env A` by
-  -- `envOf W (S os) (fun s => (Open.addrNat L s).getD 0) A`
+  -- `envOf W (S os) syms A`, `syms := fun s => (Open.addrNat L s).getD 0`;
+  -- and its witness `c₀` also satisfies `CallsOK (S os) W syms A c₀`:
+  -- `∃ c₀, ImageStart … c₀ ∧ CallsOK (S os) W syms A c₀ ∧ ∀ bt, …`
 ```
 
 `UnitOpts os units` holds when:
@@ -355,6 +365,17 @@ So each program's C-side derivation is proved from any startup memory
 with placement facts of that form, as fib's `reach_init` is. It gives
 both the C theorem and the corollary's premise (fib's `image_outcome`).
 No main theorem changes.
+
+`CallsOK` is carried to the machine side as well. The conditions it
+holds are what make some contracts sound for their use: `Libc.memcpyT`
+(section 4.8) relies on its no-pointer-fragment clause, and `printf`'s
+contract on its promoted-type clause (C17 7.21.6.1p9), and neither
+`Safe` nor the fact supplies them. A pinned `ImageStart` state need not
+be an `openInit` state, so the C theorem's `CallsOK` does not reach the
+corollary's witness. So the machine template states `CallsOK` for its
+witness `c₀` (above), proved by the same derivation from every
+`ImageStart` state. That is in `TrackerTheorems`, with no change to
+`Correctness.lean`.
 
 ### 3.4 How the corollary sees a contract
 
@@ -2299,7 +2320,9 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    (section 7). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
    and `BytesAt` `strlen` uses). Its `memcpy` is the tracker-only
-   `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract. About 500 lines of contracts,
+   `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract, with
+   `CallsOK`'s integer-source-byte clause and its split-verdict fixture
+   (refused by `CallsOK`, accepted by `memcpyT.pre`). About 500 lines of contracts,
    with `CallsOK`'s volatile clause for the memory functions' ranges, and
    1500 of tools. Then **listsort**,
    which also needs PR 7 (about 3000; it is recursive, with 20000 heap
