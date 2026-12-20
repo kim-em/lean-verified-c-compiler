@@ -356,6 +356,10 @@ structure Linked where
   vols : List (Label × VolAcc) := []
   /-- The candidate ranges the link keeps; see `Linked.relroKept`. -/
   relro : List (Nat × Nat)
+  /-- The link's profile (`link`'s `prof`, `LibLink.link_profile`): an
+  executable's loaded footprint holds its whole stack, a shared
+  object's only the 16 bytes below it (`Open.footprint`). -/
+  profile : Profile
 
 /-! ## Symbol resolution -/
 
@@ -886,7 +890,8 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
       envRet
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
-      relro := [] }
+      relro := []
+      profile := prof }
   let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -977,6 +982,7 @@ def Linked.single (code : Program) [l : Kraken.WellFormedLayout code] (externs :
   exported
   envRet
   relro := []
+  profile := .exe
 
 theorem int64_ofNat_toNat (x : Int64) : Int64.ofNat x.toBitVec.toNat = x := by
   apply Int64.toBitVec_inj.mp

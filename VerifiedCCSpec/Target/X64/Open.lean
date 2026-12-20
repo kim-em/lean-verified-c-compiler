@@ -876,10 +876,21 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s�
   volsFit : Open.volsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
-program occupies, from the link and the loader alone. The stack with the
-16 bytes below it (`[stackLo - 16, top)`: a modelled margin below the
-units' stack, which the environment may not allocate over while the
-units run on it), the `.text` hull (`Image.codeLo`,
+program occupies, from the link and the loader alone. For an
+executable, the stack with the 16 bytes below it (`[stackLo - 16,
+top)`: a modelled margin below the units' stack, which the environment
+may not allocate over while the units run on it); for a shared object
+(`Link.Linked.profile`), only the margin (`[stackLo - 16, stackLo)`): it
+runs on its caller's stack, whose objects the caller may announce. That
+leaves its frames to the block semantics: between calls into it, it has
+no live frame; while a call into it runs or waits on a call out, the
+frames it holds lie in the environment's area (`C.EnvSpec.area`), so an
+announcement over them is a bad operation and the response `envBad`
+(`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`), and a response that
+leaves one where the call's frames go is one too (`C.RetBreach`,
+`C.Mem.EnvMeets`). An executable's `main` is called by the startup
+code, a call in progress no trace records, so its stack stays here.
+Then the `.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
@@ -919,7 +930,7 @@ original's provenance, and the guarantee ends where a later use needs
 it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
-  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/

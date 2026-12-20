@@ -9287,7 +9287,7 @@ under the main statements' premise that `E.imageArea` covers the
 footprint, the announcement below is a bad operation
 (`EnvBadOps.allocBad`; restriction 8 (d)). Its absence from `L.symbols` is not enough for the
 announcement either: the announced span must lie wholly outside
-`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack and unit pieces,
+`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack (an executable's; a shared object's footprint has only the 16 bytes below it) and unit pieces,
 with the allocation's other guards (`Mem.EnvOps.alloc`) and, at the
 target, the bytes mapped and writable. The contract
 describes it as an *announcement*: the response that first hands out
@@ -12735,15 +12735,18 @@ justified*):
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (the image's, and since #645's PR C2a the
-   stack the calls in progress hold) is a contract violation, and the bridge
-   (`Bridge.Correct`, `ImageAreaOK`) asks the image's fixed area,
-   `E.imageArea`, to cover the whole stack (the trace's held ranges do
-   not count toward it), so a foreign function's automatic object that it shares with
-   the units (passing its address to a callback) ends the guarantee at
-   that allocation, although System V lets the environment use the
-   stack below the stack pointer. TODO: an area that follows the stack
-   pointer (the units' frames only), with the flat machine's `Owned` to
-   match.
+   stack the calls in progress hold) is a contract violation. For an
+   executable the main theorems' premise asks the image's fixed area,
+   `E.imageArea`, to cover the whole stack (`Open.footprint`), so a
+   foreign function's automatic object that it shares with the units
+   (passing its address to a callback) ends the guarantee at that
+   allocation, although System V lets the environment use the stack
+   below the stack pointer: `main`, called by the startup code, is a
+   call in progress no trace records, so no held range would keep its
+   frames. For a shared object (`Link.Profile.lib`, since #645's PR
+   C2b) the footprint keeps only the 16 bytes below the stack, and the
+   restriction is lifted: the caller may announce its own stack's
+   objects outside the ranges our calls in progress hold.
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a
@@ -15320,8 +15323,9 @@ refusal.
   theorems assume an environment that keeps its allocations out of our
   image: their premise `∀ x, Open.footprint L st (ifaceOf
   Target.x86_64_linux units) x → E.imageArea x` (`ifaceOf T units` in the
-  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: the stack with the 16
-  bytes below it, the `.text` hull, our pieces and the symbol table's
+  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: for an executable
+  the stack with the 16 bytes below it, for a shared object the 16 bytes
+  alone, the `.text` hull, our pieces and the symbol table's
   objects), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the

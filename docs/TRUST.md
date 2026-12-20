@@ -1489,9 +1489,15 @@ assumes of the other code in the process:
   check. So in a source
   execution of its own, say under `EnvSpec.any`, a different witness can
   change whether a response is a violation; the contracts still see the
-  erased events. The linked footprint still reserves the whole stack,
-  so on the executions the ABI relation matches these rules refuse
-  nothing more; a `lib` footprint without the stack is #645's PR C2b. `Event.callInUncovered` carries no
+  erased events. An executable's linked footprint reserves the whole
+  stack, so on its executions the ABI relation matches these rules
+  refuse nothing more. A shared object's (`Link.Linked.profile`,
+  #645's PR C2b) keeps only the 16 bytes below the stack: its caller
+  may announce its own stack's objects, and these rules keep them off
+  the frames of our calls in progress. A shared object has no live
+  frame between calls into it; during one, its frames lie in
+  `EnvSpec.area` while it runs or waits on a call out, where an
+  announcement is a bad operation. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
   violation, when its operations are admissible), and no later event
   follows it.

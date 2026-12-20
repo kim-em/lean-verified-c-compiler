@@ -366,25 +366,22 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
     (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
 
-/-- The bytes the bridge owns under the layout outside the stack (the
-units' defined objects and functions, and every symbol's extent) lie in
-the loaded image's footprint. -/
+/-- The bytes the bridge owns under the layout (the 16 bytes below the
+stack, the units' defined objects and functions, and every symbol's
+extent) lie in the loaded image's footprint, for either profile: none
+lies in the stack itself (`Cfg.Owned`, `Bridge.FlatLayout.WF.sym`), which
+a shared object's footprint leaves out. -/
 def SymsInFootprint (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) : Prop :=
-  ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.top) → Open.footprint L st F x
+  ∀ x, Cfg.Owned gs FL x ∨ Bridge.InSym gs FL x → Open.footprint L st F x
 
 /-- **`Bridge.ImageAreaOK` from the statements' premise** that the
-environment's image area covers the loaded image's footprint: the stack
-part directly (the layout's stack is the loader's), the rest by
-`SymsInFootprint`. -/
+environment's image area covers the loaded image's footprint
+(`SymsInFootprint`). -/
 theorem imageAreaOK_of_footprint {gs : List Cfg.Unit} {E : C.EnvSpec} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {objs : List X64.Obj} (hA : ∀ x, Open.footprint L st F x → E.imageArea x)
-    (hs : SymsInFootprint gs (X64.Emit.layout L objs st) L st F) : Bridge.ImageAreaOK gs E (X64.Emit.layout L objs st) := by
-  intro x hx
-  apply hA
-  by_cases hst : (X64.Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (X64.Emit.layout L objs st).top
-  · exact .inl hst
-  · exact hs x hx hst
+    (hs : SymsInFootprint gs (X64.Emit.layout L objs st) L st F) : Bridge.ImageAreaOK gs E (X64.Emit.layout L objs st) :=
+  fun x hx => hA x (hs x hx)
 
 /-! ## Initial states -/
 

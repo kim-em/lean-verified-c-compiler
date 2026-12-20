@@ -325,6 +325,29 @@ theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.are
     by decide⟩, .inr ⟨⟨0x7000, 0x7a00, some 0x7800⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next],
     by decide, by decide⟩⟩
 
+/-- **A library's live frames during a callback** (#645 PR C2b). A
+shared object's footprint leaves its stack out
+(`Target.OpenTests.footprint_lib_stack`; `EnvSpec.any`'s image area is
+empty, as the stack part of a shared object's is). While the callback
+waits on its own call out, an announcement over the outer call's
+suspended frames, or over the callback's own, is the environment's
+violation, and has no ordinary step; the host's stack between the two,
+at `0x7b00`, is free for its announcements. -/
+theorem alloc_nested_frames_envBad :
+    EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) ∧
+      EnvViolation SemTests.L2 .any nestLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7900 16]) ∧
+      (∀ m₁ stk, ¬ Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100))
+        (some (.envStep [.alloc 0x7d00 16])) (.wait stk m₁)) ∧
+      ¬ EnvSpec.any.area nestLog 0x7b00 := by
+  refine ⟨.inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.1⟩))),
+    .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames_nested.2⟩))), fun m₁ stk h => ?_, ?_⟩
+  · cases h
+    case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames_nested.1
+  · rintro (h | ⟨c, hc, hh⟩)
+    · exact h
+    · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
+      rcases hc with rfl | rfl <;> simp [ActiveCall.Holds] at hh
+
 /-- A running call holds its stack from its low end: `0x7100` is held
 before the call out, free during it, and held again after its return
 (`.extRet`). -/
