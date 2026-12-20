@@ -414,6 +414,12 @@ interface with the environment; a used one does. -/
 /- Outside the first slice: rejected with the slice's reasons. -/
 #guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice.jump-init"]
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
+-- Back to a label past the declaration of `x` (no initialiser): the jump
+-- does not reach it again (C17 6.8p3), so it is in the slice.
+#guard rejections "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" = []
+#guard (match lowerSrc "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" with
+  | .ok _ => true
+  | .error _ => false)
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
 -- (`s` is a structure and its initialiser names it, so `slice.init-order`
 -- too: `Slice.compSelfUseAt?`.)
