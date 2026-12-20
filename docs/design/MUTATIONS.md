@@ -882,8 +882,9 @@ so `tgt-btc-stack` now drops that register (`Operation.offsetReg` gives
 `none` for `btc`) and is still killed by `nonOperand_not_stackInstr`;
 `tgt-idx-ignored`, `tgt-narrow-stack` and `tgt-narrow-trunc` patch the
 new `StackAddr` body (`opAddrOff I aw a r p off = ...`) with the same
-expectations. Kraken has no other bit-test operation (`bt`, `bts`,
-`btr`). Each mutation keeps every constructor and the arity of every
+expectations. (Kraken also has the bit tests `bt`, `bts` and `btr`,
+whose forms with a memory destination and a register bit index take the
+same word offset, `Operation.offsetReg`; this review covered `btc`.) Each mutation keeps every constructor and the arity of every
 definition and match arm, and its named test fails on the meaning: the
 guard fault is no longer a stack access, or a `decide` on the computed
 addresses comes out the other way.

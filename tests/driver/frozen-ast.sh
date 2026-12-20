@@ -158,9 +158,13 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
   && pass "note: the object carries a frozen unit record" || fail "note: no frozen unit record in a.o"
 
 # Deterministic; and the same package in another checkout gives the same
-# AST, record and object (the tag and the classification are of logical
-# names only): the records' intake inputs, of which the classification is
-# a function, are byte for byte the original's, and so is the pruned unit.
+# AST, record and object. The tag is of logical names and the manifest's
+# digest only; the classification is a function of the record's intake
+# inputs (its recorded manifest, with the search order and `system` flags,
+# its recorded lookups, identities and read digests, which a
+# matching primary-file digest can use to veto a file), and the replay
+# below compares the AST, the object and the record, intake inputs
+# included, byte for byte with the original's, and so the pruned unit.
 frozen a fa pkg a2.o -fPIE > c2.log 2>&1 && cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
   || fail "compile: two compiles differ, or the second failed ($(tail -1 c2.log))"
 cp -r a b-elsewhere

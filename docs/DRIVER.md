@@ -1012,8 +1012,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only `int main(void)` (or `int
-main()`) is accepted there, and it must be defined, with external
+arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
+is accepted there: `int main(void) { ... }`, or a definition whose
+merged declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`); a bare `int main() { ... }` alone is refused by
+the intake (`slice.function`, as *Checking separate links* says), and the
+driver admits no C23 dialect, where `int main()` would be a prototype.
+It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier
 (`CLinkCheck.mainProblem`). A `main` only a foreign object defines (GCC's
@@ -1034,9 +1039,15 @@ asked for. The main theorems (`compile_refines`, `compile_no_stuck`,
 the environment in control, neither require nor make a call of `main`,
 and establish nothing about process startup and exit, whatever `main`'s
 signature (`int main(void)` included). The `int main(void)` restriction
-belongs to the closed target semantics (`Open.mainEntry`; the closed C
-semantics, `C.closedLTS`, also boots `int main(int argc, char *argv[])`,
-`C.MainDef`) and to the freestanding startup check above; the
+belongs to the freestanding startup check above and to the proposed
+whole-program corollary's own premise: the closed target boots at the
+address of the label `main` when that is a valid call in (`Open.CStep.boot`:
+an address of our code, with the full premise of `Open.Step.callIn`,
+such as the conditions on the incoming stack and return address, a
+clear direction flag, and the environment-memory relation with no
+operations at boot), and checks no C signature; the closed C
+semantics, `C.closedLTS`, boots `int main(void)` and `int main(int argc,
+char *argv[])` (`C.MainDef`); the
 whole-program corollary, that the closed target refines the closed
 source, is not proved yet (docs/design/COMPILER-ARCH.md, *Open points*;
 PR 21's fifth and tenth reviews). `--check-image
