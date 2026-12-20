@@ -288,4 +288,104 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
       push_cast; rfl
 end
 
+/-! ### The body -/
+
+section
+variable {L : Linked} {u : Nat} {A : Act} {M : Mem} (hT : L.target = Target.x86_64_linux)
+include hT
+
+/-- `0` converted to `unsigned` by assignment: `unsigned s = 0;`. -/
+theorem pureVal_cvU0 (l₀ l₁ : SrcPos) :
+    pureVal ⟨L, A⟩ M (.mk (.conv .assign (cI 0 l₀) false false) tU .rvalue l₁) = some 0 := by
+  simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
+  simp (config := { decide := true }) only [↓reduceIte]
+  rw [convInt_uint hT (by decide) (by decide)]
+end
+
+section
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {u bb : Nat}
+
+/-- **`checksum(data, 8)` returns `sumTo 8`**: from its entry, with the
+caller's memory `m` sound, `bytes_of`'s block live and `data` the start
+of the caller's 8 words, the body returns `sumTo 8` (C17 6.8.6.4p3),
+silently, the caller's memory kept once the frame (the two parameters,
+then `s` and `i`) dies (C17 6.2.4p2). -/
+theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hbo : BoBlock u bb m)
+    (hD : DataBlock bd m) {stk : List Frame}
+    (hk : ∀ (k : Cont) m₂ (a' : Act), a'.fn = ckDecl → Keeps m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      Exec L E log Q (.ret (.int ((sumTo 8 : Nat) : Int)) k a' stk m₂)) :
+    Exec L E log Q (.stmt ckBody.body (.endBlock (List.range' m.next 2) .stop) (ckAct u m.next) stk (ckEntry m bd)) := by
+  have hT := hL.target
+  obtain ⟨hE, hEn, -, -⟩ := ckEntry_facts hT m bd
+  have hokE : MemOK (ckEntry m bd) := MemOK.pushArgs (ckArgs_fit hT bd) hok
+  obtain ⟨l₀, l₁, lz, lc, li, bT, bP, lb, lw, lx, lxw, f₁, f₂, a, c, r₁, r₂, hbody⟩ := ckBody_body
+  rw [hbody]
+  have hloc : ∀ x ∈ ["s", "i"], ∃ lv n al, (ckAct u m.next).localVar x = some lv ∧
+      LocalObj L.target (L.comps (ckAct u m.next).unit) lv n al := by
+    intro x hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl
+    · exact ⟨_, 4, 4, rfl, (ckLV_s_int hT).obj.local _⟩
+    · exact ⟨_, 4, 4, rfl, (ckLV_i_int hT).obj.local _⟩
+  obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
+  rw [hEn] at hal hc₁
+  refine exec_block hal ?_
+  have hA : CkA u m.next (ckBAct u m.next) := ckA_start
+  have hcs₁ : CellAt M₁ (m.next + 2) 4 4 := by
+    simpa using hc₁ 0 (by decide) rfl ((ckLV_s_int hT).obj.local _)
+  have hci₁ : CellAt M₁ (m.next + 3) 4 4 := by
+    have := hc₁ 1 (by decide) rfl ((ckLV_i_int hT).obj.local _)
+    simpa [Nat.add_assoc] using this
+  have hpriv : ∀ {X : Mem}, Pushed (ckEntry m bd) X 2 → ∀ c', m.next + 2 ≤ c' → c' < m.next + 4 →
+      ∀ blk, X.blocks c' = some blk → blk.shared = false := by
+    intro X hX c' h1 h2 blk hb
+    obtain ⟨blk', hb', hs, -⟩ := hX.new c' (by rw [hEn]; exact h1) (by rw [hEn]; bomega)
+    rw [hb'] at hb; cases hb; exact hs
+  -- `unsigned s = 0;`
+  refine exec_nullSeq (exec_initInt hA.s (hA.lv_eq (by simp)) (ckLV_s_int hT) hcs₁ (pureVal_cvU0 hT l₀ l₁) ?_)
+  have hp₂ : Pushed (ckEntry m bd) (storeMem M₁ (m.next + 2) 4 0) 2 := hp₁.store (by rw [hEn]; bomega) 4 0
+  have hok₂ : MemOK (storeMem M₁ (m.next + 2) 4 0) := hok₁.storeMem (hpriv hp₁ _ (by bomega) (by bomega)) 4 0
+  -- `int i;`
+  refine exec_nullSeq (exec_initNone (n := 4) hA.i (hA.lv_eq (by simp)) rfl (by rw [hT]; rfl) fun R hR => ?_)
+  have hpR : Pushed (ckEntry m bd) R 2 := hp₂.resetOf (by rw [hEn]; bomega) hR
+  have hokR : MemOK R := hok₂.resetOf (hpriv hp₂ _ (by bomega) (by bomega)) hR
+  have hciR : CellAt R (m.next + 3) 4 4 := resetOf_cellAt hR (cellAt_storeMem_ne (by bomega) hci₁)
+  -- `for (i = 0; ...)`
+  refine exec_nullSeq (exec_block_nil (exec_nullSeq ?_))
+  have hasg : Asg ⟨L, ckBAct u m.next⟩ R (lvV "i" tI lz[0]!) (cI 0 lz[1]!) (m.next + 3) 4 true 4 0 :=
+    ⟨⟨.local "i", tI, lz[0]!, rfl, by simp [refBlock, hA.i], rfl, hA.declVol (by simp), access_tI hT⟩, hciR,
+      by simp [pureVal]⟩
+  refine exec_assignStmt hasg (exec_nullSeq ?_)
+  have hp₀ : Pushed (ckEntry m bd) (storeMem R (m.next + 3) 4 0) 2 := hpR.store (by rw [hEn]; bomega) 4 0
+  have hok₀ : MemOK (storeMem R (m.next + 3) 4 0) := hokR.storeMem (hpriv hpR _ (by bomega) (by bomega)) 4 0
+  have hF₀ : CkFrame m bd 0 (storeMem R (m.next + 3) 4 0) (storeMem R (m.next + 3) 4 0) := by
+    refine ⟨hp₀, Keeps.refl hok₀.fresh, hok₀, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne (by bomega), resetOf_cellVal_ne hR (by bomega), cellVal_storeMem' hcs₁,
+        (ckLV_s_int hT).wrap (by simp [Fits])]
+      rfl
+    · rw [cellVal_storeMem' hciR, (ckLV_i_int hT).wrap (by simp [Fits])]
+      rfl
+  refine ck_loop hL hok hbo hD (fun A F M hA' hF => ?_) 8 0 rfl _ _ _ hA hF₀
+  -- `return s;`
+  refine exec_nullSeqEnd (exec_nullEnd (exec_nullSeq ?_))
+  have e₀ : M.freeAll [] = M := rfl
+  rw [e₀]
+  have hs8 : cellVal M (m.next + 2) 4 false 4 = some ((sumTo 8 : Nat) : Int) := by
+    rw [cellVal_eqB (hF.frame hT (c := m.next + 2) (by bomega)), hF.cs]
+  have hret : pureVal ⟨L, A⟩ M (rdV "s" tU r₁ r₂) = some ((sumTo 8 : Nat) : Int) :=
+    pureVal_rdInt rfl (hA'.declVol (by simp)) (by simp [refBlock, hA'.s]) (access_tU hT) hs8
+  refine exec_ret hret ?_
+  -- The frame dies.
+  have hsc : ∀ M' : Mem, M'.freeAll (Cont.seq [] (.endBlock (List.range' (m.next + 2) ["s", "i"].length)
+      (.endBlock (List.range' m.next 2) .stop))).scopes =
+      (M'.freeAll (List.range' (ckEntry m bd).next 2)).freeAll (List.range' m.next 2) := fun M' => by
+    simp only [Cont.scopes, List.append_nil, freeAll_append, hEn, List.length_cons, List.length_nil]
+  have hK := Keeps.frame hok.fresh hokE.fresh hE hF.pushed hF.keeps
+  obtain ⟨pl, hpl⟩ := hF.ok.minv.consistent
+  have hC := Keeps.frame_consistent hokE.fresh hE hF.pushed hF.keeps hpl
+  refine hk _ M A hA'.fn ?_ ?_
+  · rw [hsc]; exact hK
+  · rw [hsc]; exact hok.keeps hK ⟨_, hC⟩
+end
+
 end TrackerTheorems.Words
