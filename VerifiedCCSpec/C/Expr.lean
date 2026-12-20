@@ -1330,7 +1330,7 @@ format has no rule). -/
   | memcpy {args nm fe ty d s n fd fs fn m bd od bs os blkd blks} :
       NoConflict [fd, fs, fn] → 0 < n.toNat →
       Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
-      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      m.blocks bd = some blkd → blkd.WritableBytes od n.toNat → m.blocks bs = some blks →
       (bd ≠ bs ∨ od + n.toNat ≤ os ∨ os + n.toNat ≤ od) →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall)
@@ -1727,8 +1727,9 @@ format has no rule). -/
   is modified (no footprint). A literal with a
   volatile part at any depth (`VolPart`) has no start, nor one with a
   `const` member at any depth that is not itself `const` (`ConstPart`:
-  its block is writable, `localKind`, so a store to that member through a
-  cast pointer would not be undefined as 6.7.3p6 makes it; a refusal),
+  a refusal kept until the intake lifts #222's refusal of `const`
+  members, docs/design/C17-PROFILE.md section 4.4; the member's bits are
+  read-only by the block's type, `Block.ConstAt`),
   nor one with a member that may be misplaced for its type's alignment
   (`MisalignedPart`: a packed structure or union; a later access to the
   member, initialised or not, could not be made), nor one with a store
@@ -2068,7 +2069,7 @@ format has no rule). -/
   pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
   is not). -/
   | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →
-      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →
       (bfFromFloat r = true → bfWrap bf v = v) →
       NoConflict [f₁, f₂] → (m.commit p true).BFWrite bf b o v m₁ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
@@ -2086,7 +2087,7 @@ format has no rule). -/
   and holds of the compiler, which stores some bits. Conflicts are as for
   `bfAssign`. -/
   | bfAssignIndet {l r ty x c i bty p v f₁ f₂ m bf b o blk x' m₁} : bty.quals.volatile = false →
-      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →
       bfIndetVal v = true → NoConflict [f₁, f₂] → bfWrap bf x' = x' → (m.commit p true).BFWrite bf b o x' m₁ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂]) m
@@ -2096,7 +2097,7 @@ format has no rule). -/
   field's width; the value is the field's value after the store. -/
   | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      blk.BFWritable bf o → BFCompoundNoConflict f₁ bf b o f₂ →
       (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
       arithIntOf k = some (s, w) → intArith op s w a y = some z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
@@ -2117,7 +2118,7 @@ format has no rule). -/
   it (`RedUB.bfFcompoundBack`). -/
   | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      blk.BFWritable bf o → BFCompoundNoConflict f₁ bf b o f₂ →
       (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
@@ -2130,7 +2131,7 @@ format has no rule). -/
   value. -/
   | bfIncDec {pre inc l k ct fe ty x c i bty p fp m bf b o blk m₁ v kl kc s w r m₂} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      blk.BFWritable bf o → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       (m.commit p true).BFRead bf b o m₁ (.int v) →
       intArith (if inc then .add else .sub) s w (convInt X.L.target kc v) 1 = some r →
       m₁.BFWrite bf b o (convInt X.L.target kl r) m₂ →
@@ -2160,7 +2161,7 @@ format has no rule). -/
   V's, so the target must use it (`Target.vaList`; `CallStep.internalVa`
   makes no frame on another target either). -/
   | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
-      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
+      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
@@ -2183,7 +2184,7 @@ format has no rule). -/
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
-      m.blocks b = some blk → blk.isWritable →
+      m.blocks b = some blk → blk.WritableBytes off vaListSize →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
@@ -2206,7 +2207,7 @@ format has no rule). -/
   GCC. -/
   | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
       VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
-      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
+      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
         (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
@@ -2247,7 +2248,7 @@ format has no rule). -/
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
@@ -2271,7 +2272,7 @@ format has no rule). -/
       o' = vaOvfOff blo w oo →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)

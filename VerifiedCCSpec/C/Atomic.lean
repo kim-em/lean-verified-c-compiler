@@ -143,8 +143,10 @@ def Mem.ACasFail (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b :
     (v : Val) : Prop :=
   m.Load c al p b off m' v
 
-/-- The object `b` may be modified (C11 6.7.3p6: not defined `const`). -/
-def Mem.WritableAt (m : Mem) (b : BlockId) : Prop := ∃ blk, m.blocks b = some blk ∧ blk.isWritable = true
+/-- The `n` bytes at `off` of the object `b` may be modified (C11
+6.7.3p6: no bit of them `const`, `Block.WritableBytes`). -/
+def Mem.WritableAt (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.WritableBytes off n
 
 /-- The chunk through which a compare-exchange compares the object with
 `*expected`. C17 compares object representations (7.17.7.4p3, and the
@@ -163,7 +165,7 @@ as abstract bytes, to `*expected`, at `eoff` of `eb`, which must be
 writable (6.7.3p6). Pointer fragments keep their provenance, as for
 `Red.memcpy`, and nothing is decoded or re-encoded. -/
 def Mem.CasWriteBack (m : Mem) (b : BlockId) (off size : Nat) (eb : BlockId) (eoff : Nat) (m' : Mem) : Prop :=
-  ∃ blk eblk, m.blocks b = some blk ∧ m.blocks eb = some eblk ∧ eblk.isWritable = true ∧
+  ∃ blk eblk, m.blocks b = some blk ∧ m.blocks eb = some eblk ∧ eblk.WritableBytes eoff size ∧
     m' = m.update eb (Mem.setBytes eblk eoff (Mem.getBytes blk off size))
 
 /-- The orders a compare-exchange may have (C11 7.17.7.4p2): the failure
@@ -346,7 +348,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   | casFail {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq m₄} :
       casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
-      Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
+      Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b off c.size → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void → m₃.CasWriteBack b off c.size be oe m₄ →
       AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
         (.casFail (labelOrder fo) b off c.size v be oe e) (.val (.int 0) (f₁ ++ f₂ ++ f₃).settleCall) m₄
@@ -418,7 +420,7 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | casFailBack {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃ eq} :
       casOrdersOk so fo = true → atomicAccessNV X.L.target obj.ty = some (c, al) →
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
-      Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
+      Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b off c.size → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → (¬ ∃ m₄, m₃.CasWriteBack b off c.size be oe m₄) →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
   /-- A compare-exchange with write-back (`AtomicStep.casOkWB`) that may

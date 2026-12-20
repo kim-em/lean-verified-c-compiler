@@ -128,7 +128,7 @@ def Linked.tlsBlockOf (L : Linked) (s : Sym) (t : Nat) : Option Block :=
   | [(u, g)] => match objSize L.target (L.comps u) g.type.ty with
     | some n => (initBytes L u g n).map fun bs =>
         { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := none,
-          exposed := false, born := t, died := none, kind := objKind g.type, owner := .unit,
+          exposed := false, born := t, died := none, kind := .object true, owner := .unit,
           ty := L.declTy u g.type, volatile := volRanges L.target (L.comps u) n g.type }
     | none => none
   | _ => none

@@ -115,12 +115,12 @@ def AllPlaced (m : Mem) : Prop :=
 block may access, for a write if `write`: it is inside one of the
 objects of its memory operands (`rs`; for a write, an output's), or
 with a `"memory"` clobber (`mem`) inside a live object shared with the
-environment (writable, for a write), as an external call may access. -/
+environment (for a write, the byte writable, `Block.WritableBytes`), as an external call may access. -/
 def AsmAccess (mem : Bool) (rs : List AsmRegion) (m : Mem) (write : Bool) (a : Nat) (b : BlockId) (blk : Block)
     (base : Nat) : Prop :=
   (∃ r ∈ rs, r.blk = b ∧ (write = true → r.writable = true) ∧ m.blocks b = some blk ∧ blk.alive ∧
     blk.addr = some base ∧ base + r.off ≤ a ∧ a < base + r.off + r.size) ∨
-  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.isWritable = true))
+  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.WritableBytes (a - base) 1))
 
 /-- The operations of an `asm` block, applied in order (as `EnvOps`, for
 the image's area `A`), within its memory permissions (`AsmAccess`):
@@ -317,7 +317,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Me
         ([⟨false, b, off, c.size, false, false, it.repr, .plain⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
+      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.WritableBytes off n →
       (m.commit p true).Expose b m₁ base → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true, !it.rw⟩ :: rs) ds ([] :: xs) ws roots

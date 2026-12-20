@@ -152,6 +152,15 @@ inductive BFWrite (m : Mem) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (x : I
 
 end Mem
 
+/-- The field `bf` of the structure or union at offset `o` of the block
+may be modified (C17 6.7.3p6): the bits it occupies, of the bytes that
+hold them, are writable (`Block.WritableAt`, with the field's mask of
+each byte, `bfByteMask`), so a `const` bit-field sharing a byte with it
+does not make the store undefined. -/
+def Block.BFWritable (blk : Block) (bf : BitFieldLayout) (o : Nat) : Prop :=
+  blk.WritableAt (o + bfCoverOff bf) (bfCoverLen bf)
+    (fun j => BitVec.ofNat 8 (bfByteMask bf (j - (o + bfCoverOff bf))))
+
 /-- The storage unit of the bit-field `bf` of the structure or union at
 offset `off` of block `b` lies within a live object (the initialisation
 of an automatic object's bit-field, `Step.initBFV`, or of a compound
