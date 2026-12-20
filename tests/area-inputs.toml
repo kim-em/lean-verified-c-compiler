@@ -1,0 +1,244 @@
+# The inputs of the merge gate's checks and of tests/run.sh's areas, read by
+# scripts/regate_plan.py (which documents the rules it applies, R0 to R6).
+#
+# A check or area C is re-run on a merge of main into a pull request only
+# when both sides changed one of C's inputs since the base B the PR's full
+# gate passed on. The argument: C's result is a function of its inputs. If
+# main's changes since B miss them, C's inputs on the merge are the PR
+# head's, which the gate at B checked; if the PR's changes miss them, they
+# are main's, and main is green. So each list here must over-approximate:
+# a file a check or area reads, or whose change can alter its result, must
+# be in it. When in doubt, list more; an area without a careful list takes
+# every file ("**").
+#
+# Entries ([[check]] and [[area]] tables; the subset of TOML that
+# scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
+#   name      the check's name, or the area's name in run.sh's area_list
+#             (every area there has exactly one entry here, and no other:
+#             regate_plan.py --selftest checks this).
+#   paths     globs (`**` any number of directories, `*` within one) of the
+#             files that are inputs;
+#   exclude   globs taken out of `paths`;
+#   include   globs that are inputs whatever `exclude` says;
+#   closure   Lean root modules: when present, a .lean file that `paths`
+#             and `exclude` admit is an input only if it is in the import
+#             closure of a root (the import lines at the base and at both
+#             heads, together) or matches `lean_paths`;
+#   closure_lists
+#             files whose lines' first words are more roots (the theorem
+#             lists), read at the same revisions;
+#   lean_paths
+#             globs of .lean files that are inputs even outside the closure;
+#   raw_lean  true: a change to a .lean file counts even when it changes
+#             only comments; by default a change outside comments is
+#             needed (a docstring is code when `#guard_msgs` follows it).
+# tests/run.sh is an input of an area only when a change touches one of
+# that area's `if area NAME; then` blocks or a line outside every block
+# (the shared setup and helpers), whatever the globs say.
+
+# --- The gate's checks -------------------------------------------------------
+
+# lake build: every Lean source and the build configuration. (A changed
+# `rev =` pin, lake-manifest.json or lean-toolchain is rule R0, a full gate.)
+[[check]]
+name = "build"
+paths = ["**/*.lean", "lakefile.toml"]
+
+# scripts/check-axioms.sh: the theorems' axioms, after the build.
+[[check]]
+name = "ax"
+paths = ["**/*.lean", "lakefile.toml", "scripts/check-axioms.sh", "scripts/main-*.txt", "scripts/main-theorems.sh"]
+
+# scripts/statement-deps.sh: the constants the statements depend on, in the
+# import closure of the theorem lists' modules, and the golden files.
+[[check]]
+name = "deps"
+paths = ["**/*.lean", "lakefile.toml", "scripts/statement-deps.sh", "scripts/StatementDeps.lean",
+         "scripts/main-*.txt", "scripts/main-theorems.sh", "tests/statement-deps/**"]
+closure_lists = ["scripts/main-theorems.txt", "scripts/main-statements.txt"]
+lean_paths = ["scripts/StatementDeps.lean"]
+
+# tests/mutation_check_test.py: it reads every .lean file of the
+# repository as raw text (eval_errors), every mutation's file and named
+# test (hunk_errors, env_errors, test_ranges, after building the test
+# modules), the pins (lake-manifest.json, lean-toolchain) and
+# scripts/mutation_check.py, which it imports. Comments count: the raw
+# text scan sees them.
+[[check]]
+name = "mct"
+paths = ["**/*.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain",
+         "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutation_env.lean",
+         "scripts/mutation-check.sh", "scripts/mutations/**", "tests/mutation_check_test.py",
+         "tests/area-inputs.toml", "scripts/regate_plan.py", "docs/design/MUTATIONS.md"]
+raw_lean = true
+
+# The documents' anchors (scripts/doc_anchors.py, which reads every
+# Markdown file of the tree). It is the only reader of most documents: the
+# areas below list the few others they read (rule R5).
+[[check]]
+name = "docs"
+paths = ["**/*.md", "scripts/doc_anchors.py"]
+
+# --- tests/run.sh's areas, in area_list's order ------------------------------
+#
+# The end-to-end areas run lean-cc (Driver.Main and its import closure), the
+# test executables and Lean modules under tests/lean, and their own
+# scripts and fixtures. They read no Markdown document (checked by reading
+# the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
+# the mutation harness. Every other file stays an input.
+
+[[area]]
+name = "fixtures"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "separate-link"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "intake"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "driver"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "build-systems"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+# The pipefail lint reads every shell script of the repository (and
+# more, so everything but Lean, the documents and the goldens).
+[[area]]
+name = "pipefail"
+paths = ["**"]
+exclude = ["**/*.md", "**/*.lean", "tests/statement-deps/**"]
+
+# The scripts area runs the mutation harness's unit tests (which read
+# every .lean file raw, and mutation_trim.py's on docs/design/MUTATIONS.md),
+# the census of docs/COMPLETENESS.md, the documents' anchor check (the
+# "docs" check above covers it) and more: every file but the other
+# documents.
+[[area]]
+name = "scripts"
+paths = ["**"]
+exclude = ["**/*.md"]
+include = ["docs/COMPLETENESS.md", "docs/design/MUTATIONS.md"]
+raw_lean = true
+
+# tests/tracker_test.py reads Slice.lean's source, the tracker's tables
+# and docs/TRACKER.md: every file but the other documents.
+[[area]]
+name = "tracker"
+paths = ["**"]
+exclude = ["**/*.md"]
+include = ["docs/TRACKER.md"]
+raw_lean = true
+
+# The sample theorems' checks (scripts/tracker/theorem-ast.py,
+# theorem-proofs.py) and the tracker's page.
+[[area]]
+name = "theorems"
+paths = ["**"]
+exclude = ["**/*.md"]
+include = ["docs/TRACKER.md"]
+raw_lean = true
+
+[[area]]
+name = "link-image"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "unwind"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "visibility"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "emit"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "lines"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "debug"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "regalloc"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "bench"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+# tests/workflow_check.py reads .github/workflows and run.sh's pinned
+# container block: everything but Lean, the documents and the goldens.
+[[area]]
+name = "workflows"
+paths = ["**"]
+exclude = ["**/*.lean", "**/*.md", "tests/statement-deps/**"]
+
+[[area]]
+name = "lake"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "difftest"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "abi"
+paths = ["**"]
+exclude = ["**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure = ["Driver.Main"]
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]

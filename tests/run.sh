@@ -6141,6 +6141,20 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
      || [ "$cn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
+# The merge gate's re-run planner (scripts/regate_plan.py): its rules on
+# planted repositories, and tests/area-inputs.toml naming exactly this
+# script's areas.
+python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
+grep -E '^(PASS|FAIL) ' "$out/regate-plan-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/regate-plan-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/regate-plan-test.log")))
+if { [ "$rprc" -ne 0 ] && ! grep -q '^FAIL ' "$out/regate-plan-test.log"; } || [ "$rprc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "regate-plan self-test exited $rprc: $(tail -3 "$out/regate-plan-test.log")"
+elif rn=$(grep -c -E '^(PASS|FAIL) ' "$out/regate-plan-test.log"); [ "$(tail -1 "$out/regate-plan-test.log")" != "regate_plan: $rn tests, $(grep -c '^FAIL ' "$out/regate-plan-test.log") failed" ] \
+     || [ "$rn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "regate-plan self-test did not finish: $(tail -3 "$out/regate-plan-test.log")"; fi
 fi # scripts
 
 if area tracker; then
