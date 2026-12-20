@@ -6810,10 +6810,13 @@ the case as unreachable, and some forbid more, as said:
   an area of the environment's is read as bytes (`VaEnvArea`). On the
   offsets between 161 and 175 GCC's `fp_offset` test differs (*The
   macros*). These are guarantees of the model's layout. GCC's agree on
-  the initialised members, the arguments' positions and the in-order
-  reads of a list the layout produced, where the structure is
-  materialized at the ABI boundary (passed to a function it cannot see
-  into); at `-O2` it may keep a `va_list` that does not escape out of
+  the initialised offsets, the variadic slots' positions relative to
+  their areas and the in-order reads of a list the layout produced,
+  where the structure is materialized at the ABI boundary (passed to a
+  function it cannot see into); address relationships between the areas
+  and the named parameters' objects can differ even then (GCC's
+  overflow area continues the named stack arguments, while the model's
+  parameters are blocks of their own, `BindParams`); at `-O2` it may keep a `va_list` that does not escape out of
   memory, so a member read right after `va_start` need not see the
   stored offsets in GCC's code, and its expansion has no slot checks, so
   it also reads where the model has no step (c17-165's blocked orders,
