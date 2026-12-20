@@ -192,7 +192,9 @@ restriction lives in the shared interface: `Top.Facts` is generalised
 to the world's environment, and its `funDefIn_main` (every
 zero-parameter definition is `main`) is replaced by the target derived
 from `SymsAt` and the entry address, so a unit with a `static int
-helper(void)` can supply `Top.Facts`. All three rows use that
+helper(void)` can supply `Top.Facts`. The entry's activation is built in
+the unit that defines `main` (from `CallInTarget`), not unit 0, so a
+driver in position 1 (bcon-md5's `md5-driver.c`) works. All three rows use that
 interface. Under section 3.5's headroom alternative, a `.main` world with an
 exposure gets a stricter hosted caller, selected by the program's
 exposures rather than by the world record (arena's, fib's and rgb's
@@ -702,8 +704,13 @@ The negative fixtures for these are otherwise valid drafts.
     refused (a negative row; C17 6.8.6.4p1). Each extent must lie in bytes the descriptor
     leaves uninitialised (`none`), so an input buffer cannot be declared
     an output: `outs = [(0, 0, 3)]` over `Md5Calculate`'s `abc` is refused,
-    together with its `BufIs 0 0 "abc"`. `Q` has, for each extent, a
-    `BufIs` covering exactly that extent. The descriptor is otherwise
+    together with its `BufIs 0 0 "abc"`. `Q`'s `BufIs` and the extents
+    correspond one to one: each extent has a `BufIs` covering exactly
+    it, and each `BufIs` covers exactly a declared extent, so a fact over
+    input bytes is refused (RC4 with `outs = []` and
+    `RetIs 0 ∧ BufIs input 0 "Plaintext"`, and a digest fact with an
+    extra input `BufIs`, are negative rows; a return-only fact with no
+    `BufIs` and no extents stays legal, with a positive row). The descriptor is otherwise
     hand-written, and which buffer is the featured result is part of what
     the reader of the row reviews.
 
@@ -1843,7 +1850,8 @@ def ReturnedWith (c : CallIn) (Q : …) (tr : List Event) : Prop
 
 - `BufIs i off bytes`: bytes `off`, … of buffer `i` are `bytes`. The
   checker requires `i < c.buffers.length`, the bytes inside the buffer,
-  `bytes` non-empty, and each of `c.outs` covered by one (section 3.6);
+  `bytes` non-empty, and the `BufIs` and `c.outs` in one-to-one
+  correspondence, each covering exactly its extent (section 3.6);
 - `RetIs v`: the result is `v`, where `v` may be a buffer's address plus
   an offset.
 
