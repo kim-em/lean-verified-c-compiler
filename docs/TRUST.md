@@ -44,7 +44,11 @@ predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`, and
 `Hardening.lean` for the hardening guarantees). The library
-imports nothing from the compiler, the proofs, the driver or the tests:
+also owns definitions no main statement mentions. One of them is the
+classification of a frozen unit's system files
+(`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
+`intake`, `Slice.intake` with them; *The classification of a frozen
+unit's files* below). The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
@@ -298,8 +302,81 @@ as part of the specification:
   `BinPermitted`, `ConvertPermitted`, `ToDoublePermitted`:
   `VerifiedCCSpec/C/Float.lean`), so a change to those predicates can
   change the permitted C behaviour without changing Kraken.
+The specification also depends on lean-c-frontend's pinned-record types
+(`Pinned.Manifest`, `Record`, `Event`, `InternalCpp.FileQuery`) through the
+classification of a frozen unit's files, which no statement mentions
+(below).
 `scripts/spec-imports.sh` checks that the specification imports only
 itself, these packages and the toolchain (an allowlist of owners).
+
+**The classification of a frozen unit's files.** No main statement
+mentions `VerifiedCC.Frontend.SystemFiles` (`Frontend/SystemFiles.lean`,
+#731). It is trusted as the definition of a frozen unit's intake: the
+files whose unused definitions `Slice.prune` may remove, a function of
+the pinned manifest and record alone (the interim classification,
+docs/LVCC-COMPILE.md, *The classification*, and the module's docstring,
+which state its rules).
+
+Two things rely on it. A consumer can state a property of a frozen
+unit's intake (lean-ffi-proofs' `LeanCImplements`). And the driver's
+frozen path runs this definition as it is (`Driver.FrozenIntake.pruned`),
+so the two prune by the same files, given the same manifest, record and
+AST. The driver accepts only a valid manifest, parsed with
+`Manifest.parse`, which runs `Manifest.validate`, whose digest is the one
+the record names (`Frozen.compile`). A consumer pairs them the same way:
+it parses the manifest, or validates a value it constructs, and then
+checks the digest, as tests/lean/FrozenKernelTests.lean does. The digest
+alone does not suffice. The canonical encoding omits the frontend root's
+`system` flag, so a constructed manifest with a user frontend root has
+the right digest but classifies the frontend's headers as user. A frozen unit's AST record stores
+the manifest and the pinned record (`intakeInputs.kind` is
+`pinned-record`), not the list, and its replay computes the
+classification again. `FrozenIntake.systemFiles` is only the sorted view
+of the computed list, which tests/lean/FrozenTests.lean checks.
+
+Its inputs are lean-c-frontend's pinned records, so
+`LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
+`InternalCpp.FileQuery` are frontend types the specification now depends
+on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+`Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
+module that defines them. `FileQuery` is a type that `Event` refers to,
+defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
+`LeanCFrontend.Pinned`, whose import closure includes the elaborator and
+its dependencies. The
+definitions reached are those types, the types of their fields and
+`joinPath`, not the elaborator. A later repin can narrow the import to a
+light module of the record types, once lean-c-frontend has one
+(lean-c-frontend#355). Its own `dirOf` is the frontend's
+`InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean` compares
+the two on a list of paths.
+
+The classifier (`systemFiles` and its helpers) is written over lists, and
+its own definitions use structural recursion only, which
+tests/lean/FrozenKernelTests.lean checks. The string operations it calls
+(`String.startsWith`, and the frontend's `joinPath`, through `endsWith`)
+are core Lean's, and some are defined by well-founded recursion. The
+kernel reduces them on the tested unit's paths.
+`intake` wraps `Slice.intake`, whose pruning uses well-founded recursion
+(`Slice.reachable`). The kernel still reduces it on a small unit, which
+`decide +kernel` shows: `tests/lean/FrozenKernelTests.lean` checks the
+classification, the pruned unit and the slice's rejections on an
+`include_c` literal.
+
+The classification decides only which definitions are prunable.
+`Slice.prune` removes those with internal (or no) linkage and no symbol
+attribute that its reference scan finds no kept definition referring to.
+So a file wrongly taken as system loses unused internal definitions, and
+the unit compiled, the one the theorems are about, is the pruned one. The
+scan can miss a reference that only a typed static initializer keeps
+(#503). The driver's intake then refuses the pruned unit, because it runs
+the frontend's checker on it again (`FrozenIntake.checkPruned`).
+`SystemFiles.intake` is the slice intake alone, without that check, so a
+consumer that needs the pruned unit to be well typed checks it. The driver
+shares only the classification and the pruning with it. The driver's
+decision on a frozen unit is the whole of `Driver.FrozenIntake` (its
+target and typing gates, the check of the pruned unit) followed by the
+compiler's `Compile.sourceCheck`, which also checks bounds, names, typing
+and scoping.
 
 **Trusted tooling outside the specification.** The linked-image check
 (`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,
@@ -312,11 +389,36 @@ the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
 adapters that choose its input (PR #96's fourth review):
 `CUnit.unitOfObj`, which makes the check's compiled unit of an object
-(its sections, symbols and writable objects), and `CheckImage.postLink`
+(its sections, symbols, writable objects, hidden symbols and its table of
+volatile accesses, which the check carries unchecked), and `CheckImage.postLink`
 and its callers in `Driver/Main.lean`, which choose the units, the
 foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
+
+The linked-image check carries each unit's table of volatile accesses
+(`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
+into the placed component by `ImageCheck.place`) but does not verify it:
+nothing compares the table with the image's bytes. The table's
+correctness rests instead on the compiler's proofs
+(`Proof/Emit/LinkFacts.lean`): `emit_vols_eq` (an emitted object's table
+is `Emit.unitVols`, every volatile access of every block in code order),
+and `emit_vols` (every entry present is a label of its `.text` section
+immediately followed by the access's instruction, a read or a write of
+the entry's width as the entry says). A wrong table from a producer
+other than the compiler (a hand-made `CompiledUnit`, or an adapter that
+passed another table) would not be caught by the check, and can give the
+link model wrong metadata about which instructions make volatile
+accesses: the link keeps only entries at an instruction of the unit that
+are no symbol of it (`Link.Component.ownVols`), so an entry at an absent
+label is dropped, but a wrong entry at one of its instructions, or a
+missing one, reaches `Linked.vols`. No theorem's event relation
+reads that metadata today: a step's machine accesses are recorded by
+`Open.memLabel`, `Abi.AccsMatch` matches them against the source's block
+of events, and the volatile ranges (`Open.volRangesOf`, of the source's
+objects at the linked image's addresses) decide only whether an access
+that matches no event may be skipped; none of these consults the
+table.
 
 **Known weakness of the statements** (PR #96's second review; a
 follow-up issue). It predates the specification library (a second,
@@ -2025,8 +2127,9 @@ assumes of the other code in the process:
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
   table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
-  link still carries and the linked-image check does not check (every
-  compiled object's is empty, `compileObj_vols`). The trust is that the
+  link still carries and the linked-image check carries unchecked (until
+  volatile part (c)'s c-2 every object compiled from C has an empty one:
+  the lowering emits no volatile access). The trust is that the
   hardware makes exactly the data accesses Kraken's semantics asks for,
   each once and as one access (an event does not say whether the bus
   splits a misaligned access). Automatic volatile objects have no range
@@ -2596,8 +2699,8 @@ places each of our sections at a multiple of its alignment
 produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
 from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
 objects `compileObj` gives, the components the check places are theirs
-(`place_component`, with the empty volatile-access table every compiled
-object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+(`place_component`; the check carries each object's table of volatile
+accesses into its component unchanged), so the model is a `LinkedFrom compileObj`
 link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
 one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
 where the image places the sections is what the code, data and symbol

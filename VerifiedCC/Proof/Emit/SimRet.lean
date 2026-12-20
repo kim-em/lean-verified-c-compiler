@@ -260,7 +260,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hcfr' : c.fr = Frame.ofFunc a.fn (E.al a.fn) := by rw [← hcdef]; rfl
   have hcrf : c.rflt = a.fn.rflt := by rw [← hcdef]; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_ret] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm, term_ret] at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
   have hrunj := hrun.append.1

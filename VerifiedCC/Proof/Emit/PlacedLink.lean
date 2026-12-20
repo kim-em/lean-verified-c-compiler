@@ -284,7 +284,7 @@ noncomputable def placementOf (L : Link.Linked) (os : List Opts) (ms : List Mx.U
   cont u fi l k := match funcOf ms u fi with
     | some f => match f.block l with
       | some b => entryOf L os ms al u fi + instrOff (optsOf os u) (fnsOf ms u) fi f (al f) l b k +
-          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) i).length).getD 0
+          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) l k i).length).getD 0
       | none => 0
     | none => 0
 
@@ -380,7 +380,7 @@ theorem placed_cont {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.La
     {i : Mx.Instr} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b)
     (hi : b.body[k]? = some i) :
     (placementOf L os ms al).cont u fi l k = (placementOf L os ms al).body u fi l k +
-      (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) i).length := by
+      (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) l k i).length := by
   simp only [placementOf, funcOf_eq hu hf, hb, hi, Option.map_some, Option.getD_some]
 
 theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀ prof) :
@@ -635,7 +635,7 @@ theorem emitFunc_label (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (
   obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
   have hcode : emitFunc o fns fi f a =
       (headCode o fns fi f a ++ blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks)) ++
-        Kraken.Directive.label (blockLabel o fi l) :: (b.body.flatMap (sctxOf o fns fi f a).instr ++
+        Kraken.Directive.label (blockLabel o fi l) :: ((sctxOf o fns fi f a).bodyFrom l 0 b.body ++
           ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
           (blocksCode (sctxOf o fns fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++
             trampsCode (sctxOf o fns fi f a) 0 f.blocks ++ [.label (endLabel o fi)])) := by
@@ -749,6 +749,27 @@ theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
       (allI_optStV _ _ _)).append (allI_optStV _ _ _)
   | _ => exact allI_instr c _ (by simp) (by simp) (by simp)
 
+/-- The code of a block's instruction at a position is instructions,
+and, for a volatile access, its label. -/
+theorem ilCode_instrAt (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) : ILCode (c.instrAt l j i) := by
+  intro d hd
+  have hA := allI_instrAll c i
+  by_cases hv : i.isVol = false
+  · rw [show c.instrAt l j i = c.instr i by cases i <;> first | rfl | cases hv] at hd
+    exact .inl (hA d hd)
+  cases i <;> simp only [Mx.Instr.isVol, not_true_eq_false] at hv
+  all_goals
+    simp only [SCtx.instrAt, List.mem_append, List.mem_cons] at hd
+    first
+    | (rcases hd with ((hd | rfl | hd) | hd) | hd <;>
+        first | exact .inr ⟨_, rfl⟩ | exact .inl (hA d (by simp [SCtx.instr, SCtx.ldOp, hd])))
+    | (rcases hd with (hd | hd) | rfl | hd <;>
+        first | exact .inr ⟨_, rfl⟩ | exact .inl (hA d (by simp [SCtx.instr, hd])))
+
+theorem ilCode_bodyFrom (c : SCtx) (l : IR.Label) : ∀ (j : Nat) (is : List Mx.Instr), ILCode (c.bodyFrom l j is)
+  | _, [] => fun _ h => absurd h List.not_mem_nil
+  | j, i :: is => (ilCode_instrAt c l j i).append (ilCode_bodyFrom c l (j + 1) is)
+
 theorem allI_jumpTo (l : Kraken.Label) : AllI (jumpTo l) := by
   rw [jumpTo_eq]; exact fun d hd => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
@@ -786,7 +807,7 @@ theorem ilCode_blocksCode (c : SCtx) : ∀ (n : Nat) (bs : List (IR.Label × Mx.
     have ih := ilCode_blocksCode c (n + 2) bs
     have ht := ilCode_term c n lb.2.term
     simp only [blocksCode, trampsCode, blockCode]
-    exact ⟨((((ILCode.label _).append (.ofAllI (allI_flatMap fun i _ => allI_instrAll c i))).append ht.1).append ih.1),
+    exact ⟨((((ILCode.label _).append (ilCode_bodyFrom c lb.1 0 lb.2.body)).append ht.1).append ih.1),
       ht.2.append ih.2⟩
 
 /-- **Every directive of a function's code is an instruction or a label.** -/
