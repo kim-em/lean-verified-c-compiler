@@ -72,7 +72,7 @@ theorem callTyped_of {i : Cfg.Inst} (h : callTypedB i = true) : Bridge.CallTyped
 /-- `retTypedB` is `Bridge.RetTyped`. -/
 theorem retTyped_of {fn : Cfg.Func} {t : Cfg.Term} (h : retTypedB fn t = true) : Bridge.RetTyped fn t := by
   cases t with
-  | ret v =>
+  | ret v _ =>
     cases v with
     | some e => simpa [retTypedB, Bridge.RetTyped] using h
     | none => trivial
@@ -102,9 +102,9 @@ theorem progBody_linearise {q : Lc.Unit} (hok : Lc.Ok q) : progBody (linearise q
   · have := hb.2.2
     revert this
     cases lb.2.term with
-    | ret v =>
+    | ret v _ =>
       cases v with
-      | some e => intro h; simp only [retTypedB, lineariseFunc]; exact decide_eq_true (h e rfl)
+      | some e => intro h; simp only [retTypedB, lineariseFunc]; exact decide_eq_true (h.1 e rfl)
       | none => intro _; rfl
     | _ => intro _; rfl
 

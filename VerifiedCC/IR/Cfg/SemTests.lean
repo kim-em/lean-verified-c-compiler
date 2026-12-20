@@ -22,7 +22,8 @@ the rules this file tests, all of them `Cfg`'s own:
 * slots: `alloc_scope_first` (`Step.alloc`: the new scope first in
   `Act.live`), `alloc_unplaceable_ub` (`AllocSlots`, `Step.allocUB`),
   `free_kills` (`Step.free`);
-* returns: `ret_frees_live` (`Step.retInternal`), `ret_none_nonvoid_defined`
+* returns: `ret_frees_live` (`Step.retInternal`), `ret_first_nonempty_no_step`,
+  `ret_first_nonempty_stuck` (no step at a nonempty `first`), `ret_none_nonvoid_defined`
   (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
   converted while the activation's objects are alive);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
@@ -175,6 +176,26 @@ theorem ret_frees_live (E : EnvSpec) :
     ∃ m', Step R [] E [] (.run [] (.ret none) (act bodyFn Temps.init (live := [0])) [.internal none [] (.ret none) caller] mem1)
       none (.run [] (.ret none) caller [] m') ∧ m'.aliveB 0 = false :=
   ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig]), rfl⟩
+
+/-- A `ret` with a nonempty `first` has no step (milestone 9's PR 1a:
+every producer gives `first = []`, and every return rule, the outward
+and failure rules included, is stated on it; the dynamic return is a
+later PR's). -/
+theorem ret_first_nonempty_no_step {gs : List Unit} {E : EnvSpec} {lg : List Event} {r : Option AExpr}
+    {x : SlotId} {xs : List SlotId} {a : Act} {stk : List Frame} {m : Mem} {e : Option Event} {s : State} :
+    ¬ Step R gs E lg (.run [] (.ret r (x :: xs)) a stk m) e s := by
+  intro h; cases h
+
+/-- The same return, with slot 0 bound to the live block 0: with
+`first = [0]` it has no step, and with `first = []` it frees the block
+(`Step.retInternal`). -/
+theorem ret_first_nonempty_stuck (E : EnvSpec) :
+    (¬ ∃ e s, Step R [] E [] (.run [] (.ret none [0]) (act bodyFn Temps.init (fun i => if i = 0 then some 0 else none) [0])
+      [.internal none [] (.ret none) caller] mem1) e s) ∧
+    ∃ m', Step R [] E [] (.run [] (.ret none []) (act bodyFn Temps.init (fun i => if i = 0 then some 0 else none) [0])
+      [.internal none [] (.ret none) caller] mem1) none (.run [] (.ret none) caller [] m') :=
+  ⟨fun ⟨_, _, h⟩ => ret_first_nonempty_no_step h,
+   ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig])⟩⟩
 
 /-- Falling off the end of a function with a result (`ret none`) returns
 no value (`.void`, C11 6.9.1p12, as the C semantics' `nullStop`): the

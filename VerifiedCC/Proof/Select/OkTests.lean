@@ -56,6 +56,12 @@ namespace VerifiedCC.Proof.Select.OkTests
 
 open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select
 
+/-- Selection's shape check refuses a `ret` with a nonempty `first`
+(milestone 9's PR 1a: no producer makes one yet; `termExtra`), and
+takes one with `first = []`. -/
+example : termExtra (.ret none [0]) = false := rfl
+example : termExtra (.ret none []) = true := rfl
+
 def intSig : Sig := { params := [], ret := some .cint }
 def dblSig : Sig := { params := [], ret := some (.flt .f64) }
 

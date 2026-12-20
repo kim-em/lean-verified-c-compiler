@@ -87,7 +87,7 @@ arguments. -/
 def Term.uses : Term → List ATemp
   | .jump e => e.uses
   | .branch c t f => exprVars c ++ t.uses ++ f.uses
-  | .ret v => (v.map fun a => exprVars a.2).getD []
+  | .ret v _ => (v.map fun a => exprVars a.2).getD []
   | .trap => []
 
 /-- Every temporary a block mentions. -/
