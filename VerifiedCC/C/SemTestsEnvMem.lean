@@ -202,19 +202,19 @@ theorem view_rename : (mem2 privBlk strBlk).sharedView = memS.sharedView := by
   · funext a; apply propext; simp [memS, mem2]
 
 /-- A 16-byte object at `0x1000`, shared or not, whose offset 8 is a
-variadic argument slot (of unit 0, an `int`, at cursor position 8, its
-overflow area at offset 4 of block 0). -/
+variadic argument slot (of unit 0, an `int`, at cursor position
+`gp_offset` 8, `fp_offset` 64, its overflow area at offset 4 of block 0). -/
 def vaMem (sh : Bool) : Mem :=
   { mem1 (blk0 16 8 (.object true) .unit (some 0x1000) sh) with
-    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 48, 0, 4) else none }
+    vaSlots := fun b o => if b = 0 ∧ o = 8 then some (0, .int .int, 8, 64, 0, 4) else none }
 
 /-- **The `va_list` records of a shared block are in the view, by
 address**: the slot at offset 8 of the shared block at `0x1000` is the
-view's slot at `0x1008`, its overflow area by address; the same slot of
-a private block is not in the view. -/
+view's slot at `0x1008`, with its `fp_offset` 64 and its overflow area
+by address; the same slot of a private block is not in the view. -/
 theorem view_va_slot :
-    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 48, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 48, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+    (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, 64, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 64, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
   rintro a s ⟨b, B, -, -, -, -, -, -, -, hb, -⟩
   obtain ⟨blk, -, hb', -, hsh, -⟩ := shBlock?_eq hb
   obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 16 8 (.object true) .unit (some 0x1000) false) hb'

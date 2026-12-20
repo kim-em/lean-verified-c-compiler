@@ -81,7 +81,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 * `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
   (`arrUnqual`);
 * `va_vol_ub`: `va_start`, `va_copy` from and into, `va_arg` and
-  `va_end` on a `va_list` whose bytes are volatile (`RedUB.volVa`);
+  `va_end` on a `va_list` whose bytes are volatile (`RedUB.volVa`), and
+  `va_arg` of a `double` (`va_vol_double_ub`);
   `va_vol_long_double_not_ub`: `va_arg` of a `long double`, outside the slice,
   stays a refusal;
 * `asm_vol_out_ub`, `asm_vol_rw_ub`: an `asm` register output through a
@@ -1185,6 +1186,15 @@ theorem va_vol_ub : RedUB SemTestsVarargs.X (SemTestsVarargs.startR SemTestsVara
     .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice),
     .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice),
     .volVa (a := some SemTestsVarargs.apE) List.mem_cons_self hr rfl hv (by vinslice)⟩
+
+/-- **`va_arg(*(va_list *)&ap, double)` is undefined too**: the SSE
+class is of the slice (`vaClass`), so `RedUB.volVa` applies. -/
+theorem va_vol_double_ub :
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.dTy SemTestsVarargs.ap) vapMem := by
+  have hr : vapMem.Resolve (vapMem.norm SemTestsVarargs.ap) vaListSize 8 0 0 :=
+    SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+  have hv : VolHit [(0, 24)] 0 vaListSize := ⟨by decide, (0, 24), List.mem_singleton_self _, by decide, by decide, by decide⟩
+  exact .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice)
 
 /-- **`va_arg(*(va_list *)&ap, long double)` stays a refusal**: the
 rules give no layout to a `long double` (`vaClass`), so the node is not

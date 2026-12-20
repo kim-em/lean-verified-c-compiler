@@ -302,7 +302,8 @@ value, so there is no reading. The pointers are checked where they are used:
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.
 `fp_offset` is read only by `va_arg` of a type of the SSE class
-(`Red.vaArgSse`, `Red.vaArgSseOvf`). -/
+(`Red.vaArgSse`, `Red.vaArgSseOvf`), which still take this reading, so
+`gp_offset` must be determinate for them too. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
       Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →

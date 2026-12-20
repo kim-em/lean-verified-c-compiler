@@ -94,6 +94,13 @@ theorem layout_double_reg : places 8 [⟨0, .float .double, .f64 0⟩, arg intTy
 
 theorem layout_long_double_none : places 8 [⟨0, .float .longDouble, .f64 0⟩] = none := by decide
 
+/-- Nor on the profile where `long double` is binary64 (its format is a
+`double`'s there, but it has no ABI format, `abiFmt`). -/
+theorem layout_long_double_none_ldbl64 :
+    vaClass .x86_64_linux_ldbl64 (.float .longDouble) = none ∧
+      vaLayout .x86_64_linux_ldbl64 8 48 0 [⟨0, .float .longDouble, .f64 0⟩] = none ∧
+      vaFixed .x86_64_linux_ldbl64 0 48 0 [.float .longDouble] = none := by decide
+
 /-- Past the eight vector registers a `double` is in the overflow area,
 in an eightbyte, in order with the INTEGER arguments there. -/
 theorem layout_double_stack :
@@ -993,7 +1000,7 @@ theorem va_arg_overflow_int128 :
 
 /-- The call `h(1, 2, 3, 4, 5, 6, 7, 8L, 9L)` of
 `SemTestsVarargsFrontend.frontend_va_seven_named`: seven named `long`s
-take the six registers and 8 bytes of the stack (`vaFixed` = (48, 8)),
+take the six registers and 8 bytes of the stack (`vaFixed` = (48, 48, 8)),
 so the variadic `long`s 8 and 9 are in the overflow area at 8 and 16. -/
 def mVa7 : Mem :=
   base.vaInstall 1 2 (match vaLayout T 48 48 8 [arg longTy 8, arg longTy 9] with | some (l, _) => l | none => [])
@@ -1870,6 +1877,51 @@ theorem call_va_long_double_out :
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inl fun _ _ _ _ => rfl)⟩
 
+theorem noConflict_nil4 : NoConflict [[], [], [], []] := by
+  rintro i j f g - hf - ⟨x, hx, -⟩
+  have : f = [] := by
+    match i, hf with
+    | 0, hf | 1, hf | 2, hf | 3, hf => cases hf; rfl
+  subst this; cases hx
+
+/-- `f(1, 5, 2.5)`: a call passing a `double` too. -/
+def callFD : ExprNode :=
+  .call (exI (.var (.global "f"))) #[exI (.intConst 1), exI (.intConst 5), .mk (.intConst 0) dblTy .rvalue default] fV false
+
+def layFD : List VaSlot :=
+  match vaLayout T 8 48 0 (vaArgsOf 0 [intTy.ty, dblTy.ty] [.int 5, .f64 0x4004000000000000]) with
+  | some (l, _) => l
+  | none => []
+
+/-- The memory once `f` is entered from `f(1, 5, 2.5)`. -/
+def mED : Mem := ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 layFD
+
+/-- **A trailing `double` enters with the call** (`CallStep.internalVa`):
+`f(1, 5, 2.5)` steps into `f`, the `double` in the first vector register
+(offset 48 of the register save area), its slot recorded at `fp_offset`
+48 after the `int`'s `gp_offset` 8. -/
+theorem call_va_enters_double (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ s k' a' stk', CallStep LV E log (.op callFD intTy
+        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) [], .val (.f64 0x4004000000000000) []]) c k actNo stk mF none
+        (.stmt s k' a' stk' mED) ∧
+      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mED.vaSlots 2 48 = some (0, dblTy.ty, 16, 48, 3, 0) ∧
+      mED.vaSlots 2 8 = some (0, intTy.ty, 8, 48, 3, 0) := by
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
+      ∀ b, 4 ≤ b → m.blocks b = none := by
+    rintro m (rfl | rfl) b hb <;>
+    · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+      have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+      have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
+      have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
+      simp [Mem.alloc, Mem.update, mN, mF, Mem.commit, h₀, h₁, h₂, h₃]
+  refine ⟨_, _, _, _, .internalVa (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (d := fdV) (body := bodyV)
+    (gp := 8) (fo := 48) (o := 0) (lay := layFD) (osz := 0) (m' := mN)
+    .here rfl (noConflict_nil4) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h) (Linked.compatTy_none (by decide))
+    (.cons (.inl (Linked.compatTy_none rfl)) (.extra rfl)) (by simp [Passable, Val.Indet])
+    (.cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inl rfl)) (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
+    rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl, rfl, rfl⟩
+
 /-- `struct S f(int n, ...)`, in a unit whose table has `struct S`. -/
 def fS : FunType := .mk (.mk (.composite 0) {} none) [intTy] true true
 def fdS : FunctionDecl := { fdV with type := fS }
@@ -2168,5 +2220,187 @@ theorem va_arg_double_ovf :
     rfl (fp_of (bytesOfInt 4 176) 176 rfl (by decide) (by decide)) (by decide) (.blk rfl)
     (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+
+/-- `f(1.0, ..., 7.0, 2.5, 2.5)` past seven named `double`s: the first
+variadic `double` takes the last vector register (offset 160), the
+second is at the start of the overflow area. -/
+def mD7 : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 8 160 0 [⟨0, dTy.ty, .f64 b25⟩, ⟨0, dTy.ty, .f64 b25⟩] with
+    | some (l, _) => l | none => [])
+
+theorem mD7_slots : mD7.vaSlots 1 160 = some (0, dTy.ty, 8, 160, 2, 0) ∧
+    mD7.vaSlots 2 0 = some (0, dTy.ty, 8, 176, 2, 0) := ⟨rfl, rfl⟩
+
+/-- **The last vector register is read from the register save area**
+(`fp_offset` 160, `160 + 16 ≤ 176`), and `fp_offset` becomes 176; **then
+the next `double` is in the overflow area** (`Red.vaArgSseOvf`). -/
+theorem va_arg_double_last_reg :
+    Red X (argR dTy ap) (apF 8 160 0 mD7) (.val (fltOfBytes .f64 l25) [])
+      ((apF 8 160 0 mD7).setAt 0 4 ((bytesOfInt 4 176).map .int)) ∧
+    Red X (argR dTy ap) (apF 8 176 0 mD7) (.val (fltOfBytes .f64 l25) []) (afterOvf (apF 8 176 0 mD7) 8) :=
+  ⟨.vaArgSse (fo := 160) rfl rfl
+    (get_of (bytesOfInt 4 8) 8 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    rfl (fp_of (bytesOfInt 4 160) 160 rfl (by decide) (by decide)) (by decide) (ptrAdd_of 160 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl,
+   .vaArgSseOvf (fo := 176) rfl rfl
+    (get_of (bytesOfInt 4 8) 8 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    rfl (fp_of (bytesOfInt 4 176) 176 rfl (by decide) (by decide)) (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl⟩
+
+/-- `ap` in `apF gp fp o m` reads `gp`, `o` and the register save area. -/
+theorem apF_inv {gp fp o : Nat} {m : Mem} (hl : bytesAt (apF gp fp o m) 0 0 4 = (bytesOfInt 4 gp).map .int)
+    (hg : (intOfBytes false (bytesOfInt 4 gp)).toNat = gp) (ho : bytesAt (apF gp fp o m) 0 8 8 = ptrFrags (.blk 2 o))
+    (hr : bytesAt (apF gp fp o m) 0 16 8 = ptrFrags (.blk 1 0)) {b off m₁ g ovf reg}
+    (h : VaListGet (apF gp fp o m) ap b off m₁ g ovf reg) :
+    b = 0 ∧ off = 0 ∧ m₁ = apF gp fp o m ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0 :=
+  get_inv hl hg ho hr h
+
+/-- **What an SSE `va_arg` reads**, from a list at block 0 holding
+`fp_offset` `fp` over areas of the units (1, 2): the slot at `fp` of the
+register save area, or the overflow area's at `o`, whose record must
+have `fp_offset` `fp` and `overflow_arg_area` at `o`, and the type check. -/
+theorem va_arg_sse_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp fp o : Nat)
+    (hget : ∀ {b off m₁ g ovf reg}, VaListGet M ap b off m₁ g ovf reg →
+      b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
+    (hfp : bytesAt M 0 4 4 = (bytesOfInt 4 fp).map .int) (hfv : (intOfBytes false (bytesOfInt 4 fp)).toNat = fp)
+    (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
+    (h : Red X (argR t ap) M r' m') (hnw : vaWords T t.ty = none := by decide) :
+    ∃ c bq oq m₂ v u t' sg, chunkOf T t.ty = some c ∧
+      ((fp + 16 ≤ vaFpEnd ∧ M.Load c 8 (.blk 1 fp) bq oq m₂ v) ∨
+        (vaFpEnd < fp + 16 ∧ M.Load c 8 (.blk 2 o) bq oq m₂ v)) ∧
+      m₂.vaSlots bq oq = some (u, t', sg, fp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vaArgReg hw => exact absurd (hnw.symm.trans hw) (by simp)
+  | vaArgOvf hw => exact absurd (hnw.symm.trans hw) (by simp)
+  | vaArgSse hk hc hg hb hd hle hpa hl hs =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    rw [getBytes_at hb, Nat.zero_add, hfp] at hd
+    obtain ⟨rfl, hv⟩ := decode_ints hd
+    injection hv with hv
+    subst hv
+    rw [hfv] at hle hpa hl hs
+    cases hpa
+    rw [commitAdd_blk] at hl
+    rcases hs with ⟨hn, hs, hok⟩ | he
+    · obtain ⟨rfl, rfl⟩ := cursor_blk hn
+      exact ⟨_, _, _, _, _, _, _, _, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
+    · simp at hl
+      obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.1
+  | vaArgSseOvf hk hc hg hb hd hlt hn hl hs =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    rw [getBytes_at hb, Nat.zero_add, hfp] at hd
+    obtain ⟨rfl, hv⟩ := decode_ints hd
+    injection hv with hv
+    subst hv
+    rw [hfv] at hlt hs
+    obtain ⟨rfl, rfl⟩ := cursor_blk hn
+    rcases hs with ⟨hs, hok⟩ | he
+    · exact ⟨_, _, _, _, _, _, _, _, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
+    · obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.2
+
+/-- **The register slots' check still asks the shared overflow cursor**
+(docs/C-SEMANTICS.md, row c17-160): with `overflow_arg_area` moved to 8,
+as an INTEGER read from the overflow area would move it, the `double`
+in the first vector register, recorded at overflow offset 0, has no
+step. -/
+theorem va_arg_double_ovf_moved_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR dTy ap) (apF 16 48 8 mD) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 16 48 8 (apF_get) (by decide) (by decide) not_env h
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+  · exact absurd hl.1 (by decide)
+
+/-- `mD` with the bytes of 2.5 in the second vector register too, which
+no argument took: a slot with loadable bytes and no record. -/
+def mDX : Mem := mD.setAt 1 64 (l25.map .int)
+
+/-- **A vector register no argument took has no step**, though its bytes
+load: `va_arg(ap, double)` past the last `double` (C11 7.16.1.1p2). -/
+theorem va_arg_double_past_last_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR dTy ap) (apF 16 64 0 mDX) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 16 64 0 (apF_get) (by decide) (by decide) not_env h
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+  · exact absurd hl.1 (by decide)
+
+/-- `float`. -/
+def fTy : QualType := .mk (.float .float) {} none
+
+theorem not_ok_double_float (v : Val) : ¬ VaArgOK L 0 dTy.ty 0 fTy.ty v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+
+/-- **`va_arg(ap, float)` of a `double` argument is undefined** (the
+`float` arrived promoted, C11 6.5.2.2p7, 7.16.1.1p2), from the vector
+registers and from the overflow area, though the 4 bytes load: the type
+check fails. -/
+theorem va_arg_float_of_double_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red X (argR fTy ap) (apF 16 48 0 mD) r' m' ∧ ¬ Red X (argR fTy ap) (apF 8 176 0 mDO) r' m' := by
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+      va_arg_sse_reads_slot 16 48 0 (apF_get) (by decide) (by decide) not_env h
+    · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+      rw [hsl] at hs
+      cases hs
+      exact not_ok_double_float v hok
+    · exact absurd hl.1 (by decide)
+  · obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+      va_arg_sse_reads_slot 8 176 0 (apF_get) (by decide) (by decide) not_env h
+    · exact absurd hl.1 (by decide)
+    · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+      rw [hsl] at hs
+      cases hs
+      exact not_ok_double_float v hok
+
+/-- `ap` at `fp_offset` 48 over a register save area (1) of the
+environment's holding 2.5 at 48 and no slot record. -/
+def mEnvD : Mem :=
+  ((apF 8 48 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).setAt 1 48 (l25.map .int)
+
+/-- **An SSE read of an area of the environment's** takes the
+`VaEnvArea` arm (c17-55): 2.5. -/
+theorem va_arg_double_env_area :
+    Red X (argR dTy ap) mEnvD (.val (fltOfBytes .f64 l25) []) (mEnvD.setAt 0 4 ((bytesOfInt 4 64).map .int)) :=
+  .vaArgSse (fo := 48) (u := 0) (t := dTy.ty) (sg := 0) (bo := 0) (oo := 0) rfl rfl
+    (get_of (bytesOfInt 4 8) 8 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    rfl (fp_of (bytesOfInt 4 48) 48 rfl (by decide) (by decide)) (by decide) (ptrAdd_of 48 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- `ap` at `fp_offset` 176 over an overflow area (2) of the
+environment's holding 2.5 at its start, with `reg_save_area` never
+written. -/
+def mEnvStkD : Mem :=
+  ((base.update 2 { blkOf 32 16 512 with owner := .envHeap }).setAt 2 0 (l25.map .int)).setAt 0 0
+    ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 176).map .int ++ ptrFrags (.blk 2 0))
+
+/-- **An SSE read from an environment's overflow area needs no
+`reg_save_area`**: 2.5. -/
+theorem va_arg_double_env_no_reg :
+    Red X (argR dTy ap) mEnvStkD (.val (fltOfBytes .f64 l25) []) (afterOvf mEnvStkD 8) :=
+  .vaArgSseOvf (fo := 176) (u := 0) (t := dTy.ty) (sg := 0) rfl rfl
+    (get_fields (bytesOfInt 4 48) 48 (.blk 2 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (field_of (by decide))
+      (by
+        rw [show bytesAt mEnvStkD 0 16 8 = List.replicate 8 .undef by decide]
+        exact field_undef))
+    rfl (fp_of (bytesOfInt 4 176) 176 rfl (by decide) (by decide)) (by decide) (.blk rfl)
+    (loadF_of l25 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
 
 end VerifiedCC.C.SemTestsVarargs

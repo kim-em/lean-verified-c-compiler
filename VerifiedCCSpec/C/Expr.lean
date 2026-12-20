@@ -2266,18 +2266,24 @@ format has no rule). -/
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
-  /-- `va_arg(ap, T)` for `T` of the SSE class (`double`; `vaClass`), from
-  the register save area, as GCC's expansion reads it (psABI §3.5.7):
-  with `fp_offset`, read as an `unsigned int` at offset 4 of the
-  structure, at most `176 - 16`, the value is read at `reg_save_area +
-  fp_offset`, and `fp_offset` goes up by 16. The checks are `vaArgReg`'s,
-  with the slot's cursor matched on `fp_offset` and `overflow_arg_area`:
-  each bank is read in its own order, so a `va_arg` of one class does
-  not ask that the arguments of the other class before it were read (C17
-  7.16.1.1p2 makes reading out of order undefined: a refinement, as GCC's
-  expansion reads them so; docs/C-SEMANTICS.md, *Variadic functions*).
-  An argument of the other class in the slot read fails the type check
-  (`VaArgOK`). -/
+  /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
+  `vaClass`), from the register save area, as the psABI's algorithm
+  reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
+  offset 4 of the structure, at most `176 - 16`, the value is read at
+  `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (GCC tests
+  `fp_offset > 175` instead, which agrees on every offset the layout
+  produces.) `VaListGet` decodes the whole structure, so `gp_offset`
+  must be determinate too, though the read does not use it. The checks
+  are `vaArgReg`'s, with the slot's cursor matched on `fp_offset` and
+  `overflow_arg_area`: the other bank's register offset is ignored, so
+  a `va_arg` of one class does not ask that the register arguments of
+  the other class before it were read (C17 7.16.1.1p2 makes reading out
+  of order undefined: a refinement, as GCC's expansion reads them so;
+  docs/C-SEMANTICS.md, *Variadic functions*), but the shared
+  `overflow_arg_area` must still be where the slot's record has it. An
+  argument of the other class in a recorded slot fails the type check
+  (`VaArgOK`); an area the environment wrote is read as bytes
+  (`VaEnvArea`), at any type of the class. -/
   | vaArgSse {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo q bq oq m₂ v u t sg bo oo blk} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →

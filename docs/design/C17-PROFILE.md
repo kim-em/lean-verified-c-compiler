@@ -631,7 +631,7 @@ other than the one last stored) waits for a further rule (section 8):
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
 | an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
-| a variadic call's register save and overflow areas (`CallStep.internalVa`, until the abi-match task removes them) | `untyped` | `object true` |
+| a variadic call's register save and overflow areas (`CallStep.internalVa`; kept: the abi-match task's removal of them is superseded, docs/design/ABI-MATCH.md §8's note of 2026-12-20) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`) and IR parameters (both IRs' `BindParams`) | the source object's type, copied by lowering (replaces `SlotDecl.writable`), with `ObjType.unit` the unit of the function owning the storage: for a parameter, the resolved callee's, passed into parameter binding, since a call binds parameters before it builds the activation; so the C/IR memory equality holds at any link index | `object true` |

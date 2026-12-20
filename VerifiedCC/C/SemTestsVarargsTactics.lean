@@ -43,6 +43,11 @@ macro "ap_inv" : term =>
   `(fun h => apAt_inv (by decide) (by decide) (by decide) (by decide) h)
 
 set_option hygiene false in
+/-- `ap` in `apF gp fp o m`, read, for `va_arg_sse_reads_slot`. -/
+macro "apF_get" : term =>
+  `(fun h => apF_inv (by decide) (by decide) (by decide) (by decide) h)
+
+set_option hygiene false in
 /-- The bound as `VaShape` reads it. -/
 macro "actN_bound" : term => `(by decide)
 

@@ -276,7 +276,9 @@ structure Mem where
   `overflow_arg_area` at offset `o` of block `bo` (the call's overflow
   area), recorded as `(u, t, gp, fp, bo, o)`. The semantics keeps this record so that
   `va_arg` can check that it reads the next argument of its class, in the call's order,
-  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  and its type against the argument's (C11 7.16.1.1p2). A register
+  slot's check ignores the other bank's register offset but not the
+  overflow cursor, which the two classes share. The bytes of the
   argument are in the block itself. -/
   vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
