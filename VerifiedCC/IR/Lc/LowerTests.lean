@@ -766,7 +766,7 @@ theorem lower_const_local :
     (match Lower.func Target.x86_64_linux default constFn constBody with
       | .ok fn => (fn.slots.map (·.writable), writes fn.body)
       | .error _ => ([], [])) = ([false, true], [true]) := by
-  decide
+  decide +kernel
 
 /-! ### A result that is a function pointer
 
@@ -788,7 +788,7 @@ def lowers (f : Ast.FunctionDecl) : Option Bool :=
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
       (some true, some false) := by
-  decide
+  decide +kernel
 
 /-! ### Builtins (milestone 4)
 
@@ -960,7 +960,7 @@ theorem lower_trap :
     (match Lower.func Target.x86_64_linux default trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
-  decide
+  decide +kernel
 
 /-! ### The lowered byte swaps and bit counts
 
@@ -1069,13 +1069,13 @@ theorem typed_loop_conds :
     (stmtOk (.doWhile .null readP), stmtOk (.doWhile .null voidP)) = (true, false) ∧
     (stmtOk (.for (some readP) (some voidP) .null .none), stmtOk (.for (some voidP) none .null .none),
       stmtOk (.for none none .null .none)) = (true, false, true) := by
-  decide
+  decide +kernel
 
 theorem typed_loop_parts :
     (stmtOk (.doWhile (.expr (nullP voidP)) readP), stmtOk (.doWhile .null (nullP voidP)),
       stmtOk (.for none (some (nullP voidP)) .null .none), stmtOk (.for none none (.expr (nullP voidP)) .none)) =
       (false, false, false, false) := by
-  decide
+  decide +kernel
 
 theorem typed_jumps :
     (Frontend.Typed.jumps false false .break, Frontend.Typed.jumps false false .continue,
@@ -1126,7 +1126,7 @@ theorem typed_switch :
         .case 2147483648 2147483648 .null])),
       stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
       (false, true, false, false) := by
-  decide
+  decide +kernel
 
 /-- A bit-field width type (`IntKind.bits`, the frontend's type of a
 bit-field member read) is no operand type of a byte swap or bit count,
@@ -1153,7 +1153,7 @@ theorem typed_labels :
       (true, false, false, true) ∧
     (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
       (true, false, true) := by
-  decide
+  decide +kernel
 
 /-- The condition, the step and the body of a loop are scoped
 (`Typed.stmtScoped`), also the body alone of a `do` loop with a
@@ -1166,7 +1166,7 @@ theorem typed_loop_scoped :
       Frontend.Typed.stmtScoped [] (.doWhile .null zeroC),
       Frontend.Typed.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP) .none)) =
       (false, false, false, false, false, true, true) := by
-  decide
+  decide +kernel
 
 /-- `int f(void) { body }`. -/
 def jumpBody (body : Ast.Stmt) : Ast.FunctionBody := { params := #[], locals := #[], body }
@@ -1175,7 +1175,7 @@ theorem typed_func_jumps :
     (Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.block #[] #[.break])),
       Frontend.Typed.func Target.x86_64_linux default constFn (jumpBody (.for none none (.block #[] #[.break]) .none))) =
       (false, true) := by
-  decide
+  decide +kernel
 
 /-! ### The unit's declarations
 
@@ -1789,7 +1789,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
 theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
-  decide
+  decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
 conditionals check in linear time. -/

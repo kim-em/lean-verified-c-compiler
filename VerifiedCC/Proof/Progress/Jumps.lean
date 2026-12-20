@@ -42,15 +42,6 @@ def _root_.VerifiedCC.C.Cont.inLoop : Cont → Bool
   | .loopWhile .. | .loopDo .. | .loopFor .. => true
   | .stmtExpr _ _ _ _ _ k => k.inLoop
 
-/-- The statements a continuation will run have their jumps inside loops
-and `switch`es. -/
-def JK : Cont → Prop
-  | .stop => True
-  | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
-  | .initRest _ _ _ k | .initSlots _ _ _ k | .endBlock _ k | .endSwitch k => JK k
-  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => Typed.jumps true true body = true ∧ JK k
-  | .stmtExpr .. => False
-
 /-- The statements an expression context will run have their jumps
 inside loops and `switch`es. -/
 def JC (brk lp : Bool) : ExprCont → Prop
@@ -58,6 +49,15 @@ def JC (brk lp : Bool) : ExprCont → Prop
   | .whileCond _ b | .doCond b _ | .forCond _ _ b _ | .forStep _ _ b _ => Typed.jumps true true b = true
   | .switchCond b => Typed.jumps true lp b = true
   | _ => True
+
+/-- The statements a continuation will run have their jumps inside loops
+and `switch`es. -/
+def JK : Cont → Prop
+  | .stop => True
+  | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
+  | .initRest _ _ _ k | .initSlots _ _ _ k | .endBlock _ k | .endSwitch k => JK k
+  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => Typed.jumps true true body = true ∧ JK k
+  | .stmtExpr _ _ _ _ c k => JC k.inBrk k.inLoop c ∧ JK k
 
 /-- A suspended activation's jumps are inside loops and `switch`es. -/
 def JF : Frame → Prop

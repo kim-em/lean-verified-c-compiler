@@ -115,7 +115,10 @@ mutual
 /-- The calls of a statement whose function type has too many
 parameters. -/
 def checkStmt : Stmt → Array Rejection
-  | .expr e => checkExpr e
+  | .expr e =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => checkStmts body
+    | none => checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep st) #[]
   | .block _ body => checkStmts body
   | .ite c t e => checkExpr c ++ checkStmt t ++ checkStmt e
@@ -128,13 +131,17 @@ def checkStmt : Stmt → Array Rejection
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
   | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
   | .pragma _ => #[]
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss
+  termination_by ss => sizeOf ss
 
 def checkStmtList : List Stmt → Array Rejection
   | [] => #[]
   | s :: ss => checkStmt s ++ checkStmtList ss
+  termination_by ss => sizeOf ss
 end
 
 /-- The largest object size of the first slice, exclusive. -/

@@ -94,7 +94,10 @@ mutual
 /-- The statement uses only locals in scope: those of `B` and of the
 blocks that enclose the use within it. -/
 def scS (B : List String) : Stmt → Bool
-  | .expr e => scE B e
+  | .expr e =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => scSs B body
+    | none => scE B e
   | .init x steps => decide (x ∈ B) && steps.toList.all (scStep B)
   | .block xs body => scSs (xs.toList ++ B) body
   | .ite c t e => scE B c && scS B t && scS B e
@@ -110,13 +113,17 @@ def scS (B : List String) : Stmt → Bool
   | .switch e b => scE B e && scS B b
   | .case _ _ s | .default s | .label _ s => scS B s
   | _ => true
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def scSs (B : List String) : Array Stmt → Bool
   | ⟨ss⟩ => scSL B ss
+  termination_by ss => sizeOf ss
 
 def scSL (B : List String) : List Stmt → Bool
   | [] => true
   | s :: ss => scS B s && scSL B ss
+  termination_by ss => sizeOf ss
 end
 
 /-- The decidable check: every function the unit defines uses only

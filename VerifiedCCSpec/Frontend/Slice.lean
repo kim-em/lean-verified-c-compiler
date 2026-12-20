@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.StmtExpr
 
 /-!
 # Frontend intake: the first slice
@@ -2520,9 +2521,20 @@ def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
 
 mutual
 /-- Check a statement; `loc` is the position of the closest statement
-before it that has one. -/
+before it that has one. An expression statement that is a statement
+expression at statement position (`Stmt.voidStmtExpr?`) is its
+statements, which are checked as statements (`seStmtsOk` and
+`checkStmts`); the comma's left operand of glibc's form, a constant,
+needs no check. -/
 def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
-  | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
+  | .expr e, fl =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body =>
+      (if seStmtsOk body then ok else
+        reject "slice.stmt-expr" e.loc
+          "a statement expression whose statements have a label, a jump (goto, break, continue, return), a declaration or a switch is outside the slice") ++
+      checkStmts e.loc body fl
+    | none => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
   | .init x steps, fl =>
     steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
   | .block _ body, fl => checkStmts loc body fl
@@ -2586,15 +2598,19 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
   | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def checkStmts (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
   | ⟨ss⟩, fl => checkStmtList loc ss fl
+  termination_by ss => sizeOf ss
 
 def checkStmtList (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
   | [], _ => ok
   | st :: ss, fl =>
     let loc' := (Stmt.loc? st).getD loc
     checkStmt loc' st fl ++ checkStmtList loc' ss fl
+  termination_by ss => sizeOf ss
 end
 
 /-! ## Declarations -/
@@ -3438,7 +3454,10 @@ mutual
 /-- The member accesses and initialisations of a statement of a function
 whose objects are `vars`. -/
 def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
-  | .expr e, _ => compExpr cs e
+  | .expr e, fl =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => compStmts cs vars e.loc body fl
+    | none => compExpr cs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
     -- The declaration's own position (`v.loc`): a zero or string step
@@ -3462,14 +3481,19 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
   | .ret (some e), _ => compExpr cs e
   | _, _ => ok
 
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+
 def compStmts (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
   | ⟨ss⟩, fl => compStmtList cs vars loc ss fl
+  termination_by ss => sizeOf ss
 
 def compStmtList (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
   | [], _ => ok
   | st :: ss, fl =>
     let loc' := (Stmt.loc? st).getD loc
     compStmt cs vars loc' st fl ++ compStmtList cs vars loc' ss fl
+  termination_by ss => sizeOf ss
 end
 
 /-- The structures and unions of a global object: its type
@@ -4076,7 +4100,11 @@ mutual
 /-- The automatic objects whose address a statement takes
 (`Expr.addrLocals`), in its expressions and initialisers. -/
 def Stmt.addrLocals : Stmt → List String
-  | .expr e | .ret (some e) => Expr.addrLocals e
+  | .expr e =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => Stmt.arrAddrLocals body
+    | none => Expr.addrLocals e
+  | .ret (some e) => Expr.addrLocals e
   | .init _ steps => steps.toList.flatMap fun
       | .store _ v => Expr.addrLocals v
       | _ => []
@@ -4087,16 +4115,17 @@ def Stmt.addrLocals : Stmt → List String
     (c.map Expr.addrLocals).getD [] ++ (st.map Expr.addrLocals).getD [] ++ Stmt.addrLocals b
   | .case _ _ b | .default b | .label _ b => Stmt.addrLocals b
   | _ => []
-  termination_by structural x => x
+  termination_by x => sizeOf x
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def Stmt.arrAddrLocals : Array Stmt → List String
   | ⟨ss⟩ => Stmt.listAddrLocals ss
-  termination_by structural x => x
+  termination_by x => sizeOf x
 
 def Stmt.listAddrLocals : List Stmt → List String
   | [] => []
   | st :: ss => Stmt.addrLocals st ++ Stmt.listAddrLocals ss
-  termination_by structural x => x
+  termination_by x => sizeOf x
 end
 
 mutual
@@ -4248,7 +4277,10 @@ mutual
 its expressions, conditions, `for` clauses, `return` values and the
 values of its initialisers (each a full expression, C17 6.8p4). -/
 def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
-  | .expr e => d72Full cs addr e
+  | .expr e =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => d72Stmts cs addr body
+    | none => d72Full cs addr e
   | .init _ steps => steps.foldl (fun acc st => match st with
       | .store _ v => acc ++ d72Full cs addr v
       | _ => acc) ok
@@ -4267,16 +4299,17 @@ def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
   | .case _ _ b | .default b | .label _ b => d72Stmt cs addr b
   | .ret (some e) => d72Full cs addr e
   | _ => ok
-  termination_by structural x => x
+  termination_by x => sizeOf x
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def d72Stmts (cs : Array Composite) (addr : List String) : Array Stmt → Result
   | ⟨ss⟩ => d72StmtList cs addr ss
-  termination_by structural x => x
+  termination_by x => sizeOf x
 
 def d72StmtList (cs : Array Composite) (addr : List String) : List Stmt → Result
   | [] => ok
   | st :: ss => d72Stmt cs addr st ++ d72StmtList cs addr ss
-  termination_by structural x => x
+  termination_by x => sizeOf x
 end
 
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those

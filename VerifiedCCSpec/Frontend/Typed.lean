@@ -598,9 +598,15 @@ def caseRangesList : List Stmt → List (Int × Int)
 end
 
 mutual
-/-- The typing facts of a statement of a function with result type `ret`. -/
+/-- The typing facts of a statement of a function with result type `ret`.
+A statement expression at statement position (`Stmt.voidStmtExpr?`) has
+those of its statements, which are of the forms it may have
+(`seStmtsOk`). -/
 def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
-  | .expr e, fl => expr X e fl
+  | .expr e, fl =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => seStmtsOk body && stmts X ret body fl
+    | none => expr X e fl
   | .init x steps, fl => match X.varTy x with
     | some ty => (C.initPre ty steps).all (initStep X ty · fl)
     | none => false
@@ -640,13 +646,17 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
   | .goto _, _ => true
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
   | .pragma _, _ | .computedGoto _, _ => false
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → Bool
   | ⟨ss⟩, fl => stmtList X ret ss fl
+  termination_by ss => sizeOf ss
 
 def stmtList (X : Ctx) (ret : QualType) : List Stmt → (floats : Bool := false) → Bool
   | [], _ => true
   | s :: ss, fl => stmt X ret s fl && stmtList X ret ss fl
+  termination_by ss => sizeOf ss
 end
 
 mutual
@@ -709,7 +719,10 @@ whenever the statement runs (the C semantics binds a block's objects on
 entry, `AllocLocals`, and has no rule for a variable without one; the
 lowering names its slot). -/
 def stmtScoped (inScope : List String) : Stmt → Bool
-  | .expr e => exprScoped inScope e
+  | .expr e =>
+    match h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => stmtArrScoped inScope body
+    | none => exprScoped inScope e
   | .init x steps => x ∈ inScope && steps.toList.all fun
       | .store _ e => exprScoped inScope e
       | _ => true
@@ -730,13 +743,17 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .goto _ => true
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
   | .pragma _ | .computedGoto _ => false
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss
+  termination_by ss => sizeOf ss
 
 def stmtListScoped (inScope : List String) : List Stmt → Bool
   | [] => true
   | s :: ss => stmtScoped inScope s && stmtListScoped inScope ss
+  termination_by ss => sizeOf ss
 end
 
 mutual

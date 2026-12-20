@@ -160,6 +160,38 @@ def NotLv : RExpr → Prop
 
 /-! ### Statements, continuations and expression contexts -/
 
+/-- The runtime expressions of the expression `E` of a statement
+expression at statement position (`Stmt.voidStmtExpr?`), from its start
+until its statement expression starts (`Step.stmtExprS`): the node
+itself; under the conversion to `void`, that node unfolded; for glibc's
+comma, the comma unfolded, its left operand (`(void) sizeof(...)`)
+evaluated to `.void` (`Red.sizeofType`, `Red.conv`), and the comma's
+right operand started (`Red.commaL`). -/
+inductive SEPre : Ast.Expr → RExpr → Prop
+  | src {E} : SEPre E (.src E)
+  | conv {S cst fe ty cat loc} :
+      SEPre (.mk (.conv .toVoid S cst fe) ty cat loc) (.op (.conv .toVoid S cst fe) ty [.src S])
+  | comma0 {Z cst fe lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.src (.mk (.conv .toVoid Z cst fe) lty lcat lloc)])
+  | comma1 {Z cst fe lty lcat lloc S ty cat loc} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe) lty [.src Z]])
+  | comma2 {Z cst fe lty lcat lloc S ty cat loc v} :
+      SEPre (.mk (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty cat loc)
+        (.op (.comma (.mk (.conv .toVoid Z cst fe) lty lcat lloc) S) ty [.op (.conv .toVoid Z cst fe) lty [.val (.int v) []]])
+  | comma3 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.op (.comma Lc S) ty [.val .void []])
+  | comma4 {Lc S ty cat loc} : SEPre (.mk (.comma Lc S) ty cat loc) (.seqd (.comma Lc S) ty [] (.src S))
+
+/-- The enclosing expression of the statement expression of a statement
+expression at statement position, with the hole its `.void` value
+fills (`Step.stmtExprVoid`): the hole itself, under the conversion to
+`void`, or as glibc's comma's right operand. -/
+inductive SEHole : RExpr → Prop
+  | bare : SEHole (.hole [])
+  | conv {S cst fe ty} : SEHole (.op (.conv .toVoid S cst fe) ty [.hole []])
+  | comma {Lc S ty} : SEHole (.seqd (.comma Lc S) ty [] (.hole []))
+
 /-- The typing context of `Typed` for the activation's function in
 unit `P`. -/
 def ctxOf (P : Program) (a : Act) : Typed.Ctx :=
@@ -180,6 +212,12 @@ def GoodSAt (fl : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : P
 
 /-- `GoodSAt` without the floats slice. -/
 abbrev GoodS := GoodSAt false
+
+/-- A full expression of a statement expression at statement position
+before the statement expression starts (`SEPre`), its value discarded:
+the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
+def SEAt (fl : Bool) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
+  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt fl P a B (.expr E)
 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
@@ -210,7 +248,10 @@ def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | B, .loopDo body c k => GoodSAt fl P a B (.doWhile body c) ∧ GoodKAt fl P a B k
   | B, .loopFor cond step body i k => GoodSAt fl P a B (.for cond step body i) ∧ GoodKAt fl P a B k
   | B, .endSwitch k => GoodKAt fl P a B k
-  | _, .stmtExpr .. => False
+  -- A statement expression at statement position (`SEHole`), whose
+  -- statements have no label (`seStmtListOk`), no objects and no value.
+  | B, .stmtExpr bs v body e c k => bs = [] ∧ v = none ∧ c = .discard ∧ SEHole e ∧ seStmtListOk body = true ∧
+      GoodKAt fl P a B k
   | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl P a B ty sl) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
 
@@ -296,7 +337,7 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl P a B s ∧ (GoodKAt fl P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOKAt fl L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
   | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
       ∀ c, a.fn.type.ret.ty ≠ .composite c

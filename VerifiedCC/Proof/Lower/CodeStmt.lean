@@ -163,6 +163,10 @@ mutual
 /-- `stmt X st`, from fresh temporary `n`. -/
 inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   | expr {X e n code r n₁} : LowRAt X.E fl e n code r n₁ → LowSAt fl X (.expr e) n (seqList code) n₁
+  /-- A statement expression at statement position
+  (`Frontend.Stmt.voidStmtExpr?`): its statements, in sequence. -/
+  | stmtExpr {X e body n sts n₁} : Frontend.Stmt.voidStmtExpr? (.expr e) = some body →
+      LowSLAt fl X body.toList n sts n₁ → LowSAt fl X (.expr e) n (seqList sts) n₁
   | init {X x steps n s lv sts n₁} : X.E.slotOf x = some s → X.vars.find? (·.name == x) = some lv →
       LowIsAt fl X s lv.type (C.initPre lv.type steps) n sts n₁ → LowSAt fl X (.init x steps) n (seqList sts) n₁
   | block {X xs body n ss sts n₁} : xs.toList.map X.E.slotOf = ss.map some →
@@ -578,11 +582,21 @@ theorem sinv_fail {X : SCtx} {st : Ast.Stmt}
     (h : ∀ s, ∀ p : St × LState, (stmt X st fl).run s = .ok p → False) : SInvAt fl X st :=
   fun s _ _ h' => (h s _ h').elim
 
-theorem sinv_expr {X : SCtx} {e} : SInvAt fl X (.expr e) := by
+theorem sinv_expr {X : SCtx} {e}
+    (ih : ∀ body, Frontend.Stmt.voidStmtExpr? (.expr e) = some body → SLInvAt fl X body.toList) :
+    SInvAt fl X (.expr e) := by
   intro s st s' h
   rw [stmt] at h
-  obtain ⟨code, r, hl, rfl, ho⟩ := run_exprStmt h
-  exact ⟨.expr hl, ho⟩
+  split at h
+  · rename_i body hv
+    obtain ⟨es⟩ := body
+    rw [stmts] at h
+    obtain ⟨sts, s₁, h₁, k₁⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    obtain ⟨hl, ho⟩ := ih _ hv _ _ _ h₁
+    exact ⟨.stmtExpr hv hl, ho⟩
+  · obtain ⟨code, r, hl, rfl, ho⟩ := run_exprStmt h
+    exact ⟨.expr hl, ho⟩
 
 theorem sinv_init {X : SCtx} {x steps} : SInvAt fl X (.init x steps) := by
   intro s st s' h
@@ -809,7 +823,7 @@ mutual
 /-- **Statements**: every successful lowering of a statement is
 described by `LowS`, and leaves the emitted code unchanged. -/
 theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInvAt fl X st
-  | _, .expr _ => sinv_expr
+  | X, .expr e => sinv_expr fun body h => stmtList_inv X body.toList
   | _, .init _ _ => sinv_init
   | X, .block _ body => sinv_block (stmtList_inv X body.toList)
   | X, .ite _ t e => sinv_ite (stmt_inv X t) (stmt_inv (X.shift (nlabels t)) e)
@@ -835,6 +849,9 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInvAt fl X st
   | _, .vmStatic .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .asm .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .pragma .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  termination_by _ st => sizeOf st
+  decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf_toList h | decreasing_tactic |
+    (simp only [Stmt.block.sizeOf_spec, Frontend.array_sizeOf_eq]; omega)
 
 theorem stmtList_inv : ∀ (X : SCtx) (ss : List Ast.Stmt), SLInvAt fl X ss
   | _, [] => fun s sts s' h => by
@@ -847,6 +864,7 @@ theorem stmtList_inv : ∀ (X : SCtx) (ss : List Ast.Stmt), SLInvAt fl X ss
     obtain ⟨hls, ho₂⟩ := stmtList_inv (X.shift (nlabels st)) ss _ _ _ h₂
     obtain ⟨rfl, rfl⟩ := run_pure k₂
     exact ⟨.cons hl hls, ho₂.trans ho₁⟩
+  termination_by _ ss => sizeOf ss
 end
 
 end VerifiedCC.Proof.Lower
