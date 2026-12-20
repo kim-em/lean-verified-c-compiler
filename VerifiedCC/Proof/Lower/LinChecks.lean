@@ -566,7 +566,11 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .funDecay hl, ht => by
-    have := lowL_ok hl (by typed_op ht)
+    have := lowL_ok hl (by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'; exact h'.1.1.1
+      · simp only [Typed.nodeF, Bool.and_eq_true] at h'
+        simp +decide [Slice.fltConvOk] at h')
     simp_all
   | _, _, _, _, _, _, .toVoid h, ht => by
     have := lowR_ok h (by typed_op ht)
@@ -787,11 +791,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
       · simp [Typed.nodeF] at h'
     have := lowArgs_ok ha _ ht'.2
+    have h0 := calleeR_ok hc (fun hd => callee_expr_of_indirect hd ht'.1)
     cases hc with
     | direct => simp_all
-    | indirect hd hr =>
-      have h0 := lowR_ok hr (callee_expr_of_indirect hd ht'.1)
-      simp_all
+    | indirect hd hr => simp_all
   | fl, _, _, _, _, _, .callVal (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
     have ht' : (Typed.callee Y fn || Typed.expr Y fn fl && Typed.isFnPtrE fn) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl = true := by
@@ -800,11 +803,18 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
         exact ⟨h'.1.1.1.1.1, h'.1.2⟩
       · simp [Typed.nodeF] at h'
     have := lowArgs_ok ha _ ht'.2
+    have h0 := calleeR_ok hc (fun hd => callee_expr_of_indirect hd ht'.1)
     cases hc with
     | direct => simp_all
-    | indirect hd hr =>
-      have h0 := lowR_ok hr (callee_expr_of_indirect hd ht'.1)
-      simp_all
+    | indirect hd hr => simp_all
+
+/-- A callee's code, and an indirect one's pointer, use declared slots. -/
+theorem calleeR_ok : ∀ {fl fn n code callee n'}, CalleeRAt X fl fn n code callee n' →
+    (directOf fn = none → Typed.expr Y fn fl = true) → CodeOk N code ∧ ∀ p, callee = .indirect p → SlotsLt N p
+  | _, _, _, _, _, _, .direct _ _, _ => by simp
+  | _, _, _, _, _, _, .indirect hd hr, ht => by
+    have := lowR_ok hr (ht hd)
+    simp_all [ROk]
 
 theorem lowL_ok : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → Typed.lvalue Y e fl = true →
     CodeOk N code ∧ SlotsLt N p

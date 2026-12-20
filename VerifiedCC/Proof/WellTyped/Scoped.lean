@@ -243,9 +243,10 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
       | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
       | exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2,
           scE_of b (fun x h => hl x (.inr h)) (VerifiedCC.Proof.WellTyped.cmpR_ok hc.2)⟩
-  | .assign a b, _, _, _, _, hl, hc => by
+  | .assign a b, _, _, _, B, hl, hc => by
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
+    have hI := scConvIn b (B := B)
     rw [checkNode.eq_def] at hc
     dsimp only at hc
     split at hc
@@ -259,7 +260,8 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
           · simp only [rej_append, isEmpty_append] at hc
             refine ⟨scE_of a (fun x h => hl x (.inl h)) hc.1, ?_⟩
             simp only [scE, scN, Bool.and_eq_true]
-            exact ⟨rfl, scE_of e (fun x h => hl x (.inr (by simpa [Typed.exprLocals, Typed.nodeLocals] using h))) hc.2⟩
+            exact ⟨rfl, hI .lvalue e cf fe rfl
+              (fun x h => hl x (.inr (by simpa [Typed.exprLocals, Typed.nodeLocals] using h))) hc.2⟩
           · simp [reject_ne] at hc
         all_goals simp [reject_ne] at hc
       all_goals simp [reject_ne] at hc
@@ -333,6 +335,12 @@ theorem scInner : ∀ (n : ExprNode) {B : List String}, ∀ k p f g, n = .conv k
   | .atomicLoad .., _, _, _, _, _, h | .atomicStore .., _, _, _, _, _, h | .atomicExchange .., _, _, _, _, _, h
   | .atomicRMW .., _, _, _, _, _, h | .atomicCompareExchange .., _, _, _, _, _, h
   | .atomicFence _, _, _, _, _, _, h | .atomicSignalFence _, _, _, _, _, _, h => by cases h
+
+/-- The operand of the lvalue conversion a structure assignment's right
+operand is (`Typed.aggAssignOk`). -/
+theorem scConvIn : ∀ (x : Expr) {B : List String}, ∀ k p f g, x.node = .conv k p f g →
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p false true).rejections.isEmpty = true → scE B p = true
+  | .mk n _ _ _ => scInner n
 
 /-- The operand of the dereference a function designator may be
 (`Slice.checkFnDesignator`). -/
