@@ -115,11 +115,16 @@ theorem funBlocks_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : 
   | addr => exact hp
   | amb hr => exact funBlocks_reveal hr hp
 
+theorem funBlocks_revealDead {m m' : Mem} {q : Ptr} (h : RevealDead m q m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | @fresh _ _ blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
+  | _ => exact hp
+
 theorem funBlocks_revealFrags {m m' : Mem} {bs : List AByte} (h : RevealFrags m bs m') (hp : FunBlocks L m) : FunBlocks L m' := by
   induction h with
   | nil => exact hp
   | fragLive _ hq _ ih => exact ih (funBlocks_revealPtr hq hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 theorem funBlocks_expose {m m' : Mem} {b a} (h : Expose m b m' a) (hp : FunBlocks L m) : FunBlocks L m' := by
@@ -144,7 +149,7 @@ theorem funBlocks_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') (hp : 
   induction h with
   | nil => exact hp
   | fragLive _ h _ ih => exact ih (funBlocks_ptrToInt h hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (funBlocks_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 /-- Recording a return's mask (`Mem.recordRet`) keeps `FunBlocks L`. -/
