@@ -2743,7 +2743,8 @@ them yet.
 A non-`void` function called from foreign code that reaches its `}`
 returns normally with arbitrary result bytes (`ToAbiRet.missingAgg`,
 `Step.retOut`; the scalar and floating `ToAbiRet` cases alike; for a
-structure result returned in memory, `Step.retOutMemMissing`),
+structure result returned in memory, the result is arbitrary INTEGER
+bits and the caller's object is left as it is, `Step.retOutMemMissing`),
 where
 C17 makes the execution undefined if the foreign caller uses the value
 (6.9.1p12). <a id="c17-22"></a>*More defined than C17 (6.9.1p12): forbids* replacing such a return with a trap or an unreachable path on the ground that the foreign caller uses the result (the result bits themselves stay arbitrary).
@@ -2957,9 +2958,10 @@ destination's padding through a character type is defined. Indeterminate member 
   classes merged into one, INTEGER winning over SSE; a structure may
   have eightbytes of different classes), and the MEMORY class for the
   others (more than two eightbytes, as `struct { long a, b, c; }`),
-  passed on the stack and returned through a hidden pointer (for a
-  call in's result, the C side passes and returns that pointer itself,
-  above). Aggregates
+  passed on the stack and returned through a hidden pointer (for a covered
+  call in's result that `retInMem` puts in memory, the C side passes and
+  returns that pointer itself, above; the rest of the MEMORY class is
+  outside the domain). Aggregates
   with x87 classes (a `long double` member: passed on the stack, but
   `struct { long double x; }` returned in `%st(0)`, not through a hidden
   pointer) are outside that mapping and will be refused. Transparent unions,

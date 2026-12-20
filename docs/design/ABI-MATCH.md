@@ -655,7 +655,7 @@ Notes:
   passed no readable value of class INTEGER (or SSE) and width `w`". It
   carries the class as well as the width. The shape rule compares the
   shapes, classes included, with the callee's incoming list (`C.inShapes`),
-  so the shapes of the `vs` in a `callIn` *are* the callee's signature. `ArgsAt` classifies
+  so the shapes of the `vs` in a `callIn` determine the callee's incoming ABI layout. `ArgsAt` classifies
   them, `unread` included, and so gets the callee's layout. An `unread`
   argument cannot pretend to be an INTEGER where the callee takes a
   `double` read from `%xmm0`, or push later arguments onto the stack

@@ -1494,10 +1494,13 @@ assumes of the other code in the process:
   and a return with a value stores the result there and returns the
   address as an INTEGER result. The relation is unchanged
   (`Abi.AbiMatch`, `RetAt`). The environment must provide the object
-  `C.InArgs.mem` describes, for the whole call; a call in without one
-  is its violation (`EnvViolation`), and so is a return after the
+  `C.InArgs.mem` describes, for the whole call. A call in of the right
+  shapes (`C.CallInShape`) whose operations take place and that provides
+  none is its violation (`EnvViolation`; for operations that fail at
+  placement, see `C.EnvRespOK`). So is a return with a value after the
   object is gone (`C.Step.retOutMemGone`; the space is the caller's, for
-  the result alone). The premise also has what the semantics does not
+  the result alone); a return with no value does not check the object
+  (`C.Step.retOutMemMissing`). The premise also has what the semantics does not
   check:
   - None of the result's bytes may be volatile where the semantics
     records no volatility (an announced object, or foreign storage no
@@ -1513,8 +1516,8 @@ assumes of the other code in the process:
     (`Open.footprint`, below), so a caller that passes a buffer of its
     own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
     environment's violation. A live, aligned, writable object of the
-    units there (a local whose address they gave the environment) stays
-    a good address.
+    units there (a local whose address they gave the environment) can
+    still be the destination when it meets `C.InArgs.mem`.
 
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure

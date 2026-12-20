@@ -7,8 +7,8 @@ import VerifiedCCSpec.C.Step
 /-!
 # Results returned in memory, excluded for the units
 
-The C semantics returns a structure result of more than 16 bytes to
-the environment through the object the call in provides (`retInMem`,
+In a covered x86-64 call in, the C semantics returns a structure result
+that `retInMem` puts in memory to the environment through the object the call in provides (`retInMem`,
 `InArgs.mem`, `Act.resDest`, `Step.retOutMem`; psABI §3.2.3). No
 function of the slice returns a structure or union, so for its
 definitions the call in has the scalar arguments and no result object:

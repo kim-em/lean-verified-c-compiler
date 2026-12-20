@@ -737,8 +737,10 @@ For a result not returned in memory (`retInMem`) the arguments are the
 parameters' (`scalar`, no `dest`); for one that is (`mem`, psABI
 §3.2.3), the first is the INTEGER address of the caller's space for the
 result, and the parameters' follow. Sketch; the constructors are
-normative. A covered call in with no `InArgs` is the environment's
-violation (`EnvViolation`); docs/TRUST.md has the obligations the
+normative. A call in of the right shapes (`CallInShape`) whose
+operations take place (`Mem.EnvOps`) and that has no `InArgs` in the
+memory after them is the environment's violation (`EnvViolation`); for
+operations that fail at placement, see `EnvRespOK`. docs/TRUST.md has the obligations the
 semantics does not check. `mem`'s `VolHit` premise is a restriction of
 the model on the foreign caller. -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
