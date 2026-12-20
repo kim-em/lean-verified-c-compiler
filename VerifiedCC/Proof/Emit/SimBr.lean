@@ -282,7 +282,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_br] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm, term_br] at hpl hrun
   generalize hn : 2 * (blocksBefore l a.fn.blocks).length = n at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
