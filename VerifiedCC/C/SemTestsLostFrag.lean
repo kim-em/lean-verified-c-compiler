@@ -527,10 +527,11 @@ address to take it from. This is the known gap between the two PRs of
 the indeterminate-read fix's C2 that docs/C-SEMANTICS.md records under
 `c17-143`; the second PR (C2b) closes it, and this test then fails. -/
 
-/-- `bndDead` with `local` never placed. -/
+/-- `bndDead` with `local` never placed (its block as `bndDead` has it,
+death timestamp included, with no address). -/
 def bndDeadU : Mem :=
   { bndDead with blocks := fun b =>
-      if b = 2 then some { localBlk0 with addr := none, alive := false } else bndDead.blocks b }
+      if b = 2 then (bndDead.blocks 2).map ({ · with addr := none }) else bndDead.blocks b }
 
 /-- **The interim**: a snapshot of `bndDeadU` may give `saved` any byte. -/
 theorem snap_unplaced_any (v : BitVec 8) : bndDeadU.SnapOK (fun a => if a = 0x1010 then some v else none) := by

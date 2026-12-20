@@ -491,8 +491,10 @@ is placed now, at an address some placement of the memory gives it
 address need not be disjoint from a block born after it died, where
 `ValidAddr`, a live block's, asks that). The address determines only the byte's value
 (`intByte`): it neither exposes the block nor makes a use of the dead
-block valid (C17 6.2.4p2). A pointer with no dead block (an address, or
-a block the memory does not hold) reveals nothing. -/
+block valid (C17 6.2.4p2). A pointer into a block the memory does not
+hold (`none`) and a pointer that is not a `.blk` (`other`) reveal
+nothing; a pointer into a live block has no `RevealDead` step (its
+reveal is `Reveal`). -/
 inductive RevealDead (m : Mem) : Ptr → Mem → Prop
   | known {b off blk a} : m.blocks b = some blk → blk.alive = false → blk.addr = some a →
       RevealDead m (.blk b off) m
@@ -763,10 +765,13 @@ representation as integers exposes it, TS 6010; for a bare address,
 `RevealDead` step: a pointer into an existing dead block that died with
 no address gives the block one, without exposure (`RevealDead.fresh`),
 so that the byte keeps the value it had while the block lived
-(`intByte`); a pointer into a recorded dead block (`RevealDead.known`),
-a missing block (`RevealDead.none`, the byte stays unresolved) and an
-ambiguous pointer whose second block is dead (`RevealDead.other`)
-change nothing. -/
+(`intByte`); a pointer into a recorded dead block (`RevealDead.known`)
+and into a missing block (`RevealDead.none`, the byte stays unresolved)
+change nothing. A normalised pointer that fails `LivePtr` is always a
+`.blk` (`Mem.norm` turns an unresolved ambiguous pointer with a dead
+second block into a pointer into the first, live or dead), so
+`fragDead` never reaches `RevealDead.other`, a case of the standalone
+relation. -/
 inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | nil {m} : ExposeFrags m [] m
   | fragLive {m m₁ m₂ p i bs v} : LivePtr m (m.norm p) → PtrToInt m (m.norm p) m₁ v → ExposeFrags m₁ bs m₂ →

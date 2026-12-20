@@ -943,7 +943,11 @@ pointer it still represents, its provenance included, is a separate
 completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
-  violation and the resource-failure paths alike: `Mem.ReadOK`'s
+  violation and the resource-failure paths that complete exposure
+  (`EnvPlaceFail.readExpose`, the resource failure that fires when
+  exposure has no witness, checks the response separately, before
+  exposure, with `Mem.ByteMayRead`, whose placement omits the
+  lifetime-overlap disjointness `DeadAddr` asks): `Mem.ReadOK`'s
   agreement check after `ExposeFrags` (VerifiedCCSpec/C/Mem.lean; its
   callers in Env.lean), whose `intByte = some` disjunct constrains a
   resolved dead fragment's byte (`bnd_read_only`) and whose
