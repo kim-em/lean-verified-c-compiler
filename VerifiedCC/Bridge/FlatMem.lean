@@ -150,7 +150,8 @@ def argWindow : Nat := 128
 stack pointer `sp`, with its alignment pad: `[frameBase sp, sp +
 argWindow)`, cut at the top of the stack `top`. It ends at the call's
 layout witness (`C.Event.extCall`'s `sp`, `Abi.outWitness`): the units'
-suspended frames hold the stack above it, the environment the window
+suspended chain holds `[witness, chainBase)` above it, the environment
+the window; bytes at the chain's base and above may be the host's
 (docs/design/CODE-MODELS.md, section 10). -/
 def inWindow (top sp x : Nat) : Bool := decide (frameBase sp ≤ x) && decide (x < min (sp + argWindow) top)
 

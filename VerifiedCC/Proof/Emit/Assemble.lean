@@ -171,10 +171,11 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
-/-- `WaitFrames` from `GuardBig` (the guard lies below the stack). -/
+/-- The guard lies below the stack (`GuardBig`). -/
 theorem EmitHyps.guardLo {E : ECtx} (H : EmitHyps E) : E.I.base.guardLo ≤ E.I.base.stackLo := by
   have := H.guardBig; unfold GuardBig at this; omega
 
+/-- `WaitFrames` from `GuardBig` (`EmitHyps.guardLo`). -/
 theorem EmitHyps.waitFrames {E : ECtx} (H : EmitHyps E) : WaitFrames E :=
   Emit.waitFrames H.guardLo
 

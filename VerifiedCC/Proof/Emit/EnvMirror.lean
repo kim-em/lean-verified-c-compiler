@@ -387,8 +387,9 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
 below a bound `B` (`Open.EnvMem`; its rules supply `Open.envBound`), the
 source's share of the stack (`ECtx.O`, `Mx.EnvStack.windows`: the free
 stack below the wait state's bound `sp` and the pending calls' argument
-windows), where the bytes in `[sp, B)` lie in an argument window
-(`hwin`: the innermost pending call's), and the windows at or above the
+windows), where the bytes in `[sp, B)` lie in a pending call's
+argument window (`hwin`; the current callers use the innermost
+call's), and the windows at or above the
 guard's bottom (`hwlo`). In the response branch (`Mx.EnvResp`), the
 target keeps the reserved bytes at `B` and above. -/
 theorem envMirror_windows {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}

@@ -133,7 +133,7 @@ theorem Pend.bound_win {E : ECtx} (hEA : EnvAgree E) {M : DataMem} {stk : List M
     simp only [Bridge.Flat.inWindow, Bool.and_eq_true, decide_eq_true_eq, sp_aligned hok, hEA.top]
     omega
 
-/-- The bound of the boundary's calls lies in the stack. -/
+/-- The bound of the boundary's calls is at or below the stack's top. -/
 theorem Pend.bound_le_top {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
   cases h with

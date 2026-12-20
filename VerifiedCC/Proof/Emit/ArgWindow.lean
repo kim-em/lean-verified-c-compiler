@@ -20,10 +20,11 @@ allocation: `MemAgree` keeps its bytes equal while the program runs
 (outside `E.O.free`, which leaves out the live allocations). The
 relations read only the current state, not a buffer's history: once the
 source forgets a record (`Bridge.Flat.heapDrop`), its bytes are what the
-current reservations make them (`Mx.accReserved` while the program
-runs: reserved, or agreeing outside every frame; `Mx.envReserved` and
-`E.O.free` while the environment has control: only the mapping agrees
-in the environment's free stack):
+current reservations make them (while the program runs, `MemAgree`
+requires byte equality wherever `Mx.accReserved` is false, including a
+later frame's ordinary slots; while the environment has control,
+outside `Mx.envReserved`, `WaitAgree` requires mapping agreement on
+`E.O.free` and byte agreement elsewhere):
 
 * they are the activation's reserved bytes (`reserved_of_window`);
 * the homes, the save slots and the return address of the frame lie

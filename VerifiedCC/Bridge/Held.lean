@@ -8,9 +8,10 @@ import VerifiedCC.Bridge.Heap
 # The memory bridge: the stack the units' calls in progress hold
 
 The block semantics reads the units' calls in progress off the trace
-(`C.activeCalls`) and forbids the environment the stack they hold
+(`C.activeCalls`) and forbids the environment to announce storage in the stack they hold
 (`C.EnvSpec.area`, `C.ActiveCall.Holds`): from the stack's bottom to a
 running call's top, from a waiting call's call-out witness to its top.
+Listed reads and writes may still reach a live local shared there.
 `Inv.calls` says these are the flat state's (`flatCalls`). This file
 proves the geometry that relates them to the flat stack:
 

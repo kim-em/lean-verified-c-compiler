@@ -553,9 +553,11 @@ Notes:
   source forgot at a return to the chain or a call in
   (`Bridge.Flat.heapDrop`) is no longer an allocation: its bytes are
   what the current reservations make them (right after the return, the
-  resumed frame's reserved bytes, where the machine's may differ; later,
-  agreeing outside every frame, or, in a later wait's free stack, only
-  in the mapping). The compiler's bound follows: at
+  resumed frame's reserved bytes, where the machine's may differ; in a
+  later running state, equal wherever `Mx.accReserved` is false,
+  including a later frame's ordinary slots; in a later wait, outside
+  `Mx.envReserved`, agreeing in the mapping on `E.O.free` and byte for
+  byte elsewhere). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types
