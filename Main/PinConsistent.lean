@@ -115,7 +115,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI
-  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga)
+  have hWF := layout_wf hp hb hbs hl hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI hga (vols_in hp L objs st))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
@@ -125,7 +125,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   -- symbol or a string literal, `C.Linked.statics`) has a layout address,
   -- which is its label's address in the link.
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
-      blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
+      blk.addr = some a → (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
     have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
     obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
@@ -145,7 +145,8 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     rw [hla] at hla'; cases hla'
     exact ha'
   have hnext : m.next = (srcOf .x86_64_linux units).statics.length := hi.1
-  have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev rfl
+  have hsm := startMem_of hlw hwf hT (funcSymsUnique_of_pipeline hp hwf) hga hm hnext hrev
+    (vols_correspond hp L objs st hm)
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **Every initial state of `ImageStart` is undefined behaviour from

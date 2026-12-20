@@ -290,17 +290,134 @@ load's access: after its `callPre`. -/
   (`retWidthOk`, from `unitChecks`): an SSE result is 32 or 64 bits. -/
   retsOk : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     ∀ lb ∈ f.blocks, retWidthOk f lb.2.term = true
-  /-- The flat layout has no volatile bytes (`Emit.layout`: the lowering
-  refuses volatile objects of static storage duration), so `Mx`'s
-  ordinary accesses refuse the reserved bytes only (`Mx.ordReserved_nil`);
-  volatile part (c), c-1c-iii, drops this. -/
-  noVols : E.FL.vols = []
+  /-- **The one emptiness fact of the emission proof**: the boundary
+  relation's context has no volatile range (`ECtx.X`, whose ranges are
+  the layout's, `FlatLayout.vols`, which `Emit.layout` takes from the
+  link, `Target.Open.volRangesOf`). Only `ECtx.quiet` reads it: it matches
+  an ordinary instruction's memory label to the empty block
+  (`Abi.AccsMatch.skip`) without knowing the label's spans. Every other
+  part of the proof is general in the ranges (`Mx`'s ordinary accesses
+  refuse the layout's volatile bytes, `exec_ord`, `readOp_ord`). Dropping
+  this premise is the label-avoidance threading volatile part (c), c-2,
+  owes (issue #998): every access an ordinary instruction makes
+  touches no volatile range, threaded through `WpF` and `OReach` at every
+  machine-memory site (about 300 uses across 25 files of Proof/Emit).
+  Today the lowering refuses every volatile object of static storage
+  duration (`Proof.Iface.global_noVol`), so the ranges are empty
+  (`Proof.Iface.vols_of`, `Main.volRanges_lower`). -/
+  quietVol : E.X.volRanges = []
 
-/-- With the layout's volatile bytes absent (`Placed.noVols`), `Mx`'s
-ordinary accesses refuse the reserved bytes only. -/
-theorem Placed.ord {E : ECtx} (hP : Placed E) (a : Mx.Act) (stk : List Mx.Frame) :
-    Mx.ordReserved E.FL a stk = Mx.accReserved E.FL a stk :=
-  Mx.ordReserved_nil hP.noVols a stk
+/-! ## Ordinary accesses under `ordReserved`
+
+`Mx`'s ordinary accesses (`Step.exec`, a branch's memory operand) check
+`ordReserved`, which adds the layout's volatile bytes to `accReserved`,
+the reservation the emission proof's memory agreement carries. An access
+under the stronger reservation goes wrong, or has the result it has under
+the weaker one (`exec_ord`, `readOp_ord`): the proof follows the weaker
+one, and lets the source go wrong where only the stronger one does. -/
+
+/-- `r'` is `.wrong` or `r`. -/
+def WrongOr {α : Type} (r' r : Mx.Res α) : Prop := r' = .wrong ∨ r' = r
+
+theorem WrongOr.rfl' {α : Type} (r : Mx.Res α) : WrongOr r r := .inr rfl
+
+theorem WrongOr.bind {α β : Type} {x' x : Mx.Res α} {f' f : α → Mx.Res β} (hx : WrongOr x' x)
+    (hf : ∀ a, WrongOr (f' a) (f a)) : WrongOr (x' >>= f') (x >>= f) := by
+  rcases hx with h | h
+  · rw [h]; exact .inl rfl
+  · rw [h]
+    cases x with
+    | ok a => exact hf a
+    | wrong => exact .inl rfl
+    | stuck => exact .inr rfl
+
+theorem touches_false_mono {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = true) {a n : Nat}
+    (h : Bridge.Flat.touches R' a n = false) : Bridge.Flat.touches R a n = false := by
+  simp only [Bridge.Flat.touches, List.any_eq_false] at h ⊢
+  intro i hi hr; exact h i hi (hR _ hr)
+
+theorem loadBytes_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = true) (m : Mx.FMem) (x n : Nat) :
+    WrongOr (Mx.loadBytes R' m x n) (Mx.loadBytes R m x n) := by
+  unfold Mx.loadBytes
+  cases ht : Bridge.Flat.touches R' x n
+  · rw [touches_false_mono hR ht]; exact .inr rfl
+  · exact .inl rfl
+
+theorem storeBytes_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = true) (ro : Nat → Bool)
+    (m : Mx.FMem) (x : Nat) (bs : List (BitVec 8)) :
+    WrongOr (Mx.storeBytes R' ro m x bs) (Mx.storeBytes R ro m x bs) := by
+  unfold Mx.storeBytes
+  cases ht : Bridge.Flat.touches R' x bs.length
+  · rw [touches_false_mono hR ht]; exact .inr rfl
+  · exact .inl (by simp)
+
+theorem readOp_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = true) (FL : Bridge.FlatLayout)
+    (a : Mx.Act) (m : Mx.FMem) (w : Bits) (o : Mx.Opnd) :
+    WrongOr (Mx.readOp FL R' a m w o) (Mx.readOp FL R a m w o) := by
+  cases o with
+  | reg => exact .inr rfl
+  | imm => exact .inr rfl
+  | mem x =>
+    exact WrongOr.bind (.inr rfl) fun p => WrongOr.bind (loadBytes_wrongOr hR m p _) fun _ => .inr rfl
+
+theorem exec_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = true) (P : List Mx.Unit)
+    (FL : Bridge.FlatLayout) (a : Mx.Act) (m : Mx.FMem) (i : Mx.Instr) :
+    WrongOr (Mx.exec P FL R' a m i) (Mx.exec P FL R a m i) := by
+  cases i <;> simp only [Mx.exec] <;>
+    first
+    | exact .inr rfl
+    | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => .inr rfl
+    | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => WrongOr.bind (.inr rfl) fun _ =>
+        WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
+
+theorem accReserved_ord {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} (x : Nat)
+    (h : Mx.accReserved FL a stk x = true) : Mx.ordReserved FL a stk x = true := by
+  simp [Mx.ordReserved, h]
+
+/-- **An ordinary instruction under `ordReserved`** goes wrong, or runs
+as under `accReserved`. -/
+theorem exec_ord (P : List Mx.Unit) (FL : Bridge.FlatLayout) (a : Mx.Act) (stk : List Mx.Frame) (m : Mx.FMem)
+    (i : Mx.Instr) :
+    Mx.exec P FL (Mx.ordReserved FL a stk) a m i = .wrong ∨
+      Mx.exec P FL (Mx.ordReserved FL a stk) a m i = Mx.exec P FL (Mx.accReserved FL a stk) a m i :=
+  exec_wrongOr accReserved_ord P FL a m i
+
+/-- **An operand read under `ordReserved`** goes wrong, or reads as
+under `accReserved`. -/
+theorem readOp_ord (FL : Bridge.FlatLayout) (a : Mx.Act) (stk : List Mx.Frame) (m : Mx.FMem) (w : Bits)
+    (o : Mx.Opnd) :
+    Mx.readOp FL (Mx.ordReserved FL a stk) a m w o = .wrong ∨
+      Mx.readOp FL (Mx.ordReserved FL a stk) a m w o = Mx.readOp FL (Mx.accReserved FL a stk) a m w o :=
+  readOp_wrongOr accReserved_ord FL a m w o
+
+theorem WrongOr.wrong {α : Type} {r' r : Mx.Res α} (h : WrongOr r' r) (hr : r = .wrong) : r' = .wrong := by
+  rcases h with h | h <;> simp [h, hr]
+
+theorem WrongOr.ok {α : Type} {r' r : Mx.Res α} {x : α} (h : WrongOr r' r) (hr : r' = .ok x) : r = .ok x := by
+  rcases h with h | h
+  · rw [h] at hr; cases hr
+  · rw [← h, hr]
+
+/-- An ordinary instruction that goes wrong under `accReserved` goes wrong
+under `ordReserved`. -/
+theorem exec_ord_wrong {P : List Mx.Unit} {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
+    {i : Mx.Instr} (h : Mx.exec P FL (Mx.accReserved FL a stk) a m i = .wrong) :
+    Mx.exec P FL (Mx.ordReserved FL a stk) a m i = .wrong :=
+  WrongOr.wrong (exec_wrongOr accReserved_ord P FL a m i) h
+
+/-- An operand read that goes wrong under `accReserved` goes wrong under
+`ordReserved`. -/
+theorem readOp_ord_wrong {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem} {w : Bits}
+    {o : Mx.Opnd} (h : Mx.readOp FL (Mx.accReserved FL a stk) a m w o = .wrong) :
+    Mx.readOp FL (Mx.ordReserved FL a stk) a m w o = .wrong :=
+  WrongOr.wrong (readOp_wrongOr accReserved_ord FL a m w o) h
+
+/-- An operand read under `ordReserved` reads the same under
+`accReserved`. -/
+theorem readOp_ord_ok {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem} {w : Bits}
+    {o : Mx.Opnd} {v : BitVec 64} (h : Mx.readOp FL (Mx.ordReserved FL a stk) a m w o = .ok v) :
+    Mx.readOp FL (Mx.accReserved FL a stk) a m w o = .ok v :=
+  WrongOr.ok (readOp_wrongOr accReserved_ord FL a m w o) h
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=

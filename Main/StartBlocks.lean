@@ -225,10 +225,9 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       FL.symAddr s = some a)
     {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
     (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
-    (hborn : blk.born = 0) (hdied : blk.died = none) (hvols : FL.vols = []) :
+    (hborn : blk.born = 0) (hdied : blk.died = none)
+    (hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1) :
     Bridge.StartBlock (middles os lcs) FL s blk := by
-  have hvol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1 :=
-    fun a i _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil hvols]; decide)
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
   have hsize := startSize_of (os := os) hl hwf s hs blk hib
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
@@ -385,11 +384,9 @@ theorem startBlock_lit (hl : ps.mapM lower = .ok lcs) {FL : Bridge.FlatLayout}
     (hx : x ∈ (srcL ps).strs) {blk : C.Block} (hb : m₀.blocks b = some blk)
     (hS : C.StrBlock (srcL ps).target x.2 blk) (halive : blk.alive = true) (hborn : blk.born = 0)
     (hdied : blk.died = none) (hrevealed : ∀ a, blk.addr = some a → FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a)
-    (hvols : FL.vols = []) :
+    (hvol : ∀ a i, FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a → i < blk.size → FL.volB (a + i) = true →
+      C.VolHit blk.volatile i 1) :
     Bridge.StartBlock (middles os lcs) FL ⟨some x.1, x.2.symbol⟩ blk := by
-  have hvol : ∀ a i, FL.symAddr ⟨some x.1, x.2.symbol⟩ = some a → i < blk.size → FL.volB (a + i) = true →
-      C.VolHit blk.volatile i 1 :=
-    fun a i _ _ h => absurd h (by rw [Bridge.FlatLayout.volB_nil hvols]; decide)
   obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
   obtain ⟨U, hU, hlow, hy⟩ := lit_global hl hP hd
   have hG := gs_get (lcs := lcs) (os := os) hU
@@ -425,7 +422,9 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
     {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) (hnext : m₀.next = (srcL ps).statics.length)
     (hrev : ∀ b s blk a, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
-      FL.symAddr s = some a) (hvols : FL.vols = []) :
+      FL.symAddr s = some a)
+    (hvc : ∀ b s blk a i, (srcL ps).statics[b]? = some s → m₀.blocks b = some blk → FL.symAddr s = some a →
+      i < blk.size → FL.volB (a + i) = true → C.VolHit blk.volatile i 1) :
     Bridge.StartMem (middles os lcs) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock
@@ -438,7 +437,8 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       rw [Proof.Lower.statics_getElem?_syms hsy] at hsb; cases hsb
       obtain ⟨blk, hb, hib, ha, hbo, hd⟩ := hm.blocks b s hsy
       exact ⟨blk, hb, startBlock_of hl hwf hT hU' halign hm
-        (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd hvols⟩
+        (fun b s blk a hs => hrev b s blk a (Proof.Lower.statics_getElem?_syms hs)) hsy hb hib ha hbo hd
+        (fun a i => hvc b s blk a i (Proof.Lower.statics_getElem?_syms hsy) hb)⟩
     | none =>
       rw [Proof.Lower.statics_lit hsy] at hsb
       obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hsb
@@ -446,8 +446,8 @@ theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
       obtain ⟨blk, hb, hS, ha, hbo, hd⟩ := hm.strs _ x hx
       rw [Nat.add_sub_cancel' hlen] at hb
       refine ⟨blk, hb, startBlock_lit hl halign hm (List.mem_of_getElem? hx) hb hS ha hbo hd
-        (fun a h => hrev b _ blk a ?_ hb h) hvols⟩
-      rw [Proof.Lower.statics_lit hsy, hx]; rfl
+        (fun a h => hrev b _ blk a ?_ hb h) (fun a i => hvc b _ blk a i ?_ hb)⟩
+      all_goals rw [Proof.Lower.statics_lit hsy, hx]; rfl
   noOther b hb := by
     rw [syms_eq hl] at hb
     exact hm.noOther b (by rw [hnext]; exact hb)
@@ -469,6 +469,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   exact startMem_of hl hwf hT (funcSymsUnique_of_pipeline hp hwf)
-    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed rfl
+    (Proof.Emit.globalAlign_of he hlen hb hbs hal hL hld hI) hm₀ hsh.next hsh.revealed
+    (vols_correspond hp L objs st hm₀)
 
 end VerifiedCC.Main
