@@ -9,7 +9,9 @@ import VerifiedCCSpec.C.Value
 
 `Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
 result are scalars of the slice: integers, enumerations and pointers
-(class INTEGER), and `float` and `double` (class SSE), atomic or not.
+(class INTEGER), and `float` and `double` (class SSE), atomic or not,
+and, for a call in, a structure result returned in memory (`retInMem`),
+whose hidden address crosses as an INTEGER argument and result.
 This file is the one place the domain is stated (docs/design/ABI-MATCH.md,
 section 4): `SigCovered .outbound` for a call out, through the callee's
 type, and `DefCovered` for a call in, through the definition it reaches
@@ -31,8 +33,9 @@ instead, with any arguments (`CallInShape`), if its operations are
 admissible (a read that disagrees with memory before any violation makes
 any response impossible, `EnvViolation`). They also read the shapes of the values the
 environment passes (`AbiShape`, `tyShape`): a response whose values do
-not have the shapes of the callee's parameters or the pending call's
-result is impossible, not a violation, so that the source cannot choose
+not have the shapes of the callee's incoming list (`inShapes`: its
+parameters', after a result returned in memory's address) or the
+pending call's result is impossible, not a violation, so that the source cannot choose
 an ill-shaped response that the ABI relation would match to any machine
 state (section 4, the shape rule). The compiler refuses a call out of a
 type that is not `SigCovered .outbound` (PR C2).
@@ -146,8 +149,10 @@ types have no vector members). The caller provides the space for the
 value and passes its address as if it were the first argument, in
 `%rdi`; the callee stores the value there and returns the address, in
 `%rax`. So the C semantics takes the address as the first argument of a
-call in to such a definition and returns it as an INTEGER result
-(`Step.callIn`, `InArgs.mem`, `Step.retOutMem`), and the ABI relation
+call in to such a definition and, at a return with a value, returns
+it as an INTEGER result (`Step.callIn`, `InArgs.mem`, `Step.retOutMem`;
+a definition that reaches its `}` returns any INTEGER bits and stores
+nothing, `Step.retOutMemMissing`), and the ABI relation
 sees only scalars. This is the part of the MEMORY class the semantics
 supports, not the whole class: a union, and a structure of at most 16
 bytes, are not, though the psABI puts some there (a union of more than

@@ -746,8 +746,9 @@ follow. A call in whose first argument is no such address has no
 otherwise it is impossible) and its operations take place, the
 environment's violation (`EnvViolation`, as for an argument that is no
 value of its parameter's type), an obligation of the environment
-(docs/TRUST.md); when they fail at placement, `EnvRespOK` asks only that
-the arguments decode (`InArgsDecode`). -/
+(docs/TRUST.md); when they fail at placement, `EnvRespOK` skips only the
+lookup of the result object: the address and the parameters' arguments
+must still decode (`InArgsDecode`). -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
@@ -1350,10 +1351,11 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
 and arguments are judged in `m`, the memory before the response's
 operations: the rule applies when those operations fail at placement
 (`Mem.EnvPlaceFail`) and have no result (no `Mem.EnvOps`), so there is no
-memory after them (issue #487). So a call in's arguments need only
-decode (`InArgsDecode`): its result object, for a result returned in
-memory, is not looked for, since its operations may be what announce
-it. -/
+memory after them (issue #487). So for a call in, of the checks
+`InArgs` makes, only the lookup of the result object (for a result
+returned in memory) is skipped, since its operations may be what
+announce it: the address and the parameters' arguments must still
+decode (`InArgsDecode`). -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -2240,7 +2242,9 @@ inductive Step : State → Option Event → State → Prop
   without returning a value (`.void`, `Step.nullStop`; C11 6.9.1p12: only
   a use of the value by the caller is undefined): the result object is
   left as it is, and the environment receives any INTEGER bits, as
-  `ToAbiRet.missing` gives. -/
+  `ToAbiRet.missing` gives, not necessarily the address psABI §3.2.3
+  has in `%rax` (an allowance of the model: the caller cannot use the
+  result). -/
   | retOutMemMissing {k a stk m p w m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → (m.freeAll k.scopes).ExposeClosure [] m₃ → m₃.SnapOK s →
       Step (.ret .void k a stk m) (some (.retOut (some (.mk 64 w)) s))
@@ -2269,8 +2273,9 @@ inductive Step : State → Option Event → State → Prop
   space is the caller's, for the result alone): the environment broke its
   obligation to provide the space for the whole call (psABI §3.2.3;
   docs/TRUST.md), so the execution is the environment's violation, as
-  a bad address at the call in is (`InArgs`, `EnvViolation`). A
-  definition that returns no value stores none (`retOutMemMissing`). -/
+  a bad address at the call in is (`InArgs`, `EnvViolation`). This is
+  for a return with a value: a definition that returns no value stores
+  none and checks nothing (`retOutMemMissing`). -/
   | retOutMemGone {v k a stk m p n al} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v ≠ .void →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →

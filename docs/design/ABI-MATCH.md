@@ -656,8 +656,9 @@ Notes:
   gains one constructor, `unread (sse : Bool) (w : Nat)`: "the environment
   passed no readable value of class INTEGER (or SSE) and width `w`". It
   carries the class as well as the width. The shape rule compares the
-  shapes, classes included, with the callee's parameters, so the shapes of
-  the `vs` in a `callIn` *are* the callee's signature. `ArgsAt` classifies
+  shapes, classes included, with the callee's incoming list (its
+  parameters, after a result returned in memory's address, `C.inShapes`),
+  so the shapes of the `vs` in a `callIn` *are* the callee's signature. `ArgsAt` classifies
   them, `unread` included, and so gets the callee's layout. An `unread`
   argument cannot pretend to be an INTEGER where the callee takes a
   `double` read from `%xmm0`, or push later arguments onto the stack
@@ -695,7 +696,8 @@ Notes:
   which the environment chooses, may) in an `extCall`'s arguments, a
   `retOut`'s result, a volatile access or an `asm` input (a C value,
   `Val`, has no `unread` at all, so none is stored); an `unread`
-  argument fails `OfAbiList`, which decodes every incoming argument
+  argument fails `OfAbiList` (or, as a result returned in memory's
+  address, `InArgs.mem`'s `OfAbi`), which decodes every incoming argument
   before the callee's body starts, whether or not the body reads it
   (the parameter's conversion from its incoming type, a K&R `float`
   from a `double`, then binds it, C17 6.9.1p10), so for a covered call in

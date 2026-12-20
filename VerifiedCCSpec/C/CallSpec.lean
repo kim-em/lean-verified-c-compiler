@@ -108,7 +108,8 @@ announcement meets after the operations (`Mem.EnvMeets`) takes no
 `callIn` rule: it is the environment's violation (`envBad`, by the
 `.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
 in that outcome (at the target `SymAddr` gives: a covered definition,
-`DefCovered`, and its parameters' argument shapes), which `CallInTotal`
+`DefCovered`, and its incoming shapes, `inShapes`: its parameters',
+after a result returned in memory's address), which `CallInTotal`
 excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
@@ -479,7 +480,7 @@ guarantee is about the executions through the permitted outcomes, and
 holds as soon as one exists. A permitted outcome whose layout witness
 a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
 when the response meets `CallInShape` there (at the target: a covered
-definition, `DefCovered`, and its parameters' argument shapes; the
+definition, `DefCovered`, and its incoming shapes, `inShapes`; the
 `.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
 the totality obligations about executions through it hold vacuously.
 `Inv` and `CallAdmits` remain obligations

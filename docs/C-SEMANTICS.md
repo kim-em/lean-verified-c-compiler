@@ -2947,7 +2947,8 @@ destination's padding through a character type is defined. Indeterminate member 
   (`AbiVal.agg`, floating members included; a structure result returned
   in memory, `retInMem`, crosses as its object's address instead, an
   INTEGER value, with the stored bytes in the return's snapshot,
-  `Step.retOutMem`), but the target semantics
+  `Step.retOutMem`, or, from a definition that reached its `}`, as any
+  INTEGER bits, `Step.retOutMemMissing`), but the target semantics
   (docs/TARGET-SEMANTICS.md) does not yet map those bytes to ABI slots:
   it reads scalar INTEGER and SSE values (`AbiVal.mk`, `AbiVal.sse`)
   only, so no target execution matches an event with a structure value.
@@ -2957,7 +2958,9 @@ destination's padding through a character type is defined. Indeterminate member 
   classes merged into one, INTEGER winning over SSE; a structure may
   have eightbytes of different classes), and the MEMORY class for the
   others (more than two eightbytes, as `struct { long a, b, c; }`),
-  passed on the stack and returned through a hidden pointer. Aggregates
+  passed on the stack and returned through a hidden pointer (for a
+  call in's result, the C side already passes and returns that pointer
+  as an INTEGER value, above). Aggregates
   with x87 classes (a `long double` member: passed on the stack, but
   `struct { long double x; }` returned in `%st(0)`, not through a hidden
   pointer) are outside that mapping and will be refused. Transparent unions,
@@ -12057,8 +12060,9 @@ are about the open semantics `openLTS` in an environment `E`.
   satisfies `Inv`, whose response the contract permits at some outcome
   (`ContractOK` on that outcome's shared view, as the `callIn` steps
   check it; the executions through the outcomes at which `ContractOK`
-  fails are the environment's violation), satisfying `pre` and the scalar admission condition
-  `CallAdmits` (for a covered definition that is a target after the
+  fails are the environment's violation), satisfying `pre` and the admission condition
+  `CallAdmits` (over the arguments `InArgs` reads: for a result returned
+  in memory, its address first) (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
   parameter list; that is the memory `Step.callIn`, `Step.callInVol` and

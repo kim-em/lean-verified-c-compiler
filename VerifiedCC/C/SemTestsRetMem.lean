@@ -14,8 +14,9 @@ x86-64, returns it through an object of the caller's (psABI §3.2.3,
 argument (`InArgs.mem`), the activation keeps it (`Act.resDest`), and
 the return stores the value there and gives the environment the address
 back (`Step.retOutMem`). The fixture is
-`struct t { long a, b, c; } s(void) { return; }`, called in by the
-environment.
+a definition `s` of internal linkage returning `struct t { long a, b,
+c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
+`return;` there, so it is no C source), called in by the environment.
 
 * **Which results are returned in memory** (`retInMem_t`,
   `not_retInMem_16`, `not_retInMem_union`, `not_retInMem_incomplete`,
@@ -252,8 +253,9 @@ theorem gone_envWrong {bs : List AByte} {k : Cont} : Step LS EnvSpec.any log (.r
 /-! ### The return to the environment, with a result object -/
 
 /-- **With a result object, a return to the environment is the memory
-path**: it stores the result and gives back the address (`retOutMem`,
-or `retOutMemMissing` for a definition that returned no value), or is
+path**: it stores the result and gives back the address (`retOutMem`),
+or, for a definition that returned no value, stores nothing and gives
+any INTEGER bits (`retOutMemMissing`), or is
 undefined (`retOutMemShareUB`, `retOutMemMissingShareUB`,
 `retNoreturnUB`), or the environment's violation (`retOutMemGone`);
 never `retOut`, `retOutUB` or `retOutShareUB`. -/

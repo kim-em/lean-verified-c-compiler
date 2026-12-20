@@ -306,8 +306,9 @@ construct must be refused on AArch64:
   `C/AbiDomain.lean`; Quake Q5 PR C1a-i). On `x86_64_linux` a call in
   to a definition whose result is a complete structure of more than 16
   bytes passes the address of the result's space as its first INTEGER
-  argument (`C.InArgs.mem`, psABI §3.2.3), and the return gives the
-  address back (`C.Step.retOutMem`). `retInMem` holds only when
+  argument (`C.InArgs.mem`, psABI §3.2.3), and a return with a value
+  gives the address back (`C.Step.retOutMem`; one that reached `}`, any
+  INTEGER bits, `C.Step.retOutMemMissing`). `retInMem` holds only when
   `vaList = .sysvX86_64`, so on `aarch64_linux` such a definition is
   outside the covered domain (`DefCovered`), as before. When AAPCS64
   classifies the result as indirect (a homogeneous aggregate of three

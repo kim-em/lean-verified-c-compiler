@@ -236,7 +236,8 @@ theorem reach_returned {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List 
     rw [hlog]; simp
 
 /-- **`main` returns 0 to the environment**, from any activation of
-`main` whose memory is sound once its scopes end. -/
+`main` with no result object (`hd`) whose memory is sound once its
+scopes end. -/
 theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {m : Mem} {k : Cont} {a : Act}
     (hw : Writes output.toList evs) (ha : a.fn = F.mainDecl) (hd : a.resDest = none)
     (hok' : MemOK (m.freeAll k.scopes)) :

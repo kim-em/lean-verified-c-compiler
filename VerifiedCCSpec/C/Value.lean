@@ -867,8 +867,11 @@ inductive AbiVal where
   | sse (w : Nat) (v : BitVec w)
   /-- A structure or union argument or result: its bytes, in memory
   order (the object representation, C11 6.2.6.1p4). Where the System V
-  ABI puts them (registers, the stack, the hidden result pointer) is the
-  target's business (docs/TARGET-SEMANTICS.md); the class of each
+  ABI puts them (registers, the stack) is the target's business
+  (docs/TARGET-SEMANTICS.md); a structure result a call in returns in
+  memory is no `agg` but the hidden pointer, which the C side passes and
+  returns as an INTEGER value (`retInMem`, `InArgs.mem`,
+  `Step.retOutMem`); the class of each
   eightbyte follows from the type, which both sides agree on. -/
   | agg (bytes : List (BitVec 8))
   /-- **An argument the environment did not pass** (decision 50,

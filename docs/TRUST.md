@@ -1499,25 +1499,32 @@ assumes of the other code in the process:
   whose first argument is no such address is the environment's
   violation (no `InArgs`, `EnvViolation`); one of other shapes is
   impossible, as any is, and one whose operations fail at placement is
-  `Step.envPlaceUB`'s, which only decodes the address (`InArgsDecode`).
+  `Step.envPlaceUB`'s, which skips only the lookup of the object: the
+  address and the parameters must still decode (`InArgsDecode`), and
+  the target, coverage, shapes and contract are checked as before.
   So is a value's return the environment's violation when that object
   can no longer be stored into: the environment freed it while the
   activation waited for a call out, or it was an alias of memory the
   environment also gave the units, which they freed (`Step.retOutMemGone`,
   `.envWrong`; the space is the caller's, for the result alone). A
-  definition that returns no value checks nothing at its return
-  (`Step.retOutMemMissing`). The premise also has what the semantics
+  definition that returns no value checks nothing at its return, stores
+  nothing and gives the environment any INTEGER bits, not necessarily
+  the address (`Step.retOutMemMissing`; an allowance of the model, since
+  C17 6.9.1p12 lets the caller not use the result). The premise also has what the semantics
   does not check: the space must not overlap any data the callee can
   reach by another name (psABI §3.2.3), so a caller lowering `g = f()`
   must not pass `&g` when `f` can read `g`; the semantics stores the
   result where it is given, whatever else aliases it. And, on an
-  executable's executions, the space cannot be on the modelled stack:
-  the executable's footprint reserves the whole stack (`Open.footprint`,
-  below), so the environment cannot announce an object there, and a
-  caller that passes a buffer in its own frame (`%rsp`, as GCC does for
-  `struct S r = f();`) is the environment's violation, a restriction
-  this premise inherits from that footprint; a shared object's caller
-  may announce its stack's objects outside our frames. The callee
+  executable's executions, foreign space on the modelled stack cannot
+  be used: the executable's footprint reserves the whole stack
+  (`Open.footprint`, below), so the environment cannot announce an
+  object there, and a caller that passes a buffer of its own frame
+  (`%rsp`, as GCC does for `struct S r = f();`) is the environment's
+  violation, a restriction this premise inherits from that footprint.
+  A live, aligned, writable object of the units there (a local whose
+  address they gave the environment) needs no announcement and stays a
+  good address; a shared object's caller may announce its stack's
+  objects outside our frames. At a return with a value, the callee
   stores the value there while its objects live, exposing the block of
   every live pointer fragment it stores, as a result in registers does
   (`Mem.ExposeFrags`), and returns the address in `%rax`, an INTEGER

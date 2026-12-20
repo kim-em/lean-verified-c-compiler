@@ -6217,15 +6217,18 @@ A definition whose result is a complete structure of more than 16 bytes,
 on x86-64, returns it through an object of the environment's
 (`C.retInMem`, psABI §3.2.3): a call in reads the object's address
 first (`InArgs.mem`, `inShapes`), the activation keeps it
-(`Act.resDest`), and the return stores the result there
-(`Step.retOutMem`); `Step.retOut` and its fallbacks need no result
-object, and one gone by the return is the environment's violation
-(`Step.retOutMemGone`). A call in whose operations fail at placement
-(`Step.envPlaceUB`) need only decode its arguments (`EnvRespOK`,
-`InArgsDecode`): its result object may be what they announce. The
-eleven mutants below are not yet run (the
-weekly hosted run takes them); each removes a premise or case one
-assertion of `VerifiedCC/C/SemTestsRetMem.lean` uses.
+(`Act.resDest`), and a return with a value stores it there
+(`Step.retOutMem`; one that reached `}` stores nothing,
+`Step.retOutMemMissing`); `Step.retOut` and its fallbacks need no result
+object, and one gone by a return with a value is the environment's
+violation (`Step.retOutMemGone`). For a call in whose operations fail
+at placement (`Step.envPlaceUB`), `EnvRespOK` skips only the lookup of
+the result object (`InArgsDecode`; its operations may be what announce
+it): the address and the parameters must still decode, and the target,
+coverage, shapes and contract are checked as before. The eleven
+mutations below, of a bound, a premise or a case, are not yet run (the
+weekly hosted run takes them); each changes a rule one assertion of
+`VerifiedCC/C/SemTestsRetMem.lean` rejects.
 
 The same PR re-anchored the 23 mutations whose hunks quoted a call in's
 `OfAbiList` premise, `Act.start` in a call in's binding, `CallInShape`'s
