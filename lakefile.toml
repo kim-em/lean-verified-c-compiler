@@ -82,8 +82,16 @@ name = "opt-timer"
 srcDir = "tests/lean"
 root = "OptTimer"
 
+# One C unit's assembly with its line rows (M11 D1b2), for
+# tests/lines/run.sh until D1b3 accepts `-g`: a test tool, not `lean-cc`.
+# Not a default target: tests/run.sh builds it for the lines area.
+[[lean_exe]]
+name = "vcc-line-rows"
+srcDir = "tests/lean"
+root = "LineRows"
+
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests"]
+roots = ["DriverTests", "FrozenTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "LogicTests", "CallInTests"]

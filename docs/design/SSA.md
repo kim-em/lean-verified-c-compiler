@@ -1325,8 +1325,8 @@ without `call`, `callInd` and the volatile accesses `vload` and
 baseline, contains no call and no volatile access, even for a source whose
 evaluation is undefined. Emission's checks on calls (argument counts)
 can then never refuse a tile, and an optional rule cannot introduce a
-compile-time failure (PLAN.md's totality requirement). Calls are
-`FixedRule`s (6.2).
+compile-time failure (PLAN.md's totality requirement). Calls and the
+volatile accesses are `FixedRule`s (6.2).
 
 **The operands' shape** (`Operands.Shaped m k o`) is what the tiler
 produces, whether or not the source evaluates:
@@ -1536,7 +1536,8 @@ instructions are proved against Kraken once, in emission.
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
 expression, but by the three cases of the address lowering before the
-rules (`Select.selAddr`), kept as they are: a
+rules (`Select.tileHoleR`; the volatile accesses' fixed rules use the
+same cases, `Rules.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1549,17 +1550,20 @@ tests include a load and a store at a symbol and at a slot, whose
 selected code must have no `lea`, as today's does not.
 
 Each of today's expression tiles (`Select.selExpr`) and straight-line
-instruction tiles (the cases of `selInstr` other than calls) becomes a
+instruction tiles (the cases of `selInstr` other than calls and, since
+volatile part (c)'s c-1b-ii, the volatile accesses) becomes a
 **baseline rule**: one constructor at one typed signature, no side
 condition, with the proof that `Select.correct`'s per-tile lemmas
 already contain, under `Legal` (`ShapeExtra`, as today: the pipeline
 checks it, `checkLinearised`). Coverage is likewise over the legal
 signatures, so the baseline has no gap for a legal program. Rules are only for code that `Mx.exec` runs:
 `Rule.code` is a list of `Mx` instructions, and `RuleSound` is stated
-over `Mx.exec`. **Calls and terminators are outside the rule table.** A
-call's `Mx` instruction is a step of its own (`Mx.Step.callInt` and
-`callExt` suspend the frame; `exec` is stuck on it), and a terminator is
-an `Mx.Term`, a transfer of control. Their lowering stays the tiler's
+over `Mx.exec`. **Calls, terminators and volatile accesses are outside
+the rule table.** A call's `Mx` instruction is a step of its own
+(`Mx.Step.callInt` and `callExt` suspend the frame; `exec` is stuck on
+it), a terminator is an `Mx.Term`, a transfer of control, and a
+volatile access is a step labelled with its event (`Mx.Step.vol`; `exec`
+is stuck on it). Their lowering stays the tiler's
 fixed, proved lowering (today's `selInstr` call case and `selTerm`),
 with `Select.correct`'s existing lemmas; only their operand expressions
 are tiled by rules.
@@ -1599,21 +1603,24 @@ and `Cfg.Term`; so `Sigs.all` is exhaustive, and an omitted signature,
 of a terminator say, fails `sigs_complete` rather than passing
 unnoticed. `coverage` checks that some baseline rule covers each table
 signature (those of expressions and straight-line instructions) with no
-side condition. Calls, terminators and the lifetime erasures, outside
-the table of tiles, are **fixed baseline rules**: a second kind of rule,
+side condition. Calls, the volatile accesses (`vload`, `vstore`),
+terminators and the lifetime erasures, outside the table of tiles, are **fixed baseline rules**: a second kind of rule,
 `FixedRule`, whose lowering is a function of the operation and whose
 soundness is a simulation-step lemma (a call suspends the frame, a
-terminator transfers control: neither is a straight-line `Mx.exec`
-run, so `RuleSound` cannot state them), proved for every argument list
-(stated over `List`, as `Select.correct`'s are today). The baseline is
-`Rules.baseline` together with `Rules.fixed : List FixedRule`, and
+terminator transfers control, a volatile access is a step labelled with
+its event, run by `Mx.vexec`: none is a straight-line `Mx.exec`
+run, so `RuleSound` cannot state them): `item_call`, proved for every
+argument list (stated over `List`, as `Select.correct`'s are today), the
+terminators' `item_*`, and `item_vol`, for any address and stored value. The baseline is
+`Rules.baseline` together with `Rules.fixed : List AFixed` (`AFixed`
+is `Σ s, FixedRule s`), and
 `fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
 checks the second kind as `coverage` checks the first. The selector
-lowers these operations only through `Rules.fixedFor : FixedSig →
-FixedRule`, defined by exhaustive matching, with `fixedFor_mem :
-fixedFor s ∈ Rules.fixed` and `(fixedFor s).covers s`. These are the
+lowers these operations only through `Rules.fixedFor : (s : FSig) →
+FixedRule s`, defined by exhaustive matching, with `fixedFor_mem :
+s ∈ Sigs.fixed → ⟨s, fixedFor s⟩ ∈ Rules.fixed`. These are the
 same checked link that `baselineFor` gives the table. A call, a
-terminator or a lifetime erasure is therefore lowered by the very
+terminator, a lifetime erasure or a volatile access is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
 = Sigs.table.map .table ++ Sigs.fixed.map .fixed`, the two theorems give every IR operation
@@ -1635,7 +1642,7 @@ sequence, for the table's operations or for the fixed ones. Selection's totality
 **As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
 `s : TSig` (expressions and straight-line instructions), `.fixed s`
 with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
-the terminators); `sigOf` is the method of a class
+the terminators, and the volatile accesses by type); `sigOf` is the method of a class
 (`HasSig`), with an instance for each of `Expr t`, `IR.Instr`,
 `Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
 (`FixedRule s`, whose lowering takes the signature's node type
@@ -1759,7 +1766,8 @@ settled details:
   (`StkRel`) carries its own saved witness, which the return uses.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
-  than tile by tile; a straight-line instruction's symbols are
+  than tile by tile (a volatile access's direct symbol or slot address
+  from `selAddr_in`); a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
 * Scratch numbering (PR 7a). `Select.selInstr`, `selTermK` and the
@@ -1777,8 +1785,8 @@ settled details:
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
   the proof is otherwise unchanged. What is proved is refinement
   (`Select.correct_with`, which held under the old numbering too) and,
-  per table rule, `ScratchSsa` (the fixed lowerings of calls and
-  terminators, `FixedRule`, carry no such proof); that no scratch
+  per table rule, `ScratchSsa` (the fixed lowerings of calls,
+  terminators and volatile accesses, `FixedRule`, carry no such proof); that no scratch
   register is written twice in a whole function is not a theorem. Tests
   check it on fixtures (`SelectTests.scratchDefs`): across a block
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
@@ -1884,8 +1892,10 @@ expression it tiles (`Select.pick`), the operands of calls and
 terminators included, except a temporary (a leaf), a constant a
 `?c` hole binds, and a symbol or slot an `?a` hole binds (`tileHoleR`
 makes it the memory operand's base directly, so a load's or store's
-direct address costs no scan). A call's or terminator's own root takes its fixed
-lowering and tries none.
+direct address costs no scan). A call's, terminator's or volatile
+access's own root takes its fixed lowering and tries none; a volatile
+store's value expression, and a volatile access's address other than
+a symbol or slot, are tiled as any operand, optional rules included.
 
 ## 7. Liveness: one solver, two languages
 

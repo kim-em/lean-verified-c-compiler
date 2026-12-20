@@ -172,7 +172,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 |---|---|
 | `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers, binary32 and binary64 floating values), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
 | `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
-| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet, and selection's premise `instExtra` refuses them); each maps to rules of the C semantics (`IR/Instr/Sem.lean`'s table: `copy`, for one, to `Red.memcpy` and `Red.memcpyZero`) |
+| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet; selection lowers each by its fixed rule, `Rules.vloadRule` or `vstoreRule`, proved by `Proof/Select/Vol.lean`'s `item_vol`); each maps to rules of the C semantics (`IR/Instr/Sem.lean`'s table: `copy`, for one, to `Red.memcpy` and `Red.memcpyZero`) |
 | `IR/Pos.lean` | `LinePos` (presumed file and line), `BlockPos`, `PosTable`: the source positions each function of `Lc`, `Cfg` and `Mx` carries (`Func.pos`, `Func.declPos`), which no semantics reads (milestone 11, D1b1) |
 | `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
@@ -571,7 +571,7 @@ the target of its simulation).
   a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
-  terminators, calls and `alloc`/`free` are instead fixed lowerings
+  terminators, calls, `alloc`/`free` and the volatile accesses are instead fixed lowerings
   (`FixedRule`: a lowering, no pattern and no `RuleSound`), proved in
   the selection simulation itself. Tiling terminates by a
   separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
@@ -584,11 +584,12 @@ the target of its simulation).
   condition (`sideFree`: the unconditional fallback), and
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692);
-  the selector is total, the volatile accesses' (`vload`, `vstore`)
-  tiles included, but those are placeholders (`load`'s and `store`'s
-  code), outside the checked domain: `Backend.ready` refuses a unit
-  with one before selection runs (`instExtra`, until volatile part
-  (c)'s c-1b-ii).
+  the selector is total. The volatile accesses (`vload`, `vstore`)
+  are not table signatures but fixed ones (`FSig.vload`, `FSig.vstore`;
+  volatile part (c)'s c-1b-ii): their fixed rules compute the address
+  (a symbol or slot directly, otherwise into a register) and the
+  stored value with the ordinary tiles, then make the one access, so
+  no tile, optional or baseline, matches, fuses or merges one.
   Until #692's S3b the `fltFree_*` lemmas tied the floating operations'
   table signatures to the lowering's invariant at the flag off
   (`exprFltFree`, `instrFltFree`); the lowering takes the floats slice
@@ -601,7 +602,8 @@ the target of its simulation).
   slots and symbols it names, non-empty code for an instruction). The
   baseline is one rule per typed signature of the table
   (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
-  call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
+  call, lifetime, terminator and volatile access signature
+  (`Rules.fixedFor`). The tiler
   (`Select.selExpr`) is maximal munch over a list of optional rules,
   then the baseline; `select` runs the optional rules `Rules.opt`
   (`Rules/Opt.lean`: a constant or scaled `ptrAdd` offset, a constant
@@ -632,7 +634,7 @@ the target of its simulation).
   memory source is an ordinary read before it) of exactly its width,
   and on success its step, `Step.vol`, is labelled with its `.vol` event,
   a failed one's, `Step.volWrong`, silent, to `.wrong`;
-  selection emits them from volatile part (c)'s c-1b-ii) and environment rules
+  selection emits them by their fixed rules) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -1192,9 +1194,9 @@ first PR and agreed with lane G before its proof starts.
   admits them at S3b), volatile accesses as their own instructions, so the
   event correspondence is by construction (`vload` and `vstore`, a
   volatile lvalue's read and an assignment's store, are in the IR, its
-  semantics and the memory bridge since volatile part (c)'s c-1a;
-  selection, the lowering to them and the target's volatile ranges are
-  later stages; an automatic volatile object's initialisation, whose
+  semantics and the memory bridge since volatile part (c)'s c-1a, and
+  selection lowers them by fixed rules since c-1b-ii; the lowering to
+  them and the target's volatile ranges are later stages; an automatic volatile object's initialisation, whose
   writes make events, the explicit ones by `C.Step.initVol` (through
   `Mem.Initialise`) and the implicit zeros by `C.Step.initZeroVol` (writing
   the bytes directly), neither through `Mem.Store`, so also into a `const`
