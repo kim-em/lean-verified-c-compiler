@@ -17,8 +17,9 @@ Milestone 9, docs/design/VLA.md section 4.3 (`Cfg.prune`,
   unchanged (`pruneFunc_static`, `prune_static`);
 * a pruned function's block at a reachable label is the input's
   (`pruneFunc_block_reach`), and every block it has is the input's
-  (`pruneFunc_block_some`); every one of its blocks is reachable
-  (`pruneFunc_allReach`), which `DynOk.check_iff` asks;
+  (`pruneFunc_block_some`); when it has a dynamic form, every one of its
+  blocks is reachable (`pruneFunc_allReach`), which `DynOk.check_iff`
+  asks (a static function keeps its unreachable blocks);
 * a dynamic slot named by a kept block keeps its declaration
   (`pruneFunc_dynDecl_named`);
 * the prune keeps `Cfg.Ok` (`prune_ok`), the import rule's foreign pairs

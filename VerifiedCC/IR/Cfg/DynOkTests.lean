@@ -13,8 +13,9 @@ Milestone 9, docs/design/VLA.md sections 4.3 and 10 (PR 1's row), on
 hand-built functions:
 
 * `Cfg.Ok`'s declaration facts (`checkFunc`): a `dynAlloc` or a `free`
-  of an undeclared slot, and `dynAlloc unknown; ret []` with no dynamic
-  slots, are rejected, which `DynOk.check` alone would not see;
+  of an undeclared slot, a dynamic slot declared twice, and
+  `dynAlloc unknown; ret []` with no dynamic slots, are rejected, which
+  `DynOk.check` alone would not see;
 * the checker (`DynOk.check`) on well-formed functions: the order of
   `free` and of a return's `first` (a top segment of the stack, top
   first), `alloca` only at an empty stack, one site per slot, uses only
@@ -22,10 +23,12 @@ hand-built functions:
   and one stack per block at every edge into it;
 * a dynamic function with an unreachable block is rejected before the
   prune and accepted after it, and a static one is accepted unpruned;
-* the prune keeps a declaration a kept block names, drops one no kept
-  block names, keeps the position table aligned, and records an import
-  witness only for a call no kept block makes to a symbol the unit does
-  not define.
+* the prune keeps a declaration a kept block names (by an allocation,
+  a return's `first` or a slot expression alone), drops one no kept
+  block names, keeps the kept blocks' position entries and the table
+  aligned, and records an import witness, once, for each (symbol, kind)
+  pair, a direct call or an address, that only removed blocks refer to,
+  no kept block of the unit refers to, and the unit does not define.
 
 The pipeline's static example (`return; dead: side();`) is in
 `Compile/PipelineTests.lean`.
@@ -64,9 +67,9 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 
 /-! ### `Cfg.Ok`'s declaration facts -/
 
--- A `dynAlloc` of a slot that is not declared dynamic.
-#guard !checkFunc (one [] [.dynAlloc 1 n8, .free [1]])
-#guard !checkFunc (one [2] [.dynAlloc 1 n8, .free [1]])
+-- A `dynAlloc` of a slot that is not declared dynamic, where another
+-- slot is (the case with no dynamic slots is below).
+#guard !checkFunc (one [2] [.dynAlloc 1 n8]) && checkFunc (one [2] [.dynAlloc 2 n8])
 -- A `free` of a slot declared neither way.
 #guard !checkFunc (one [] [.free [5]])
 -- `dynAlloc unknown; ret []` with no dynamic slots: the checker alone
@@ -78,6 +81,8 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 #guard !checkFunc (one [] [] [0])
 #guard !checkFunc (one [1] [.alloc [1], .free [1]])
 #guard !checkFunc (one [0] [])
+-- Two declarations of one dynamic slot, which no static slot shares.
+#guard !checkFunc (one [1, 1] [.dynAlloc 1 n8]) && checkFunc (one [1] [.dynAlloc 1 n8])
 -- Declared, allocated and freed: well formed.
 #guard checkFunc (one [1] [.dynAlloc 1 n8, .free [1]])
 
@@ -93,8 +98,10 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- death), and in the right one.
 #guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1, 2]])
 #guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2, 1]])
--- A `free` of static slots names no dynamic one.
+-- A `free` of static slots names no dynamic one: mixed with a dynamic
+-- one, and alone above a live dynamic slot.
 #guard accepts (one [1] [.alloc [0], .dynAlloc 1 n8, .free [1, 0]])
+#guard accepts (one [1] [.alloc [0], .dynAlloc 1 n8, .free [0], .free [1]])
 
 -- An `alloca` under a live slot, and at the empty stack.
 #guard rejects (one [1] [.dynAlloc 1 n8, .alloca ⟨7⟩ n8, .free [1]])
@@ -133,9 +140,19 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
   (1, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [], ret⟩)])
 #guard accepts (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
   (1, ⟨[], [], jmp 2⟩), (2, ⟨[], [], ret [1]⟩)])
--- A terminator's operands are checked at its stack.
+-- A terminator's operands are checked at its stack: a jump's argument,
+-- a returned value, and an argument of a branch's second edge only.
 #guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .jump ⟨1, [⟨.ptr, .slot 1⟩]⟩⟩),
   (1, ⟨[⟨.ptr, ⟨4⟩⟩], [], ret⟩)])
+#guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .ret (some ⟨.ptr, .slot 1⟩) []⟩)])
+-- A returned value naming the slot its `first` frees: used before the
+-- free.
+#guard accepts (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .ret (some ⟨.ptr, .slot 1⟩) [1]⟩)])
+def branchSecond (stale : Bool) : Func :=
+  fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]],
+      .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, [⟨.ptr, if stale then .slot 1 else .slot 0⟩]⟩⟩),
+    (1, ⟨[], [], ret⟩), (2, ⟨[⟨.ptr, ⟨4⟩⟩], [], ret⟩)]
+#guard rejects (branchSecond true) && accepts (branchSecond false)
 
 -- A return's `first` with the live stack [inner, outer] (outer
 -- allocated first): [outer] and [outer, inner] are not top segments, a
@@ -176,9 +193,21 @@ def deadDecl : Func :=
   fn [1, 2] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], ret⟩), (1, ⟨[], [.dynAlloc 2 n8, .free [2]], ret⟩)]
 
 #guard (pruneFunc deadDecl).dynIds == [1] && accepts (pruneFunc deadDecl)
--- A return's `first` names a slot too.
-#guard (pruneFunc (fn [1, 2] [(0, ⟨[], [.dynAlloc 1 n8, .dynAlloc 2 n8], ret [2, 1]⟩),
-  (1, ⟨[], [], ret⟩)])).dynIds == [1, 2]
+-- A kept allocation with no `free` names its slot alone.
+def keptSite : Func :=
+  fn [1, 2] [(0, ⟨[], [.dynAlloc 1 n8], ret⟩), (1, ⟨[], [.dynAlloc 2 n8], ret⟩)]
+
+#guard (pruneFunc keptSite).dynIds == [1] && accepts (pruneFunc keptSite)
+-- A kept return's `first`, and a kept slot expression, as the only
+-- names of a slot whose site was pruned: the declaration is kept, the
+-- unit stays well formed, and the checker rejects the missing site.
+def firstOnly : Func := fn [1] [(0, ⟨[], [], ret [1]⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
+def exprOnly : Func :=
+  fn [1] [(0, ⟨[], [.op (.ptrToInt (tsz 3) (.slot 1))], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
+
+#guard [firstOnly, exprOnly].all fun f =>
+  checkFunc f && (pruneFunc f).dynIds == [1] && (pruneFunc f).blocks.length == 1 &&
+    checkFunc (pruneFunc f) && !DynOk.check (pruneFunc f)
 
 /-! ### Positions -/
 
@@ -202,6 +231,11 @@ def deadLabel : Func :=
 #guard (pruneFunc deadLabel).blocks.length < deadLabel.blocks.length
 #guard (pruneFunc deadLabel).pos.length < deadLabel.pos.length
 #guard (pruneFunc deadLabel).posAligned
+-- The kept blocks keep their entries, unchanged, and at least one is
+-- positioned; the removed blocks' entries are gone.
+#guard !(pruneFunc deadLabel).pos.isEmpty &&
+  (pruneFunc deadLabel).pos == deadLabel.pos.filter fun lp => (pruneFunc deadLabel).blocks.any (·.1 == lp.1)
+#guard deadLabel.pos.any fun lp => !(pruneFunc deadLabel).blocks.any (·.1 == lp.1)
 -- The dynamic slot no block names is dropped.
 #guard (pruneFunc deadLabel).dyns.isEmpty
 
@@ -224,8 +258,32 @@ def callsDead (kept : Bool) : Func :=
 #guard (prune (unitOf [callsDead true])).imports == []
 -- The unit defines the symbol: no witness.
 #guard (prune (unitOf [callsDead false, { fn [] [(0, ⟨[], [], ret⟩)] with name := side }])).imports == []
--- Witnesses already recorded are not repeated.
+-- Witnesses already recorded are not repeated, nor a pair that several
+-- removed references name.
 #guard (prune { unitOf [callsDead false] with imports := [(side, .call)] }).imports == [(side, .call)]
+#guard (prune (unitOf [fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [callSide, callSide], ret⟩)]])).imports ==
+  [(side, .call)]
+
+-- Address witnesses: the symbol's address taken only in a removed block.
+def addrOf (g : SymRef) : Inst := .op (.ptrToInt (tsz 3) (.sym g))
+def addrDead (g : SymRef) : Func := fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [addrOf g], ret⟩)]
+
+#guard (prune (unitOf [addrDead side])).imports == [(side, .addr)]
+-- A kept address reference in another function does not stand for a
+-- removed direct call (the kind is part of the pair), and is seen
+-- across the unit: only the call is a witness.
+def addrKept : Func := { fn [] [(0, ⟨[], [addrOf side], ret⟩)] with name := { name := "k" } }
+
+#guard (prune (unitOf [callsDead false, addrKept])).imports == [(side, .call)]
+#guard (prune (unitOf [addrKept, addrDead side])).imports == []
+-- An object the unit defines, its address taken only in a removed block:
+-- no witness; declared but not defined: a witness.
+def obj : SymRef := { name := "obj" }
+def objGlobal (defined : Bool) : Lc.Global :=
+  { name := obj, size := 8, align := 8, readOnly := false, init := if defined then some #[] else none }
+
+#guard (prune { unitOf [addrDead obj] with globals := [objGlobal true] }).imports == []
+#guard (prune { unitOf [addrDead obj] with globals := [objGlobal false] }).imports == [(obj, .addr)]
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []

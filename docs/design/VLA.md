@@ -908,7 +908,7 @@ slot expression names it (so a reachable `free [s]` whose only `dynAlloc
 s` was pruned keeps `s` declared, and the checker rejects the missing
 site, rather than leaving an undeclared operand that breaks `Cfg.Ok`);
 the same rule holds for both prunes; selection then visits
-only reachable blocks. Both prunes apply only to functions with a
+only reachable blocks of dynamic functions. Both prunes apply only to functions with a
 dynamic form (a `DynDecl` or an `Inst.alloca`), so a static function's
 output is unchanged. A prune also keeps the imports (docs/design/OPT.md,
 *Imports are kept*): the witnesses preserve, per kind, the relocation

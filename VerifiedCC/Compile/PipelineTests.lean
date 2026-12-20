@@ -108,7 +108,7 @@ emitted from the middle end's output without the prunes. -/
 
 def deadSrc : String := "extern void side(void);\nvoid f(void) { return; dead: side(); }\n"
 
-def deadOpts : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def deadOpts : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def deadCheck : Bool :=
   match Lc.LowerTests.parse deadSrc with
@@ -128,5 +128,94 @@ def deadCheck : Bool :=
         | _, _ => false
 
 #guard deadCheck
+
+/-! ### Milestone 9: the dynamic check and the prune after the middle end
+
+A hand-built dynamic unit with a non-LIFO `free`, which a back end whose
+premise accepts every unit (`acceptAll`) and `progExtra` pass, fails
+`checkLinearised` with `Cfg.DynOk`'s error; its LIFO twin passes.
+
+A controlled pass (`hideCalls`, VLA.md section 4.3) makes each function
+dynamic and its call unreachable: a new entry block, an `alloca` then a
+return, ahead of the old blocks. Its output fails `Cfg.DynOk` unpruned,
+so only the prune after the middle end lets `compileWithPasses` accept
+it; a back end whose artifact is the unit it is given (`inspect`) shows
+the pruned unit: one block, no call, and the call's import witness. -/
+
+/-- x86-64's back end with a premise that accepts every unit. -/
+def acceptAll : Backend.Backend := { Backend.x64 with ready := fun _ => true }
+
+/-- Whether a check failed with `Cfg.DynOk`'s error. -/
+def dynOkError {α : Type} : Except CompileError α → Bool
+  | .error (.internal "pipeline" m) => (m.splitOn "Cfg.DynOk").length > 1
+  | _ => false
+
+/-- A unit of one function `t` allocating dynamic slots 1 then 2 and
+freeing them in `order`. -/
+def freesIn (order : List SlotId) : Cfg.Unit :=
+  let n : Expr .size := .const 8
+  let f : Cfg.Func :=
+    { name := { name := "t" }, sig := { params := [], ret := none }, slots := [],
+      dyns := [{ id := 1 }, { id := 2 }], params := [], entry := 0,
+      blocks := [(0, ⟨[], [.dynAlloc 1 n, .dynAlloc 2 n] ++ order.map (fun s => .free [s]), .ret none []⟩)] }
+  { target := "", globals := [], decls := [], funcs := [f] }
+
+#guard progExtra (freesIn [1, 2]) && dynOkError (checkLinearised acceptAll (freesIn [1, 2]))
+#guard (checkLinearised acceptAll (freesIn [2, 1])).isOk
+
+/-- The function with a new entry block (an `alloca`, then a return)
+ahead of its blocks, which no path then reaches. -/
+def hideFunc (f : Cfg.Func) : Cfg.Func :=
+  let l := f.blocks.foldl (fun m lb => max m (lb.1 + 1)) 0
+  { f with entry := l, blocks := (l, ⟨[], [.alloca ⟨1000⟩ (.const 8)], .ret none []⟩) :: f.blocks }
+
+/-- The pass of `hideFunc`, at `O1`. -/
+def hideCalls : Opt.Pass where
+  name := "hideCalls"
+  prep g := { unit := g }
+  run _ f := .changed (hideFunc f) fun e => by
+    have h := congrArg (fun g : Cfg.Func => g.blocks.length) e
+    simp [hideFunc] at h
+  needsSsa := false
+  levels := [.O1]
+
+/-- A back end whose artifact is the unit after the middle end, as
+`compileWithPasses` hands it on. -/
+def inspect : Backend.Backend where
+  target := Backend.x64.target
+  Mach := Cfg.Unit
+  Obj := Cfg.Unit
+  ready _ := true
+  select _ g := g
+  emit _ g := .ok g
+  report g _ := g
+
+def hideSrc : String := "extern void side(void);\nvoid f(void) { side(); }\n"
+
+def hideOpts : Opts := { deadOpts with optLevel := .O1 }
+
+def isCall : Cfg.Inst → Bool
+  | .op (.call ..) => true
+  | _ => false
+
+def hideCheck : Bool :=
+  match Lc.LowerTests.parse hideSrc with
+  | .error _ => false
+  | .ok p =>
+    match lower p with
+    | .error _ => false
+    | .ok lc =>
+      let r := (Opt.runPasses (Opt.passesAt [hideCalls] hideOpts.optLevel) (ssa (IR.Cfg.prune (linearise lc)))).1
+      -- Unpruned, the pass's output fails `Cfg.DynOk` (the old blocks are
+      -- unreachable) and makes the call.
+      !IR.Cfg.DynOk.checkUnit r && r.funcs.any (·.blocks.any (·.2.body.any isCall)) &&
+      match compileWithPasses [hideCalls] inspect hideOpts p with
+      | .error _ => false
+      | .ok (g : Cfg.Unit) =>
+        g.imports == [({ name := "side" }, .call)] &&
+          g.funcs.all (fun f => f.blocks.length == 1 && f.blocks.all fun lb => !lb.2.body.any isCall) &&
+          IR.Cfg.DynOk.checkUnit g
+
+#guard hideCheck
 
 end VerifiedCC.Compile.PipelineTests

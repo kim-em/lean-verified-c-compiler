@@ -14,13 +14,17 @@ unit-wide: two deletions in two functions that are each harmless can
 together erase a link's last reference to a shared-library function.
 So `prep` computes once, from the input unit, a **witness plan**
 (`planOf`): one designated reference (`Witness`) for each pair of a
-foreign symbol and a reference kind (`Foreign g`), at its first site,
-in the order of the unit's functions, blocks and positions. Each
-function's `run` receives it as a set (`UnitCtx.ofUnit`), and a
-candidate `f'` for `f` is accepted only if it keeps every designated
-reference that `f` holds (`keepsPlan`). The accepted functions then
-compose into a unit that keeps every foreign pair
-(`Opt.imports_of_keeps`, `Proof/Opt/Plan.lean`).
+foreign symbol and a reference kind that the unit's blocks refer to
+(`ForeignRef g`), at its first site, in the order of the unit's
+functions, blocks and positions. Each function's `run` receives it as a
+set (`UnitCtx.ofUnit`), and a candidate `f'` for `f` is accepted only if
+it keeps every designated reference that `f` holds (`keepsPlan`). The
+accepted functions then compose into a unit that keeps every such pair
+(`Opt.importsRef_of_keeps`, `Proof/Opt/Plan.lean`). The rest of
+`Foreign g`, the unit's import witnesses (`Cfg.Unit.imports`, pairs only
+blocks a prune removed referred to, with no site left), the plan does
+not name: every pass carries them with the unit (`Pass.unit_imports`),
+so `Opt.imports_of_keeps` keeps every foreign pair.
 
 A site is a block's label and a position in its body (the body's length
 for its terminator). A function's references of a symbol, a direct call
@@ -118,7 +122,8 @@ def firstOfEach.go : List Witness → Std.HashSet (SymRef × Bool) → List Witn
 def firstOfEach (ws : List Witness) : List Witness := firstOfEach.go ws ∅ []
 
 /-- **The witness plan** of unit `g`: one designated reference for each
-foreign pair, its first. -/
+foreign pair of its blocks' references (`ForeignRef g`, not the import
+witnesses), its first. -/
 def planOf (g : Cfg.Unit) : List Witness := firstOfEach (candidates g)
 
 /-- The context a pass's `prep` gives: the unit and its witness plan, as

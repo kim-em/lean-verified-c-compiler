@@ -28,7 +28,8 @@ removed, so that `Cfg.DynOk`, which the checks after the middle end
 decide, sees only reachable blocks. A unit with no dynamic function is
 returned unchanged (`Proof.Prune.prune_static`), so today's outputs
 are: the lowering's units are static (milestone 9's interim), and so are
-the passes' outputs (`Proof/Prune/Pipeline.lean`), where
+the outputs of the schedule's passes (`Proof/Prune/Pipeline.lean`; a
+pass list given to `compileWithPasses` may make a unit dynamic), where
 `compileUnit_ok` is stated, with the prunes gone, of `middleAt`.
 
 The middle end (`middle`) is linearisation followed by SSA construction
@@ -68,10 +69,12 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   is 16-byte aligned, so emission can align no slot more:
   `FrameLayout.WF`), every call agreeing with its signature, every
   returned value of the function's result type; and the dynamic slots'
-  discipline (`Cfg.DynOk`, decided by `DynOk.checkUnit` on the pruned
-  unit, `Proof.Prune.checkUnit_prune_iff`; a static unit passes by its
-  fast path). Linearisation keeps the instructions and
-  returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
+  discipline (`Cfg.DynOk`, decided by `DynOk.checkUnit` on a pruned,
+  well-formed (`Cfg.Ok`) unit, `Proof.Prune.checkUnit_prune_iff`; a
+  static unit passes by its fast path). Linearisation keeps the
+  instructions and returns of an `Lc.Ok` unit, whose `Stmt.check` asks
+  the calls' agreement with their signatures and the returned values'
+  types, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes
   and alignments (each parameter's and local's alignment positive and dividing 16, from
   `Typed`: `Proof.Lower.var_facts`, `CStep.localAlign_ok`; a slot of the

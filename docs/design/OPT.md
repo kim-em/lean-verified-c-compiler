@@ -645,11 +645,17 @@ keeps at least one reference to every foreign symbol its input refers to
 instructions and terminators reference that the unit does not define and
 the kind of that reference, such as a direct call, which a PLT link
 needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
-`return`, is outside it.) It is checked on the whole candidate output, not removal by
+`return`, is outside it.) Since milestone 9's prune (docs/design/VLA.md
+section 4.3), `Opt.Foreign g` also counts the unit's import witnesses
+(`Cfg.Unit.imports`), the pairs only blocks a prune removed referred
+to: those have no site left in any function, so they are kept by the
+unit itself, which every pass carries unchanged (`Pass.unit_imports`),
+not by the plan. The plan's domain is the references' pairs
+(`Opt.ForeignRef g`, `Foreign` without the import witnesses). It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
-plan, one designated reference for each pair of `Opt.Foreign g`, which
+plan, one designated reference for each pair of `Opt.ForeignRef g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
@@ -658,14 +664,16 @@ whose emitted references were all removed, this obligation is relaxed
 with it. *As implemented (PR 1b-ii-b, 2026-12-19;
 `Compile/Opt/Plan.lean`, `Proof/Opt/Plan.lean`):* `Opt.planOf g` keeps the
 first site, in the order of the functions, blocks and positions, of each
-pair of `Opt.Foreign g`; a site is a block's label and a position in its
+pair of `Opt.ForeignRef g`; a site is a block's label and a position in its
 body (its length for the terminator), and a witness holds in a function
 when the function has a reference of the witness's key at its site
 (`Witness.holds`, membership in `funcWitnesses`). `UnitCtx.ofUnit g` is
 the context with the plan as a hash set, `keepsPlan plan f f'` the check
 (`keepsPlan_holds` its soundness), `plan_complete` the plan's
-completeness, and `imports_of_keeps` the `imports` field of a pass that
-keeps the headers and commits only bodies that keep the plan. Both are
+completeness (over `ForeignRef`), and `imports_of_keeps` the `imports`
+field of a pass that keeps the headers and commits only bodies that keep
+the plan: `importsRef_of_keeps` for the references' pairs, and
+`Pass.unit_imports` for the import witnesses. Both are
 linear in the unit's or the two functions' size, up to the hash sets'
 expected constant time: `planOf` enumerates the unit's sites once, and
 `keepsPlan` those of `f` once and, only when `f` holds a designated

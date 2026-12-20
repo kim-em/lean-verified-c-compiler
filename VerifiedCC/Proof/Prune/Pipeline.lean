@@ -13,7 +13,9 @@ import VerifiedCC.Proof.Opt.Fold
 Milestone 9, docs/design/VLA.md section 4.3. The pipeline prunes after
 linearisation and after the middle end's passes (`Compile.compileWithPasses`).
 Until the lowering makes dynamic forms (milestone 9's interim), every
-unit reaching the prunes is static, so each returns its input
+unit reaching the prunes under the schedule (`Opt.schedule`, which
+`compileUnit` runs; a pass list given to `compileWithPasses` may make a
+unit dynamic, PipelineTests.lean) is static, so each returns its input
 (`prune_static`): linearisation of an `Lc.Ok` unit makes none
 (`linearise_static`, `Linearise.lineariseFunc_static`), and SSA
 construction and the schedule's passes add none (`ssa_static`,

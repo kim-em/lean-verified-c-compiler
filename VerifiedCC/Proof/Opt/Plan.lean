@@ -10,13 +10,16 @@ import VerifiedCC.Proof.Opt.Pass
 
 docs/design/OPT.md, section 2.1, *Imports are kept*. The plan
 (`Opt.planOf`, `Compile/Opt/Plan.lean`) is complete: it has a witness of
-each foreign pair of its unit, holding in one of the unit's functions
-(`plan_complete`). A witness that holds is a reference of its key
+each foreign pair of its unit's references (`ForeignRef`), holding in
+one of the unit's functions (`plan_complete`); the unit's import
+witnesses (`Cfg.Unit.imports`) have no site, and every pass carries them
+(`Pass.unit_imports`). A witness that holds is a reference of its key
 (`Witness.holds_refs`), and a candidate that passes the check holds
 every designated reference its input holds (`keepsPlan_holds`). So a pass that keeps every function's header and
 commits, for each function, only a body that keeps the plan
-(`keepsPlan`) keeps every foreign pair: `imports_of_keeps` discharges
-the contract's `imports` field.
+(`keepsPlan`) keeps every foreign pair of the references
+(`importsRef_of_keeps`), and with the import witnesses every pair of
+`Foreign`: `imports_of_keeps` discharges the contract's `imports` field.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -178,7 +181,8 @@ theorem candidates_holds {g : Cfg.Unit} {w : Witness} (h : w ∈ candidates g) :
   obtain ⟨f, hf, hw, -⟩ := h
   exact ⟨f, hf, hw⟩
 
-/-- **The plan is complete**: each foreign pair of `g` has a witness in
+/-- **The plan is complete**: each foreign pair of `g`'s references
+(`ForeignRef g`; an import witness has no site) has a witness in
 `planOf g`, which holds in a function of `g`. -/
 theorem plan_complete {g : Cfg.Unit} {r : SymRef} {call : Bool} (h : ForeignRef g (r, kindOf call)) :
     ∃ w ∈ planOf g, w.sym = r ∧ w.call = call ∧ ∃ f ∈ g.funcs, w.holds f := by

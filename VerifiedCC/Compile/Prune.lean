@@ -38,9 +38,11 @@ again after the middle end's passes:
 No execution runs an unreachable block, so the prune keeps the
 semantics (`Proof.Prune.prune_refines`, `Proof/Prune/Sim.lean`); it
 keeps `Cfg.Ok` (`Proof.Prune.prune_ok`) and the foreign pairs
-(`Proof.Prune.prune_foreign`), and every block of its output is
-reachable (`Proof.Prune.pruneFunc_allReach`), so that `DynOk.check`
-decides `Cfg.DynOk` of it (`Proof.Prune.checkUnit_prune_iff`).
+(`Proof.Prune.prune_foreign`), and every block of each dynamic function
+of its output is reachable (`Proof.Prune.pruneFunc_allReach`; a static
+function keeps its unreachable blocks), so that, of an input with
+`Cfg.Ok`, `DynOk.checkUnit` decides `Unit.DynOk` of the output
+(`Proof.Prune.checkUnit_prune_iff`).
 -/
 
 namespace VerifiedCC.IR.Cfg

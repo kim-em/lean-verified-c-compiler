@@ -21,7 +21,9 @@ changed), when every activation runs the rest of a block reachable from
 its function's entry (`Inv`: no execution enters an unreachable block).
 The two take the same steps, with the same events:
 
-* a step reads a function by its header (unchanged), its blocks (a
+* a step reads a function by its name, signature, static slots,
+  parameters and entry (unchanged, `pruneFunc_name` and its siblings;
+  not by `Opt.Header`, whose `dyns` the prune can shrink), its blocks (a
   pruned function's block is the input's, `pruneFunc_block_some`, and
   the input's at a reachable label is the pruned one's,
   `pruneFunc_block_reach`: the targets of a reachable block's edges and

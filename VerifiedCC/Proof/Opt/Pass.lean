@@ -29,7 +29,11 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
   may not add to (emission's totality reads them), and the foreign
-  symbols among them, which a pass keeps (the link's imports).
+  symbols among them with the unit's import witnesses
+  (`Cfg.Unit.imports`), which a pass keeps (the link's imports): the
+  references' pairs by the witness plan (`Opt.ForeignRef`,
+  `Proof/Opt/Plan.lean`), the import witnesses by carrying the unit's
+  field (`Pass.unit_imports`).
 * `Start`: the startup memory's facts a pass may use.
 * `ModelOnly gs`: the states from which a step into undefined behaviour
   is one `Opt.Refines`' escapes may not use (`Proof/Opt/Refines.lean`):
