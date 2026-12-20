@@ -6765,7 +6765,17 @@ six INTEGER ones in registers, the rest on the stack,
 docs/design/ABI-MATCH.md 4; the SSE ones in `%xmm0`-`%xmm7`, with
 `%al` set to their number),
 and is an ordinary external call (`CallStep.external`) of those
-arguments (docs/design/SLICES.md, *Calls of variadic functions*).
+arguments (docs/design/SLICES.md, *Calls of variadic functions*). A
+`double` trailing argument, which the intake admits since #868, leaves
+that rule no premise it cannot meet: the type check of the trailing
+arguments asks nothing of them (`ArgsOK.extra`, through `ExtTypeOK`),
+`noAbiTy` is asked of the result only and `VarAggs` of structures and
+unions only, the argument's ABI value is `ToAbi.f64`'s (`.sse 64`, as
+for a named `double`), and a contract's precondition sees it as
+`ArgView.f64` (`Mem.argView`). The specification gives the `printf`
+family no contract of its own (`EnvSpec.contract` defaults to
+`Contract.any`); an `EnvSpec` whose contract's precondition fails for a
+`double` makes the call undefined (`Step.callPreUB`), not stuck.
 
 ## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
 
