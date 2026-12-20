@@ -29,6 +29,7 @@ area_list=(
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
+  "lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
   "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
@@ -6471,6 +6472,15 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
 fi # emit
+
+if area lines; then
+# --- The line rows (tests/lines/run.sh, M11 D1b2): the rows of
+#     vcc-line-rows' assembly, assembled by GNU as and decoded, compared
+#     with gcc -g's; the placeholder and the file table.
+#     Its last line is its trailer, "lines: N results" (sub_harness).
+"$root/tests/lines/run.sh" > "$out/lines.log" 2>&1; lrc=$?
+sub_harness "lines tests" lines "$out/lines.log" "$lrc"
+fi # lines
 
 if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a

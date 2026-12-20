@@ -205,6 +205,7 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
     have h1 := hL.outEnd
     have h2 := hL.edgeBase
     have h3 := hL.spillBase
+    have h4 := hL.slotEnd
     unfold Flat.argWindow
     refine ⟨by rw [hsize]; omega, fun d _ o ho => ?_⟩
     obtain ⟨s, -, -, h4, -⟩ := slotOff_at ho

@@ -1419,6 +1419,31 @@ names another, and that PR may refine, merge or replace them.
   `tests/run.sh`, a gcc host calling a library from the checked
   `-shared` link: they check the outputs the machine gives. Their
   coverage by the theorem comes with #645's PR C.
+  PR C2b-i proves the refinements below the C level over the
+  argument windows; of the caller-side rules above it uses only the
+  shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`, and the
+  environment's area `C.EnvSpec.area`, which keeps an announcement off
+  the held stack while a call is suspended), and the linked
+  footprint still reserves the whole stack. The
+  flat and `Mx` semantics give the environment the free stack and every
+  pending call's argument window, outside the live allocations
+  (`Flat.EnvFree`, `Mx.EnvStack.windows`), so an announced stack buffer
+  keeps its bytes except for listed writes. At a return to a resuming chain they forget the
+  recorded allocations that meet the stack below the chain's top,
+  `[stackLo, chainBase)`, and at a call in those that meet the stack
+  below the callee's `sp'` (`Bridge.Flat.heapDrop`). Without the drop
+  the source would keep a buffer live under frames the target code then
+  writes (a host buffer left in a pending call's argument window, over
+  which the resumed code passes a deeper call's stack arguments), and
+  the source's later snapshot and environment reads would disagree with
+  the machine's. At the C level the drop loses nothing: `C.RetBreach`
+  refuses a return that leaves an announcement in `[lo, sp)`, the C
+  state's own stack above the witness holds none (it lies in the
+  environment's area `C.EnvSpec.area` while the call is suspended, where
+  an announcement is refused, and `StackOwn` holds it), and
+  `C.Mem.EnvMeets` refuses a call in after which one meets `[lo, top)`.
+  The machine keeps the forgotten records; emission relates the source's
+  allocations to a sublist of the target's.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
