@@ -15,6 +15,11 @@ other test files:
 
 * `va_arg_const_fp`: `va_arg` writes 4 bytes of the `va_list`, and a
   `const` byte past them does not stop it.
+* `va_start_const_fp_no_step`: `va_start` writes all 24, so a `const`
+  byte among them stops it.
+* `va_arg_ovf_const_gp`, `va_gp_const`: from the overflow area, `va_arg`
+  writes `overflow_arg_area` only, so a `const` `gp_offset` does not stop
+  it, though it stops the register case.
 * `const_local_inits`, `const_member_inits`: initialisations of a
   `const` local and of a `const` member of a local structure step.
 -/
@@ -79,6 +84,84 @@ theorem va_arg_const_fp :
   exact .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩)
     rfl (va_gp_writable rfl rfl) rfl (by va_shape)
+
+/-- **`va_start` refuses a `va_list` with a `const` byte** among its 24
+(`Red.vaStart`, `Block.WritableBytes off vaListSize`): `fp_offset`'s. -/
+theorem va_start_const_fp_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red SemTestsVarargs.X (SemTestsVarargs.startR SemTestsVarargs.ap) (baseC.vaInstall 1 2 SemTestsVarargs.lay) r' m' := by
+  intro h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vaStart _ hr hb hw =>
+    cases hr with
+    | blk hb₁ =>
+      rw [hb₁] at hb; cases hb
+      have h0 : (baseC.vaInstall 1 2 SemTestsVarargs.lay).blocks 0 =
+          some (SemTestsVarargs.blkOf (.declared (wobj 3)) 24 8 16) := by
+        first | rfl | simp [Mem.vaInstall, baseC]
+      rw [h0] at hb₁; cases hb₁
+      exact (va_fp_const (blk := SemTestsVarargs.blkOf (.declared (wobj 3)) 24 8 16) rfl (by decide)).2 hw
+
+/-- A `va_list` structure whose `gp_offset` is `const`, the rest not. -/
+def vaGcGp : Member := { name := some "gp_offset", type := cUintTy, offset := 0, align := 4 }
+def vaGcFp : Member := { name := some "fp_offset", type := uintTy, offset := 4, align := 4 }
+def vaGComp : Composite :=
+  { tag := some "__va_list_tag", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 24, align := 8, members := #[vaGcGp, vaGcFp, vaOvf, vaReg] }
+
+def OVG : ObjType :=
+  { target := T, unit := 0, comps := #[vaGComp], enums := #[], type := .mk (.composite 0) {} none }
+
+theorem vaG_scalars : ScalarMembers vaGComp := by
+  intro i mb hmb _
+  have hm := mem_of_idx hmb
+  simp [vaGComp] at hm
+  rcases hm with rfl | rfl | rfl | rfl <;> refine ⟨fun _ h => ?_, fun _ _ h => ?_⟩ <;>
+    simp [vaGcGp, vaGcFp, vaOvf, vaReg, uintTy, cUintTy, voidPtr] at h <;> cases h
+
+/-- `overflow_arg_area`'s bytes (8 to 15) of that `va_list` may be
+written. -/
+theorem va_ovf_writable {blk : Block} (hw : blk.isWritable = true) (hty : blk.ty = .declared OVG) :
+    blk.WritableBytes (0 + 8) 8 := by
+  refine ⟨hw, fun j k h1 hj hm hc => ?_⟩
+  unfold Block.ConstAt at hc; rw [hty] at hc
+  exact not_constAt_member (d := vaGComp) (i := 2) (mb := vaOvf) rfl rfl vaG_scalars rfl
+    ⟨8, by decide +kernel, by simpa [vaOvf] using h1, by simpa [vaOvf] using hj⟩ (BitVec.lt_of_getLsbD hm) rfl hc.2
+
+/-- **Its `gp_offset` may not be written**: byte 0 is `const`, so
+`Red.vaArgReg` (`Block.WritableBytes off 4`) has no step on it. -/
+theorem va_gp_const {blk : Block} (hty : blk.ty = .declared OVG) (hs : 4 ≤ blk.size) : ¬ blk.WritableBytes 0 4 := by
+  refine Block.not_writableBytes_of_constAt (j := 0) (k := 0) (by decide) (by decide) (by decide) ?_
+  unfold Block.ConstAt; rw [hty]
+  refine ⟨by omega, constAt_members (d := vaGComp) rfl rfl vaG_scalars rfl (by decide +kernel)
+    ⟨0, vaGcGp, rfl, 4, by decide +kernel, by decide, by decide⟩ (by decide) ?_⟩
+  intro i mb hmb hb
+  have hm := mem_of_idx hmb
+  simp [vaGComp] at hm
+  rcases hm with rfl | rfl | rfl | rfl
+  · rfl
+  all_goals obtain ⟨s, -, h1, -⟩ := hb
+  all_goals simp [vaGcFp, vaOvf, vaReg] at h1
+
+/-- `SemTestsVarargs.base`, with `ap` (block 0) of the `va_list` type
+with a `const` `gp_offset`. -/
+def baseG : Mem :=
+  { SemTestsVarargs.base with
+    blocks := fun b => if b = 0 then some (SemTestsVarargs.blkOf (.declared OVG) 24 8 16)
+      else SemTestsVarargs.base.blocks b }
+
+def apAtG : Mem := SemTestsVarargs.apAt 48 0 (baseG.vaInstall 1 2 SemTestsVarargs.lay)
+
+/-- **`va_arg(ap, int)` from the overflow area steps** though
+`gp_offset` is `const`: it writes `overflow_arg_area` only
+(`Red.vaArgOvf`, `Block.WritableBytes (off + 8) 8`). -/
+theorem va_arg_ovf_const_gp :
+    Red SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.intTy SemTestsVarargs.ap) apAtG (.val (.int 11) [])
+      (SemTestsVarargs.afterOvf apAtG 8) := by
+  open SemTestsVarargs in
+  exact .vaArgOvf (w := 1) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
+    (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨rfl, (ok_compatible _)⟩)
+    rfl (va_ovf_writable rfl rfl) rfl (by va_shape)
 
 /-! ### 8 to 11. Initialisations of `const` objects step -/
 
