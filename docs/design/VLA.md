@@ -289,7 +289,13 @@ removing the refusals (pre-7b, section 10):
   return (0 ? (int (*)[n])a : a) != 0;`, whose unchosen arm's fresh
   bound is never set, is accepted, C17 6.2.7p3 and section 8, beside a
   hand-built allocation whose canonical size reads an unset bound,
-  rejected), switch dispatch and back edges included. The fact is per
+  rejected), switch dispatch and back edges included. Pinned also: `sizeof *(0 ? (int (*)[++n])0 : 0)`, whose unselected
+  arm #386's producer drops unmarked while the runtime size reads that
+  arm's never-set bound (C17 6.5.3.4p2, 6.5.15p4, 6.2.7p3). The marker
+  scan and the retained-designator refusal miss it, and this rule
+  refuses it: the effective AST is pinned with its unset-bound
+  diagnostic, beside the accepted null-designator case whose bound is
+  set. The fact is per
   instance: it is cleared where the binding ends or is recreated (a jump
   out of the block, whose `gotoLeave` frees the instance, and the
   re-entry, whose `Enter` makes a fresh indeterminate object, C17
@@ -1710,7 +1716,12 @@ regression at the raw boundary). The admission PR it names is
   check: that PR gives the checker the counter bound (or changes the
   exit test's shape) and pins a fitting allocation whose result is used
   and which then makes a call; under IBT the probe loop's branch targets need
-  landing pads if they are indirect. Whichever of 7b and that C-series
+  landing pads if they are indirect. S2b's protected reservation, release
+  and epilogue loops use direct conditional branches only (no indirect
+  destination). The combined proof and fixture for them go to the later
+  of S2b and the applicable CET work (C1a's `emit_ibtOk`, C2a's SHSTK
+  proof), exercising the protected release and epilogue as well as the
+  reservation loop. Whichever of 7b and that C-series
   PR lands second pins a release with a register mark, one with a large
   spilled mark, and the loop's destinations, at the first affected
   theorem or check, not the driver mode: C1a's `emit_ibtOk`, C1b's

@@ -932,10 +932,12 @@ design note before its first PR*.
   an `Mx.Unit`, the premise that it has no dynamic frame, connected to
   the first by lowering (S2b relaxes both to "protected, or no dynamic
   allocation", its page-step sequences making protected dynamic code
-  `StackProbed`, with no separate statement; the premise changes
+  `StackProbed`, and adds its own linked-execution statement; the premise changes
   `StackFrontierStatement`'s dependencies, so 7b updates its golden
   file under `tests/statement-deps/` and runs the statement-dependency
-  check, and S2b's relaxation updates it again; more generally each trusted PR or repin of
+  check, S2b's relaxation updates it again, and S2b adds its new statement to
+  `scripts/main-statements.txt` with its golden file and its
+  `main-proved.txt` row; more generally each trusted PR or repin of
   milestone 9 updates, in itself, the golden files of every statement
   whose tracked dependencies it changes and runs the check: pre-7b-5's
   constructor changes reach `StackFrontierStatement` through
@@ -1006,15 +1008,29 @@ design note before its first PR*.
     ends the selected VLA and every newer reservation above it). It
     computes its page count at run time, `(mark - %rsp) / 4096` (every
     reservation above a mark is whole pages), and makes that many
-    `add $4096, %rsp` steps. The dynamic part of an epilogue does the
-    same toward the fixed-frame floor (`%rbp` minus the fixed frame's
-    size). So a return reclaims every live VLA and `alloca` page,
-    whatever its `first` lists, and then runs the fixed frame's own
-    `add` and `pop %rbp`. A corrupted mark or anchor changes the
-    count, but every step moves `%rsp` upward: a mark below `%rsp`
-    wraps the subtraction to a huge count, which is still upward.
-    Tests: a release ending two VLAs (one page and two pages, three
-    steps), and a return with live VLAs above an earlier `alloca`.
+    `add $4096, %rsp` steps, each followed by a read touch of the new
+    `%rsp` (`cmpb $0, (%rsp)`). The touch keeps every step from
+    wrapping, whatever the count, also when control enters the loop
+    with an arbitrary count. Once `%rsp` leaves the mapped, canonical
+    range (at the latest at `addrBound = 2 ^ 47`), the touch faults, so
+    `%rsp` never exceeds `addrBound + 4096` without a fault, and an
+    `add $4096` from below that bound cannot wrap. A corrupted mark
+    below `%rsp` wraps the subtraction to a huge count; the loop then
+    climbs until its touch faults, and never reaches the lower mark
+    modulo `2 ^ 64`. The loop's branch is a direct backward `jnz` on
+    the count (no indirect target). The dynamic part of an epilogue does
+    the same toward the fixed-frame floor `B - size`, which is
+    `%rbp + 16 - size`, `Frame.size` being measured from the frame base
+    `B` and `%rbp = B - 16`. So a return reclaims every live VLA and
+    `alloca` page, whatever its `first` lists, and then runs the fixed
+    frame's own `add` and `pop %rbp`. Tests:
+    - a release ending two VLAs (one page and two pages, three steps);
+    - a return with live VLAs above an earlier `alloca`;
+    - returns with zero live reservations and with one live page,
+      asserting the restored callee-saved registers and return address;
+    - the loop entered at its `add` with an arbitrary count and `%rsp`
+      near `addrBound`, asserting the touch's fault and no wrap, so the
+      oracle is the loop's outcome, not its first step.
 
   **Upward overshoot is outside the claim.** A corrupted mark or anchor
   can make a release overshoot `top` upward (an `add` from near `top`
@@ -1042,13 +1058,19 @@ design note before its first PR*.
   window's position reach the environment (a pointer passed to a
   foreign function, a callback's frame base). So the policy, exact
   16-byte rounding or whole pages under the flag, is a parameter of
-  `FrameLayout`. It is carried through the flat and `Mx` allocation
+  `FrameLayout`. One shared function of the policy, the size `N` and
+  the outgoing area `O` gives the reservation `R` (`N + O`, or that
+  rounded up to whole pages), the new `sp = old sp - R`, the window
+  `[sp, sp + O)` and the object's base `sp + O` (the emitter's
+  `lea O(%rsp)`), with the padding above the object up to the old
+  `sp`. The flat and `Mx` rules and emission all use it. It is carried through the flat and `Mx` allocation
   rules, selection and emission. The bridge and emission proofs are
   stated for both policies: exact extents, outgoing windows, release
   ranges and snapshots. The C semantics, whose placement the compiler
   does not fix, is unchanged. Tests: a successful protected call out
   and a callback, with the VLA pointer and the window addresses
-  asserted.
+  asserted, for a one-byte request with `O = 128`: nonzero padding and
+  a nonempty outgoing area, the object at `old sp - 3968`.
 
   **The cost.** Under `-fstack-clash-protection`, dynamic reservations
   become page-granular: each VLA or `alloca` reservation takes a whole
@@ -1066,15 +1088,33 @@ design note before its first PR*.
   the coordinator first. With these sequences, `StackProbed` holds of
   the whole `.text` section of a protected unit, static and dynamic
   functions alike. So S1b2's state-local statement extends to it, its
-  no-dynamic premise relaxed to "protected, or no dynamic allocation",
-  and no separate whole-execution statement is needed.
+  no-dynamic premise relaxed to "protected, or no dynamic allocation".
+
+  That state-local statement is not S2b's guarantee. It allows an
+  instruction to move `%rsp` down without a probe while the result
+  stays above `stackLo`, and it says nothing of the next step after a
+  restore leaves `%rsp` above `top`. So S2b adds its own public
+  statement, the dynamic stack statement, to
+  `VerifiedCCSpec/Hardening.lean`, over linked executions. It
+  quantifies over every execution of the linked image from
+  `LinkLoaded`'s entry, under the stack premise, and over every step at
+  an instruction of a covered section. A covered section is a unit
+  compiled with the flag or without a dynamic allocation. For each such
+  step it states clauses 1 to 3. The step is taken from a state whose
+  `%rsp` is at most `addrBound + 4096`: covered code keeps that bound,
+  through the touches above and through every push, pop, call and
+  `ret`, which access memory at `%rsp`. The rule for an uncovered
+  section is that a step of covered code reached from one with `%rsp`
+  above that bound is outside the claim. The proof is by induction over
+  the execution, with the state-local shape facts as the step lemma.
+  The statement is listed in `scripts/main-statements.txt`, with its
+  golden file under `tests/statement-deps/` and its `main-proved.txt`
+  row, and the gate is tied to its proof.
 
   **Coverage in a link.** The linked statement covers the code sections
   of units compiled with the flag or without a dynamic allocation. In a
   link with an unprotected dynamic unit, it covers the other sections
-  only. Its state-local premise (`%rsp` in `[stackLo, top]`) is assumed
-  at each state, so a return from an uncovered section that broke it
-  is outside the claim. Pinned: a link of a protected VLA unit with an
+  only, by the rule above for steps reached from an uncovered section. Pinned: a link of a protected VLA unit with an
   unprotected dynamic one. The dependency row, the flag row and VLA.md
   section 7 name the same coverage.
 
@@ -1094,10 +1134,12 @@ design note before its first PR*.
 
   The raw state-local lemma `frontier_of_probed`
   (`Proof/Emit/StackFrontier.lean`) keeps the static predicate for the
-  default (unprotected) dynamic sequences. A synthetic state at
-  `mov %rbp, %rsp` with `%rbp = 0` and an otherwise legal `%rsp` meets
-  the lemma's raw premises but not its conclusion, and a test pins that
-  state.
+  default (unprotected) dynamic sequences. A section containing
+  `mov %rbp, %rsp` fails its `StackProbed` premise, and that rejection
+  is tested at the classifier. Separately, a synthetic state at that
+  instruction, with `%rbp = 0` and an otherwise legal `%rsp`, falsifies
+  `Open.StackFrontier` under the remaining placement and state
+  premises.
 
   Tests:
   - the shape classifier's acceptance of the page-step forms and its
@@ -1107,10 +1149,10 @@ design note before its first PR*.
     `stackLo` and succeeds, the anchor `mov` and the next `sub` succeed,
     and the probe that follows faults, the test naming that probe as
     the faulting instruction;
-  - a corrupted saved page count, set by a hand-built store, after
-    which the release still moves `%rsp` upward;
-  - a mixed protected unit, which the extended state-local statement
-    covers;
+  - a corrupted saved mark (and, separately, a corrupted anchor), set
+    by a hand-built store, asserting the count the release computes
+    from it and that the loop only climbs;
+  - a mixed protected unit, which the dynamic stack statement covers;
   - a protected hand-built `Mx` unit with an `alloca`, emitted with page
     steps (S2b can land before 7c; the source and replay pair goes to
     the later of S2b and 7c, as the 7a row specifies);
