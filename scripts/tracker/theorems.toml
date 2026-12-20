@@ -69,3 +69,27 @@ file = "TrackerTheorems/Ptrdiff/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "9 first occurs at index 5"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "cells"
+namespace = "TrackerTheorems.Cells"
+ast = "TrackerTheorems/Cells/Program.lean"
+file = "TrackerTheorems/Cells/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "First chain sums to 63042"
+
+[[theorem]]
+program = "words"
+namespace = "TrackerTheorems.Words"
+ast = "TrackerTheorems/Words/Program.lean"
+file = "TrackerTheorems/Words/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "Word checksum is 45442d69"
+
+[[theorem]]
+program = "records"
+namespace = "TrackerTheorems.Records"
+ast = "TrackerTheorems/Records/Program.lean"
+file = "TrackerTheorems/Records/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "Record checksum is a0ac0164"
