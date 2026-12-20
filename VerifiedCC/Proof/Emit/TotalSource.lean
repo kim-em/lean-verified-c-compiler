@@ -352,7 +352,7 @@ theorem callK_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) {i 
   | call dst f sig args => cases f <;> exact h
   | _ => trivial
 
-theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : InstGood p i) :
+theorem instGood_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : InstGood p i) :
     InstGood p (rwInst N σ n i) := by
   cases i with
   | op i =>
@@ -360,6 +360,17 @@ theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Inst
     exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
   | dynAlloc _ e | alloca _ e => exact (esyms_renE _ e).2 h
+
+/-- SSA renaming keeps `InstEvery` (which excludes the dynamic
+allocations), for callers that need it rather than `InstGood`. -/
+theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
+    Linearise.InstEvery (BI p) (rwInst N σ n i) := by
+  cases i with
+  | op i =>
+    obtain ⟨⟨hs, hc⟩, hk⟩ := h
+    exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
+  | alloc _ | free _ => trivial
+  | dynAlloc _ _ | alloca _ _ => exact h.elim
 
 theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
     (h : ArgsGood p e.args) : ArgsGood p (rwEdge N phi σ e).args := by
@@ -399,7 +410,7 @@ theorem BlockGood.rw {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) 
   obtain ⟨hi, ht⟩ := h
   refine ⟨fun i hi' => ?_, termGood_rwTerm _ _ _ ht⟩
   obtain ⟨i, hi'', σ, n, rfl⟩ := Proof.Ssa.mem_rwBody hi'
-  exact instEvery_rwInst _ _ _ (hi i hi'')
+  exact instGood_rwInst _ _ _ (hi i hi'')
 
 /-- The blocks of the middle end's output for a lowered function. -/
 theorem middle_good {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :

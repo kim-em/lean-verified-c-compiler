@@ -846,7 +846,11 @@ to be:
   `alloc`s and `free`s, is included in each successor's set;
 * **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
   disjoint from the set at that point, and adds `ss`; `free ss` removes
-  `ss`, which need not be in the set.
+  `ss`, which need not be in the set;
+* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
+  with a `dynAlloc` or an `alloca` fails the check for every annotation,
+  until milestone 9's PR 1d states the discipline of the new
+  instructions (docs/design/VLA.md section 6).
 
 `Opt.SlotDisc g` holds when every function of `g` has one.
 `Opt.SlotDisc.check` validates an inferred annotation, and a successful
@@ -860,7 +864,8 @@ and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
-`alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
+`alloc` and `free` instructions exactly (none moved or added), adds no
+`dynAlloc` or `alloca` (interim, as above), adds no path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -875,7 +880,9 @@ included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
 that they are in it (a `free` of a slot whose current binding is not live only
-shrinks the over-approximation). The checked annotation
+shrinks the over-approximation). A `dynAlloc` or an `alloca` fails
+`tailOk` whatever the annotation (interim, milestone 9, PR 1b, until PR
+1d). The checked annotation
 over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.

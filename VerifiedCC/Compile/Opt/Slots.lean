@@ -25,7 +25,11 @@ by neither, and for x86-64 by `ShapeExtra`'s slot references,
   successors (`tailOk`'s last case), unreachable predecessors included;
 * **respected by `alloc`**: `alloc ss` names `ss` without duplicates, none
   of them in the set at that point. `alloc ss` adds `ss` to the set and
-  `free ss` removes them.
+  `free ss` removes them;
+* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
+  with a `dynAlloc` or an `alloca` fails the check for every annotation
+  (`tailOk`), until PR 1d states the discipline of the new instructions
+  (docs/design/VLA.md section 6).
 
 The checked annotation over-approximates, at each block's entry, the
 slots whose current binding is live (in the activation's live list),

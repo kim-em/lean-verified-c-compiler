@@ -209,14 +209,16 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   product with the stride's `size_t` value (zero for a wrapped stride of
   zero, whatever the index). The result must point into the object or
   one past its end (`Mem.PtrAdd`, the allocation's bounds); an ambiguous
-  `p` is committed by the displacement (`Mem.commitAdd`). -/
+  `p` is committed by a nonzero displacement (`Mem.commitAdd`); a zero
+  displacement leaves it ambiguous and the memory unchanged
+  (`Mem.PtrAdd.ambZero`). -/
   | ptrAddDyn {x p} {w : Bits} {s : Bool} {k : Expr (.int w s)} {sub stride m q n sz q'} :
       p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) → stride.eval X ρ = some (.int sz) →
       m.PtrAdd (m.norm q) ((if sub then -n else n) * sz) q' →
       InstrStep X ρ (.ptrAddDyn x p k sub stride) m (ρ.set ⟨_, x⟩ (.ptr q'))
         (m.commitAdd q ((if sub then -n else n) * sz))
-  /-- `x := (p - q) / stride` (C11 6.5.6p9; `C.Red.vmPtrDiff`'s value
-  where its premises hold): within one object (`Mem.SameObj`, with its
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`'s value where its premises hold): within one object (`Mem.SameObj`, with its
   pointer-ambiguity update), a positive stride dividing the byte
   difference exactly, the result representable in `ptrdiff_t`. No
   integer conversion, so `p - p` exposes nothing. `Red.vmPtrDiff`'s

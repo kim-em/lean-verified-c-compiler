@@ -52,7 +52,14 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_ptrDiffDyn_distinct`, `lc_ptrDiffDyn_range` (distinct objects; the
   `ptrdiff_t` range at `2 ^ 63` and `-2 ^ 63`), `lc_ptrAddDyn_zero_amb`,
   `lc_ptrAddDyn_null` (a zero displacement keeps the ambiguity; none from
-  null);
+  null); `lc_dynFree_dead_steps` (`dynFree` of a dead binding steps,
+  restamping the death, where `dynExit` is stuck), `lc_fits_boundary`
+  (`Mem.addrBound - 16` fits, one more byte does not, for `dynAlloc` and
+  `alloca`), `lc_ptrAddDyn_zero_end`, `lc_ptrDiffDyn_big_stride` (a zero
+  displacement keeps a one-past pointer; the stride `2 ^ 63` is
+  positive), `cfg_ret_combined` (`Cfg.Step` with `instrSem`: a return
+  with `first`, an `alloca` block and a static scope live, the value
+  read from the array);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -1345,8 +1352,11 @@ theorem lc_alloca_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
   .allocaUB fun ⟨_, h, _⟩ => by cases h
 
 /-- `&a[1] + k * 4` with the run-time stride 4 (`ptrAddDyn`, as C's
-`vmPtrAdd`): an index of the bit pattern `0xFFFFFFFF` is `-1` at `int`, giving `&a[0]`, but
-`UINT_MAX` at `unsigned int` (C11 6.3.1.3), beyond the array: no step. -/
+`vmPtrAdd`): the one 32-bit pattern `0xFFFFFFFF`, as an IR constant of
+type `int`, represents `-1` (two's complement, C17 6.2.6.2), giving
+`&a[0]`, but as one of type `unsigned int` represents `UINT_MAX`, beyond
+the array: no step. (The C token `0xFFFFFFFF` itself has type `unsigned
+int` on this target, C17 6.4.4.1p5; no conversion is involved here.) -/
 theorem lc_ptrAddDyn_unsigned_index :
     (∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
       memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))) m') ∧
@@ -1444,25 +1454,35 @@ def fnDynW : Func := { fnInt with slots := [slot0], dyns := [⟨3, true⟩, ⟨4
 two writable `allocDyn` blocks, as `dynAlloc` makes them for `fnDynW`). -/
 def aD2 : Act := { Act.start 0 fnDynW with slots := fun s => if s = 3 then some 0 else if s = 4 then some 1 else none }
 
-/-- `dynFree [4, 3]` ends the instances in its order: block 1 at clock 2,
-block 0 at 3. -/
+/-- `dynFree` ends the instances in its list's order, not by block
+number: `dynFree [4, 3]` kills block 1 at clock 2, then block 0 at 3;
+`dynFree [3, 4]` the reverse. -/
 theorem lc_dynFree_two (E : EnvSpec) (k : Cont) :
-    ∃ m', Step [] E [] (.stmt (.dynFree [4, 3]) k aD2 [] Cfg.SemTests.mD2) none (.stmt .skip k aD2 [] m') ∧
-      (m'.blocks 1).bind (·.died) = some 2 ∧ (m'.blocks 0).bind (·.died) = some 3 :=
-  ⟨_, .dynFree rfl, by decide, by decide⟩
+    ∃ m₁ m₂, Step [] E [] (.stmt (.dynFree [4, 3]) k aD2 [] Cfg.SemTests.mD2) none (.stmt .skip k aD2 [] m₁) ∧
+      Step [] E [] (.stmt (.dynFree [3, 4]) k aD2 [] Cfg.SemTests.mD2) none (.stmt .skip k aD2 [] m₂) ∧
+      (m₁.blocks 1).bind (·.died) = some 2 ∧ (m₁.blocks 0).bind (·.died) = some 3 ∧
+      (m₂.blocks 0).bind (·.died) = some 2 ∧ (m₂.blocks 1).bind (·.died) = some 3 :=
+  ⟨_, _, .dynFree rfl, .dynFree rfl, by decide, by decide, by decide, by decide⟩
 
 theorem mD2_live (b : BlockId) (hb : b = 0 ∨ b = 1) : Cfg.SemTests.mD2.isLiveObject b := by
   rcases hb with rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
 
 /-- `dynExit [3, 4] (exit 0)`: the instances become the innermost scope,
-and the `exit` frees them with the scopes it leaves, in order (block 0
-at clock 2, block 1 at 3). -/
+and the `exit` frees them with the scopes it leaves, in the wrapper's
+order (block 0 at clock 2, block 1 at 3); `dynExit [4, 3]` the reverse,
+not by block number. -/
 theorem lc_dynExit_frees (E : EnvSpec) :
-    ∃ m', Step [] E [] (.stmt (.dynExit [3, 4] (.exit 0)) (.block .stop) aD2 [] Cfg.SemTests.mD2) none
+    ∃ m₁ m₂, Step [] E [] (.stmt (.dynExit [3, 4] (.exit 0)) (.block .stop) aD2 [] Cfg.SemTests.mD2) none
         (.stmt (.exit 0) (.scope [0, 1] (.block .stop)) aD2 [] Cfg.SemTests.mD2) ∧
-      Step [] E [] (.stmt (.exit 0) (.scope [0, 1] (.block .stop)) aD2 [] Cfg.SemTests.mD2) none (.stmt .skip .stop aD2 [] m') ∧
-      (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
-  ⟨_, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; exact fun b hb => mD2_live b hb),
+      Step [] E [] (.stmt (.exit 0) (.scope [0, 1] (.block .stop)) aD2 [] Cfg.SemTests.mD2) none (.stmt .skip .stop aD2 [] m₁) ∧
+      (m₁.blocks 0).bind (·.died) = some 2 ∧ (m₁.blocks 1).bind (·.died) = some 3 ∧
+      Step [] E [] (.stmt (.dynExit [4, 3] (.exit 0)) (.block .stop) aD2 [] Cfg.SemTests.mD2) none
+        (.stmt (.exit 0) (.scope [1, 0] (.block .stop)) aD2 [] Cfg.SemTests.mD2) ∧
+      Step [] E [] (.stmt (.exit 0) (.scope [1, 0] (.block .stop)) aD2 [] Cfg.SemTests.mD2) none (.stmt .skip .stop aD2 [] m₂) ∧
+      (m₂.blocks 1).bind (·.died) = some 2 ∧ (m₂.blocks 0).bind (·.died) = some 3 :=
+  ⟨_, _, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; exact fun b hb => mD2_live b hb),
+    .exit rfl, by decide, by decide,
+    .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro b (rfl | rfl) <;> exact mD2_live _ (by simp)),
     .exit rfl, by decide, by decide⟩
 
 /-- A slot still bound to an instance that a `dynFree` ended has no
@@ -1477,10 +1497,11 @@ theorem lc_dynExit_dead_stuck (E : EnvSpec) (l : Option Event) (s' : State) :
     simp [Mem.freeAll, Mem.free, Mem.update, Cfg.SemTests.mD2, allocDyn, Mem.alloc, Mem.empty] at hb
     subst hb; simp at ha
 
-/-- Two zero-byte `alloca`s after slot 0's instance (block 0, in the
-parameters' scope): two distinct live one-byte blocks at the end of that
-scope; falling off the end frees the scope in order (slot 0's at clock
-3, then the `alloca` blocks, 4 and 5) before the return. -/
+/-- Two zero-byte `alloca`s after block 0, a stand-in for a parameter's
+instance placed by hand in the base scope (`aDyn` has no parameters and
+binds no slot): two distinct live one-byte blocks at the end of that
+scope; falling off the end frees the scope in order (block 0 at clock 3,
+then the `alloca` blocks, 4 and 5) before the return. -/
 theorem lc_alloca_zero_fallthrough (E : EnvSpec) :
     ∃ m', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 0)) (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0] .stop)) aDyn [] Cfg.SemTests.mem1)
         none (.stmt .skip (.seq (.alloca ⟨5⟩ (szc 0)) (.scope [0, 1] .stop))
@@ -1717,5 +1738,106 @@ theorem lc_ptrAddDyn_null :
     have e : (Expr.null).eval ctxArr ρAmb = some (.ptr (.addr 0)) := by decide
     rw [e] at hp; cases hp
     cases hadd
+
+/-! #### Milestone 9: the dead binding, the placement cutoff, boundary pointers and the combined return -/
+
+/-- Unlike `dynExit` (`lc_dynExit_dead_stuck`), `dynFree` of a slot still
+bound to the instance a `dynFree` ended steps (as C's `vlaFreeS`): it
+frees the dead block again, which stamps its death again (clock 3, the
+first `dynFree` having stamped 2). -/
+theorem lc_dynFree_dead_steps (E : EnvSpec) (k : Cont) :
+    Step [] E [] (.stmt (.dynFree [3]) k aD2 [] (Cfg.SemTests.mD2.freeAll [0])) none
+        (.stmt .skip k aD2 [] ((Cfg.SemTests.mD2.freeAll [0]).freeAll [0])) ∧
+      ((Cfg.SemTests.mD2.freeAll [0]).blocks 0).bind (·.died) = some 2 ∧
+      (((Cfg.SemTests.mD2.freeAll [0]).freeAll [0]).blocks 0).bind (·.died) = some 3 :=
+  ⟨.dynFree rfl, by decide, by decide⟩
+
+/-- The last size that fits the address space from the empty memory,
+`Mem.addrBound - 16` (at the first address of alignment 16), and the
+first that does not, for `dynAlloc` and `alloca` (the model's
+address-space restriction, docs/C-SEMANTICS.md, *Restrictions*). -/
+theorem lc_fits_boundary (E : EnvSpec) (k : Cont) :
+    (∃ s', Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 16))) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
+      Step [] E [] (.stmt (.dynAlloc 3 (szc (Mem.addrBound - 15))) k aDyn [] Mem.empty) none .wrong ∧
+      (∃ s', Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 16))) k aDyn [] Mem.empty) none s' ∧ s' ≠ .wrong) ∧
+      Step [] E [] (.stmt (.alloca ⟨5⟩ (szc (Mem.addrBound - 15))) k aDyn [] Mem.empty) none .wrong := by
+  have e : (szc (Mem.addrBound - 15)).eval (aDyn.ctx []) aDyn.temps = some (.int (Mem.addrBound - 15 : Nat)) := by decide
+  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3, false⟩) (by decide) rfl
+      ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
+    .dynAllocUB (d := ⟨3, false⟩) rfl ?_,
+    ⟨_, .alloca (sz := (Mem.addrBound - 16 : Nat)) (by decide) ⟨_, Cfg.SemTests.allocDyn_consistent _ _ (by decide)⟩,
+      fun h => by cases h⟩,
+    .allocaUB ?_⟩ <;>
+  · rintro ⟨n, hn, pl, hpl, -⟩
+    rw [e] at hn; cases hn
+    have := (hpl Mem.empty.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
+
+/-- Temporary 1 one past the end of `a` (`&a[4]`). -/
+abbrev ρEnd : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16))
+
+/-- A zero displacement (index 3 at the stride 0) from the live one-past
+pointer `&a[4]` keeps it (C17 6.5.6p8: one past the end is in range),
+though from null it has no step (`lc_ptrAddDyn_null`). -/
+theorem lc_ptrAddDyn_zero_end :
+    InstrStep ctxArr ρEnd (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (szc 0)) memArr
+      (ρEnd.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr := by
+  have h := InstrStep.ptrAddDyn (X := ctxArr) (ρ := ρEnd) (x := ⟨2⟩) (p := .temp ⟨1⟩) (k := ci 3) (sub := false) (stride := szc 0)
+    (m := memArr) (q := .blk 0 16) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
+  simpa [Mem.commitAdd] using h
+
+/-- `(p - p) / stride` at the stride `2 ^ 63` is 0: the stride is a
+`size_t` value, positive, not the negative `ptrdiff_t` of its bits. -/
+theorem lc_ptrDiffDyn_big_stride :
+    InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) (szc (2 ^ 63))) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int 0)) memArr := by
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
+  have h := InstrStep.ptrDiffDyn (X := ctxArr) (ρ := ρ₂) (x := ⟨3⟩) (stride := szc (2 ^ 63)) (o₁ := 8) (o₂ := 8)
+    (sz := 2 ^ 63) e1 e1 (by decide) (.blk memArr_live) (by decide) (by decide) (by decide)
+  simpa using h
+
+/-! ##### `Cfg`'s combined return, with the shared instruction rules -/
+
+/-- `unsigned char f(void)` with the static slot 0 (`Cfg.SemTests.fn`)
+and the writable dynamic slot 3. -/
+def fnC : Cfg.Func := { Cfg.SemTests.fn { params := [], ret := some (.int .b8 false) } [] with dyns := [⟨3, true⟩] }
+
+def tC : Temp (.int .b8 false) := ⟨9⟩
+
+/-- `p = alloca(1); unsigned char a[1]; { int x; a[0] = 7; return a[0]; }`:
+the `alloca` block first (block 0), then `a` (slot 3, block 1), then `x`
+(slot 0, block 2); a store into `a` and a load from it; a return
+leaving `a`'s scope (`first = [3]`). -/
+def bodyC : List Cfg.Inst :=
+  [.alloca Cfg.SemTests.xp (szc 1), .dynAlloc 3 (szc 1), .alloc [0],
+    .op (.store (.slot 3) (.const (s := false) (w := .b8) 7) 1), .op (.load tC (.slot 3) 1 .plain)]
+
+/-- **A return with `first`, an `alloca` block and a static scope live**
+(docs/design/VLA.md section 6): the value 7 is read from the live array
+and given to the caller; then `a` dies (clock 3), then `x` (4), then the
+`alloca` block (5) (C17 6.2.4p7, 6.8.6.4p2–3). -/
+theorem cfg_ret_combined (E : EnvSpec) :
+    ∃ (s₁ s₂ s₃ s₄ s₅ : Cfg.State) (m' : Mem),
+      Cfg.Step instrSem [] E [] (.run bodyC (.ret (some ⟨_, .temp tC⟩) [3]) (Cfg.SemTests.act fnC Cfg.Temps.init)
+        [.internal (some ⟨_, tC⟩) [] (.ret none) Cfg.SemTests.caller] Mem.empty) none s₁ ∧
+      Cfg.Step instrSem [] E [] s₁ none s₂ ∧ Cfg.Step instrSem [] E [] s₂ none s₃ ∧
+      Cfg.Step instrSem [] E [] s₃ none s₄ ∧ Cfg.Step instrSem [] E [] s₄ none s₅ ∧
+      Cfg.Step instrSem [] E [] s₅ none
+        (.run [] (.ret none) (Cfg.SemTests.caller.setDst (some ⟨_, tC⟩) (.int 7)) [] m') ∧
+      (m'.blocks 1).bind (·.died) = some 3 ∧ (m'.blocks 2).bind (·.died) = some 4 ∧
+      (m'.blocks 0).bind (·.died) = some 5 := by
+  have hal : ∀ (m : Mem) (b : BlockId), Mem.Aligned m (.blk b 0) 1 := fun _ _ _ _ => Nat.mod_one _
+  refine ⟨_, _, _, _, _, _,
+    .alloca (sz := 1) rfl ⟨_, Cfg.SemTests.consistent_spread (Cfg.SemTests.spread_empty.allocDyn (by decide) _)⟩,
+    .dynAlloc (sz := 1) (d := ⟨3, true⟩) rfl rfl
+      ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
+    .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
+      (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
+        (by decide) _ _)⟩ .nil),
+    .op rfl rfl (InstrStep.store (q := .blk 1 0) (v := .int 7) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl rfl rfl)),
+    .op rfl rfl (InstrStep.load (q := .blk 1 0) rfl
+      (Mem.Load.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl))),
+    .retInternal rfl (by simp [Val.Indet]), ?_, ?_, ?_⟩ <;> decide
 
 end VerifiedCC.IR.Lc.SemTests

@@ -116,8 +116,9 @@ inductive Instr where
   bytes as a `size_t` value (wrapped or not). -/
   | ptrAddDyn (x : Temp .ptr) (p : Expr .ptr) {w : Bits} {s : Bool} (k : Expr (.int w s)) (sub : Bool)
       (stride : Expr .size)
-  /-- `x := (p - q) / stride` (C11 6.5.6p9; `C.Red.vmPtrDiff`), with the
-  element size `stride` computed at run time. -/
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`), with the element size `stride` computed at run
+  time. -/
   | ptrDiffDyn (x : Temp .offset) (p q : Expr .ptr) (stride : Expr .size)
   deriving Repr
 

@@ -36,8 +36,13 @@ the rules this file tests, all of them `Cfg`'s own:
   `alloca_unplaceable_ub`, `free_two_dynamic` (the free list's order),
   `ret_two_first` (`first`'s order), `ret_first_failures` (`retUB`,
   `retIndetUB`, `retOutUB` with a nonempty `first`),
-  `retOut_first_dynamic` (`Step.retOut`: converted before the death,
-  nothing shared after), `alloca_zero_twice_ret` (two one-byte blocks,
+  `retOut_first_dynamic` (`Step.retOut`: converted before the death;
+  after it the dead array's address 32 is no longer shared, the
+  surviving global's 64 still is), `retOut_reveal_dynamic` (the cleanup
+  starts from the memory the conversion revealed), `ret_two_first_in_order`
+  (`first = [3, 4]` against the same live list), `alloca_fits_boundary`
+  (the last size that fits, `Mem.addrBound - 16`, and the first that
+  does not), `alloca_zero_twice_ret` (two one-byte blocks,
   dying in allocation order after the static instance), `alloca_fail_size`,
   `dynAlloc_rebinds` (a new instance after the old one's end rebinds the
   slot), `dynAlloc_readonly` (a `const` array's block);
@@ -498,7 +503,7 @@ def sz (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [⟨3, true⟩, ⟨4, true⟩, ⟨6, false⟩] }
 
 /-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/
-theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n ≤ 2 ^ 40) :
+theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n + 16 ≤ Mem.addrBound) :
     Mem.Consistent (allocDyn Mem.empty n k).1 (fun _ => 16) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
     simp [allocDyn, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -507,7 +512,7 @@ theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n ≤ 2
       subst hb
       refine ⟨by simp [DynDecl.align], by decide, ⟨by simp [DynDecl.align], ?_, fun a ha => by cases ha⟩,
         fun a ha => by cases ha⟩
-      simp only [DynDecl.align, Mem.addrBound]; omega
+      simp only [DynDecl.align] at hn ⊢; omega
     · simp [allocDyn, Mem.alloc, Mem.update, Mem.empty, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
@@ -728,11 +733,25 @@ theorem ret_two_first (E : EnvSpec) :
       (m'.blocks 0).bind (·.died) = some 4 ∧ (m'.blocks 2).bind (·.died) = some 5 :=
   ⟨_, .retInternal rfl (by simp [Val.Indet]), by decide, by decide, by decide, by decide⟩
 
+/-- An `int` value whose evaluation fails (`1 / 0`, C17 6.5.5p5). -/
+def ciFail : Expr .cint := .bin .div (.const (s := true) (w := .b32) 1) (.const 0)
+
+/-- The same state with `first = [3, 4]`: 3's instance (block 0) dies at
+clock 3, then 4's (block 1) at 4, then `x` at 5, in `first`'s order,
+not the live list's (`[2, 1, 0]`). -/
+theorem ret_two_first_in_order (E : EnvSpec) :
+    ∃ m', Step R [] E [] (.run [] (.ret (some ⟨_, .const (s := true) (w := .b32) 1⟩) [3, 4]) aD3
+        [.internal none [] (.ret none) caller] mD3) none (.run [] (.ret none) caller [] m') ∧
+      aD3.retFrees [3, 4] = [0, 1, 2] ∧ (m'.blocks 0).bind (·.died) = some 3 ∧
+      (m'.blocks 1).bind (·.died) = some 4 ∧ (m'.blocks 2).bind (·.died) = some 5 :=
+  ⟨_, .retInternal rfl (by simp [Val.Indet]), by decide, by decide, by decide, by decide⟩
+
 /-- The failure arms of a return with a nonempty `first`: a value that
-does not evaluate (`retUB`), an indeterminate one into a caller
-(`retIndetUB`), and one to the environment (`retOutUB`, no ABI value). -/
+does not evaluate (`retUB`, of the function's result type `int`), an
+indeterminate one into a caller (`retIndetUB`), and one to the
+environment (`retOutUB`, no ABI value). -/
 theorem ret_first_failures (E : EnvSpec) (m : Mem) :
-    Step R [] E [] (.run [] (.ret (some ⟨_, szFail⟩) [3]) aD2 [] m) none .wrong ∧
+    Step R [] E [] (.run [] (.ret (some ⟨_, ciFail⟩) [3]) aD2 [] m) none .wrong ∧
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [.internal none [] (.ret none) caller] m) none .wrong ∧
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [] m) none .wrong :=
   ⟨.retUB rfl, .retIndetUB rfl (by simp [Val.Indet, aD2, act, Temps.init]),
@@ -742,34 +761,35 @@ theorem ret_first_failures (E : EnvSpec) (m : Mem) :
 
 /-- The outward-return fixture (docs/design/VLA.md section 4.2): block 0
 a global, shared and revealed at 64, which survives the return; block 1
-the instance of `x` (slot 0), unrevealed; block 2 the instance of the
-dynamic slot 3 (an `allocDyn` block: alignment 16, writable), shared
-earlier and revealed at 32. The activation allocated `a` (block 2), then
-`x`, so the live list is `[1, 2]`. -/
+the instance of the dynamic slot 3 (an `allocDyn` block: alignment 16,
+writable), shared earlier and revealed at 32; block 2 the instance of
+`x` (slot 0), unrevealed. The activation allocated `a` (block 1, born at
+clock 1), then `x` (block 2, born at 2), each at the front of the live
+list, which is `[2, 1]`. -/
 def blkG : C.Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true,
     shared := true, born := 0, died := none, volatile := [] }
-def blkX : C.Block :=
-  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [] }
 def blkV : C.Block :=
   { size := 4, align := DynDecl.align, contents := fun _ => .undef, alive := true, addr := some 32, exposed := true,
-    shared := true, born := 2, died := none, kind := .object true, volatile := [] }
+    shared := true, born := 1, died := none, kind := .object true, volatile := [] }
+def blkX : C.Block :=
+  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 2,
+    died := none, volatile := [] }
 
 def memOut : Mem :=
-  { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkX else if b = 2 then some blkV else none,
+  { blocks := fun b => if b = 0 then some blkG else if b = 1 then some blkV else if b = 2 then some blkX else none,
     next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A pointer-returning function with the dynamic slot 3. -/
 def ptrDynFn : Func := { ptrFn with dyns := [⟨3, true⟩] }
 
 def aOut : Act :=
-  act ptrDynFn (Temps.init.set ⟨_, xp⟩ (.ptr (.blk 2 0))) (fun s => if s = 3 then some 2 else if s = 0 then some 1 else none)
-    [1, 2]
+  act ptrDynFn (Temps.init.set ⟨_, xp⟩ (.ptr (.blk 1 0))) (fun s => if s = 3 then some 1 else if s = 0 then some 2 else none)
+    [2, 1]
 
 /-- The memory after the return: `a`'s block exposed by the conversion,
-then `a` and `x` freed (`retFrees [3] = [2, 1]`). -/
-def m3Out : Mem := (memOut.update 2 { blkV with exposed := true }).freeAll [2, 1]
+then `a` and `x` freed (`retFrees [3] = [1, 2]`). -/
+def m3Out : Mem := (memOut.update 1 { blkV with exposed := true }).freeAll [1, 2]
 
 /-- The raw snapshot the environment is given: a byte at `a`'s address
 32, and the global's bytes. -/
@@ -810,9 +830,9 @@ theorem retOut_first_dynamic (E : EnvSpec) :
         (.ret none) caller] m3Out.recordRet) ∧
       C.Snapshot.restrict sOut m3Out.sharedMask 32 = none ∧ C.Snapshot.restrict sOut m3Out.sharedMask 64 = some 9 ∧
       m3Out.recordRet.retMasks = [m3Out.sharedMask] ∧
-      (m3Out.blocks 2).bind (·.died) = some 3 ∧ (m3Out.blocks 1).bind (·.died) = some 4 := by
-  have hb : memOut.blocks 2 = some blkV := rfl
-  refine ⟨.retOut (v := .ptr (.blk 2 0)) (m₁ := memOut.update 2 { blkV with exposed := true }) (fun _ _ _ _ _ h => by cases h)
+      (m3Out.blocks 1).bind (·.died) = some 3 ∧ (m3Out.blocks 2).bind (·.died) = some 4 := by
+  have hb : memOut.blocks 1 = some blkV := rfl
+  refine ⟨.retOut (v := .ptr (.blk 1 0)) (m₁ := memOut.update 1 { blkV with exposed := true }) (fun _ _ _ _ _ h => by cases h)
     rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_) ?_,
     ?_, ?_, ?_, by decide, by decide⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
@@ -832,6 +852,77 @@ theorem retOut_first_dynamic (E : EnvSpec) :
   · have : m3Out.sharedMask 64 := (m3Out_shared 64).2 (by omega)
     simp [C.Snapshot.restrict, this, sOut]
   · simp [m3Out, Mem.freeAll, Mem.free, Mem.update, memOut]
+
+/-- A live, unrevealed and unexposed dynamic instance (block 0, of slot
+3), the only block. -/
+def mU : Mem := (allocDyn Mem.empty 4 (.object true)).1
+
+def aU : Act := act ptrDynFn (Temps.init.set ⟨_, xp⟩ (.ptr (.blk 0 0))) (fun s => if s = 3 then some 0 else none) [0]
+
+theorem mU_bounded : Mem.Bounded mU (fun _ => 16) := fun b blk hb => by
+  by_cases h : b = 0
+  · subst h; simp only [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb
+    subst hb; simp [C.vlaBytes, Mem.addrBound]
+  · simp [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, h] at hb
+
+/-- **The cleanup starts from the memory the conversion produced**:
+returning a pointer to the unrevealed array `a` to the environment
+reveals it (here at 16) and exposes it, and the block keeps that address
+and exposure after `a` dies, as a cleanup of the converted memory, not
+of the memory before the conversion, gives. -/
+theorem retOut_reveal_dynamic (E : EnvSpec) :
+    ∃ m₃ : Mem, Step R [] E [] (.run [] (.ret (some ⟨_, .temp xp⟩) [3]) aU [.pending "f" [] [] none none [] (.ret none) caller] mU)
+        (some (.retOut (some (.mk 64 16)) (fun _ => none)))
+        (.wait [.pending "f" [] [.retOut (some (.mk 64 16)) (C.Snapshot.restrict (fun _ => none) m₃.sharedMask)] none none []
+          (.ret none) caller] m₃.recordRet) ∧
+      (m₃.blocks 0).map (fun b => (b.addr, b.exposed, b.alive)) = some (some 16, true, false) := by
+  refine ⟨_, .retOut (v := .ptr (.blk 0 0)) (fun _ _ _ _ _ h => by cases h) rfl
+    (.val (.ptr ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.fresh rfl rfl rfl
+      ⟨by decide, by decide, by simp [C.vlaBytes, Mem.addrBound],
+        fun b' _ _ hne hb _ _ => by simp [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, hne] at hb,
+        ⟨_, Mem.placement_of_bounded (allocDyn_consistent 4 _ (by decide)) mU_bounded, rfl⟩⟩) rfl))))
+    (.done fun b blk hr hb' => ?_) (fun a b blk base hs => ?_), ?_⟩
+  · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
+    by_cases h : b = 0
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty] at hb''
+      subst hb''; simp at ha
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty, h] at hb''
+  · obtain ⟨hb', ha, -⟩ := hs
+    by_cases h : b = 0
+    · subst h; simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty] at hb'
+      subst hb'; simp at ha
+    · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+        Mem.alloc, Mem.empty, h] at hb'
+  · simp [Mem.freeAll, Mem.free, Mem.update, Act.retFrees, Act.instances, eraseEach, aU, act, mU, allocDyn,
+      Mem.alloc, Mem.empty]
+
+/-- The last size that fits the address space from the empty memory,
+`Mem.addrBound - 16` (at the first address of alignment 16), and the
+first that does not, for `dynAlloc` and `alloca` (the model's
+address-space restriction, docs/C-SEMANTICS.md, *Restrictions*). -/
+theorem alloca_fits_boundary (E : EnvSpec) :
+    (∃ s', Step R [] E [] (.run [.dynAlloc 3 (sz (Mem.addrBound - 16))] (.ret none) (act dynFn Temps.init) [] Mem.empty)
+        none s' ∧ s' ≠ .wrong) ∧
+      Step R [] E [] (.run [.dynAlloc 3 (sz (Mem.addrBound - 15))] (.ret none) (act dynFn Temps.init) [] Mem.empty) none
+        .wrong ∧
+      (∃ s', Step R [] E [] (.run [.alloca xp (sz (Mem.addrBound - 16))] (.ret none) (act dynFn Temps.init) [] Mem.empty)
+        none s' ∧ s' ≠ .wrong) ∧
+      Step R [] E [] (.run [.alloca xp (sz (Mem.addrBound - 15))] (.ret none) (act dynFn Temps.init) [] Mem.empty) none
+        .wrong := by
+  have e : R.eval ((act dynFn Temps.init).ctx []) (act dynFn Temps.init).temps (sz (Mem.addrBound - 15)) =
+      some (.int (Mem.addrBound - 15 : Nat)) := by decide
+  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3, true⟩) (by decide) rfl
+      ⟨_, allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
+    .dynAllocUB (d := ⟨3, true⟩) rfl ?_,
+    ⟨_, .alloca (sz := (Mem.addrBound - 16 : Nat)) (by decide) ⟨_, allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
+    .allocaUB ?_⟩ <;>
+  · rintro ⟨n, hn, pl, hpl, -⟩
+    rw [e] at hn; cases hn
+    have := (hpl Mem.empty.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
 
 /-- `mem1` (slot 0's instance, block 0) and two zero-byte `alloca`s after
 it. -/
