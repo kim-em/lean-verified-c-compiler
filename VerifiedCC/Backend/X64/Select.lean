@@ -19,8 +19,11 @@ volatile accesses), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
-at each node other than a temporary (a leaf, which takes its baseline
-rule, its register, whatever the optional rules, `pick`) it collects,
+at each expression root it visits other than a temporary (a leaf,
+which takes its baseline rule, its register, whatever the optional
+rules, `pick`; a subterm a matched pattern's hole takes directly, at an
+`?x` or `?c` hole or as a symbol or slot address at an `?a` hole, is not
+visited) it collects,
 in list order, the optional rules `opt` whose pattern matches at the
 top (`Pat.matchTop`) and whose side condition accepts the match
 (`candidates`), takes the one with the largest pattern, the first of the largest on a tie (`munch`), and with none the

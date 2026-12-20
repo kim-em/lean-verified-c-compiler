@@ -2418,8 +2418,11 @@ union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
 collects the candidate pairs of those (`Driver.CLinkCheck.candidate`,
-following member types by `memberPairs`)
-and compares them (`Linked.CompatTy`, `C.CompMatch`): by tag and kind,
+following member types by `memberPairs`) and decides their
+compatibility soundly, though possibly incompletely (a greedy
+correspondence of union members can miss one the model admits,
+*Type compatibility*). The relation it decides (`Linked.CompatTy`,
+`C.CompMatch`) compares by tag and kind,
 and, where both are complete, member by member, by names, offsets,
 bit-field layouts and types compatible by the model's rules
 (`C.memberMatch`, `qtCompatIn`, with their restrictions, such as two
@@ -2432,8 +2435,9 @@ and not compatible here) and the members' alignment specifiers left out, which
 `memberMatch` ignores (*Type compatibility*); so the comparison is not
 what the restriction keeps out. The
 reasons differ by type. An enumerated value is carried through its
-compatible integer type, but no rule loads an enumerated object
-(*Small constructs*; `Slice.memberOk`). Complex values have their rules
+compatible integer type, but no rule loads through a non-bit-field
+lvalue of enumerated type (a character lvalue can read its
+representation, C17 6.5p7; *Small constructs*; `Slice.memberOk`). Complex values have their rules
 (*Complex types*) and atomic objects their atomic operations
 (*Atomics*), but the intake admits neither type: their compiler
 support is pending. An unused declaration is compared only
@@ -9370,9 +9374,11 @@ behaviour of the units, so the safe-program corollary can apply.
 `Target/ForeignStaticTests.lean`: `announce_source`, `announce_step`,
 `unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
 `announce_target`. Under `Contract.any` (or any contract allowing the
-return without the announcement) the returned address is rebuilt from
-the candidate blocks live and exposed at the return (`C.OfAbi.ptr`,
-`Mem.IntToPtr`). With none, as in `unannounced_no_provenance`, whose
+return without the announcement), when the response takes
+`Step.extRet` (not when it breaches a stack announcement, `RetBreach`,
+which is `envBad`, or is impossible, *The environment*), the returned
+address is rebuilt from the candidate blocks live and exposed in the
+memory after its operations (`C.OfAbi.ptr`, `Mem.IntToPtr`). With none, as in `unannounced_no_provenance`, whose
 memory has no block, the pointer has empty provenance and an access
 through it (the load of `*p`, not `&*p`) is undefined in the model, although `x` is live and the
 pointer valid in C (6.2.4p2, 6.5.3.2p4): a restriction of the guarantee
@@ -9383,8 +9389,9 @@ and its events come first, and a caller that discards `get()`'s result
 need never leave the guarantee. An exposed
 neighbour that ends at the address gives it one-past provenance, which
 supports no access, or, with an exposed object that begins there, an
-ambiguity; one that begins there can be dereferenced where the access
-fits it (restriction 8 (d)). What
+ambiguity; one that begins there or contains it (an announced `s`
+whose member `&s.x` is returned, `Mem.IntToPtr.one` at that offset)
+can be dereferenced where the access fits it (restriction 8 (d)). What
 an announcement cannot describe is restriction 8.
 
 **The checking functions** (`__memcpy_chk` and the others) have the
@@ -9926,7 +9933,7 @@ template rather than through an operand. Two cases:
   ambiguity, `.amb`, which a use that needs a block can resolve to one of
   the two, while `p + 0` keeps it, `Mem.PtrAdd.ambZero`, and `if (p)`
   tests it without choosing, `Mem.ptrTruth`), so `p` does not designate
-  `s` (at most it is one past an exposed neighbour that ends there,
+  `s` (it is decoded from the other exposed candidates, if any,
   restriction 8 (d)), and a load or store through it to reach `s` is
   undefined in the semantics (`&*p` accesses nothing), although it is `s` in
   the compiled program. Such a program is not covered past that use
@@ -10564,8 +10571,10 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. No rule loads an enumerated member object, though an
-enumerated value is carried through its compatible integer type
+`-fshort-enums`. No rule loads through a non-bit-field lvalue of
+enumerated type (a character lvalue reads a member's representation,
+6.5p7), though an enumerated value is carried through its compatible
+integer type
 (*Restrictions*). A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
@@ -14184,8 +14193,10 @@ representations and without checking its pointer arithmetic (6.5.6p8)
 or its index's overflow, is every evaluated operand it reduces to a
 number: an operand of `StaticInit.evalArith` (a conversion to `_Bool`
 below the top included), and, in a kept pointer operand, an index, a
-constant integer converted to a pointer, or a conditional's condition, the
-conditional becoming its selected arm, while an integer converted to a
+constant integer converted to a pointer, or a conditional's condition (the
+selected arm kept, alone or, where its type differs from the
+conditional's, in a conditional with a constant condition and a null
+other arm), while an integer converted to a
 pointer that computes an address is rebuilt as the pointer of that
 address from its witness (`foldPtrConds`, `addrSum`: `(int *)((unsigned
 long)a + ((a + 100) - (a + 100)))` becomes `a`, both additions lost). So `int x =

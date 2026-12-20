@@ -56,8 +56,10 @@ This file reduces it to per-step obligations, and proves the reduction.
   the source's live allocations of the environment a sublist of the
   target's (the source forgets a stack buffer, `heapDrop`, that the
   target keeps) and none in the stack the running chain holds
-  (`HeapOK`), and memory equal outside the reserved bytes (`MemAgree`;
-  the environment's private bytes included). Waiting states match with
+  (`HeapOK`), and memory equal outside the bytes a program access may
+  not touch (`MemAgree` at `Mx.accReserved`: the reserved bytes but for
+  those of a pending call's argument window that a live allocation of
+  the environment covers; the environment's private bytes included). Waiting states match with
   the pending calls (`Pend`), the source's live allocations a sublist of
   the target's, the bound `sp` at `Open.bound`, and memory
   equal outside the bytes the environment may not touch

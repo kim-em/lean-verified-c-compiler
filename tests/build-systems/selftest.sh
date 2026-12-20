@@ -24,7 +24,8 @@
 # is never deleted or emptied. The fixtures are made in a private
 # workspace under TMPDIR, or /tmp when TMPDIR is unset or empty
 # (make_workspace, as run.sh's), and OUTDIR
-# receives only the published logs (finish_run).
+# receives only the published logs and timing reports
+# (lean-link-times.jsonl; finish_run).
 #
 # Usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR
 set -uo pipefail

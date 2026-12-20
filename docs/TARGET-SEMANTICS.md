@@ -1409,9 +1409,12 @@ Which accesses make events is the
 profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)):
 the initialisation of a volatile structure or union object, for one,
-by an initialiser list zeroes it with no event (`Step.initAgg`); one by
-a single expression for the whole object (`dst = src`, `C.wholeInit`,
-C17 6.7.9p13) is not zeroed (`Step.initS`), and its store has no rule
+is no event when the object is static (its bytes are in the startup
+memory, `C.InitMem`, before the trace starts). For an automatic one,
+an initialiser list zeroes it with no event (`Step.initAgg`); a single
+expression for the whole object (`volatile struct S dst = src;`,
+`C.wholeInit`, C17 6.7.9p13) does not zero it (`Step.initS`), and its
+store has no rule
 (`Step.initAggV` asks for no volatile part); and a scalar member's store
 is an event only when the member's own type is volatile
 (`Step.initVol`: the enclosing object's qualifier is not inherited,

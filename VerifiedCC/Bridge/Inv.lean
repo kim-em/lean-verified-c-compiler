@@ -281,7 +281,8 @@ which `Bridge.Correct` asks to cover them (`ImageAreaOK`): the C
 semantics knows no layout and no stack, and could otherwise accept an
 allocation over a block of the units it has not revealed and no
 placement constraint pins (`Mem.ValidAddr` asks for a placement of the
-memory, which an allocation over a pinned block's storage has not),
+memory, which an allocation over the storage of a pinned block whose
+lifetime overlaps its own has not),
 over the stack, or over a symbol that has no block (a
 declaration the units do not use, which `Cfg.syms` leaves out, as
 `C.Linked.syms` does, but the layout places, `FlatLayout.WF.sym`). -/

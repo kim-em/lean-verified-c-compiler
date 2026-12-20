@@ -1335,10 +1335,13 @@ names another, and that PR may refine, merge or replace them.
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
   every live announced buffer. An announcement valid when made could
-  otherwise overlap the next callback's frame. A planned boundary test
-  (not in the tests yet) tells an
-  overlap with a live buffer, refused, from reuse of the same addresses
-  after the buffer's lifetime ends, accepted. A live announcement could
+  otherwise overlap the next callback's frame. The source tests check
+  both sides: a call in whose stack meets a live buffer is refused, and
+  one whose top is moved to the buffer's start enters
+  (`callIn_callable_envWrong`, `C/SemTestsStackOwnCall.lean`), and the
+  freed buffer no longer meets the range (`callIn_dead_ok`,
+  `C/SemTestsStackOwn.lean`). The combined machine-level fixture, a
+  callback followed by reuse of the same addresses, is planned. A live announcement could
   also miss the return slot but overlap the frame that the first
   prologue reserves, and the call would then be stuck with no
   stack-exhaustion fault. The caller-side premise therefore excludes
@@ -1405,8 +1408,11 @@ names another, and that PR may refine, merge or replace them.
   code neither overwrites a live announcement nor gets stuck on one
   without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
-  resumed export calls deeper over the same addresses. A planned one,
-  not in the tests yet, has the host function announce bytes of the export's outgoing stack argument
+  resumed export calls deeper over the same addresses. The source tests
+  compare a return that leaves a buffer live below the witness,
+  `envWrong` (`ret_leak_only_envWrong`), with one whose `.free` ends it,
+  which resumes the caller (`ret_free_step`, `C/SemTestsStackOwn.lean`).
+  A planned machine-level fixture has the host function announce bytes of the export's outgoing stack argument
   (in `[rsp + 8, envBound)` of the pending call out), call back while
   the announcement is live, and then end it before the return, which is
   allowed, or leave it live at the return, which is refused: the case
@@ -1483,8 +1489,10 @@ its absence can be represented; weak symbols are outside the slice.)
   and the copy is then the object.
 * An undefined object is read through the GOT too.
 * A `static` object is reached directly (`lea s(%rip)`).
-* A call to one of the unit's own global functions goes through the PLT
-  (`call f@PLT`), so it is interposable. With
+* An ordinary call from one of the unit's functions to another of its
+  own global functions goes through the PLT (`call g@PLT`), so it is
+  interposable; a recursive call inside `g` binds locally even so
+  (`call g.localalias`, GCC 11.5 at `-O1 -fPIC`). With
   `-fno-semantic-interposition` it is `call f.localalias` instead, with
   `.set f.localalias,f`: it binds locally, with no linker flag.
 

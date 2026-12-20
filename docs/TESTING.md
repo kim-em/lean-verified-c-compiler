@@ -40,7 +40,7 @@ Lean release, `tests/MANIFEST`'s `[lean-toolchain-v4-37-0]`
 (docs/DRIVER.md, *Lean's Lake*). The workflows also fetch pinned
 third-party tools: CI fetches actionlint (*Nightly*), and the nightly
 job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
-Python is always run as `python3 -I`.
+The differential and ABI harnesses always run Python as `python3 -I`.
 
 ## The compiler under test
 
