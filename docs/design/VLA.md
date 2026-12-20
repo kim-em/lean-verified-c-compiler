@@ -1053,8 +1053,8 @@ The steps:
   a mapping-preserving `FrameMem` effect, as the return does today
   (`Proof/Emit/SimRet.lean`), so that emission chooses the machine's
   bytes there: while reserved, a byte of the outgoing window may differ
-  between the machine and `Mx` (`envMirror_below` leaves an environment
-  write there unmirrored, and an internal call's seventh argument is
+  between the machine and `Mx` (`envMirror_below`, `envMirror_windows`
+  per #914, leaves an environment write there unmirrored, and an internal call's seventh argument is
   written there), and once released `MemAgree` asks equality. The
   restored window and the surviving extents are outside the effect.
   `Mx.release` has the same effect. A regression checks the relation
