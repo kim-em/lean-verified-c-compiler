@@ -54,6 +54,7 @@ the worktree, so the relative path in the config line works:
 them as plain text.
 """
 
+import io
 import os
 import re
 import shutil
@@ -197,7 +198,7 @@ def fallback(base, ours, theirs, size):
     the whole merge."""
     try:
         r = subprocess.run(["git", "merge-file", "-p", "--marker-size=%d" % size,
-                            "-L", "ours", "-L", "base", "-L", "theirs", ours, base, theirs],
+                            "-L", "ours", "-L", "base", "-L", "theirs", "--", ours, base, theirs],
                            stdout=subprocess.PIPE)
     except OSError as e:
         print("golden_merge: cannot run git merge-file: %s; %s left as ours" % (e, ours), file=sys.stderr)
@@ -263,17 +264,20 @@ def clean_git_env(home):
     user config or attributes, and no templates."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), GIT_CONFIG_NOSYSTEM="1",
-               GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_TEMPLATE_DIR="")
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_TEMPLATE_DIR="",
+               GIT_CEILING_DIRECTORIES=os.path.dirname(home))
     return env
 
 
 def selftest():
+    # The labels hold «» and π: UTF-8 whatever the locale.
+    out_ = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="strict", line_buffering=True)
     fails = []
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     me = os.path.abspath(__file__)
 
     def check(name, ok):
-        print(("PASS " if ok else "FAIL ") + "golden_merge: " + name)
+        out_.write(("PASS " if ok else "FAIL ") + "golden_merge: " + name + "\n")
         if not ok:
             fails.append(name)
 
@@ -298,14 +302,14 @@ def selftest():
         def run(base, ours, theirs, extra=()):
             """The driver's status, its result (bytes), and whether it said it fell back."""
             ps = [put("O", base), put("A", ours), put("B", theirs)]
-            r = subprocess.run([sys.executable, "-I", me] + ps + list(extra), env=env,
+            r = subprocess.run([sys.executable, "-I", me] + ps + list(extra), env=env, cwd=tmp,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             return r.returncode, get(ps[1]), "using git merge-file" in r.stderr
 
         def text_merge(base, ours, theirs, size=7):
             ps = [put("tO", base), put("tA", ours), put("tB", theirs)]
             r = subprocess.run(["git", "merge-file", "-p", "--marker-size=%d" % size, "-L", "ours", "-L", "base",
-                                "-L", "theirs", ps[1], ps[0], ps[2]], env=env,
+                                "-L", "theirs", "--", ps[1], ps[0], ps[2]], env=env, cwd=tmp,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             return r.returncode, r.stdout
 
@@ -394,6 +398,14 @@ def selftest():
         merges("the marker size git passes (%L) sizes the markers", base, ours, golden("0", x5, B, C), 1,
                lines(S0, "<" * 11 + " ours", r("a.x", "def", "4"), "=" * 11, r("a.x", "def", "5"), ">" * 11 + " theirs",
                      r("a.y", "def", "2"), r("a.z", "def", "3")), ["11"])
+        merges("a marker size past 9999, which git accepts, is used", base, ours, golden("0", x5, B, C), 1,
+               lines(S0, "<" * 10000 + " ours", r("a.x", "def", "4"), "=" * 10000, r("a.x", "def", "5"),
+                     ">" * 10000 + " theirs", r("a.y", "def", "2"), r("a.z", "def", "3")), ["10000"])
+        merges("several conflicts are each written, with the clean edits between them (exit 1)",
+               golden("0", A, B, C, b7), golden("1", x4, B, C, b7), golden("2", x5, y5, C, ("b.a", "def", "9", "M")), 1,
+               lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======", "T statement %s M" % ("2" * 64),
+                     ">>>>>>> theirs", "<<<<<<< ours", r("a.x", "def", "4"), "=======", r("a.x", "def", "5"),
+                     ">>>>>>> theirs", r("a.y", "def", "5"), r("a.z", "def", "3"), r("b.a", "def", "9")))
         e1, e2 = base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)")
         trc, want = text_merge(base, e1, e2, 11)
         rc, got, fell = run(base, e1, e2, ["11"])
@@ -427,8 +439,19 @@ def selftest():
                    base.replace("T statement", "U statement"), golden("0", A, y5, C))
         falls_back("a fourth line that is not the statement's kind", base,
                    base.replace("T statement", "T def"), golden("0", A, y5, C))
-        falls_back("three versions of different statements", base, golden("0", A, B, C, stmt="U"), golden("0", A, y5, C))
+        falls_back("ours of another statement than base and theirs", base, golden("0", A, B, C, stmt="U"), golden("0", A, y5, C))
+        falls_back("base of another statement than ours and theirs", golden("0", A, B, C, stmt="U"), ours, theirs)
+        falls_back("theirs of another statement than base and ours", base, ours, golden("0", A, y5, C, stmt="U"))
         falls_back("a missing final newline", base, base.rstrip("\n"), golden("0", A, B, z6))
+        # Two separated text conflicts: git merge-file's count (2) is the status.
+        fill = tuple(("f.%d" % i, "def", "c", "M") for i in range(8))
+        mb = golden("0", A, *fill, b7).replace("(its type)", "(base)")
+        bad_o = golden("0", A, *fill, b7).replace("(its type)", "(edited)").replace("b.a def " + "7" * 64, "b.a def " + "8" * 64)
+        bad_t = golden("0", A, *fill, b7).replace("(its type)", "(changed)").replace("b.a def " + "7" * 64, "b.a def " + "9" * 64)
+        rc2, got2, fell2 = run(mb, bad_o, bad_t)
+        trc2, want2 = text_merge(mb, bad_o, bad_t)
+        check("a fallback with several text conflicts keeps git merge-file's count as its status (%d)" % trc2,
+              trc2 >= 2 and rc2 == trc2 and got2 == want2 and fell2)
         falls_back("no statement line", base, "\n".join(header_of("T")) + "\n", golden("0", A, y5, C))
         falls_back("an empty base (an add/add merge)", "", ours, theirs)
         falls_back("text that is not UTF-8", base, b(base) + b"\xff\n", golden("0", A, y5, C))
@@ -453,19 +476,18 @@ def selftest():
             except Malformed as e:
                 ok = False
                 print("  %s: %s" % (n, e))
-            check("%s is written back byte for byte (its order is the tool's)" % n, ok)
+            check("%s parses and is written back byte for byte" % n, ok)
         # The goldens statement-deps.sh writes: its two lists, read by its
         # own parser, each with mt_list set explicitly.
         sh = ('cd "$1" && mt_stmt=0 && mt_list=scripts/main-theorems.txt && . scripts/main-theorems.sh && a=("${mt_names[@]}") && '
               'mt_list=scripts/main-statements.txt && . scripts/main-theorems.sh && '
               'printf "%s\\n" "${#a[@]}" "${#mt_names[@]}" "${a[@]}" "${mt_names[@]}"')
-        r_ = subprocess.run(["bash", "-c", sh, "sh", root], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            universal_newlines=True)
-        out = r_.stdout.split("\n")
+        r_ = subprocess.run(["bash", "-c", sh, "sh", root], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out = r_.stdout.decode("utf-8").split("\n")
         ok = r_.returncode == 0 and len(out) > 2 and re.match(r"^[0-9]+$", out[0]) and re.match(r"^[0-9]+$", out[1])
         na, ns = (int(out[0]), int(out[1])) if ok else (0, 0)
         listed = out[2:2 + na + ns] if ok else []
-        check("main-theorems.txt and main-statements.txt each list theorems (%d, %d)" % (na, ns),
+        check("main-theorems.txt lists theorems (%d) and main-statements.txt statement definitions (%d)" % (na, ns),
               bool(ok) and na > 0 and ns > 0 and len(listed) == na + ns and not set(listed[:na]) & set(listed[na:]))
         # A scratch repository with this tree's .gitattributes and no other
         # attribute source, and a git with no config of the caller's.
@@ -504,7 +526,8 @@ def selftest():
             want["TrackerTheorems.lean"] = "union"
             want["VerifiedCCSpec.lean"] = "unspecified"
             want["VerifiedCC/VerifiedCC.lean"] = "unspecified"
-            r_ = subprocess.run(["git", "check-attr", "-z", "merge", "--"] + sorted(want), cwd=rep, env=env,
+            r_ = subprocess.run([b"git", b"check-attr", b"-z", b"merge", b"--"] + [p.encode("utf-8") for p in sorted(want)],
+                                cwd=rep, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             parts = r_.stdout.decode("utf-8").split("\0")
             got = {parts[i]: parts[i + 2] for i in range(0, len(parts) - 2, 3)}
@@ -557,7 +580,8 @@ def selftest():
         return 2
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("golden_merge: %d failed" % len(fails))
+    out_.write("golden_merge: %d failed\n" % len(fails))
+    out_.flush()
     return 1 if fails else 0
 
 
@@ -565,7 +589,7 @@ def main(argv):
     if argv == ["--selftest"]:
         return selftest()
     size = 7
-    if len(argv) == 4 and re.match(r"^[1-9][0-9]{0,3}$", argv[3]):
+    if len(argv) == 4 and re.match(r"^[1-9][0-9]*$", argv[3]):
         size = int(argv[3])
     elif len(argv) != 3:
         print("usage: golden_merge.py BASE OURS THEIRS [MARKER-SIZE] | golden_merge.py --selftest", file=sys.stderr)

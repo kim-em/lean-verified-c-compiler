@@ -4140,7 +4140,8 @@ else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftes
 #     (scripts/golden_merge.py, docs/design/MERGE-GATE.md).
 python3 -I "$root/scripts/golden_merge.py" --selftest > "$out/golden-merge-selftest.log" 2>&1; r=$?
 gn=$(grep -c '^PASS' "$out/golden-merge-selftest.log")
-if [ "$r" -eq 0 ] && [ "$gn" -gt 0 ] && [ "$(tail -n 1 "$out/golden-merge-selftest.log")" = "golden_merge: 0 failed" ]; then
+if [ "$r" -eq 0 ] && [ "$gn" -gt 0 ] && ! grep -q '^FAIL' "$out/golden-merge-selftest.log" \
+   && [ "$(tail -n 1 "$out/golden-merge-selftest.log")" = "golden_merge: 0 failed" ]; then
   pass "golden_merge: its self-test's $gn cases pass (per-constant merges, the text fallback, git end to end, .gitattributes)"
 else fail "golden_merge selftest: exit $r: $(grep -m3 '^FAIL' "$out/golden-merge-selftest.log" || tail -n 3 "$out/golden-merge-selftest.log")"; fi
 # --- The documents' HTML anchors are unique in each file and every
