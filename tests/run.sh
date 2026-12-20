@@ -6049,23 +6049,21 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
-# Each row with proofs, its program said to be in another module (one of
-# the library's shared modules, a different one for each row, so the
-# rows stay distinct): each proof is refused, as about another module's
-# program.
-taken = {r.get(k) for r in rows for k in ("ast", "file")}
-others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
-          if f"TrackerTheorems/{m}.lean" not in taken]
+# Each row with proofs, its program said to be in another module: the
+# next proved row's program module (the rows' modules rotated, so each
+# row names a different one, however many rows there are), or, for a
+# single proved row, a shared module of the library. Each proof is
+# refused, as about another module's program.
+proved = [r for r in rows if r.get("proofs")]
+if len(proved) >= 2:
+    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
+else:
+    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
 out, expect = [], []
-for r in rows:
-    if not r.get("proofs"):
-        continue
-    if not others:
-        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
-    m = others.pop(0)
-    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
+for r, w in zip(proved, wrong):
+    r = dict(r, ast=w)
     out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
+    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
                       f"{ns}.program is not declared in {mod}\n")
