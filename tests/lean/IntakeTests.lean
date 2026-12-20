@@ -3165,6 +3165,13 @@ theorem fnptr_slice_types :
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) 3)) .nil))) := by
   decide +kernel
 
+-- A floating scalar alone, as the result (`double (*)(int)`) or a
+-- parameter (`int (*)(double)`), is not a slice type outside the
+-- floating mode (F3a's round 19; F3b-i lifts function-pointer parameters
+-- and results, not floating ones).
+#guard (QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true))).isNone
+#guard (QualType.slice? (fnPtrQ (fnTy [dblQ]))).isNone
+
 -- The signature's reason names what `sliceParams?` and `fnRet?` refuse:
 -- a qualified parameter, a qualified `void` result (`fnSigWhy`).
 #guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "which is qualified").length > 1
