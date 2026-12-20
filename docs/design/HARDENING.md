@@ -952,20 +952,31 @@ design note before its first PR*.
   source prefix before it. So S2b states its coverage per execution,
   in `VerifiedCCSpec/Hardening.lean`, over linked executions (a linked
   execution can call across several compiled units) and through the
-  existing ABI relation (`abiRel`, `Chop`, as `RefinesAt` uses them): a
-  target execution of the linked image is covered when no source
-  behaviour of the linked program whose trace the relation matches
-  with a prefix of the target's trace is `.ub` or `.envBad`; every state
+  existing ABI relation, by `RefinesAt`'s own bad-prefix test: a
+  target execution of the linked image, under the same linked startup
+  and environment premises as `RefinesAt`, is covered when no `.ub` or
+  `.envBad` source behaviour of the linked program is a prefix of it
+  in the sense of `Beh.HasPrefixBy (abiRel …)` (not a complete `Chop`
+  of a target prefix: if one machine event matches `[e₁, e₂]` and the
+  source fails after `e₁`, `HasPrefixBy` admits the failure, and the
+  execution is not covered; pinned at the relation boundary); every state
   of a covered execution, silent machine steps included, satisfies the
   dynamic frontier property, and an execution with such a matched
   behaviour is not covered at all (the guarantee is conditional on the
   source being defined on that execution, a narrower claim than a
   cutoff at the failing step, recorded in VLA.md section 11). A
-  defined allocation that reaches the guard is covered (the source's
-  resource fault is not `.ub`). Fixtures: the silent bound failure
-  (not covered), a rejected environment event (not covered), and a
-  defined allocation reaching the guard before its next observable
-  event (covered, the target faulting at the probe). The static-code
+  defined allocation that reaches the guard is covered when the source
+  continuation stays defined: the source allocation steps (the block is
+  placeable), the guard fault is the target's, which `RefinesAt`'s
+  existing fault disjunct permits, and no bad source behaviour matches;
+  `int f(int n) { int a[n]; return 1 / (n - n); }` is not such a
+  case (the source reaches division by zero silently, C17 6.5.5p5, so
+  the execution is not covered). Fixtures: the silent bound failure
+  (not covered), a rejected environment event (not covered), a failure
+  at a strict prefix of a matched event block (not covered), and
+  `int f(int n) { int a[n]; a[0] = 1; return a[0]; }` with `n` larger
+  than the machine's stack (covered, the target faulting at the probe
+  before its next observable event). The static-code
   guarantee stays state-local, as today, and is stated as such beside
   it. `RefinesAt`
   is not changed (any change to its fault disjunct goes to the
@@ -1817,18 +1828,15 @@ scheduled; the repin is that PR's predecessor (section 5,
   profile class that the driver passes from the repin until 7c); the
   repin is queued behind #749's pin bump. #365's registration is a
   predecessor of the `alloca` source admission PR (7c in
-  docs/design/VLA.md) only, not of the VLA admission (7b), S2b or P4;
-  but its compatibility handling is a predecessor of 7b, since 7b needs
+  docs/design/VLA.md); the pin and its compatibility handling are
+  predecessors of 7b, S2b and P4 as well, since 7b needs
   the #386 marker, whose commit descends from 0a61b58d: the first pin
   containing #365, at the latest pre-7b-5's, carries 7c-0's native-node
   compatibility and interim refusals before 7b (and so before S2b and
   P4), even where an earlier pin supplied #219; if the same repin is
   the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
-  depends on that repin through #219; and since #386 (the erased-bound
-  marker, below) descends from 0a61b58d, if its repin is the first to
-  include #365 it carries 7c-0's `Builtin.alloca` compatibility and
-  interim refusals (VLA admission and S2b can still precede the
-  `alloca` admission).
+  depends on that repin through #219 (VLA admission and S2b can still
+  precede the `alloca` source admission).
 - **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
