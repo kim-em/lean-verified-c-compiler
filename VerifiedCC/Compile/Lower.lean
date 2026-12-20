@@ -1393,10 +1393,11 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
   else .error (.rejected rs)
 
 /-- Lower one translation unit: reject it if the intake does not accept
-it (`sourceCheck`), otherwise lower it for x86-64 Linux. -/
+it (`sourceCheck`), otherwise lower it for x86-64 Linux, with the floats
+slice (#692, S3b). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
-  | .ok () => Lower.unit Target.x86_64_linux p
+  | .ok () => Lower.unit Target.x86_64_linux p true
   | .error e => .error e
 
 end VerifiedCC.Compile

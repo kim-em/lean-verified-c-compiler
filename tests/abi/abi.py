@@ -324,6 +324,7 @@ def cmd_one(a):
 
 NARROW = os.path.join(HERE, "narrow")
 VARARGS = os.path.join(HERE, "varargs")
+S3 = os.path.join(HERE, "s3-22int-double")
 
 
 def cmd_narrow(a):
@@ -449,6 +450,67 @@ def cmd_varargs(a):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
+def cmd_s3(a):
+    """The 22 INTEGER arguments and a double ABI test
+    (tests/abi/s3-22int-double/): caller.c compiled by the compiler under
+    test (--cc, split as a command line, with the harness's non-PIE code
+    model), linked by gcc with callee.c (gcc -O0), and run. caller.c calls
+    g22 (22 INTEGER arguments, sixteen on the stack, and a double in
+    %xmm0; check 1) and the variadic v through al.S's v_al (a named
+    double and 22 INTEGER trailing arguments, read with va_arg; check 2),
+    defines h22, of g22's type, which callee.c's c22 calls (check 3),
+    calls its own static s22, of g22's type (check 4), calls g68 (six
+    INTEGER and eight SSE arguments; check 5), and defines h68, of g68's
+    type, which callee.c's c68 calls (check 6), and calls its own static
+    s30 (22 INTEGER and eight SSE arguments; check 8); check 7 is v's
+    call's %al (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes;
+    1 if the program ran and reported a mismatch (its status, 1 to 8,
+    names the check); 2 if a part does not build or link, or the program did not
+    run to completion."""
+    cc = harness.cut_argv(a.cc)
+    try:
+        scratch = tempfile.mkdtemp(prefix="abi-s3-", dir=os.environ.get("TMPDIR"))
+    except OSError as e:
+        print(f"abi: s3: cannot create a scratch directory: {e}", file=sys.stderr)
+        return 2
+    try:
+        objs = []
+        for argv, src in [(["gcc", "-O0"], os.path.join(S3, "callee.c")), (["gcc"], os.path.join(S3, "al.S")),
+                          (cc, os.path.join(S3, "caller.c"))]:
+            o = os.path.join(scratch, os.path.basename(src) + ".o")
+            st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
+            if st != 0 or not os.path.exists(o):
+                print(f"abi: s3: {os.path.basename(src)} does not compile with {' '.join(argv)}: "
+                      + harness.decode(err), file=sys.stderr)
+                return 2
+            objs.append(o)
+        exe = os.path.join(scratch, "s3")
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + objs + ["-o", exe], timeout=300)
+        if st != 0:
+            print("abi: s3: link failure: " + harness.decode(err), file=sys.stderr)
+            return 2
+        st, _, _ = harness.run([exe], timeout=60)
+        if st == 0:
+            print("s3 abi ok")
+            return 0
+        what = {1: "g22's value (22 INTEGER arguments and a double, called)",
+                2: "v's value (a named double and 22 INTEGER trailing arguments)",
+                3: "h22's value (22 INTEGER arguments and a double, defined, called from GCC code)",
+                4: "s22's value (22 INTEGER arguments and a double, a same-unit static function)",
+                5: "g68's value (six INTEGER and eight SSE arguments, called)",
+                6: "h68's value (six INTEGER and eight SSE arguments, defined, called from GCC code)",
+                8: "s30's value (22 INTEGER and eight SSE arguments, a same-unit static function)"}
+        if st in what:
+            print(f"FAIL s3: check {st} of caller.c: {what[st]} differs from its fold")
+            return 1
+        if st == 7:
+            print("FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)")
+            return 1
+        print(f"abi: s3: the test did not run to completion (status {st})", file=sys.stderr)
+        return 2
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -473,13 +535,15 @@ def main(argv):
     v = sub.add_parser("varargs")
     v.add_argument("--cc", help="compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)")
     v.add_argument("--link-cc", help="link command (default gcc -no-pie)")
+    s3 = sub.add_parser("s3")
+    s3.add_argument("--cc", help="compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)")
     n = sub.add_parser("narrow")
     n.add_argument("--cc", help="compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)")
     n.add_argument("--values", action="store_true", help="skip the probes that index with an argument")
     a = ap.parse_args(argv)
     try:
         return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow,
-                "varargs": cmd_varargs}[a.cmd](a)
+                "varargs": cmd_varargs, "s3": cmd_s3}[a.cmd](a)
     except ValueError as e:
         print(f"abi: {e}", file=sys.stderr)
         return 2
