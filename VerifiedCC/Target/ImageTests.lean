@@ -298,6 +298,57 @@ theorem place_ok : True := by
   run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]) (some [0x401020, 0x403010])
   trivial
 
+/-- `place` carries the unit's table of volatile accesses into the
+placed component (`CompiledUnit.vols`, unchecked; `Main.Handoff.place_unitOf`). -/
+def placedVols (vols : List (Label × VolAcc)) : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]
+    { ImageUnits.aux with vols }).map (·.vols)).toOption
+
+theorem place_vols : True := by
+  run_tac expectEq (placedVols [(".Lvaux_0_v1v0", ⟨true, 4⟩)]) (some [(".Lvaux_0_v1v0", ⟨true, 4⟩)])
+  run_tac expectEq (placedVols []) (some [])
+  trivial
+
+/-- `aux` with two reads of `aux_data` (eight bytes each,
+`ImageUnits.loadRip`, seven bytes of code) before its `ret`, the second
+labelled just before it as emission labels an access instruction (seven
+bytes after `aux`), and a table naming that label and a label `aux`
+lacks. `aux`'s size counts the reads. -/
+def auxLabelled : CompiledUnit :=
+  { ImageUnits.aux with
+    pieces := ImageUnits.aux.pieces.map fun p =>
+      { p with dirs := p.dirs.flatMap fun d =>
+          if d.directive == .instr ImageUnits.retI then
+            [⟨.instr (ImageUnits.loadRip "aux_data"), 7⟩, ⟨.label ".Lvaux_0_v0v0", 0⟩,
+              ⟨.instr (ImageUnits.loadRip "aux_data"), 7⟩, d]
+          else [d] }
+    defs := ImageUnits.aux.defs.map fun d => if d.name == "aux" then { d with size := 15 } else d
+    vols := [(".Lvaux_0_v0v0", ⟨false, 8⟩), (".Lvaux_0_v9v9", ⟨true, 1⟩)] }
+
+/-- Of the placed component's table, the link keeps the entry at an
+instruction of the unit (`Component.ownVols`) and drops the other. -/
+def placedOwnVols : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled).map
+    (·.ownVols)).toOption
+
+theorem place_ownVols : True := by
+  run_tac expectEq placedOwnVols (some [(".Lvaux_0_v0v0", ⟨false, 8⟩)])
+  trivial
+
+/-- Linked with the C library's component, the placed unit's entry is
+the link's (`Linked.vols`), its label at the read's address in the
+placed text (`0x401020` for `aux`, then the first read: `0x401027`). -/
+def placedLinkVols : Option (List (Label × VolAcc) × Option Int64) :=
+  match place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled with
+  | .ok c => match Link.link [c, LinkTests.libc] LinkTests.envRetL with
+    | .ok L => some (L.vols, L.addr ".Lvaux_0_v0v0")
+    | .error _ => none
+  | .error _ => none
+
+theorem place_link_vols : True := by
+  run_tac expectEq placedLinkVols (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401027)))
+  trivial
+
 theorem place_ambiguous : True := by
   run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symLocal "aux_data" 0x403010]) (true, false)
   trivial
@@ -835,6 +886,27 @@ theorem model_piece_align : True := by
   run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
   run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
+/-- The checker's model (`modelFast`, as the driver runs it) of the image
+of `alignFile` with `aux` at `a0`, of the unit `auxLabelled`, moved by
+the load bias `β` (`Linked.rebase`): its link's table, and the address
+its entry's label resolves to. -/
+def modelVols (a0 : Nat) (β : Nat := 0) : Option (List (Label × VolAcc) × Option Int64) :=
+  let f := alignFile 0x403010
+  match modelFast { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with value := a0 } else s }
+      alignRaw [auxLabelled] [] envRetL with
+  | .ok (_, L) => let L := L.rebase β; some (L.vols, L.addr ".Lvaux_0_v0v0")
+  | .error _ => none
+
+/-- The table survives the whole model and a load bias, and its entry's
+label follows the code where the image and the bias put it (seven bytes
+after `aux`, at `0x401020` or `0x401040`; moved by a bias of
+`0x200000`). -/
+theorem model_vols : True := by
+  run_tac expectEq (modelVols 0x401020) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401027)))
+  run_tac expectEq (modelVols 0x401040) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401047)))
+  run_tac expectEq (modelVols 0x401020 0x200000) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x601027)))
   trivial
 
 /-- `model` with `aux` of visibility `v` in the image and the units

@@ -8038,9 +8038,13 @@ excludes it, so it has no step without the event
 undefined (`Step.atomicVolUB`, `step_atomicVolUB`). A volatile atomic
 exchange is one step too, with one event that carries the value read and
 the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
-operation is one indivisible access (7.17.7.3), which GCC emits as one
-locked `xchg`, so no other event can come between its read and its
-write. This is the form the pinned frontend gives
+operation is one indivisible access (7.17.7.3), so no other event can
+come between its read and its write. The event rule covers the
+exchanges the semantics supports in value form; an exchange elaborated
+to a helper call follows the ordinary call rules. (For comparison, GCC
+emits an inline exchange of a type such as `_Atomic int` as one locked
+`xchg`, and calls `__atomic_exchange_16` for a 16-byte type, a `long
+double` say, and the generic `__atomic_exchange` for a wider one.) This is the form the pinned frontend gives
 `__atomic_test_and_set` through a `void *` (`tas_void_steps`; through
 `&x` on a non-volatile object it is the plain exchange,
 `tas_plain_steps`, with the same value and store). An indeterminate old
@@ -16150,8 +16154,10 @@ refusal.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)
-  `long double`, and the volatile read-modify-writes, exchanges and
-  compare-exchanges, are outside. The `libatomic` calls (non-lock-free
+  `long double`, and the volatile read-modify-writes and
+  compare-exchanges, and the volatile exchanges other than the
+  value-form one `AtomicVolStep.exchange` makes (`Event.volRMW`,
+  `tas_void_steps`), are outside. The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
   arguments (a load, the generic buffer builtins with a runtime order or a
   buffer of another type) are ordinary calls of the symbol: where it
