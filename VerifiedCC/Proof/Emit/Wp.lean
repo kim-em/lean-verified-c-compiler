@@ -83,20 +83,25 @@ theorem WpF.mono {I : Image} {m : DataMem} {F : Fault → Prop} {Q Q' : MachineS
 /-! ### Granted accesses
 
 `AccA P A e`: every data access of the effect tree `e` that the
-permissions `P` grant satisfies `A`. Those are the accesses `OutA` lists
-(`AccA.out`), which label the open process's step (`Open.memLabel`).
+permissions `P` grant satisfies `A`. Each permission request gates its
+continuation: `AccA` constrains what follows a read, write or fetch only
+where `P` grants it, as the outcomes do (`Out`, `OutA`), so a refused
+request (a denied fetch included) contributes no access and stops the
+tree. The accesses `OutA` lists, which label the open process's step
+(`Open.memLabel`), satisfy `A` (`AccA.out`).
 `WpA` is `WpF` with it. With `A` the avoidance of the volatile ranges
 (`SpanAvoid`, `OpenRun.lean`), a step whose effect tree satisfies `WpA`
 has a label quiet in them (`QuietIn`), which the boundary relation
 matches to no event (`ECtx.quiet`, issue #998). -/
 
 /-- Every data access of the effect tree that the permissions `P` grant
-satisfies `A`. -/
+satisfies `A`: past each read, write or fetch request only where `P`
+grants it (a refused request ends the tree's outcomes). -/
 def AccA (P : Perms) (A : DataAccess → Prop) : Effects → Prop
   | @Kraken.Effects.undefined _ α _ ret => ∀ a : α, AccA P A (ret a)
   | .require_read_access span ok => P.read span → A (.read span) ∧ AccA P A (ok ())
   | .require_write_access span ok => P.write span → A (.write span) ∧ AccA P A (ok ())
-  | .require_exec_access _ ok => AccA P A (ok ())
+  | .require_exec_access span ok => P.exec span → AccA P A (ok ())
   | _ => True
 
 /-- The accesses `OutA` lists satisfy `A`. -/
@@ -110,7 +115,7 @@ theorem AccA.out {P : Perms} {A : DataAccess → Prop} {e : Effects} {o : Outcom
     rcases List.mem_cons.mp hx with rfl | hx
     · exact (hA h).1
     · exact ih (hA h).2 x hx
-  | execOk _ _ ih => simp only [AccA] at hA; exact ih hA
+  | execOk h _ ih => simp only [AccA] at hA; exact ih (hA h)
   | _ => intro _ hx; cases hx
 
 theorem AccA.mono {P : Perms} {A A' : DataAccess → Prop} (hA : ∀ a, A a → A' a) {e : Effects}
@@ -119,7 +124,7 @@ theorem AccA.mono {P : Perms} {A A' : DataAccess → Prop} (hA : ∀ a, A a → 
   | @undefined α _ ret ih => simp only [AccA] at h ⊢; exact fun a => ih a (h a)
   | require_read_access _ _ ih | require_write_access _ _ ih =>
     simp only [AccA] at h ⊢; exact fun hp => ⟨hA _ (h hp).1, ih () (h hp).2⟩
-  | require_exec_access _ _ ih => simp only [AccA] at h ⊢; exact ih () h
+  | require_exec_access _ _ ih => simp only [AccA] at h ⊢; exact fun hp => ih () (h hp)
   | _ => trivial
 
 /-- Every effect tree meets a condition every access meets. -/
@@ -128,7 +133,7 @@ theorem AccA.of_all {P : Perms} {A : DataAccess → Prop} (hA : ∀ a, A a) (e :
   | @undefined α _ ret ih => simp only [AccA]; exact fun a => ih a
   | require_read_access _ _ ih | require_write_access _ _ ih =>
     simp only [AccA]; exact fun _ => ⟨hA _, ih ()⟩
-  | require_exec_access _ _ ih => simp only [AccA]; exact ih ()
+  | require_exec_access _ _ ih => simp only [AccA]; exact fun _ => ih ()
   | _ => trivial
 
 /-- `WpF`, and every access the permissions grant satisfies `A`. -/
