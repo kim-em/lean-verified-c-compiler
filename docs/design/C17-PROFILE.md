@@ -333,9 +333,10 @@ structure Block where
   occurrence, chunks of one subobject copied separately reunite, and an
   object assembled from halves of two copies has two, taking the
   run-by-run check. Representation only: every allocation sets `fun _ =>
-  none` (the field's default; `InitMem.noEff` states it of the initial
-  memory), and no rule reads or sets it until the PR that enforces 6.5p7
-  (coordinator ruling on Q3). -/
+  none` (the field's default; `InitMem.noEff` states that the initial
+  memory holds no stored tag: a declared object's effective type is its
+  declared type, 6.5p6, which `ty` records), and no rule reads or sets
+  it until the PR that enforces 6.5p7 (coordinator ruling on Q3). -/
   eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
 ```
 
@@ -437,6 +438,18 @@ type has a size it is `[o, o + size)` from the `Sub` witness's offset
 containing allocation, `n`, rounded down to whole elements, as `famElem`
 admits them. That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
+
+`famElem` admits the elements that fit in the block, which for a flexible
+array member is more defined than 6.7.2.1p18: there the replacement
+array may not make the structure larger than the object, so `struct {
+long n; char a[]; }` in 9 bytes has no `a[0]`, while here it has (GCC's
+layout of the member). Since those elements may lie past the
+structure's size, a structure with a flexible array member covers, as a
+union's member, every byte from its offset on (`HasFam` in
+`memberHasBit`), so a union's representation leaf does not mask their
+qualifiers; and the leaf of a byte past the type's size (`Leaf.tail`)
+is only for a type of no bytes, the reserved byte of section 4.5's
+zero-size VLA, so it does not mask them either.
 
 The attributes are what holds **of every leaf covering a bit** (the
 same reading as `PadAt`: in a union, a byte of a `const` member is also

@@ -316,7 +316,11 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
 array member, or an array declared with no size, `int a[];`) are those
-that fit in the `n` bytes.
+that fit in the `n` bytes: for a flexible array member this is more
+defined than 6.7.2.1p18, whose replacement array may not make the
+structure larger than the object (with `struct { long n; char a[]; }` in
+9 bytes, `a[0]` is an element here, not there), as GCC's layout of the
+member gives it.
 An atomic structure or union is a subobject whose members are not
 (6.5.2.3p5). -/
 inductive Sub (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType → Quals → Prop
@@ -335,16 +339,23 @@ with the qualifiers `q` (C17 6.2.6.1p4: an object's bytes are its
 representation). -/
 def reprTy (q : Quals) : QualType := .mk (.int .uchar) q none
 
+/-- `t` is a structure with a flexible array member (C17 6.7.2.1p18). -/
+def HasFam (O : ObjType) (t : CType) : Prop :=
+  ∃ c d, t = .composite c ∧ O.comps[c]? = some d ∧ d.hasFlexibleArray = true
+
 /-- Member `mb` of a structure or union holds bit `k` of byte `j` of it,
 as padding is judged: a named bit-field the bits it occupies (an unnamed
 one none: its bits are padding, C17 6.7.2.1p12), another member every
 bit of its bytes, when its size is known (a flexible array member none:
-its bytes within the structure are padding, `PadAt.fam`, 6.7.2.1p18). -/
+its bytes within the structure are padding, `PadAt.fam`, 6.7.2.1p18),
+and a structure with a flexible array member, a union's member, every
+bit from its offset on, since its elements (`Sub.famElem`) may lie past
+its size. -/
 def memberHasBit (O : ObjType) (mb : Member) (j k : Nat) : Prop :=
   match mb.bitField with
   | some bf => mb.name.isSome = true ∧ bf.unitOffset * 8 + bf.bitPos ≤ j * 8 + k ∧
       j * 8 + k < bf.unitOffset * 8 + bf.bitPos + bf.width
-  | none => ∃ s, O.size mb.type.ty = some s ∧ mb.offset ≤ j ∧ j < mb.offset + s
+  | none => ∃ s, O.size mb.type.ty = some s ∧ mb.offset ≤ j ∧ (j < mb.offset + s ∨ HasFam O mb.type.ty)
 
 /-- The qualifiers an array type passes to its innermost elements, with
 its own (C17 6.7.3p9; the frontend keeps them on the innermost element
@@ -367,9 +378,12 @@ is:
 * the representation of a union, a bit of it that some member does not
   hold, with the union's inherited qualifiers, so that a bit beyond a
   shorter member keeps a leaf without that member's qualifiers;
-* a byte of the block past the type's size (the byte a variable length
+* a byte of the block of a type of no bytes (the byte a variable length
   array of no bytes keeps, `vlaBytes`), with the `const` of its
-  innermost element type and no other qualifier.
+  innermost element type and no other qualifier. A block larger than a
+  type of some bytes (a structure with a flexible array member) has no
+  such leaf: its bytes past the type's size are the flexible array
+  member's elements (`Sub.famElem`), or have no leaf.
 So every bit of a laid-out object has a leaf (C17 6.2.6.1p4, p6, p7). -/
 inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → Nat → QualType → Quals → Prop
   | scalar {p o t q s j k} : Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
@@ -383,8 +397,8 @@ inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → 
   | unionRepr {p o c qc w q d mb j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.isUnion = true → o ≤ j → j < o + d.size → k < 8 → mb ∈ d.members → ¬ memberHasBit O mb (j - o) k →
       Leaf O n j k p o (reprTy q) q
-  | tail {s j k} : O.size O.type.ty = some s → s ≤ j → j < n → k < 8 →
-      Leaf O n j k [] s (reprTy { const := (arrayQuals O.type).const }) { const := (arrayQuals O.type).const }
+  | tail {j k} : O.size O.type.ty = some 0 → j < n → k < 8 →
+      Leaf O n j k [] 0 (reprTy { const := (arrayQuals O.type).const }) { const := (arrayQuals O.type).const }
 
 /-- Bit `k` of byte `j` has a leaf. -/
 def HasLeaf (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf O n j k p o t q

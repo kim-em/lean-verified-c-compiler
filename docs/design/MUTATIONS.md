@@ -7966,7 +7966,7 @@ x86-64 the two sizes coincide, so no semantics test can tell them apart.
 |---|---|---|---|---|
 | `tb-sub-member-quals` | C/Layout | Sub.member: no inherited qualifiers | C/SemTestsTyped `sub_cp_a` | not measured |
 | `tb-sub-elem-quals` | C/Layout | Sub.elem: no inherited qualifiers | C/SemTestsTyped `sub_varr1` | not measured |
-| `tb-sub-elem-stride` | C/Layout | Sub.elem: element `i` at byte `i` | C/SemTestsTyped `sub_p_b1` | not measured |
+| `tb-sub-elem-stride` | C/Layout | Sub.elem: element `i` at byte `i` | CStep/Sub `sub_of_subobject` (the initialisation rules' stride; `SemTestsTyped` imports it) | not measured |
 | `tb-sub-fam-fit` | C/Layout | Sub.famElem: two elements' room needed | C/SemTestsTyped `sub_f_a1` | not measured |
 | `tb-typedsize-complex` | C/Layout | typedSize: a complex type's size from `layoutSize` | CStep/Sub `typedSize_of_objSize` | not measured |
 | `tb-leaf-union-repr` | C/Layout | Leaf.unionRepr: never | C/SemTestsTyped `union_v_not_const` | not measured |

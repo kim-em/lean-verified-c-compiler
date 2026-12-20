@@ -150,9 +150,9 @@ def LV0 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 
 /-- The type `Step.vlaAllocV` gives the block of `lv`, allocated in the
 activation `a` at the memory `m`: `lv`'s type with its lengths
-instantiated (`vlaInst`). -/
+instantiated (`vlaTy`). -/
 def vTy (L : Linked) (a : Act) (m : Mem) (lv : LocalVar) : DeclTy :=
-  L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)
+  L.declTy a.unit (VerifiedCC.C.vlaTy a m lv.type)
 
 /-- The activation: the bound in block 0, `a` in block 1 once allocated. -/
 def actV : Act := { unit := 0, fn := mainFd vb, body := vb, locals := fun v => if v = bnd then some 0 else none, va := none }
@@ -168,6 +168,11 @@ def m0 : Mem :=
 
 /-- The memory with the bound and `a`, 12 bytes (`int a[3]`). -/
 def m1 : Mem := (m0.alloc 12 16 (vTy LV actV m0 lvA) [] (.object true) .unit false).1
+
+/-- `a`'s block's declared type is `int[3]`, the bound's value at the
+declaration (C17 6.7.6.2p5), not the variable length. -/
+theorem m1_ty : vTy LV actV m0 lvA = LV.declTy 0 (.mk (.array intTy (.fixed 3)) {} none) := by
+  rfl
 
 /-- `Red.load` of a designator with an empty footprint, which no pending
 write clashes with. -/

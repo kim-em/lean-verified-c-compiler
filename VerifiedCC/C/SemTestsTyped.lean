@@ -183,7 +183,7 @@ theorem atomicAt_z (j : Nat) (hj : j < 4) : AtomicAt OZ 4 j := by
   | bitField hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
   | pad hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
   | unionRepr hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
-  | tail h1 h2 => rw [hs] at h1; cases h1; omega
+  | tail h1 => rw [hs] at h1; cases h1
 
 /-- No byte of a plain `int w` is atomic, `const` or volatile. -/
 theorem plain_w (j k : Nat) (hj : j < 4) (hk : k < 8) :
@@ -219,7 +219,10 @@ theorem union_v_not_const : ¬ ConstAt OV 4 0 0 ∧ ¬ ConstAt OV 4 2 0 := by
   · have hnot : ¬ memberHasBit OV vD (2 - 0) 0 := by
       rintro ⟨s, hs, -, h2⟩
       rw [show vD.type.ty = charTy.ty from rfl, hsz] at hs
-      cases hs; simp [vD] at h2
+      cases hs
+      rcases h2 with h2 | ⟨c, d, hc, -⟩
+      · simp [vD] at h2
+      · cases hc
     have := h _ _ _ _ (Leaf.unionRepr (O := OV) (n := 4) (j := 2) (k := 0) (d := vComp) (mb := vD)
       hV rfl rfl (by decide) (by decide) (by decide) (by simp [vComp]) hnot)
     cases this

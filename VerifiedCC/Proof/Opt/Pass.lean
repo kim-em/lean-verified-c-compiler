@@ -59,7 +59,8 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 
 /-! ## The headers (F7) -/
 
-/-- A function's header: its name, signature, slots and parameters. -/
+/-- A function's header: its name, signature, slots, object tables (`Func.tables`, the
+slots' declared types' tables) and parameters. -/
 def Header (f : Func) : SymRef × Sig × List SlotDecl × ObjTables × List (SlotId × Sty) :=
   (f.name, f.sig, f.slots, f.tables, f.params)
 

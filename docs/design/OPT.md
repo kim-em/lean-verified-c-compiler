@@ -238,8 +238,9 @@ violation, holds when no model-only failure is reachable.
   function's byte extent, not its C-side size.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
-  declarations, and for each function its name, signature, slots and
-  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  declarations, and for each function its name, signature, slots, object
+  tables (`Func.tables`, which give its slots' declared types, c17-profile
+  PR 3b) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is

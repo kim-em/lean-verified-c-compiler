@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.StartSize
 import VerifiedCC.Proof.Emit.TotalUnit
+import VerifiedCC.Proof.CStep.Sub
 
 /-!
 # Piece 1 of `bridge_init`: the startup memory (`StartMemPiece`)
@@ -216,9 +217,11 @@ def envSize (S : Linked) (s : Sym) : Nat :=
 def envDecl (S : Linked) (s : Sym) : GlobalVar := ((maxDecl (S.objDecls s)).map (·.2)).getD default
 
 /-- The declaration giving an environment object's declared type: a
-complete one (`InitBlock.objEnv`). -/
+complete one, as `typedSize` sizes it, or with none the first
+(`InitBlock.objEnv`). -/
 def envTyDecl (S : Linked) (s : Sym) : Option (Nat × GlobalVar) :=
-  (S.objDecls s).find? fun d => (C.objSize S.target (S.comps d.1) d.2.type.ty).isSome
+  ((S.objDecls s).find? fun d => (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome).or
+    (S.objDecls s).head?
 
 /-- An environment object's declared type (`Block.ty`). -/
 def envTy (S : Linked) (s : Sym) : DeclTy :=
@@ -354,10 +357,13 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
           exact objSize_incomplete hc hn hn₀
         · rw [he]; exact maxDecl_dvd hdm (hF.pow2 s hs)
         · obtain ⟨d₀, hd₀, n₀, hn₀, -⟩ := hF.complete s hs hd
-          have hne : envTyDecl S s ≠ none := by
-            unfold envTyDecl; rw [Ne, List.find?_eq_none]; intro h; exact absurd (by simp [hn₀]) (h d₀ hd₀)
+          have ht₀ := VerifiedCC.Proof.CStep.typedSize_of_objSize (es := S.enums d₀.1) _ hn₀
+          have hne : ((S.objDecls s).find? fun d =>
+              (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome) ≠ none := by
+            rw [Ne, List.find?_eq_none]; intro h; exact absurd (by simp [ht₀]) (h d₀ hd₀)
           obtain ⟨d', hd'⟩ := Option.ne_none_iff_exists'.1 hne
-          refine ⟨d', List.mem_of_find?_eq_some hd', by simp only [envTy, hd'], .inl ?_⟩
+          have he' : envTyDecl S s = some d' := by simp only [envTyDecl, hd']; rfl
+          refine ⟨d', List.mem_of_find?_eq_some hd', by simp only [envTy, he'], .inl ?_⟩
           simpa using List.find?_some hd'
 
 /-! ### Reachability by the environment depends on no address -/

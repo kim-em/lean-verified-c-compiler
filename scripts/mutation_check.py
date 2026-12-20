@@ -4540,7 +4540,7 @@ MUTATIONS += [
          file=C_LAYOUT,
          hunks=[("some sz → Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)",
                  "some sz → Sub O n (p ++ [.element i]) (o + i) e (e.quals.union q)")],
-         test=(C_TESTS_TYPED, "sub_p_b1")),
+         test=("VerifiedCC/Proof/CStep/Sub.lean", "sub_of_subobject")),
     dict(id="tb-sub-fam-fit",
          what="Sub.famElem: an element of a flexible array member must leave a whole element after it",
          file=C_LAYOUT,
@@ -12260,20 +12260,20 @@ MUTATIONS += [
     dict(id="vla-alloc-bind",
          what="Step.vlaAllocV: the new block is not given to the array",
          file=C_STEP,
-         hunks=[("(.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk",
+         hunks=[("(.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk",
                  "(.stmt .null k a stk")],
          test=(VLA_TESTS, "vla_alloc_block")),
     dict(id="vla-alloc-kind",
          what="Step.vlaAllocV: a VLA of const elements is writable",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n"
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)",
+                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)")],
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (.object true) .unit false).1)")],
          test=(VLA_TESTS, "vla_alloc_const_readonly")),
     dict(id="vla-align",
          what="vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2)",
@@ -12289,16 +12289,16 @@ MUTATIONS += [
          what="Step.vlaAllocUB: a VLA that no placement holds is not undefined",
          file=C_STEP,
          hunks=[("      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
                  "      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s) →")],
          test=(VLA_TESTS, "vla_alloc_unplaceable_ub")),
     dict(id="vla-alloc-ub-placeable",
          what="Step.vlaAllocUB: a VLA that a placement holds may also be undefined",
          file=C_STEP,
          hunks=[("      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →",
                  "      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧ s < 0 ∧\n"
-                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →")],
+                 "        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →")],
          test=(VLA_TESTS, "vla_alloc_keeps_cont")),
     dict(id="vla-free",
          what="Step.vlaFreeS: the end of a VLA's block does not free it",
@@ -15846,26 +15846,26 @@ MUTATIONS += [
     dict(id="m4vc1-vla-vol",
          what="Step.vlaAllocV: a variable length array of volatile elements is allocated with no volatile bytes",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) [] (vlaKind lv.type) .unit false).1 pl) →\n"
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
+                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) [] (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) [] (vlaKind lv.type) .unit false).1)\n")],
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) [] (vlaKind lv.type) .unit false).1)\n")],
          test=(VLA_TESTS, "vla_alloc_volatile_ranges")),
     dict(id="m4vc1-vla-vol-exact",
          what="Step.vlaAllocV: the volatile ranges are of the block's size, so the extra byte of an array of no bytes is volatile",
          file=C_STEP,
-         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+         hunks=[("      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
-                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type) .unit false).1)\n",
+                 "      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1 pl) →\n"
                  "      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none\n"
-                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).2) stk\n"
-                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit ((vlaInst a m lv.type).getD lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1)\n")],
+                 "        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).2) stk\n"
+                 "          (m.alloc (vlaBytes s) (vlaAlign al) (L.declTy a.unit (vlaTy a m lv.type)) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type) .unit false).1)\n")],
          test=(VLA_TESTS, "vla_alloc_empty_volatile_none")),
     dict(id="m4vc1-asm-vol-placed",
          what="Step.asmVolUB: the register outputs' overlap is judged before the placement, so outputs aligned in only some placements never overlap",

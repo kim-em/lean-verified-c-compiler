@@ -393,7 +393,8 @@ def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 
 /-- The environment's `a` cannot be one byte long: any definition of it
 holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
-theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object true) .env none true) := by
+theorem extern_array_size :
+    ¬ InitBlock LAI ⟨none, "a"⟩ { blk0 1 4 (.object true) .env none true with ty := LAI.declTy 0 gAI.type } := by
   intro h
   have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
   cases h with
@@ -403,6 +404,20 @@ theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object 
   | objEnv _ _ _ hsz =>
     have := hsz (0, gAI) (by rw [hd]; exact List.mem_singleton_self _) intTy 4 rfl rfl
     exact absurd this (by decide)
+
+/-- The control: four bytes, one `int`, with the declaration's type, is
+an environment block of `a` (so `extern_array_size` fails on the size). -/
+theorem extern_array_size_four :
+    InitBlock LAI ⟨none, "a"⟩ { blk0 4 gAI.align (objKind gAI.type) .env none true with ty := LAI.declTy 0 gAI.type } := by
+  have hd : LAI.objDecls ⟨none, "a"⟩ = [(0, gAI)] := rfl
+  refine .objEnv (u := 0) (g := gAI) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ ?_ rfl ?_ rfl rfl
+    (by decide) ?_ ⟨(0, gAI), by rw [hd]; exact List.mem_singleton_self _, rfl, .inr ?_⟩
+  · intro d hd' n hn; rw [hd, List.mem_singleton] at hd'; subst hd'; cases hn
+  · intro d hd' e n hty hn; rw [hd, List.mem_singleton] at hd'; subst hd'
+    cases hty; cases hn; decide
+  · intro d hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _
+  · rw [hd]; rfl
+  · intro d' hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; rfl
 
 /-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
 

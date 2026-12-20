@@ -632,9 +632,10 @@ defines, of every declaration's (compatible declarations have the same
 qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
-declarations, a complete one if a unit has one (6.2.7p2: they are
-compatible; an incomplete array's elements are then those that fit in
-the block, `Sub.famElem`); a function's block has none (`untyped`). -/
+declarations, a complete one if a unit has one (one `typedSize` sizes,
+so an array of a complete enumerated type is complete, 6.7.2.2p4;
+6.2.7p2: they are compatible; with none, an incomplete array's elements
+are those that fit in the block, `Sub.famElem`); a function's block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
@@ -653,8 +654,8 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
       blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
-        ((objSize L.target (L.comps d.1) d.2.type.ty).isSome ∨
-          ∀ d' ∈ L.objDecls s, objSize L.target (L.comps d'.1) d'.2.type.ty = none)) →
+        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
+          ∀ d' ∈ L.objDecls s, typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = none)) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the

@@ -994,20 +994,6 @@ def boundVal (m : Mem) (b : BlockId) : Option Nat := do
   let bs ← (Mem.getBytes blk 0 8).mapM fun | .int v => some v | _ => none
   pure (natOfBytes bs)
 
-/-- The type of a variable length array object at its declaration in
-the activation `a`: each variable length replaced by its saved bound's
-value, the constant lengths kept (C17 6.7.6.2p5: the size of each
-instance of a variable length array type does not change during its
-lifetime). The declared type of its block (`Block.ty`). -/
-def vlaInst (a : Act) (m : Mem) : QualType → Option QualType
-  | .mk (.array e (.variable bnd)) q w => do
-    let b ← a.locals bnd
-    let n ← boundVal m b
-    let e' ← vlaInst a m e
-    pure (.mk (.array e' (.fixed n)) q w)
-  | .mk (.array e (.fixed n)) q w => (vlaInst a m e).map fun e' => .mk (.array e' (.fixed n)) q w
-  | t => some t
-
 /-- The exact size in bytes of an array type with variable lengths in
 the activation `a` of a function of the unit `P`: the product of the
 saved bounds and the constant lengths, and the size of the innermost
@@ -1175,6 +1161,16 @@ def snapLens (a : Act) (m : Mem) : CType → CType
   | .atomic t sz al => .atomic (snapLens a m t) sz al
   | .function (.mk (.mk t q w) ps v pr) => .function (.mk (.mk (snapLens a m t) q w) ps v pr)
   | t => t
+
+/-- The type of a variable length array object at its declaration in
+the activation `a`: each variable length with a saved bound replaced by
+its value, also behind pointers, atomic types and function return types
+(`snapLens`: `int (*a[m])[n]` gets both), the constant lengths kept
+(C17 6.7.6.2p5: the size of each instance of a variable length array
+type does not change during its lifetime). The declared type of its
+block (`Block.ty`). -/
+def vlaTy (a : Act) (m : Mem) : QualType → QualType
+  | .mk t q w => .mk (snapLens a m t) q w
 
 /-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
 evaluated lengths, with the type `t` the caller passed, where both are
