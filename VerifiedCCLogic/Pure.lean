@@ -263,11 +263,13 @@ alignment and the offset are multiples of the alignment a pointer to `q`
 must have (`ptrAlign`), so that it is aligned in every placement
 (`aligned_at`). An ordinary character pointee, with no stronger
 alignment on it, asks alignment 1. Both types must be pointer types
-(`ConvInSlice`). Other defined conversions give `none`, not their
-result: a null pointer (`.addr 0`, which 6.3.2.3p4 converts to null),
-other non-block pointers, and a pointer aligned for `q` only by its
-block's placement (revealed or forced) and not by the recorded
-alignment. -/
+(`ConvInSlice`). The qualifier case keeps any pointer, block or not
+(a null `.addr 0` or a foreign address included); only the alignment
+case asks for a block pointer. So other defined conversions, those that
+do more than add qualifiers, give `none`, not their result: of a null
+pointer (`.addr 0`, which 6.3.2.3p4 converts to null) or another
+non-block pointer, and of a pointer aligned for `q` only by its block's
+placement (revealed or forced) and not by the recorded alignment. -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>

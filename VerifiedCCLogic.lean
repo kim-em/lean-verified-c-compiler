@@ -46,8 +46,10 @@ only.
   (of integer bytes), pointer reads of a member only (of a whole stored
   pointer's fragments; no pointer-valued `*p`); `&e`; and conversions
   between object pointer types in a supported subset (`castPtr`:
-  adding qualifiers, or a block pointer whose offset and block's
-  recorded alignment suit the target; not null pointers).
+  adding qualifiers, for any pointer, null and foreign ones included,
+  or otherwise a block pointer whose offset and block's recorded
+  alignment suit the target; other pointers, null among them, are not
+  covered when the conversion does more than add qualifiers).
 * `exec_assignLStmt`: assignment `lhs = e` of an integer or a pointer
   through such an lvalue (`AssignLv`).
 * `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
