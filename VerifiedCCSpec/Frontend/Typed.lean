@@ -199,7 +199,8 @@ this, with `argList`, checks a variadic call's trailing argument types
 at the flag (`node'`); and a definition is typed at its own type
 (`func`), so a variadic definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
-refuses floating trailing arguments whatever the flag and bounds the
+admits a floating trailing argument only as a `double` with the flag
+(`Slice.checkVaArgTy`) and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
 variadic definitions with their own message. Since the call's type is
 prototyped, C's check of an external call against the environment's

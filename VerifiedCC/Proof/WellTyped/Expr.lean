@@ -1702,12 +1702,14 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
 
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
 at most `Slice.maxCallArgs` arguments of class INTEGER and
-`Slice.maxSseArgs` of class SSE, the trailing ones of slice types. -/
+`Slice.maxSseArgs` of class SSE, the trailing ones of slice types or
+`double` (`Slice.checkVaArgTy`). -/
 theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
-    (h : (Slice.checkVaArgs loc name fty args).rejections.isEmpty = true) (hv : fty.variadic = true) :
+    (h : (Slice.checkVaArgs loc name fty args true).rejections.isEmpty = true) (hv : fty.variadic = true) :
     (Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) ∧
-      ∀ a ∈ args.toList.drop fty.params.length, (Slice.QualType.slice? a.ty).isSome = true := by
+      ∀ a ∈ args.toList.drop fty.params.length,
+        (Slice.QualType.slice? a.ty).isSome = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
   unfold Slice.checkVaArgs at h
   rw [if_pos hv] at h
   simp only [rej_append, isEmpty_append] at h
@@ -1719,12 +1721,15 @@ theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args :
   · split at h1'
     · assumption
     · simp [reject_ne] at h1'
-  · have := (Lower.SliceCheck.foldl_empty _ (fun a => (Slice.checkTy loc s!"a variadic argument of '{name}'" a.ty).rejections)
+  · have := (Lower.SliceCheck.foldl_empty _ (fun a => (Slice.checkVaArgTy loc name a.ty true).rejections)
       (fun acc a => rfl) _ _ h2).2 a ha
-    unfold Slice.checkTy at this
-    split at this
-    · rename_i t ht; simp [ht]
-    · simp [reject_ne] at this
+    cases hs : Slice.QualType.slice? a.ty with
+    | some _ => exact .inl rfl
+    | none =>
+      right
+      rcases hf : Slice.QualType.flt? a.ty with _ | k
+      · simp [Slice.checkVaArgTy, hs, hf, reject_ne] at this
+      · rfl
 
 /-- The parameters of the type a call passes its arguments as
 (`Slice.callType`): the named ones, then the trailing arguments' types;
@@ -1756,13 +1761,14 @@ theorem mem_zip_take {α β : Type} : ∀ (l : List α) (ps : List β) (n : Nat)
 
 /-- The trailing arguments, typed at their own types (`Typed.argList`). -/
 theorem argList_self {X : Typed.Ctx} : ∀ es : List Expr,
-    (∀ e ∈ es, Typed.expr X e true = true) → (∀ e ∈ es, (Slice.QualType.slice? e.ty).isSome = true) →
+    (∀ e ∈ es, Typed.expr X e true = true) →
+    (∀ e ∈ es, (Slice.QualType.slice? e.ty).isSome = true ∨ (Slice.QualType.flt? e.ty).isSome = true) →
     Typed.argList X es (es.map (·.ty)) true = true
   | [], _, _ => by simp [Typed.argList]
   | e :: es, he, hs => by
     simp only [List.map_cons, Typed.argList, Typed.sameVal, Bool.and_eq_true, beq_self_eq_true, and_true,
-      Bool.or_eq_true, true_and]
-    exact ⟨⟨he e (by simp), .inl (hs e (by simp))⟩,
+      Bool.or_eq_true]
+    exact ⟨⟨he e (by simp), hs e (by simp)⟩,
       argList_self es (fun e h => he e (by simp [h])) (fun e h => hs e (by simp [h]))⟩
 
 theorem argList_append {X : Typed.Ctx} : ∀ (es₁ : List Expr) (qs₁ : List QualType) {es₂ : List Expr}
@@ -1952,7 +1958,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Ex
     ∃ f xt xc xl fc fe ft fcat floc,
       fn = .mk (.conv .functionDecay (.mk (.var (.global f)) xt xc xl) fc fe) ft fcat floc ∧
       (Slice.checkFunType loc f fty true).rejections.isEmpty = true ∧
-      (Slice.checkVaArgs loc f fty args).rejections.isEmpty = true := by
+      (Slice.checkVaArgs loc f fty args true).rejections.isEmpty = true := by
   unfold Slice.checkCallee at h
   split at h
   · simp only [rej_append, isEmpty_append] at h
@@ -2046,7 +2052,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             · rw [hv'] at h; cases h
           have hct := callType_params_eq hnv
           -- The trailing arguments have slice types (`Slice.checkVaArgs`).
-          have htr : ∀ a ∈ args.toList.drop fty.params.length, (Slice.QualType.slice? a.ty).isSome = true := by
+          have htr : ∀ a ∈ args.toList.drop fty.params.length,
+              (Slice.QualType.slice? a.ty).isSome = true ∨ (Slice.QualType.flt? a.ty).isSome = true := by
             cases hvf : fty.variadic
             · intro a ha
               rw [List.drop_eq_nil_of_le (by simp [hnv hvf])] at ha; cases ha
@@ -2062,7 +2069,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             rw [hct, List.mem_append, List.mem_map] at hq
             rcases hq with hq | ⟨a, ha, rfl⟩
             · exact hsig.1 q hq
-            · simp [htr a ha]
+            · rcases htr a ha with h | h <;> simp [h]
           · simp only [Typed.retMatches, slice_eq_of_erase hqr hv.quals hTe.symm,
               flt_eq_of_erase hrv.fltTy hv.fltTy hTe.symm, isVoidTy_eq_of_erase hrv hv hTe.symm, beq_self_eq_true,
               Bool.and_self]

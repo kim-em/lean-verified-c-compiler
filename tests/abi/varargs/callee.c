@@ -5,7 +5,8 @@
    varargs calls test (tests/abi/abi.py varargs). vmix reads its trailing
    arguments with va_arg at the types its kinds string names (i int, u
    unsigned, l long, m unsigned long, p pointer to int, read through, n
-   pointer to int, 1 if null and 0 otherwise), and folds them into one
+   pointer to int, 1 if null and 0 otherwise, d double, its value times 8
+   converted to long), and folds them into one
    value (a polynomial in unsigned arithmetic); vput stores the same
    fold of its arguments in vput_seen, for a call of a void function.
    vmix_al and vput_al (al.S) count their entries and record the %al
@@ -38,6 +39,7 @@ static unsigned long vfold(const char *kinds, va_list *ap) {
     case 'm': v = va_arg(*ap, unsigned long); break;
     case 'p': v = (unsigned long)*va_arg(*ap, int *); break;
     case 'n': v = va_arg(*ap, int *) == 0; break;
+    case 'd': v = (unsigned long)(long)(va_arg(*ap, double) * 8); break;
     default: v = 999999937UL; break;
     }
     acc = acc * 1000003UL + v;

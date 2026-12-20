@@ -3396,8 +3396,9 @@ undefined:
 
 Restrictions (later PRs of the slice): the intake admits `float` and
 `double` parameters, results and arguments since #692's S3b, at most 8
-of class SSE per call, all in `%xmm0`-`%xmm7`, but no floating trailing
-argument of a variadic call (`Slice.checkVaArgs`); `long
+of class SSE per call, all in `%xmm0`-`%xmm7`, and since #868 a `double`
+trailing argument of a variadic call (a `float` one is promoted to
+`double`, C17 6.5.2.2p7; `Slice.checkVaArgs`, `Slice.checkVaArgTy`); `long
 double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
 (PLAN.md), whatever its format: on the default target it is of class
 X87 (an argument passed in memory and a result returned in `%st(0)`,
@@ -6757,8 +6758,9 @@ or a variadic function of a separately compiled foreign unit) is typed and lower
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
 not variadic), with at most 22 arguments of class INTEGER and 8 of
-class SSE, counted apart, the SSE ones only for named parameters
-(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`:
+class SSE, counted apart, the SSE ones named parameters and, since
+#868, `double` trailing arguments (`Slice.checkVaArgs`,
+`Slice.checkVaArgTy`, `slice.call` and `slice.type`; `Typed.callArity`:
 six INTEGER ones in registers, the rest on the stack,
 docs/design/ABI-MATCH.md 4; the SSE ones in `%xmm0`-`%xmm7`, with
 `%al` set to their number),

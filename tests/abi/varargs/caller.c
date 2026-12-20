@@ -37,11 +37,13 @@
    parameters, so that the callee's first va_arg reads the overflow
    area. Calls 9, 12 and 16 are direct, through no shim, so
    they have no shim or %al check (call 12 has checks 13 and 15). It exits 0 on success, and for the
-   failing call n (1 to 12, 14 and 16): n for a wrong value; for a call
-   through a shim (1 to 8, 10, 11 and 14), 100 + n for a %al above 8 and
+   failing call n (1 to 12, 14 and 16 to 20): n for a wrong value; for a call
+   through a shim (1 to 8, 10, 11, 14 and 17 to 20), 100 + n for a %al above 8 and
    200 + n for a call that did not enter its own shim exactly once, or
-   entered the other one; 13 if a value the caller passed to vclob
-   changed; and 15 if vclob did not scribble its 48 bytes. */
+   entered the other one; for calls 17 to 20, which pass floating
+   arguments (#868), 150 + n for a %al below their number; 13 if a value
+   the caller passed to vclob changed; and 15 if vclob did not scribble
+   its 48 bytes. */
 unsigned long vmix_al(const char *kinds, ...);
 void vput_al(const char *kinds, ...);
 unsigned long vmix2(short h, const char *kinds, ...);
@@ -56,6 +58,8 @@ extern unsigned vput_al_entries;
 extern unsigned long vput_seen;
 
 static unsigned long fold(unsigned long acc, unsigned long v) { return acc * 1000003UL + v; }
+
+static double half(double x) { return x / 2; }
 
 static void reset(void) {
   vmix_al_seen = 0xff;
@@ -74,6 +78,17 @@ static int check(unsigned long got, unsigned long want, unsigned *own, unsigned 
   return 0;
 }
 
+/* check's, for a call passing sse arguments of class SSE: its %al must
+   also be at least sse (psABI 3.5.7: an upper bound on the vector
+   registers used), or 150 + n. */
+static int check_sse(unsigned long got, unsigned long want, unsigned *own, unsigned *other, unsigned char *seen,
+                     unsigned char sse, int n) {
+  int r = check(got, want, own, other, seen, n);
+  if (r) return r;
+  if (*seen < sse) return 150 + n;
+  return 0;
+}
+
 int main(void) {
   char none[] = "";
   char i1[] = "i";
@@ -87,6 +102,12 @@ int main(void) {
   char k11[] = "iiiiiilimip";
   char k6[] = "iiiiil";
   char ilm2[] = "lim";
+  char dk[] = "d";
+  char idldi[] = "idldi";
+  char d8[] = "ddddddddi";
+  char i8d2[] = "iiiiiiildd";
+  double dv = 3.25;
+  float fv = 1.5f;
   unsigned long w = 0;
   char c = 65;
   char c2 = 90;
@@ -185,5 +206,32 @@ int main(void) {
      first a distinctive long. */
   w = fold(fold(fold(fold(fold(1, 2), 3), 4), 5), fold(fold(fold(17, ml), 0 - 30000UL), m));
   if (vmix6(1, 2, 3, 4, 5, ilm2, l, sh, m) != w) return 16;
+  /* Floating trailing arguments (#868), in %xmm0-%xmm7 in order (psABI
+     3.2.3), each read back as its value times 8: a double, a float
+     promoted to double (C17 6.5.2.2p7) and a negative one among integer
+     arguments; eight, the most the slice passes; and two after eight
+     INTEGER arguments, the seventh and eighth of which are on the stack. */
+  reset();
+  if ((r = check_sse(vmix_al(dk, dv), fold(17, 26), mv, pv, &vmix_al_seen, 1, 17))) return r;
+  w = fold(fold(fold(fold(fold(17, 0 - 7UL), 12), ml), 0 - 1UL), 123456);
+  reset();
+  if ((r = check_sse(vmix_al(idldi, sc, fv, l, -0.125, x), w, mv, pv, &vmix_al_seen, 2, 18))) return r;
+  w = 17;
+  w = fold(w, 4);
+  w = fold(w, 12);
+  w = fold(w, 26);
+  w = fold(w, 20);
+  w = fold(w, 0 - 2UL);
+  w = fold(w, 8000);
+  w = fold(w, 13);
+  w = fold(w, 0);
+  w = fold(w, 65);
+  reset();
+  if ((r = check_sse(vmix_al(d8, 0.5, fv, dv, half(5.0), -0.25, 1e3, dv / 2, 0.0625, c), w, mv, pv, &vmix_al_seen, 8,
+                     19)))
+    return r;
+  w = fold(fold(fold(fold(fold(fold(fold(fold(fold(fold(17, 1), 2), 3), 4), 5), 6), 7), ml), 26), 12);
+  reset();
+  if ((r = check_sse(vmix_al(i8d2, 1, 2, 3, 4, 5, 6, 7, l, dv, fv), w, mv, pv, &vmix_al_seen, 2, 20))) return r;
   return 0;
 }

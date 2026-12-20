@@ -1702,15 +1702,28 @@ def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
 /-- The number of types of class SSE in `ts` (`sseTy`). -/
 def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
+/-- A trailing argument of a variadic call, of type `q` after the
+default argument promotions (C17 6.5.2.2p7): a scalar type of the slice
+(`QualType.slice?`), or, with `floats`, unqualified `double` (#868). A
+`float` argument is promoted to `double`, so none is passed as a `float`;
+one would be refused, as would a `long double`. -/
+def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) : Result :=
+  match floats, QualType.slice? q, QualType.flt? q with
+  | _, some _, _ => ok
+  | true, none, some .double => ok
+  | true, none, _ => reject "slice.type" loc
+      s!"a variadic argument of '{name}' has type '{QualType.show q}', outside the slice (only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
+  | false, none, _ => checkTy loc s!"a variadic argument of '{name}'" q
+
 /-- The trailing arguments of a call through a variadic function type
-`fty` (those past its named parameters, `Slice.callType`): each has a
-scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+`fty` (those past its named parameters, `Slice.callType`): each has,
+after the default argument promotions (C17 6.5.2.2p7), a scalar type of
+the slice or, with `floats`, `double` (`checkVaArgTy`), and not a
 structure or union (`C.VarAggs`); and the call passes, at the types of
 `callType`, at most `maxCallArgs` arguments of class INTEGER and
-`maxSseArgs` of class SSE (its named floating ones, with the floats
-flag). -/
-def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
+`maxSseArgs` of class SSE (its floating ones, named and trailing, with
+the floats flag). -/
+def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   if fty.variadic then
     (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
@@ -1719,7 +1732,7 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
       reject "slice.call" loc
         s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
+      (fun acc a => acc ++ checkVaArgTy loc name a.ty floats) ok
   else ok
 
 /-- The callee of a call: the decayed designator of a named function,
@@ -1729,7 +1742,7 @@ arguments, if it is variadic, of the slice's scalar types
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
-    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args
+    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args floats
   | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
