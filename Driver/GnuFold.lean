@@ -57,7 +57,10 @@ the frontend fixes its case.
   value is the alignment of the indirection's type (1), where GCC gives
   that of the assigned pointer's target (8). Without a cast on the way
   (`*(p = q)`), the indirection's type is that target, and the values
-  agree. The scan does not tell an integer assignment converted to a
+  agree for the types the intake admits (an array's decay would differ,
+  `**(pa = qa)` with `pa` a pointer to an array type aligned beyond its
+  element, GCC 16, frontend 8, but the intake refuses such a type,
+  `slice.type`). The scan does not tell an integer assignment converted to a
   pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
   both, nor the assignment of a null pointer or of an object's address
   (`*(char *)(p = 0)`, `*(char *)(p = &y)`: 1 for both), nor an offset
@@ -110,10 +113,11 @@ the frontend fixes its case.
   arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
   GCC 1), which the builtin's contract allows (docs/C-SEMANTICS.md).
 
-The scans are linear in the tokens but for the operands of alignof and
-the bodies of statement expressions, each scanned once per enclosing one
-(an alignof operand's assignment scan, `Scan.castAssign`, is quadratic in
-its nesting depth).
+The scans are linear in the tokens but for the operands of alignof,
+each scanned once per enclosing alignof (a statement expression's body is
+scanned once, its bracketed groups skipped by their mates; an alignof
+operand's assignment scan, `Scan.castAssign`, is quadratic in its
+nesting depth).
 -/
 
 namespace Driver.GnuFold
@@ -545,7 +549,10 @@ def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
     | .kw k =>
       if k == .attribute || k == .alignas || k == .typeof || k == .typeofStd || k == .typeofUnqual
           || k == .atomic then
-        if k != .attribute && k != .alignas then hasType := true
+        -- `_Atomic` is a type specifier only with a parenthesis
+        -- (`_Atomic(L)`); alone it is a qualifier (`_Atomic L;`).
+        if k != .attribute && k != .alignas
+            && (k != .atomic || s.kind (j + 1) == .punct .lparen) then hasType := true
         if k == .typeof || k == .typeofStd || k == .typeofUnqual then named := true
         j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
       else if declKw k || k == .extension then

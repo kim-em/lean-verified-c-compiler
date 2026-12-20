@@ -1526,7 +1526,8 @@ theorem gnu_fold_alignof_function : True := by
     "({ typedef void (*K)(void); __alignof__ * (K) g; })",
     "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
     "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })",
-    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))", "__alignof__(*((char *)g - (char *)g + &g))"]
+    "__alignof__(*((char *)g - (char *)g + g))", "__alignof__(*((char *)0, g))",
+    "__alignof__(((char *)g)[1])", "__alignof__(0[(char *)g])", "__alignof__(_Generic(0, int: &g))", "__alignof__(*((char *)g - (char *)g + &g))"]
     (some "alignof-function")) true
   -- Names of a file-scope typedef declaration other than its declarator
   -- (a member, a tag, a prototype's parameter) are no typedef names.
@@ -1568,6 +1569,8 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(__real__ *(char *)(p = q))", "__alignof__(__real__ (*(int *)(p = q)))",
     "__alignof__(__real__ ((char *)(p -= 1))[0])",
     "__alignof__ * __extension__ (char *) __extension__ (p = q)",
+    "__alignof__(*(char *)(p = 0))", "__alignof__(*(char *)(int)(long)(p = q))",
+    "__alignof__(((char *)(p = q))[1])", "__alignof__(*((long)0 + (p = q)))",
     "__alignof__ (* __extension__ (char *) &*(p = q))",
     "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
     "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
@@ -1608,7 +1611,9 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
     "sizeof (({ (void)1; typedef int T; }))", "sizeof (({ 1L; F g; }))", "sizeof (({ 1L; F g, h; }))",
     "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
-    "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
+    "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
+    "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))"] (some "stmt-expr-decl")) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1616,7 +1621,8 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ 1L; int y; typedef int T; }))", "sizeof (({ 1L; L x; }))", "sizeof (({ 1L; L *x; }))",
     "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
     "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))",
-    "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))"] none) true
+    "sizeof (({ 1L; F *g; }))", "sizeof (({ 1L; L y; }))", "sizeof (({ 1L; _Atomic L y; }))",
+    "sizeof (({ 1L; _Atomic(L) y; }))"] none) true
   -- A last expression statement naming a member, tag or parameter of a
   -- file-scope typedef declaration is an expression statement.
   run_tac expectEq (gnuFoldAll gfPreNames ["sizeof (({ 1L; value; }))", "sizeof (({ 1L; fd; }))",
