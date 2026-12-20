@@ -1241,22 +1241,32 @@ def strElem (ts : List Token) : Bool :=
   ts.length > 2 * n && !body.isEmpty && body.all (·.kind matches .str _) &&
     (ts.drop (ts.length - n)).all (·.kind == .punct .rparen)
 
-/-- The number of brace pairs, from `k` on, that enclose exactly the
-element `[a, b)` of `toks` and nothing else (a `{` at `a - 1 - m` and a
-`}` at `b + m`), inside the aggregate's own outer brace at `j` (which is
-not counted): the braces a `_Bool` member's scan keeps, so that its
-allowlist sees the scalar's braces (`{ {{1}} }` as `_Bool b = {{1}};`,
-C17 6.7.9p11; Codex round 17 on PR #848). Lexical: in a nested
-aggregate (`{ { {1} } }` for a member of a member) the inner
-aggregate's braces count too, refusing more. At most one step per
-counted pair. -/
-def scalarBraces (toks : Array Token) (j a b : Nat) (k : Nat := 0) : Nat :=
+/-- The brace pairs, from `k` on, that enclose exactly the element
+`[a, b)` of `toks` and nothing else but an optional trailing comma (a
+`{` at `a - 1 - m`, and after the element and the pairs inside, `}` or
+`, }`), inside the aggregate's own outer brace at `j` (which is not
+counted): their number and the index just past the outermost one's
+`}` (from `z`, the end so far). They are the braces a `_Bool` member's
+scan keeps, so that its allowlist sees the scalar's braces (`{ {{1}} }`
+and `{ {{1,}} }` as `_Bool b = {{1}};`, C17 6.7.9p11; Codex rounds 17
+and 18 on PR #848). Lexical: in a nested aggregate (`{ { {1} } }` for a
+member of a member) the inner aggregate's braces count too, refusing
+more; an empty list (`{ {{}} }`, GNU) has no element and no scalar, and
+a pair round an element of a `_Bool` array member that has siblings
+(`{ {{1}, {0}} }`) encloses more than the element, so neither is
+counted here: the slice refuses every `_Bool` member (`slice.type`,
+`Slice.memberOk`). At most one step per counted pair. -/
+def scalarBraces (toks : Array Token) (j a b : Nat) (k : Nat := 0) (z : Nat := b) : Nat × Nat :=
   if h : k < a then
-    if j < a - 1 - k && (toks[a - 1 - k]?.map (·.kind)) == some (.punct .lbrace)
-        && (toks[b + k]?.map (·.kind)) == some (.punct .rbrace) then
-      scalarBraces toks j a b (k + 1)
-    else k
-  else k
+    if j < a - 1 - k && (toks[a - 1 - k]?.map (·.kind)) == some (.punct .lbrace) then
+      if (toks[z]?.map (·.kind)) == some (.punct .rbrace) then
+        scalarBraces toks j a b (k + 1) (z + 1)
+      else if (toks[z]?.map (·.kind)) == some (.punct .comma)
+          && (toks[z + 1]?.map (·.kind)) == some (.punct .rbrace) then
+        scalarBraces toks j a b (k + 1) (z + 2)
+      else (k, z)
+    else (k, z)
+  else (k, z)
 termination_by a - k
 
 /-- The first token of the initialiser of a structure or union object (or
@@ -1345,8 +1355,8 @@ def compInitBad (bt : Std.HashSet String) (c : IntNames)
       if d then intInitBad c ts else
       let own : Option SrcPos := match ty[a]? with
         | some q => if !isInt q then none else if qHasBool q then
-            let k := scalarBraces toks j a b
-            boolInitBad (toks.extract (a - k) (b + k)).toList
+            let (k, z) := scalarBraces toks j a b
+            boolInitBad (toks.extract (a - k) z).toList
           else intInitBad c ts
         | none => if ni || strElem ts then none else intInitBad c ts
       earliest (compLitPos ts) own

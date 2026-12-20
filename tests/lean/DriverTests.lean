@@ -2120,6 +2120,13 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct S { int x; };\nstruct S s = (struct S){1};") (some [(2, 14)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some [])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
+  -- A flexible array member, or a GNU trailing zero-length one, gets no
+  -- array-length bound, so the fold keeps erasing such a subscript, and
+  -- in a skipped `sizeof` operand the scan passes it (c17-156; Codex
+  -- round 18 on PR #848).
+  run_tac expectEq (nValue "struct F { int n; int a[]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct F, a[300])]);") (some 1205)
+  run_tac expectEq (boolInitCols "struct F { int n; int a[]; }; struct { unsigned long n; } s = { sizeof(char[1 + __builtin_offsetof(struct F, a[300])]) };") (some [])
+  run_tac expectEq (nValue "struct G { int n; int a[0]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct G, a[300])]);") (some 1205)
   -- Codex round 7 on PR #848: a nested typedef's own specifiers before
   -- its keyword; a compound statement inside a statement expression keeps
   -- its evidence for an enclosing declaration, either order;
@@ -2270,6 +2277,13 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1}} };") (some [(1, 28)])
   run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {1} };") (some [])
   run_tac expectEq (boolInitCols "struct { int n; _Bool b; } s = { 1, {1} };") (some [])
+  -- Trailing commas too (Codex round 18 on PR #848); an empty list and
+  -- a `_Bool` array member's per-element pairs are not counted (the
+  -- slice refuses every `_Bool` member, `slice.type`: `scalarBraces`).
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1,}} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{1},} };") (some [(1, 28)])
+  run_tac expectEq (boolInitCols "struct { _Bool b; } s = { {{}} };") (some [])
+  run_tac expectEq (boolInitCols "struct { _Bool b[2]; } s = { {{1}, {0}} };") (some [])
   -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above). The in-bounds `offsetof` index `a[1]` isolates the driver's index spelling rule (an out-of-bounds one is the frontend's refusal since lean-c-frontend#341).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[1]) };") (some [(1, 89)])
