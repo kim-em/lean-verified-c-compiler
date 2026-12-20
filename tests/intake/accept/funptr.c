@@ -120,6 +120,13 @@ int main(void) {
   if (sixp(1, 2, 3, 4, 5, 6) != 654321) return 8;
   if (ninep(1, 10, 100, 1000, 10000, 100000, 7, 30, 500) != 774110) return 14;
   if (manyp(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22) != 3795) return 15;
+  /* The same calls with nonzero upper halves (H = 2^32), in register and
+     stack positions, slot 22's included, so a 32-bit store or a
+     zero-extension of an argument shows. */
+  long H = 4294967296L;
+  if (sixp(H + 1, 2 * H + 2, 3 * H + 3, 4 * H + 4, 5 * H + 5, 6 * H + 6) != 2810287296740337L) return 23;
+  if (ninep(H + 1, 10, H + 100, 1000, H + 10000, 100000, H + 7, H + 30, H + 500) != 1129577172958L) return 24;
+  if (manyp(1 * H + 1, 2 * H + 2, 3 * H + 3, 4 * H + 4, 5 * H + 5, 6 * H + 6, 7 * H + 7, 8 * H + 8, 9 * H + 9, 10 * H + 10, 11 * H + 11, 12 * H + 12, 13 * H + 13, 14 * H + 14, 15 * H + 15, 16 * H + 16, 17 * H + 17, 18 * H + 18, 19 * H + 19, 20 * H + 20, 21 * H + 21, 22 * H + 22) != 16299400892115L) return 25;
   putchar('q');
   putchar('\n');
   return 0;

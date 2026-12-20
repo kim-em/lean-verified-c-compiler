@@ -2214,9 +2214,15 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
 
 /-- A function designator as a decay's operand (C17 6.3.2.1p4): a named
 function, or the dereference of a pointer to a function (`*fp`,
-6.5.3.2p4), whose operand is checked as an expression. -/
+6.5.3.2p4), whose operand is checked as an expression. A GNU builtin's
+name (`__builtin_memcpy`, reserved, C17 7.1.3p1) is refused as a
+designator: GCC binds its address to the library function (`memcpy`),
+which lean-cc's reference to the builtin's own name does not. -/
 def checkFnDesignator (loc : SrcPos) : Expr → (floats : Bool := false) → Result
-  | .mk (.var (.global f none)) _ _ _, _ => refer f
+  | .mk (.var (.global f none)) _ _ _, _ =>
+    if f.startsWith "__builtin_" then
+      reject "slice.builtin" loc s!"the address of the GNU builtin '{f}' is outside the slice (GCC takes the corresponding library function's address; only calls of builtins are in the slice)"
+    else refer f
   | .mk (.var (.global _ (some n))) _ _ _, _ =>
     reject "slice.asm-shared" loc s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | .mk (.deref p _) _ _ _, fl => checkExpr p (floats := fl)

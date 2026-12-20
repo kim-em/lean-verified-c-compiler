@@ -158,7 +158,9 @@ theorem fnDesig_rc (loc : SrcPos) (e : Expr) (fl : Bool)
     RC (checkFnDesignator loc e fl) (C.exprRefs e) := by
   unfold checkFnDesignator
   split
-  · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
+  · split
+    · exact RC.reject _
+    · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
   · exact RC.reject _
   · exact absurd rfl (hd _ _ _ _ _)
   · exact RC.reject _
