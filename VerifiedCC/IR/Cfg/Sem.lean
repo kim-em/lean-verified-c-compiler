@@ -579,12 +579,12 @@ inductive Step : State → Option Event → State → Prop
   /-- Returning into a caller of the units: the activation's slot
   instances die, and the value goes to the caller's destination. -/
   | retInternal {r a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
-      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none
+      Step (.run [] (.ret r []) a (.internal dst body term a' :: stk) m) none
         (.run body term (a'.setDst dst v) stk (m.freeAll a.live))
   /-- Returning an indeterminate value into the units is undefined
   (explicit restriction, as in the C semantics). -/
   | retIndetUB {r a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
-      Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none .wrong
+      Step (.run [] (.ret r []) a (.internal dst body term a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
   environment can reach is shared; the event carries the memory at the
@@ -592,13 +592,13 @@ inductive Step : State → Option Event → State → Prop
   | retOut {r a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
       m₃.SnapOK s →
-      Step (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+      Step (.run [] (.ret r []) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
   | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r) a stk m) none .wrong
+      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r []) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
-  | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r) a stk m) none .wrong
+  | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r []) a stk m) none .wrong
   /-- A trap (`Lc.Step.trap`). -/
   | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped
   -- The environment.
