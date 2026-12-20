@@ -39,6 +39,12 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
+  (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
+  comma expression from its right operand only, where GCC gives another
+  value. A temporary guard, broader than the defect, until the frontend
+  fix lands. -/
+  | alignofComma
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -50,6 +56,7 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

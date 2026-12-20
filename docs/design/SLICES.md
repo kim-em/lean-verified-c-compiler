@@ -701,14 +701,15 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 ### `__builtin_memcpy` (B-4b)
 
 `__builtin_memcpy(d, s, n)` is in the slice when `n` is, as the frontend
-gives it, an integer literal (possibly converted or cast to `size_t`) or a
-`sizeof`, from 0 to 4096; `d` and `s` are pointers of slice types,
+gives it, an integer literal (possibly converted or cast to `size_t`) or an
+unmarked `sizeof` (not `erasedVM`), from 0 to 4096; `d` and `s` are pointers of slice types,
 converted to `void *` and `const void *`; and its value is discarded.
 Its semantics is `Red.memcpy` and, for 0 bytes,
 `Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
 
-* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
-  `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
+* The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or an
+  unmarked `sizeofType` (`erasedVM` false; a marked one is `slice.vla`)
+  of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
   an `intConst` under an assignment conversion or a cast to `size_t`, as
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
   pattern on the builtin's third operand as the frontend elaborates it,

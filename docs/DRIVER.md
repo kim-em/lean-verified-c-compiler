@@ -2249,7 +2249,10 @@ alone) (docs/LVCC-COMPILE.md, *Frozen units*;
 docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
 program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
-formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
+formats; the AST document must declare every capability of the pinned
+frontend's encoding, `sizeof-erased-vm` and `used-externals`, or it is
+refused before anything is written: regenerate an AST from an older
+frontend pin), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
 last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
 required, each but `-o` given once (a repeat is refused before the input
 documents are read, after response-file expansion, which has read any

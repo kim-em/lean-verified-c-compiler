@@ -970,9 +970,12 @@ unblocker = "driver"
 # '%=' the program does not evaluate (folded, or in a discarded operand
 # of sizeof); a static initialiser that could form a pointer, convert one
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
-# driver's own checks, issue #54.
+# driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
+# comma (driver.alignof-comma), a temporary guard for the pinned
+# frontend's fold of a comma's alignment from its right operand only
+# (PR #978), lifted with the frontend's fix.
 [[rule]]
-code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
 
 # A visibility the driver refuses (#245): driver.visibility for what

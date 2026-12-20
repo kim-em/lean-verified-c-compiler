@@ -1496,6 +1496,34 @@ theorem bool_init_typeof : True := by
   run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
   trivial
 
+/-- The columns of the GNU alignof tokens of `src` (one line, GNU C17)
+whose operand has a comma (`Driver.AlignofComma`). -/
+def alignofCommaCols (src : String) : List Nat :=
+  (AlignofComma.alignofCommasIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.col)
+
+/-- GNU `__alignof__` of an expression with a comma is refused
+(`driver.alignof-comma`, PR #978 review round 3): the pinned frontend
+folds `__alignof__(*(char *)(tick(), p))` to 8, GCC's value is 1. The
+guard is broader than the defect, and stops where the operand ends. -/
+theorem alignof_comma_scan : True := by
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(tick(), p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof *(char *)(tick(), p);") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)p);") []
+  -- Broader than the defect: GCC's fold of `(0, p)` agrees, and a type's
+  -- parameter list is no comma operator.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(*(char *)(0, p));") [9]
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(int (*)(int, int));") [9]
+  -- A postfix after the parenthesised operand continues it.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(a)[f(1, 2)];") [9]
+  -- The operand ends before a binary operator after its parentheses, and
+  -- at a comma, `;`, `)` or `?` outside them.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__(long) * f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = g(__alignof__ y, f(1, 2));") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y ? f(1, 2) : 0;") []
+  -- `_Alignof`, which the frontend refuses of an expression, is not scanned.
+  run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
+  trivial
+
 /-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;

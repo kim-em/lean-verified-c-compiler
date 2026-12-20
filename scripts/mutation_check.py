@@ -2264,7 +2264,7 @@ MUTATIONS += [
     dict(id="s1-sizeof-erased-vm",
          what="Slice.ExprNode.forbidden?: a sizeof or alignof marked erasedVM is not forbidden",
          file=SLICE,
-         hunks=[("  | .sizeofType _ _ true | .alignofType _ _ true =>\n    some (\"slice.vla\", \"a sizeof or alignof whose operand, which the frontend drops, had a size expression or a variably modified typeof operand (erasedVM) is outside the slice\")\n",
+         hunks=[("  | .sizeofType _ _ true | .alignofType _ _ true =>\n    some (\"slice.vla\", \"a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice\")\n",
                  "")],
          test=(INTAKE_TESTS, "sizeof_alignof_erased_vm_rejected")),
     dict(id="s1-memcpy-erased-vm",

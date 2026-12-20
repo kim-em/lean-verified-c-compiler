@@ -562,6 +562,13 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Refused for missing capabilities** (PR #978): a frozen AST document
+that does not declare every capability of the pinned encoding
+(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
+pin, is refused before the round trip and before anything is written
+(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
+the pinned frontend lifts it.
+
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (the pinned codec
@@ -587,6 +594,21 @@ bound needs a comparison linear in the shared types (a memoised
 structural comparison of `Ast.Program`).
 
 ## Refusals kept for agreement with GCC
+
+* **Temporarily refused: GNU `__alignof__` of an expression with a
+  comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
+  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  expression from its right operand only:
+  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  and 14 and the frontend pin before give 1
+  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
+  The driver refuses every `__alignof__` or `__alignof` token whose
+  operand has a `,` inside parentheses, brackets or braces, in the whole
+  preprocessed unit: a guard broader than the defect (a call's
+  arguments, a function type's parameters, GCC's own `(0, p)`). Not on
+  `--compile-frozen`, whose AST holds only the folded constant. TODO:
+  lifted with the pin of the frontend's fix.
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
   `Slice.checkInitOrder`). Since lean-c-frontend 63fa194

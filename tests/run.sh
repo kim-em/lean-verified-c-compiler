@@ -4229,6 +4229,16 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# Every file in driver-reject/ is refused by the driver's own check
+# (Driver/Refusal.lean), for the code its `expect:` line names.
+for f in "$root"/tests/intake/driver-reject/*.c; do
+  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id)"
+  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names: GCC 14's, where the host's gcc
 # (11) refuses the program, so the value is written down rather than
