@@ -316,8 +316,9 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
 array member, or an array declared with no size, `int a[];`) are those
-that fit in the `n` bytes, when the array is the object itself or a
-member of it (`p.length ≤ 1`): for a flexible array member this is more
+that fit in the `n` bytes (`famElem`), and for an array deeper in the object (`famElemIn`, a
+flexible array member of a structure that is a union's member) those
+that also fit in that structure's own size: for a flexible array member this is more
 defined than 6.7.2.1p18, whose replacement array may not make the
 structure larger than the object (with `struct { long n; char a[]; }` in
 9 bytes, `a[0]` is a stored, accessible element here; there it may only
@@ -325,7 +326,8 @@ have its address formed), as GCC's layout of the member gives it. A
 structure with a flexible array member that is itself a member of a
 union (6.7.2.1p3 allows it) has no elements past its own size here (a
 model choice: docs/design/C17-PROFILE.md, section 4.3), so no union's
-representation leaf competes with them.
+representation leaf competes with them; those within its size are
+elements (6.7.2.1p18's replacement array fits there).
 An atomic structure or union is a subobject whose members are not
 (6.5.2.3p5). -/
 inductive Sub (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType → Quals → Prop
@@ -335,8 +337,13 @@ inductive Sub (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType 
       Sub O n (p ++ [.member c i]) (o + mb.offset) mb.type (mb.type.quals.union q)
   | elem {p o e k qa w q i sz} : Sub O n p o (.mk (.array e (.fixed k)) qa w) q → i < k →
       O.size e.ty = some sz → Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
-  | famElem {p o e qa w q i sz} : Sub O n p o (.mk (.array e .incomplete) qa w) q → p.length ≤ 1 →
-      O.size e.ty = some sz → o + (i + 1) * sz ≤ n →
+  | famElem {p o e qa w q i sz} : Sub O n p o (.mk (.array e .incomplete) qa w) q →
+      O.size e.ty = some sz → o + (i + 1) * sz ≤ n → p.length ≤ 1 →
+      Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+  | famElemIn {p o e qa w q i sz p' c j o' qc w' q' d} :
+      Sub O n p' o' (.mk (.composite c) qc w') q' → O.comps[c]? = some d → p = p' ++ [.member c j] →
+      Sub O n p o (.mk (.array e .incomplete) qa w) q →
+      O.size e.ty = some sz → o + (i + 1) * sz ≤ n → o + (i + 1) * sz ≤ o' + d.size →
       Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
 
 /-- The view a padding or representation leaf has: an `unsigned char`
@@ -375,7 +382,9 @@ is:
   of a flexible array member within the structure's size included;
 * the representation of a union, a bit of it that some member does not
   hold, with the union's inherited qualifiers, so that a bit beyond a
-  shorter member keeps a leaf without that member's qualifiers;
+  shorter member keeps a leaf without that member's qualifiers; an
+  unnamed bit-field is no such member (it holds no value, C17
+  6.7.2.1p12), an anonymous structure or union member is;
 * a byte of the block of a type of no bytes (the byte a variable length
   array of no bytes keeps, `vlaBytes`), with the `const` of its
   innermost element type and no other qualifier. A block larger than a
@@ -396,7 +405,8 @@ inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → 
       d.isUnion = false → o ≤ j → j < o + d.size → k < 8 → (∀ mb ∈ d.members, ¬ memberHasBit O mb (j - o) k) →
       Leaf O n j k p o (reprTy q) q
   | unionRepr {p o c qc w q d mb j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
-      d.isUnion = true → o ≤ j → j < o + d.size → k < 8 → mb ∈ d.members → ¬ memberHasBit O mb (j - o) k →
+      d.isUnion = true → o ≤ j → j < o + d.size → k < 8 → mb ∈ d.members → (mb.name.isSome ∨ mb.bitField = none) →
+      ¬ memberHasBit O mb (j - o) k →
       Leaf O n j k p o (reprTy q) q
   | tail {j k} : O.size O.type.ty = some 0 → j < n → k < 8 →
       Leaf O n j k [] 0 (reprTy { const := (arrayQuals O.type).const }) { const := (arrayQuals O.type).const }

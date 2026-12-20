@@ -20,6 +20,9 @@ struct F { int n; int a[]; };          /* size 4, a flexible array member */
 struct Q { int x; unsigned b:3; };     /* size 8 */
 struct R { unsigned a:3; unsigned b:4; unsigned :0; unsigned c:2; };  /* size 8 */
 union U { unsigned x:3; unsigned y:5; };  /* size 4 */
+union U2 { const unsigned c; unsigned :0; };  /* size 4 */
+struct G { int n; char c; char a[]; };  /* size 8, a at 5 */
+union W { struct G g; int l; };        /* size 8 */
 const int x;  volatile int y;  _Atomic int z;  int w;
 double _Complex cd[2];
 ```
@@ -88,7 +91,37 @@ def ubComp : Composite :=
   { tag := some "U", isUnion := true, complete := true, hasFlexibleArray := false, packed := false,
     size := 4, align := 4, members := #[uX, uY] }
 
-def cs : Array Composite := #[pComp, vComp, fComp, qComp, rComp, ubComp]
+def cUintTy : QualType := .mk (.int .uint) { const := true } none
+def u2C : Member := { name := some "c", type := cUintTy, offset := 0, align := 4 }
+def bfZ0 : BitFieldLayout := { unitOffset := 0, unitSize := 0, bitPos := 0, width := 0, «signed» := false }
+def u2Z : Member := { name := none, type := uintTy, offset := 0, bitField := some bfZ0, align := 4 }
+
+/-- `union U2 { const unsigned c; unsigned :0; }`, size 4. -/
+def u2Comp : Composite :=
+  { tag := some "U2", isUnion := true, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4, members := #[u2C, u2Z] }
+
+def gN : Member := { name := some "n", type := intTy, offset := 0, align := 4 }
+def gC : Member := { name := some "c", type := charTy, offset := 4, align := 1 }
+def gATy : QualType := .mk (.array charTy .incomplete) {} none
+def gA : Member := { name := some "a", type := gATy, offset := 5, align := 1 }
+
+/-- `struct G { int n; char c; char a[]; }`, size 8: three bytes of
+padding after `c`, where `a` begins. -/
+def gComp : Composite :=
+  { tag := some "G", isUnion := false, complete := true, hasFlexibleArray := true, packed := false,
+    size := 8, align := 4, members := #[gN, gC, gA] }
+
+def gTy : QualType := .mk (.composite 7) {} none
+def wG : Member := { name := some "g", type := gTy, offset := 0, align := 4 }
+def wL : Member := { name := some "l", type := intTy, offset := 0, align := 4 }
+
+/-- `union W { struct G g; int l; }`, size 8. -/
+def wComp : Composite :=
+  { tag := some "W", isUnion := true, complete := true, hasFlexibleArray := false, packed := false,
+    size := 8, align := 4, members := #[wG, wL] }
+
+def cs : Array Composite := #[pComp, vComp, fComp, qComp, rComp, ubComp, u2Comp, gComp, wComp]
 
 def obj (t : QualType) : ObjType := { target := T, unit := 0, comps := cs, enums := #[], type := t }
 
@@ -189,7 +222,7 @@ theorem sub_f_a1 : Sub OF 12 [.member 2 1, .element 1] 8 intTy {} :=
   Sub.famElem (O := OF) (n := 12) (p := [.member 2 1]) (o := 4) (e := intTy) (qa := {}) (w := none) (q := {})
     (i := 1) (sz := 4)
     (Sub.member (O := OF) (n := 12) (p := []) (o := 0) (c := 2) (qc := {}) (w := none) (q := {}) (d := fComp)
-      (i := 1) (mb := fA) Sub.self rfl rfl rfl) (by decide) (by decide +kernel) (by decide)
+      (i := 1) (mb := fA) Sub.self rfl rfl rfl) (by decide +kernel) (by decide) (by decide)
 
 /-- A `double _Complex` has the target's complex size, 16 bytes, so
 `cd[1]` is at offset 16. On x86-64 `layoutSize`'s twice the real type's
@@ -215,6 +248,7 @@ theorem sub_scalar {O : ObjType} {n p o t q} (hc : ∀ c, O.type.ty ≠ .composi
   | member _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (hc _)
   | elem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
+  | famElemIn _ _ _ _ _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
 
 /-- Every leaf of a scalar object of its own size carries the object's
 qualifiers. -/
@@ -311,7 +345,7 @@ theorem union_v_not_const : ¬ ConstAt OV 4 0 0 ∧ ¬ ConstAt OV 4 2 0 := by
       rw [show vD.type.ty = charTy.ty from rfl, hsz] at hs
       cases hs; simp [vD] at h2
     have := h _ _ _ _ (Leaf.unionRepr (O := OV) (n := 4) (j := 2) (k := 0) (d := vComp) (mb := vD)
-      hV rfl rfl (by decide) (by decide) (by decide) (by simp [vComp]) hnot)
+      hV rfl rfl (by decide) (by decide) (by decide) (by simp [vComp]) (.inr rfl) hnot)
     cases this
 
 /-- Byte 4 of `struct P`, in `p.b[0]`, has a `const` leaf. -/
@@ -379,6 +413,7 @@ theorem sub_nil {O : ObjType} {n o t q} (h : Sub O n [] o t q) : o = 0 ∧ t = O
   | member => simp at hp
   | elem => simp at hp
   | famElem => simp at hp
+  | famElemIn => simp at hp
 
 /-- A subobject one member below the root is a member that is no
 bit-field (`Sub.member`). -/
@@ -392,6 +427,7 @@ theorem sub_member1 {O : ObjType} {n c i o t q} (h : Sub O n [.member c i] o t q
     cases h; exact ⟨_, _, hd, hm, hb⟩
   | elem => have := congrArg List.getLast? hp; simp at this
   | famElem => have := congrArg List.getLast? hp; simp at this
+  | famElemIn => have := congrArg List.getLast? hp; simp at this
 
 /-- **The run does not reach past the zero-width bit-field**: `c`'s bit
 is not in the location of the run `a`, `b`. -/
@@ -525,5 +561,140 @@ theorem envView_ty (m : Mem) (b : BlockId) (blk : Block) (ty : DeclTy) (e : Nat 
   by_cases hb : b' = b
   · subst hb; simp [h]
   · simp [hb]
+
+/-! ### An unnamed bit-field is no union alternative -/
+
+def OU2 : ObjType := obj (.mk (.composite 6) {} none)
+
+/-- The subobjects of `union U2`: itself and `c` (the unnamed bit-field
+is none). -/
+theorem sub_u2 {p o t q} (h : Sub OU2 4 p o t q) :
+    (p = [] ∧ o = 0 ∧ t = OU2.type ∧ q = {}) ∨ (p = [.member 6 0] ∧ o = 0 ∧ t = cUintTy ∧ q = { const := true }) := by
+  induction h with
+  | self => exact .inl ⟨rfl, rfl, rfl, rfl⟩
+  | @member p o c qc w q d i mb _ hd hm hb ih =>
+    rcases ih with ⟨rfl, rfl, ht, rfl⟩ | ⟨-, -, ht, -⟩
+    · cases ht
+      simp only [OU2, obj, cs] at hd
+      cases hd
+      rcases i with _ | _ | i <;> simp [u2Comp] at hm <;> subst hm
+      · exact .inr ⟨rfl, rfl, rfl, rfl⟩
+      · simp [u2Z] at hb
+    · cases ht
+  | elem hs _ _ ih =>
+    rcases ih with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
+  | famElem hs _ _ _ ih =>
+    rcases ih with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
+  | famElemIn _ _ _ _ _ _ _ _ ih =>
+    rcases ih with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
+
+/-- Bit 0 of `union U2` is `const`: its only value-bearing alternative,
+`c`, is, and the unnamed bit-field gives no representation leaf (C17
+6.7.2.1p12, 6.2.6.1p7). -/
+theorem union_unnamed_const : ConstAt OU2 4 0 0 := by
+  refine ⟨⟨_, _, _, _, Leaf.scalar (O := OU2) (n := 4) (j := 0) (k := 0) (s := 4)
+    (Sub.member (O := OU2) (n := 4) (p := []) (o := 0) (c := 6) (qc := {}) (w := none) (q := {}) (d := u2Comp)
+      (i := 0) (mb := u2C) Sub.self rfl rfl rfl)
+    (by intro c h; cases h) (by intro e l h; cases h) (by decide +kernel) (by decide) (by decide) (by decide)⟩, ?_⟩
+  intro p o t q h
+  cases h with
+  | scalar hs hc =>
+    rcases sub_u2 hs with ⟨-, -, rfl, -⟩ | ⟨-, -, -, rfl⟩
+    · exact absurd rfl (hc 6)
+    · rfl
+  | @bitField p o c qc w q d i mb bf j k hs hd hm hb _ _ hbit =>
+    rcases sub_u2 hs with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
+    simp only [OU2, obj, cs] at hd; cases hd
+    rcases i with _ | _ | i <;> simp [u2Comp] at hm <;> subst hm
+    · simp [u2C] at hb
+    · exact absurd hbit.1 (by decide)
+  | pad hs hd hu => rcases sub_u2 hs with ⟨-, -, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht; simp only [OU2, obj, cs] at hd; cases hd; cases hu
+  | @unionRepr p o c qc w q d mb j k hs hd _ _ _ _ hmem hnm hno =>
+    rcases sub_u2 hs with ⟨-, rfl, ht, -⟩ | ⟨-, -, ht, -⟩ <;> cases ht
+    simp only [OU2, obj, cs] at hd; cases hd
+    have : mb = u2C ∨ mb = u2Z := by simpa [u2Comp] using hmem
+    rcases this with rfl | rfl
+    · exact absurd ⟨4, by decide +kernel, by decide, by decide⟩ hno
+    · simp [u2Z] at hnm
+  | tail hs => cases hs
+
+/-! ### A flexible array member of a union's member -/
+
+def OWu : ObjType := obj (.mk (.composite 8) {} none)
+
+/-- The subobjects of `union W` in a 16-byte block: `g.a`'s elements are
+those within `struct G`'s 8 bytes, `g.a[0]` to `g.a[2]`, though the
+block has room past them (C17 6.7.2.1p18's replacement array fits in
+`g`; docs/design/C17-PROFILE.md, section 4.3). -/
+theorem sub_w {p o t q} (h : Sub OWu 16 p o t q) :
+    (p = [] ∧ o = 0 ∧ t = OWu.type) ∨ (p = [.member 8 0] ∧ o = 0 ∧ t = gTy) ∨
+    (p = [.member 8 1] ∧ o = 0 ∧ t = intTy) ∨ (p = [.member 8 0, .member 7 0] ∧ o = 0 ∧ t = intTy) ∨
+    (p = [.member 8 0, .member 7 1] ∧ o = 4 ∧ t = charTy) ∨
+    (p = [.member 8 0, .member 7 2] ∧ o = 5 ∧ t = gATy) ∨
+    (∃ i, i < 3 ∧ p = [.member 8 0, .member 7 2, .element i] ∧ o = 5 + i ∧ t = charTy) := by
+  induction h with
+  | self => exact .inl ⟨rfl, rfl, rfl⟩
+  | @member p o c qc w q d i mb _ hd hm hb ih =>
+    rcases ih with ⟨rfl, rfl, ht⟩ | ⟨rfl, rfl, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ |
+      ⟨_, -, -, -, ht⟩
+    · cases ht
+      simp only [OWu, obj, cs] at hd
+      cases hd
+      rcases i with _ | _ | i <;> simp [wComp] at hm <;> subst hm
+      · exact .inr (.inl ⟨rfl, rfl, rfl⟩)
+      · exact .inr (.inr (.inl ⟨rfl, rfl, rfl⟩))
+    · cases ht
+      simp only [OWu, obj, cs] at hd
+      cases hd
+      rcases i with _ | _ | _ | i <;> simp [gComp] at hm <;> subst hm
+      · exact .inr (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)))
+      · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩))))
+      · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, rfl⟩)))))
+    all_goals cases ht
+  | elem _ _ _ ih =>
+    rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ |
+      ⟨_, -, -, -, ht⟩ <;> cases ht
+  | famElem _ _ _ hl ih =>
+    rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨rfl, -, -⟩ |
+      ⟨_, -, -, -, ht⟩
+    all_goals first | cases ht | simp at hl
+  | famElemIn _ hd hp _ hsz _ hfit ihp ih =>
+    rcases ih with ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨-, -, ht⟩ | ⟨rfl, rfl, ht⟩ |
+      ⟨_, -, -, -, ht⟩
+    all_goals try cases ht
+    obtain ⟨rfl, h⟩ := List.append_inj' (hp.symm.trans
+      (show [SubobjectStep.member 8 0, .member 7 2] = [.member 8 0] ++ [.member 7 2] from rfl)) rfl
+    cases h
+    rcases ihp with ⟨h, -⟩ | ⟨-, rfl, ht⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, -, h, -⟩
+    all_goals try cases h
+    cases ht
+    simp only [OWu, obj, cs] at hd
+    cases hd
+    have h1 : OWu.size charTy.ty = some 1 := by decide +kernel
+    rw [h1] at hsz; cases hsz
+    refine .inr (.inr (.inr (.inr (.inr (.inr ⟨_, ?_, rfl, by omega, rfl⟩)))))
+    simp [gComp] at hfit
+    omega
+
+/-- `g.a[2]`, the last byte of `struct G`, is a subobject
+(`Sub.famElemIn`). -/
+theorem sub_w_ga2 : Sub OWu 16 [.member 8 0, .member 7 2, .element 2] 7 charTy {} :=
+  have hg : Sub OWu 16 [.member 8 0] 0 gTy {} :=
+    Sub.member (O := OWu) (n := 16) (p := []) (o := 0) (c := 8) (qc := {}) (w := none) (q := {}) (d := wComp)
+      (i := 0) (mb := wG) (Sub.self (O := OWu) (n := 16)) rfl rfl rfl
+  Sub.famElemIn (O := OWu) (n := 16) (p := [.member 8 0, .member 7 2]) (o := 5) (e := charTy) (qa := {})
+    (w := none) (q := {}) (i := 2) (sz := 1) (p' := [.member 8 0]) (c := 7) (j := 2) (o' := 0) (qc := {})
+    (w' := none) (q' := {}) (d := gComp) hg rfl rfl
+    (Sub.member (O := OWu) (n := 16) (p := [.member 8 0]) (o := 0) (c := 7) (qc := {}) (w := none) (q := {})
+      (d := gComp) (i := 2) (mb := gA) hg rfl rfl rfl)
+    (by decide +kernel) (by decide) (by decide)
+
+/-- `g.a[3]` is no subobject: it would be past `struct G`'s 8 bytes,
+though within the block's 16. -/
+theorem not_sub_w_ga3 {o t q} : ¬ Sub OWu 16 [.member 8 0, .member 7 2, .element 3] o t q := by
+  intro h
+  rcases sub_w h with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨i, hi, h, -⟩
+  all_goals simp at h
+  omega
 
 end VerifiedCC.C.SemTestsTyped

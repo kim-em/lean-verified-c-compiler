@@ -437,21 +437,28 @@ type has a size it is `[o, o + size)` from the `Sub` witness's offset
 `o`; for a flexible array member (an incomplete array type, which
 `objSize` does not size, 6.7.2.1p18) it runs from `o` to the end of the
 containing allocation, `n`, rounded down to whole elements, as `famElem`
-admits them. That extent is the object's storage; the bound of pointer
+admits them (for one deeper in a union, to the end of its structure,
+`famElemIn`). That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
 
-`famElem` admits the elements that fit in the block, when the
-incomplete array is the object itself or a member of it. For a flexible
+`famElem` admits the elements that fit in the block, and for an
+incomplete array deeper than a member of the object (a flexible array
+member of a structure that is a union's member) `famElemIn` admits
+those that also fit in that structure's own size. For a flexible
 array member this is more defined than 6.7.2.1p18: there the
 replacement array may not make the structure larger than the object, so
 `struct { long n; char a[]; }` in 9 bytes has an `a[0]` whose address
 may be formed but which may not be accessed, while here it is a stored,
 accessible element (GCC's layout of the member). A structure with a
 flexible array member that is a union's member (6.7.2.1p3 allows it) has
-no elements past its own size: a model choice, since a union's
+no elements past its own size (those within it are elements: the
+replacement array fits there): a model choice, since a union's
 representation leaf for a bit past an alternative would otherwise
 compete with the elements' qualifiers at every depth of unions; such a
-union is written through as through its other members. The leaf of a
+union is written through as through its other members. An unnamed
+bit-field is no alternative of a union for its representation leaves:
+it holds no value (6.7.2.1p12), so `union { const unsigned c; unsigned
+:0; }` is `const` at every bit of `c`. The leaf of a
 byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
 the reserved byte of section 4.5's zero-size VLA. So every bit of the
 type's own bytes has a leaf, and so does every bit of each whole
