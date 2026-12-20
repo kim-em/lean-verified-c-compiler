@@ -1956,8 +1956,9 @@ reviewed differences.
   (section 2.3), inserted under today's condition: a final `-nostdlib`
   link that contains C compiled in the invocation or discovered unit
   records, so that an assembly-only link with its own `_start` gets no
-  second one. B5b also owns the `-g` change: today `verifiedUnhonoured`
-  (Driver/Build.lean) refuses `-g` for a C input, so B5b makes the
+  second one. B5b also owns the `-g` change: `verifiedUnhonoured`
+  (Driver/Build.lean) accepts `-g` (levels 1 and 2) for x86-64 C input
+  since M11 D1b3a, with line rows from the x86-64 emitter; B5b makes the
   AArch64 target honour it with the debug information B4 supplies, and
   the unwinding gate compiles ordinary C input under `-g`.
 - **B6.** The AArch64 theorems proved (refinement, no unexpected stuck

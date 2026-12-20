@@ -1293,7 +1293,7 @@ separate links*). The harness runs it again from the records alone
 build compiled it at, read from the recorded compiles (with `CFLAGS`
 unset, Autoconf gives a compiler that defines `__GNUC__`, as lean-cc
 does, `-O2`, with `-g` too where the compiler accepts it, which lean-cc
-does not; CMake's and Meson's builds here are at `-O0`). The
+does since M11 D1b3a; CMake's and Meson's builds here are at `-O0`). The
 projects are linked with
 `-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
 host whose gcc does not default to PIE.
@@ -1303,15 +1303,12 @@ cross compiling" compiles, links and runs a program that calls
 `fopen ("conftest.out", "w")`, whose string literals are in the slice
 since the string-literal expressions PR (if it fails, the failure is
 reported and the rest is checked on a cross build,
-`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`). One tool
-default needs what the backend does not have yet. The default is tried
-first: Meson's setup with its defaults must succeed, its build must
-succeed or fail on exactly the expected refusals, and the workaround
-tree is always set up, built and tested too:
-
-| Tool | Default that fails | Why | Workaround | Until |
-|---|---|---|---|---|
-| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information, and the driver refuses `-g` | `-Ddebug=false` | `-g`'s line tables, which milestone 14 takes from milestone 11's debug-information work (PLAN.md, milestone 14, *unwind information*) |
+`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`). Meson's
+setup and build with its defaults must succeed: its default `debug`
+build type passes `-g` (and `b_staticpic`'s `-fPIC`), which lean-cc
+carries out since M11 D1b3a (line rows; PLAN.md's milestone 14
+line-table exit), and the `-Ddebug=false` tree, the workaround before
+it, is set up, built and tested too.
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler
@@ -1383,8 +1380,10 @@ lean-cc invocation; and every object must carry lean-cc's local `__vcc_`
 symbols. So a gcc object (even with `-fno-ident`), a copied object, a link
 to a gcc object, or an executable no recorded invocation made, fails. The
 negative configure-time probes (`mini_no_such_function`) must compile and
-be refused by the linker, not the compiler. Meson's default build, if it
-fails, must fail exactly on its `-g` refusals. Every source tree a build
+be refused by the linker, not the compiler. Meson's default build must
+succeed, with `-g` in every recorded compile and the debug setting in
+each object's unit record (since M11 D1b3a; before it, a failure on
+exactly its `-g` refusals was accepted). Every source tree a build
 uses is a private copy made with `cp -RL` that must contain no symbolic
 link, and nothing is written through the cache: each real project's
 cached record is first copied to a private snapshot, which is verified

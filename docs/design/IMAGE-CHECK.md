@@ -497,7 +497,7 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
+**Accepted configurations.** `compileProgram path tag prof cm hidden lvl lines p`
 takes the tag, the semantic profile, the code model `cm`, the third
 field of `Compile.Opts`, which the driver derives from the recorded PIE
 and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
@@ -505,7 +505,9 @@ level above 0, else `pic` at a PIC level above 0, else `nonPic`; so
 `pie = 0, pic = 2` is `.pic`, with its local aliases), and (since #424,
 after the reviewed baseline) the optimisation level `lvl`, its fifth
 field `optLevel` (the fourth, `hiddenDefault`, is `hidden`, `false` for a
-frozen compile and its replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+frozen compile and its replay; the sixth, `debugLines`, is `lines`, set
+from the debug level since D1b3a, `false` for a frozen compile and its
+replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,
@@ -766,7 +768,8 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
 which is what the theorem takes and what `compileProgram` uses. Since
 #424 the optimisation level is a field of `Compile.Opts`, and so part
-of the identity (AST record version 4, `Driver.AstRecord.identity`); at
+of the identity (AST record version 4; version 5, D1b3a, adds
+`debugLines`; `Driver.AstRecord.identity`); at
 the reviewed baseline (version 1) it was provenance, as it did not
 change what `compileProgram` did then. The other recorded driver
 settings (the raw PIE and PIC levels beyond the code model they select:

@@ -6296,7 +6296,8 @@ if area debug; then
 # --- lean-cc -g (tests/debug/run.sh, M11 D1b3a): the levels and DWARF
 #     versions against gcc's, the -g modifiers' verdicts and the absence
 #     of what the negative ones turn off, -fdebug-prefix-map= at -g, the
-#     records' debug setting replayed and refused when changed, glibc's
+#     records' debug setting replayed and refused when switched on or
+#     off, the entry points without rows refusing -g, glibc's
 #     backtrace() and gdb (a breakpoint by line, bt with file and line;
 #     skipped without gdb, failed under CI). Its last line is its
 #     trailer, "debug: N results" (sub_harness).

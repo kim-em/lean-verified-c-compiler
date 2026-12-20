@@ -110,7 +110,11 @@ and its theorem inputs with the record's `identity`.
 **Determinism.** The same successful invocation, in the same directory, on the same
 files, with the same `lean-cc` and the same preprocessing environment,
 writes byte-identical objects and records (`tests/driver/ast-record.sh`
-checks this). The preprocessing environment includes the environment
+checks this). At a debug level above 0 the same directory includes the
+same `PWD`: GNU `as` writes it as the compilation directory
+(`DW_AT_comp_dir`), so another spelling of the same directory gives
+another object, until D1b3b controls that name (docs/design/HARDENING.md).
+The preprocessing environment includes the environment
 variables the preprocessor reads (`CPATH`, `C_INCLUDE_PATH`), the time
 of translation and the local time zone rules (`TZ`, `TZDIR`) where the
 unit uses `__DATE__` or `__TIME__` (C17 6.10.8.1), which
@@ -165,8 +169,8 @@ DWARF version none). The
 record holds the PIE and PIC levels themselves (`config.codegen.pie`,
 `config.codegen.pic`); the identity holds only the code model they
 select (`CUnit.codeModelOf`), so the `-fpie` and `-fPIE` records of one
-unit document, tag, profile, effective visibility and level have one
-identity, as do its `-fpic` and `-fPIC` records (`"pic"`). The
+unit document, tag, profile, effective visibility, level and line rows
+have one identity, as do its `-fpic` and `-fPIC` records (`"pic"`). The
 profile is rendered in its canonical form whatever the order of the
 record's members: today one profile per edition,
 `{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"}`
@@ -183,7 +187,7 @@ would have the identity of another. Equivalently, a
 consumer can decode the record's `unit.document` and compare it with its
 own program structurally. For example, a unit tagged `t`
 at PIE and PIC levels 0 under C17, compiled with the default
-visibility at `O0`, whose document is `D` has the identity
+visibility at `O0` without `-g`, whose document is `D` has the identity
 `{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"},"codeModel":"nonPic","hiddenDefault":false,"optLevel":"O0","debugLines":false}}`
 (with `D` escaped as a JSON string), and the same unit compiled under
 `-std=c99` has `"std":"c99"` in its place.
@@ -732,8 +736,9 @@ then runs the image check on exactly that list. `ImageCert.check` gives
 the list as `LinkedFrom` takes it, each program with its record's tag
 and code model (the PIE level's: `.nonPic` at 0, `.pie` at 1 and 2), its
 optimisation level (the note's, which the replay compiled at), the
-default visibility of a frozen compile (`hiddenDefault := false`) and
-its profile (`Compile.Opts`): the interface a consumer's handoff uses.
+default visibility of a frozen compile (`hiddenDefault := false`), no
+line rows (`debugLines := false`, a frozen compile having no debug
+setting) and its profile (`Compile.Opts`): the interface a consumer's handoff uses.
 `--certificate=` and `--ast-record=` check an image's own units: with
 `--unit`, `--c-unit`, `--loader-only` or `--emit-unit` they are refused.
 
@@ -777,12 +782,13 @@ returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
 `(({ unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf pie pic,
-hiddenDefault := hidden, optLevel := lvl } : Opts), q)`, where `q` is
+hiddenDefault := hidden, optLevel := lvl, debugLines := dl } : Opts), q)`, where `q` is
 the AST that `unit.document` encodes, `tag` is `config.unitTag.tag`,
 `prof` is the profile `config.profile` names (`C.Profile.ofStd` of its
 `std`), `pie` is `config.codegen.pie`, `pic` is `config.codegen.pic`,
-`hidden` is whether `config.codegen.visibility` is `"hidden"`, and `lvl`
-is the level `config.codegen.optLevel` names (the identity's).
+`hidden` is whether `config.codegen.visibility` is `"hidden"`, `lvl`
+is the level `config.codegen.optLevel` names (the identity's), and `dl`
+is whether `config.codegen.debugLevel` is above 0.
 
 ### The guarantees
 

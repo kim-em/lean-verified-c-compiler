@@ -4292,6 +4292,22 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : V
     { s with note := { s.note with std := "gnu99" }, opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
   | some (.ok _) => true | _ => false)
 #guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with | some (.ok _) => true | _ => false)
+-- The debug settings (D1b3a): the note's, the code generation's and the
+-- line rows agree, and the pair is one `debugOf` reads back (level 0 at
+-- version 0, or level 1 or 2 at 2 to 5); level 2 at DWARF 4 is written.
+def withDbg (s : Driver.AstRecord.Source) (l v : Nat) (lines : Bool) : Driver.AstRecord.Source :=
+  { s with note := { s.note with debugLevel := l, dwarfVersion := v },
+           codegen := { s.codegen with debugLevel := l, dwarfVersion := if v == 0 then none else some v },
+           opts := { s.opts with debugLines := lines } }
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 4 true)) with | some (.ok _) => true | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 3 5 true)) with
+  | some (.error e) => e == "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 6 true)) with
+  | some (.error e) => e == "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withDbg s 2 4 false)) with
+  | some (.error e) => e == "the unit's line rows are not the ones of its debug level" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { withDbg s 2 4 true with note := { s.note with debugLevel := 1, dwarfVersion := 4 } }) with
+  | some (.error e) => e == "the unit record's debug settings are not the ones of its code-generation settings" | _ => false)
 -- `.pie` at level 0 is refused too.
 #guard (match (recSource .pie 0).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)

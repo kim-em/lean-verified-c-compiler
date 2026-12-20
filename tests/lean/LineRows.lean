@@ -12,7 +12,8 @@ import VerifiedCC.Compile.Pipeline
 # `vcc-line-rows`: one C unit's assembly with its line rows
 
 Milestone 11, D1b2 (docs/design/HARDENING.md, *D: debug information*).
-`lean-cc -S -g` prints the same assembly (D1b3a); this test tool
+`lean-cc -S -g` prints the same assembly before the unit note, which
+the driver appends (D1b3a); this test tool
 compiles with line rows (`Compile.Opts.debugLines`) and also without, so
 that it can check that the rows change nothing else, and the rows can
 be assembled and their decoded line table compared with GCC's

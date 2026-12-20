@@ -33,8 +33,9 @@ frontend takes, `Driver.frontendOptions`), the code model (the PIE and
 PIC levels), the optimisation level, whether the compile was under
 `-fvisibility=hidden`, whether it was under `-fstack-clash-protection`
 (which the replay re-checks the dynamic-allocation gate under,
-`CUnit.dynAllocGate`), the debug level and DWARF version (the line
-rows the assembly carries depend on them), the include-path variables (`CPATH`,
+`CUnit.dynAllocGate`), the debug level and DWARF version (whether
+the level is above 0 decides whether the assembly carries line rows;
+the version is an assembler option), the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
@@ -118,7 +119,9 @@ structure Record where
   /-- The compile's effective debug level (`Codegen.debugLevel`: 0, 1 or
   2; level 3 is refused), which the replay compiles at again: above 0
   the unit's assembly carries line rows (`Compile.Opts.debugLines`), so
-  a unit replayed at another level prints other assembly. -/
+  a unit with code replayed at level 0 instead of above it, or the
+  reverse, prints other assembly; levels 1 and 2 print the same, and a
+  unit without code prints the same at every level. -/
   debugLevel : Nat := 0
   /-- The DWARF version the unit's object was assembled with
   (`Codegen.dwarfVersionOf`: `-gdwarf-N`'s, else 5), at a debug level

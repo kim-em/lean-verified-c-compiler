@@ -653,7 +653,7 @@ code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`, and `-g`, `-g1`, `-g2`, `-ggdb`, `-ggdb1`, `-ggdb2`, `-gdwarf`, `-gdwarf-2` to `-gdwarf-5` (line rows and their file table, *Line tables*); the negative `-g` modifiers, and the positive ones at level 0; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` at debug level 0 (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g3`, `-ggdb3` (macro information); at a debug level above 0, a positive `-g` modifier (`-gcolumn-info`, `-gz`, …; *Code generation*) and `-fdebug-prefix-map=` (the line table's names are not mapped yet: docs/design/HARDENING.md, D1b3b); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`, and `-g`, `-g1`, `-g2`, `-ggdb`, `-ggdb1`, `-ggdb2`, `-gdwarf`, `-gdwarf-2` to `-gdwarf-5` (line rows and their file table, *Line tables*); the negative `-g` modifiers, and the positive ones at level 0; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` at debug level 0 (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g3`, `-ggdb3` (macro information); at a debug level above 0, a positive `-g` modifier (`-gcolumn-info`, `-gz`, …; *Code generation*) and `-fdebug-prefix-map=` (the line table's names are not mapped yet: docs/design/HARDENING.md, D1b3b), both in C code generation (`-fsyntax-only` takes them); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -862,7 +862,8 @@ assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
 elaborates the source afresh and prints its assembly, which is the text an
 earlier compile wrote before its unit note whenever both compile the same
 post-intake unit with the same `Compile.Opts` (its profile, code model,
-optimisation level, visibility and unit tag; other units or models can happen to give the same text, such as an
+optimisation level, visibility, line rows and unit tag; `--emit-c-unit`
+takes no `-g`, so it reproduces only a compile without line rows; other units or models can happen to give the same text, such as an
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles
@@ -1438,15 +1439,21 @@ generation*; `-g3` is refused) the verified backend writes line rows
 function's presumed source positions (`Compile.Opts.debugLines`, set
 from the level by every compile and replay; docs/design/HARDENING.md,
 *D: debug information*), and the unit is assembled with `--gdwarf-N`
-(`-Wa,--gdwarf-5` by default) so that GNU `as` writes `.debug_line`,
-`.debug_info` and their companions in that DWARF version. That is
+(`-Wa,--gdwarf-5` by default). For a unit with code, GNU `as` then
+writes `.debug_line` and `.debug_info` (with `.debug_abbrev`,
+`.debug_aranges` and string sections); the compilation unit's header
+and the line program's carry that DWARF version (`.debug_aranges`
+keeps its own, 2). A unit without code (declarations or data alone)
+has no rows and no debug section. That is
 enough for a debugger to set a breakpoint by line and for a backtrace
 to name file and line through compiled frames (tests/debug/run.sh,
 with `gdb`). There are no
 variable locations, types or scopes yet (`-g1`'s and `-g2`'s output is
 the same; HARDENING, D2). The level and the version are recorded in
 the unit note and the AST record, and a checked link or `--check-image`
-replays the unit with them. The DWARF version is not read back from
+replays the unit with them (the replayed assembly differs only between
+level 0 and a level above it; the AST record's check compares the
+level and version with the note's). The DWARF version is not read back from
 the object yet, nor is the compilation directory controlled; the names
 in the file table are the presumed names as given (HARDENING, D1b3b).
 The test tool `vcc-line-rows` (tests/lean/LineRows.lean,
@@ -2202,7 +2209,8 @@ only logical names, *Frozen units*), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
 No prefix map rewrites them: `-ffile-prefix-map=` is refused when
 compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
-debug paths: it is refused for C at a debug level above 0 until the line
+debug paths: it is refused for C code generation (not `-fsyntax-only`,
+which emits nothing) at a debug level above 0 until the line
 table's names are mapped (docs/design/HARDENING.md, D1b3b), and at level
 0 none are emitted; the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
@@ -2378,7 +2386,7 @@ then runs it (`execute`), or prints it for `-###`.
 |---|---|
 | compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file | the driver, for compiled C, and for every unit when several share the file (`shareDepFiles`, assembly with preprocessing among them, each writing a scratch file); shown by `-###` as `"lean-cc" "-copy" SCRATCH... FILE` |
-| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
+| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot`, and, for C compiled at a debug level above 0, `-Wa,--gdwarf-N` (`Build.debugAsmArgs`, *Line tables*) |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |

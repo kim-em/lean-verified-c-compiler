@@ -239,7 +239,8 @@ else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
 # The debug settings (version 5, D1b3a): a -g -gdwarf-4 record names
 # level 2 at DWARF 4 and an identity with line rows (debugLines), and
 # checks; its level edited to 0 is refused by the replayed assembly (the
-# rows), its version edited by the object's note, and a level 3 or a
+# rows), its level edited to 1 (the same assembly) and its version edited
+# by the object's note, and a level 3 or a
 # version at level 0 as not a debug setting.
 dbgrec() {  # IN OUT PYTHON-EDIT: IN's record with r edited
   py 'import json, sys; r = json.load(open(sys.argv[1])); c = r["config"]["codegen"]; exec(sys.argv[3]); json.dump(r, open(sys.argv[2], "w"))' "$@"
@@ -249,6 +250,8 @@ if "$cc" -g -gdwarf-4 -c lvs.c -o lvg.o -fvcc-ast-record=lvg.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=lvg.rec lvg.o > k.log 2>&1 && has "matches lvg.o" < k.log \
    && dbgrec lvg.rec lvg0.rec 'c["debugLevel"] = 0; c["dwarfVersion"] = 0' \
    && ! "$cc" --check-ast-record=lvg0.rec lvg.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && dbgrec lvg.rec lvgl.rec 'c["debugLevel"] = 1' \
+   && ! "$cc" --check-ast-record=lvgl.rec lvg.o > k.log 2>&1 && has "debug setting" < k.log \
    && dbgrec lvg.rec lvgv.rec 'c["dwarfVersion"] = 5' \
    && ! "$cc" --check-ast-record=lvgv.rec lvg.o > k.log 2>&1 && has "debug setting" < k.log \
    && dbgrec lvg.rec lvg3.rec 'c["debugLevel"] = 3' \

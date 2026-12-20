@@ -229,6 +229,11 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit record's debug settings are not the ones of its code-generation settings"
   unless s.opts.debugLines == s.codegen.debugLines do
     throw "the unit's line rows are not the ones of its debug level"
+  -- And a pair `debugOf` reads back: level 0 with version 0, or level 1
+  -- or 2 with a version from 2 to 5.
+  unless (s.note.debugLevel == 0 && s.note.dwarfVersion == 0) ||
+      ((s.note.debugLevel == 1 || s.note.debugLevel == 2) && 2 ≤ s.note.dwarfVersion && s.note.dwarfVersion ≤ 5) do
+    throw "the unit's debug settings are not level 0, or level 1 or 2 with a DWARF version from 2 to 5"
   -- The profile's edition is the one the note's dialect selects, as the
   -- check asks (`checkWith`).
   unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
