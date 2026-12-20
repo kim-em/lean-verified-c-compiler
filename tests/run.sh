@@ -4253,6 +4253,13 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
+# refused at the va_copy itself, line 11, not only at the va_end that
+# pairs it. From the loop's run.
+f="$root/tests/intake/reject/va-copy-env.c"; e="$out/reject-va-copy-env.c.err"
+if [ -f "$e" ] && grep -F -- "$f:11:" "$e" | has -F -- "the varargs builtins are outside the slice [slice.expr]"; then
+  pass "intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)"
+else fail "intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' "$e" 2>/dev/null | head -3)"; fi
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).

@@ -474,9 +474,11 @@ inductive ArgView where
 
 /-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
 by address: the slot holds an argument that the call from unit `unit`
-passed with the promoted type `ty`, and it is the next argument when the
-`va_list`'s `gp_offset` is `gp`, its `fp_offset` `fp` and its
-`overflow_arg_area` the address `overflow`: none unless that area is in a
+passed with the promoted type `ty`, and it is the next argument in the
+call's order when the `va_list`'s `gp_offset` is `gp`, its `fp_offset`
+`fp` and its `overflow_arg_area` the address `overflow` (a `va_arg`
+compares only its own bank's offset and `overflow_arg_area`,
+docs/C-SEMANTICS.md, c17-165): none unless that area is in a
 live shared block with a revealed address, so a private overflow area's
 placement is not in the view. -/
 structure VaSlotView where

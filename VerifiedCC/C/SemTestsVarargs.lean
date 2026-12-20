@@ -1261,8 +1261,9 @@ fixtures' shape, reads an argument of an agreeing type** (an SSE one is
 excluded by `hns`; `va_arg_sse_reads_slot` is its counterpart): from
 the register save area at `gp_offset` while the registers last, or from
 the overflow area at `overflow_arg_area` (rounded up to 16 for a 16-byte
-type), a slot that holds the next argument in the call's order (its
-cursor is the `va_list`'s, `Mem.vaSlots`) whose type `VaArgOK` allows
+type), a slot whose recorded INTEGER offset and overflow cursor are the
+`va_list`'s (`Mem.vaSlots`; its recorded `fp_offset` is left free, as
+c17-165 reads the banks in their own orders) whose type `VaArgOK` allows
 (C11 7.16.1.1p2). The tests below use it to show the undefined
 cases have no step. -/
 theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o : Nat)
@@ -2655,5 +2656,33 @@ theorem va_arg_double_cutoff :
     (by decide) (.blk rfl)
     (loadF_of l15 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
     (.inr ⟨_, rfl, by decide⟩) rfl rfl rfl
+
+/-- Both banks used up, and the `long` 7 at the start of the overflow
+area. -/
+def mOL : Mem :=
+  base.vaInstall 1 2 (match vaLayout T 48 176 0 [arg longTy 7] with | some (l, _) => l | none => [])
+
+theorem mOL_slot : mOL.vaSlots 2 0 = some (0, longTy.ty, 48, 176, 2, 0) := rfl
+
+theorem not_ok_long_double (v : Val) : ¬ VaArgOK L 0 longTy.ty 0 dTy.ty v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨-, h₂⟩ | ⟨-, h₂⟩ <;> cases h₂
+  · cases h₁
+  · cases h₁
+
+/-- **`va_arg(ap, double)` of an INTEGER argument in the overflow area is
+undefined** (C11 7.16.1.1p2): the slot's 8 bytes load as a `double`, but
+the type check against the recorded `long` fails. -/
+theorem va_arg_double_of_long_ovf_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red X (argR dTy ap) (apF 48 176 0 mOL) r' m' := by
+  intro h
+  obtain ⟨c, bq, oq, m₂, v, u, t', sg, hc, hl | hl, hs, hok⟩ :=
+    va_arg_sse_reads_slot 176 0 (apF_get) not_env h
+  · exact absurd hl.1 (by decide)
+  · obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    cases hs
+    exact not_ok_long_double v hok
 
 end VerifiedCC.C.SemTestsVarargs

@@ -630,7 +630,8 @@ rule*), apart from the character read below:
     C17 where the type has no non-value representation, and kept out by
     the driver's `profile.atomics` and by `slice.atomic`, the
     `*expected` case being #504's, *Atomics*);
-  * `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`, `Mem.Load`): of the
+  * `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`, `Red.vaArgSse`,
+    `Red.vaArgSseOvf`, `Mem.Load`): of the
     `va_list` structure, whose fields are wider than a byte, and of an
     argument slot of the units' calls, which the call wrote (no
     character type is a promoted type, 7.16.1.1p2). A slot in the
@@ -6447,7 +6448,9 @@ apart from its representation:
   (`layout_double_stack`); the two banks are taken apart. A `long
   double` (the slice's policy, `noAbiTy`), a complex type, a structure
   or union, or C23's `nullptr_t` has no class here, and a call passing
-  one is outside the domain (`VaCallOut`). An argument that does not fit in the
+  one, once its named parameters are bound, is outside the domain
+  (`VaCallOut`; a trailing `nullptr_t`, `f(1, nullptr)`; a named one that
+  cannot be bound fails before the layout, *Known imprecisions*). An argument that does not fit in the
   registers left goes to memory and does not use them up, so a later
   one-eightbyte argument still takes the last register (§3.2.3:
   "If there are no registers available for any eightbyte of an argument,
@@ -6597,7 +6600,9 @@ activation has none.
   layout produces (a hand-written `gp_offset` 44 differs). The value is a load at `T` (`va_arg_first`,
   `va_arg_overflow`, `va_arg_overflow_int128`, `va_arg_double_reg`,
   `va_arg_double_ovf`). <a id="c17-47"></a>*More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
-  * the slot read holds no argument: reading past the last argument
+  * the slot read, in an area the units own, holds no argument (an
+    environment-owned one is read as bytes, `VaEnvArea`, c17-55):
+    reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
   * the slot read, in an area the units own (an environment-owned area
@@ -6723,7 +6728,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned; for an SSE `va_arg` those of `fp_offset`, `VaListGetFp`), after which `va_copy` steps (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, another definition) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
+  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (it asks `gp_offset`, c17-167; an SSE `va_arg` asks `fp_offset`'s four bytes instead, `VaListGetFp`, and a usable path to its argument) (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, another definition) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -6734,7 +6739,8 @@ activation has none.
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
   (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
   only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without loading a field. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  24 bytes without interpreting the fields (in two loads, neither asking
+  a determinate `gp_offset`). <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -6833,7 +6839,7 @@ the case as unreachable, and some forbid more, as said:
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
-  holds (`VaListGet`), not how it got there. A copy does not carry the
+  holds (`VaListGet`, or `VaListGetFp` for an SSE `va_arg`), not how it got there. A copy does not carry the
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
   (neither pointer with provenance) is one for `va_copy`, which asks no
@@ -6891,7 +6897,9 @@ the case as unreachable, and some forbid more, as said:
   the structures for their arguments. `float` and `double`, of the SSE
   class, are laid out (*Two views of the arguments*). A call to a
   variadic definition of the units with an argument, named or variadic,
-  that has no layout is outside the domain, not undefined (`VaCallOut`,
+  that has no layout is outside the domain, not undefined, once the named
+  parameters are bound (`VaCallOut`, whose binding premise a named
+  `nullptr_t` fails, *Known imprecisions*;
   excluded from `Step.callUB` as `FltCallOut` is;
   `call_va_long_double_out`): the callee may never read it. So is one
   with a C23 `nullptr_t` variadic argument (`f(1, nullptr)`,
@@ -6924,7 +6932,8 @@ the case as unreachable, and some forbid more, as said:
   memory's, and the environment's writes to an area do not change it.
   The shared view projects it by address (`SharedView.vaSlot`: the
   passing unit, the promoted type, and the cursor at which the
-  slot is next: the `gp_offset`, the `fp_offset`, and the `overflow_arg_area` cursor as
+  slot is next in the call's order (a `va_arg` compares only its own
+  bank's offset and `overflow_arg_area`, c17-165): the `gp_offset`, the `fp_offset`, and the `overflow_arg_area` cursor as
   an address, the overflow block's base plus the recorded offset, which
   is `none` unless that block is live, shared and has an address,
   `Mem.shBlock?`), for a slot starting inside a live shared object, with the
@@ -9346,7 +9355,8 @@ every private block, is not this projection. `AsmContract.pre` keeps
   within it): the
   variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
   passing unit, the promoted type, and the cursor at which the
-  slot is next: the `gp_offset`, the `fp_offset`, and the `overflow_arg_area` cursor as
+  slot is next in the call's order (a `va_arg` compares only its own
+  bank's offset and `overflow_arg_area`, c17-165): the `gp_offset`, the `fp_offset`, and the `overflow_arg_area` cursor as
   an address, the overflow block's base plus the recorded offset, which
   is `none` unless that block is live, shared and has an address,
   `Mem.shBlock?`) and the live `va_list` structures (`SharedView.vaLive`,

@@ -2208,7 +2208,8 @@ format has no rule). -/
   argument of its class (`Mem.vaSlots`: an argument whose recorded
   cursor is the `va_list`'s `gp_offset` and `overflow_arg_area`,
   `VaCursor`; `fp_offset` is not compared, so an `int` stays readable
-  after a later `double` was read): reading past the
+  after a later `double` was read from a vector register, though not
+  after one read from the overflow area moved the shared cursor): reading past the
   last argument is undefined (7.16.1.1p2: "if there is no actual next
   argument"), and so is reading a later one, as a one-eightbyte `T` can
   in a register while the next argument, a 16-byte one, is on the stack
