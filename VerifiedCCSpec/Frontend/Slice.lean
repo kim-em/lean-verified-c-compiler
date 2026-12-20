@@ -225,9 +225,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
   may be of a floating type: its elements are initialised by stores at
   their offsets (an automatic initialisation through an array of arrays
-  is refused for every element type, `rowsOnPath`), and a structure
-  assignment copies them whole (`copyTyOk`), but no expression reaches
-  one element (that takes a pointer to a floating type). `check`, the intake of the
+  is refused for every element type, `rowsOnPath`), but no expression
+  reaches one element (that takes a pointer to a floating type); a
+  structure assignment copies them whole whatever the flag (`copyTyOk`,
+  since #949). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 

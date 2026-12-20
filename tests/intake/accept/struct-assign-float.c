@@ -2,19 +2,21 @@
    structures with float and double members, at any depth and in arrays,
    none with a padding byte: a vertex of a three-float array and three
    floats, a vertex of six ints, a flag and a float, a record of a double,
-   two vertices and a long, and structures of one float and of three, of
-   4 and 12 bytes; copied between globals, locals, array elements and
-   through pointers. Each copy keeps the object representation (C17
-   6.2.6.1p4), read through character views of the structures, a negative
-   zero and a NaN included, and the values compare equal exactly
-   (original work, Apache-2.0). */
+   two vertices, a two-double array and a long, and structures of one
+   float and of three, of 4 and 12 bytes; copied between globals, locals,
+   array elements and through pointers. Each copy is checked to keep the
+   object's bytes, read through character views of the structures (the
+   pinned profile's byte copy, docs/PROFILE.md; C17 6.2.6.1p4 lets the
+   bytes be read so), a negative zero and a quiet NaN of a nondefault
+   payload included; the numeric members compare equal to the values
+   stored, and the NaN unequal to itself (original work, Apache-2.0). */
 int putchar(int c);
 
 typedef float vec3_t[3];
 struct pt { float x, y, z; };
 struct vert { vec3_t pos; struct pt p; };
 struct fvert { int v[6]; int flags; float reserved; };
-struct rec { double w; struct vert v[2]; long n; };
+struct rec { double w; struct vert v[2]; double dv[2]; long n; };
 struct one { float f; };
 
 struct vert g[4];
@@ -35,35 +37,42 @@ static void copy(struct vert *out, struct vert *in) { *out = *in; }
 int main(void) {
   struct vert v, w;
   struct vert zv = { { 0.5f, -2.0f, 3.25f }, { 0.0f, 0.0f, 0.0f } };
+  unsigned char *q;
   float zero = 0.0f;
   int i;
   v = zv;
-  v.p.x = 1.5f; v.p.y = -zero; v.p.z = zero / zero;
+  putchar(same((unsigned char *)&v, (unsigned char *)&zv, (int)sizeof v) ? 'a' : '?');
+  v.p.x = 1.5f; v.p.y = -zero;
+  /* p.z, at byte 20: the quiet NaN 0x7fc00001, not the default 0xffc00000 */
+  q = (unsigned char *)&v;
+  q[20] = 0x01; q[21] = 0x00; q[22] = 0xc0; q[23] = 0x7f;
   g[0] = v;
   for (i = 1; i < 4; i++) g[i] = g[i - 1];
   copy(&w, &g[3]);
-  putchar(same((unsigned char *)&w, (unsigned char *)&v, (int)sizeof v) ? 'a' : '?');
-  putchar(w.p.x == 1.5f ? 'b' : '?');
-  putchar(w.p.y == 0.0f && 1.0f / w.p.y < 0.0f ? 'c' : '?');
-  putchar(w.p.z != w.p.z ? 'd' : '?');
+  putchar(same((unsigned char *)&w, (unsigned char *)&v, (int)sizeof v) ? 'b' : '?');
+  putchar(w.pos[0] == 0.5f && w.pos[1] == -2.0f && w.pos[2] == 3.25f ? 'c' : '?');
+  putchar(w.p.x == 1.5f ? 'd' : '?');
+  putchar(w.p.y == 0.0f && 1.0f / w.p.y < 0.0f ? 'e' : '?');
+  putchar(w.p.z != w.p.z ? 'f' : '?');
   putchar('\n');
   fv[0].v[5] = 7; fv[0].flags = 3; fv[0].reserved = 2.375f;
   fv[2] = fv[0];
-  putchar(same((unsigned char *)&fv[2], (unsigned char *)&fv[0], (int)sizeof fv[0]) ? 'e' : '?');
-  putchar(fv[2].v[5] == 7 && fv[2].flags == 3 && fv[2].reserved == 2.375f ? 'f' : '?');
+  putchar(same((unsigned char *)&fv[2], (unsigned char *)&fv[0], (int)sizeof fv[0]) ? 'g' : '?');
+  putchar(fv[2].v[5] == 7 && fv[2].flags == 3 && fv[2].reserved == 2.375f ? 'h' : '?');
   putchar('\n');
-  ra.w = 0.1875; ra.v[1] = w; ra.n = 42;
+  ra.w = 0.1875; ra.v[0] = zv; ra.v[1] = w; ra.dv[0] = -6.5; ra.dv[1] = 1e300; ra.n = 42;
   rb = ra;
-  putchar(same((unsigned char *)&rb, (unsigned char *)&ra, (int)sizeof ra) ? 'g' : '?');
+  putchar(same((unsigned char *)&rb, (unsigned char *)&ra, (int)sizeof ra) ? 'i' : '?');
   ra.v[1].p.x = 9.0f;
-  putchar(rb.w == 0.1875 && rb.v[1].p.x == 1.5f && rb.n == 42 ? 'h' : '?');
+  putchar(rb.w == 0.1875 && rb.v[0].pos[2] == 3.25f && rb.v[1].p.x == 1.5f ? 'j' : '?');
+  putchar(rb.dv[0] == -6.5 && rb.dv[1] == 1e300 && rb.n == 42 ? 'k' : '?');
   putchar('\n');
   o1.f = -0.75f;
   o2 = o1;
   t1.x = 1.0f; t1.y = 2.5f; t1.z = -4.0f;
   t2 = t1;
-  putchar(same((unsigned char *)&o2, (unsigned char *)&o1, (int)sizeof o1) && o2.f == -0.75f ? 'i' : '?');
-  putchar(same((unsigned char *)&t2, (unsigned char *)&t1, (int)sizeof t1) && t2.z == -4.0f && t2.y == 2.5f ? 'j' : '?');
+  putchar(same((unsigned char *)&o2, (unsigned char *)&o1, (int)sizeof o1) && o2.f == -0.75f ? 'l' : '?');
+  putchar(same((unsigned char *)&t2, (unsigned char *)&t1, (int)sizeof t1) && t2.z == -4.0f && t2.y == 2.5f ? 'm' : '?');
   putchar('\n');
   return 0;
 }

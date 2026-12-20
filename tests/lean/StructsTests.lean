@@ -1173,6 +1173,10 @@ or `none` if elaboration failed. -/
 def idsF? (src : String) : Option (List String) :=
   (elab? src).map fun p => (Slice.checkAt true p).toList.map (·.id)
 
+/-- The refusals without the floats slice (`Slice.checkAt false`). -/
+def idsNF? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (Slice.checkAt false p).toList.map (·.id)
+
 /-- From source: a structure assignment is admitted where its value is
 discarded, of a structure of no padding byte whose members are integers,
 pointers, `float`, `double`, arrays and such structures (here nested two deep); it is
@@ -1208,7 +1212,7 @@ theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct s { double a[2]; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
+  run_tac expectEq (idsNF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; void f(void) { x = y; }") (some [])
   run_tac expectEq (ids? "struct s { int a; } x, y, z; void f(void) { x = y = z; }") (some ["slice.type", "slice.expr"])
@@ -1258,13 +1262,29 @@ theorem agg_assign_placed : True := by
 (docs/C-SEMANTICS.md; `VerifiedCC/C/SemTestsLostFragAgg.lean` pins their
 semantics): a copy out of a union's structure member over a pointer
 member, made before and after the pointee's lifetime ends, is admitted
-until #267's C2 lands, with a `double` or `float` member too. -/
+until #267's C2 lands, with a `double` or `float` member too (copied
+before and after the death; the intake alone: the semantics of the
+floating load is `SemTestsLostFrag`'s `float_dead` and `double_dead`). -/
 theorem agg_frag_intake : True := by
   run_tac expectEq (accepted "struct B { unsigned char c; }; union U { int *p; struct B b; } u; struct B out; int main(void) { unsigned char before; { int local = 0; u.p = &local; before = u.b.c; out = u.b; } return out.c == before; }") true
   run_tac expectEq (accepted "struct D { unsigned n; }; union U { int *p; struct D d; } u; struct D out; int main(void) { { int local = 0; u.p = &local; } out = u.d; return out.n + 1u == 0u; }") true
   -- floating members (Quake Q5 PR A, #949): the copy made while the pointee lives
   run_tac expectEq (accepted "struct D { double d; } out; union U { int *p; struct D s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.d != out.d; }") true
   run_tac expectEq (accepted "struct F { unsigned tag; float f; } out; union U { int *p; struct F s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.f != out.f; }") true
+  -- and the copy made after the pointee's lifetime ends (`c17-144`)
+  run_tac expectEq (accepted "struct D { double d; } out; union U { int *p; struct D s; } u; int main(void) { { int x = 0; u.p = &x; } out = u.s; return out.d != out.d; }") true
+  run_tac expectEq (accepted "struct F { unsigned tag; float f; } out; union U { int *p; struct F s; } u; int main(void) { { int x = 0; u.p = &x; } out = u.s; return out.f != out.f; }") true
+  trivial
+
+/-- The floating spellings of `c17-147` (docs/C-SEMANTICS.md): a read at
+`float` or `double` of a member with indeterminate bytes (written in part
+through a character view of its structure), and of a member a structure
+assignment copied them into (since #949), is admitted until #574
+lands. -/
+theorem agg_indet_float_intake : True := by
+  run_tac expectEq (accepted "struct F { float f; }; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; return in.f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct F { float f; } out; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; out = in; return out.f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct D { double d; } out; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; out = in; return out.d >= 0.0; }") true
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/

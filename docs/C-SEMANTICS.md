@@ -702,7 +702,21 @@ pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
 + 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
 and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
 one and the one through a union, stay admitted until #574 lands
-(ledger 104, option a). #574's own program, whose
+(ledger 104, option a). A floating read is the same: a plain lvalue
+conversion at `float` or `double` of an object any of whose bytes is
+indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
+arithmetic on it has no step, where C17 gives the value an unspecified
+value (every bit pattern of these formats is a value on this target).
+With `struct F { float f; } in; unsigned char *p = (unsigned char *)&in;
+p[2] = 0x80; p[3] = 0x3f;`, every completion of the low two bytes is a
+positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1, and
+the semantics has no step for the comparison. The intake admits it on a
+member of a structure without an initialiser, as here, and, since #949,
+on a member read after a structure assignment copies the indeterminate
+bytes (`out = in; return
+out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean
+`agg_indet_float_intake`); it stays admitted until #574 lands, as the
+integer spellings do. #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
 since the indeterminate-read fix's C1: the compound assignment's
 character read of the never-written `p[0]` (of `x`, whose address is
@@ -956,7 +970,7 @@ byte `before` read, so the comparison gives 1 (6.2.6.1p4, 6.5.16.1p2;
 `SemTestsLostFragAgg.agg_frag_copy`, whose copy gives `lost_frag_copy`'s
 memory). Since the Quake Q5 PR A (#949) the copied structure's member
 may be a `float` or a `double` too, whose load after the death is
-`mixed` (`Decode.flt`): with `struct D { double d; } out; union U { int
+`mixed` (`Decode.indet`: `Decode.flt` needs every byte's integer value): with `struct D { double d; } out; union U { int
 *p; struct D s; } u;`, `{ int x = 0; u.p = &x; out = u.s; } return out.d
 != out.d;` goes `wrong` at the comparison, where C17 keeps the `double`
 the copied bytes represent (a finite one for a user-space address), and
@@ -2375,7 +2389,7 @@ operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
-`float`, `double`, array (of a nonzero length) or such structure types, none a bit-field or
+`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
 `volatile` (so no union, `long double`, enumerated, atomic or complex member,
 and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
