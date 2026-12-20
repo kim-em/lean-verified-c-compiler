@@ -381,8 +381,8 @@ def volF : X64.Mx.Func where
 
 def checkHandVol : IO Unit := do
   check volF.posAligned "volatile: the table is the shape of the blocks"
-  let o := optsAt .O0
-  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF], lines := true }
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF] }
   let obj ← getObj "volatile" (X64.emit o u X64.place)
   let asm := obj.asm.print
   let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
