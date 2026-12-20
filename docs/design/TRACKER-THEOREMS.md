@@ -468,17 +468,13 @@ rule 1). Two consequences the proofs keep:
 - An unsolicited assembly response at a pending library call (an
   `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
   when `AsmViolation` holds, as for `.asmStep []`, which
-  `TrackerTheorems/Logic/Putchar.lean` already handles. Its operations
-  are first judged as the environment's, in order: a read that
-  disagrees with memory (`.read a 66` where `a` holds 65) before any bad
-  operation leaves no step, while a bad operation before it
-  (`[.write bad 1, .read a 66]`, `bad` outside shared storage) is
-  `EnvBadOps.writeBad` and steps to `.envWrong`; an `.asmRet` with an
-  `.unread` output is impossible. The fixtures pair the empty-operation
-  case with these, and section 4.1's two-order fixture uses both this
-  unsolicited response and an ordinary pending-call `envStep` with the
-  same memory and operations, since they enter different violation
-  predicates. No `AbiMatch` constructor
+  `TrackerTheorems/Logic/Putchar.lean` already handles; with no block
+  pending, its operations are first judged as the environment's
+  (`Mem.EnvOps`, `Mem.EnvBadOps`), so not every such response steps.
+  Sketch: the implementing PR fixes the exact fixtures; the rules they
+  test are `AsmViolation`'s order (operations judged as the
+  environment's before the missing block is blamed) and its output
+  guard. No `AbiMatch` constructor
   matches such a response, so it never
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
@@ -539,12 +535,11 @@ fact. Two repairs are implementable:
     restrictions compose: a world with `fputs` that exposes (fizzbuzz,
     whose `fputs(words[1], stdout)` can expose a string literal of the
     internal-linkage `words` table) gets the variant with `hostedTopS`'s
-    `stdout` restriction as well, and its fixtures are an entry
-    allocation away from `stdout` and an entry that only writes `stdout`
-    (both refused), an empty entry and a read-free entry writing an
-    unrelated live writable shared byte (both accepted), and an exit
-    allocating away from `stdout` (accepted: the entry restriction does
-    not apply at exit). An `.argv`
+    `stdout` restriction as well. The no-allocation restriction applies
+    to the entry only; other read-free entry operations and the exit
+    stay as `hostedTopS` admits them. Sketch: the implementing PR fixes
+    the exact fixtures; the rules they test are each restriction alone
+    and their composition. An `.argv`
     caller keeps its argument allocations, which must leave the
     reservation, and every other `.main` world (fib's, hanoi's, rgb's)
     keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
@@ -881,31 +876,14 @@ The rules every contract follows:
      follows `C.EnvViolation` (and, for assembly events,
      `C.AsmViolation`) exactly, event by event ("rule 1's order"); this
      is a labelled sketch, and the exact conditions are settled by PRs 3
-     and 4 under their own review. The implementing PRs test each class
-     of verdict against the definition, at least:
-     - the memory each condition is judged in (the memory before the
-       operations or after them), with a contract whose verdict differs
-       between the two;
-     - per event kind: an unsolicited `extRet` or `envStep` with no
-       pending call under an accepting top contract; `RetBreach` at a
-       return and not at an earlier permitted `envStep`; `callIn` and
-       `callInUncovered`, including reads that make the target callable;
-     - the order of a bad operation and a disagreeing read, in both
-       orders;
-     - the quantifier over placements: an `envStep` that disagrees on one
-       placement and is a bad read on another is a breach; the same
-       operations in an `extRet` to a pending `printf` are a breach with
-       a 32-bit result and have no source step with a 64-bit one, since
-       `EnvViolation` and `EnvRespOK` require `RetShape` in every arm;
-     - the responses with no source step: a read that disagrees with
-       memory, and a fragment past its block (`mOob_no_expose`,
-       `env_read_oob_not_ub`), each refused and accepted by the
-       contract;
-     - a read whose exposure finds no placement
-       (`VerifiedCC/C/SemTestsDeep.lean`'s read at `Mem.addrBound - 8`):
-       refused by the contract it has no source step, and accepted it
-       steps to `.wrong` by `Step.envPlaceUB` (`env_read_place_ub`),
-       which `Safe` excludes (section 3.5).
+     and 4 under their own review. Sketch: the implementing PRs fix the
+     exact fixtures; the rules they test are `C.EnvViolation`'s and
+     `C.AsmViolation`'s arms per event kind, the memory each condition
+     is judged in, the order of the operations, the quantifier over
+     placements, `RetShape`'s guard on every arm, and the three no-step
+     or fallback outcomes (no `EnvOps` outcome; `Step.envPlaceUB`'s
+     resource fallback to `.wrong`, which `Safe` excludes, section 3.5;
+     `RetBreach`).
 
      So each
      excluded response is either impossible for glibc under the stated
@@ -1009,11 +987,8 @@ The rules every contract follows:
    so far are a prefix of the text the call writes (the rendering,
    section 4.3). So the contract refuses a response at the step that
    writes a wrong byte, even if the call never returns; whether that
-   response is a breach or has no source step is rule 1's verdict
-   (`[.output 1 'x']` alone is a breach, while `[.output 1 'x', .read a
-   66]` with `a` holding 65 has no source step, since neither
-   `EnvOps` nor `EnvBadOps` covers the disagreeing read), and the
-   fixtures pair the two. A call has finitely many
+   response is a breach or has no source step is rule 1's verdict. A
+   call has finitely many
    `envStep`s, since no contract admits an infinite sequence of them
    (`Beh.react` inside a library call). Only the stdio contracts admit
    `envStep`s at all.
@@ -1137,12 +1112,11 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   (`printf("%ld", (int)7)`, a 32-bit argument where the conversion
   needs 64 bits, C17 7.21.6.1p9) admits no
   response: `allowed` is `False`, so rules 6 and 8 and the no-write
-  guarantee hold for it too. A response to it of the right shape (a
-  32-bit result) whose operations have an outcome is a breach; one of the
-  wrong shape (a 64-bit result, `RetShape`) has no source step. `CallsOK`
-  excludes such a call from a proved sample. The tests check `allowed` on
-  it directly, and the step verdict on a well-shaped and a wrong-shaped
-  response. Otherwise the
+  guarantee hold for it too; a response's step verdict is rule 1's,
+  where a wrong-shaped return (`RetShape`) has no source step. `CallsOK`
+  excludes such a call from a proved sample. Sketch: the implementing PR
+  fixes the exact fixtures; the rule they test is `allowed` on such a
+  call directly. Otherwise the
   responses are:
   - while the call is pending, `envStep`s, each with at least one output
     and any reads (a `printf` may write part of its output and block,
@@ -2293,8 +2267,7 @@ describe it, and that PR records the source it uses.
   a per-symbol premise, as `Logic/Putchar.lean`'s `hnr` does, discharged
   for each linked row. If a live announcement still meets `[lo, sp)`
   after the return's operations, `RetBreach` holds and the return is
-  `envBad` instead (section 8.4); two fixtures differ only in that
-  announcement.
+  `envBad` instead (section 8.4).
 - **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is). From
   a state about to call F with the precondition stated in P1–P3's memory
   predicates, it gives a `Reach` step to the continuation. The rule
@@ -2612,11 +2585,10 @@ below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
   that admits no entry allocation, with direct contract tests (it
   refuses a read-free entry allocation that `hostedTopAt` accepts). The
   same PR first makes `envOf` select it for `.main` worlds with an
-  exposure, so it carries the world-level verdicts: fib's world accepts
-  that allocation, and times', arena's and fizzbuzz's refuse it, with
-  fizzbuzz's composed fixtures of section 3.5 (arena's world
-  record is like fib's, section 3.1, so the pair shows selection is by
-  exposure, not by `printf` in `W.libc`);
+  exposure, so it carries the world-level tests (sketch: the PR fixes
+  them; the rule they test is selection by exposure, not by the
+  functions in `W.libc`, so they include arena, whose world record is
+  like fib's, section 3.1, and fizzbuzz, section 3.5);
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
 - PR 6: `getcharFrom`;
 - PR 8: the memfns, `malloc` and `free`;
