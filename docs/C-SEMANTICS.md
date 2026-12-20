@@ -12300,12 +12300,12 @@ numbers here are C17's (unchanged from C11).
 
 ## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
 
-Constructs with small rules of their own. The intake refuses each of them
+Constructs with small rules of their own. The intake refuses most of them
 (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
-`slice.range`, `slice.goto-back`), so they are for the semantics, not
-yet for the compiler, except the identity casts of object pointers,
-which the intake admits since #808 (function pointers' stay refused),
-and one more exception: the intake checks only the
+`slice.range`, `slice.goto-back`), which are for the semantics, not
+yet for the compiler; an entry says when the intake takes its construct
+(such as the identity casts of object pointers, since #808; function
+pointers' stay refused). One more exception: the intake checks only the
 declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
 prototype in one unit passes it, and makes a return from the function
 another unit defines undefined (`Linked.NoreturnFn`,

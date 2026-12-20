@@ -204,8 +204,9 @@ keeps the refusal of the identity cast `(ini_reader)ini_reader_string`
 (C17 6.5.4p5 gives it no effect): #808 admitted the identity casts of
 object pointers (`Slice.identityPtrCast`) but not of function pointers,
 which `Slice.Ty` has no type for, so `ini.c` (which compiles
-`ini_parse_string` whatever the tests run) still needs that cast from
-the function-pointer work, F3a (#752) and F3b (#782).
+`ini_parse_string` whatever the tests run) still needs that cast
+admitted by a later function-pointer PR: F3b-i (#782) leaves it refused,
+and the rest of F3b (plan #712) is where it belongs.
 PLAN.md (milestone 5) lists these, and ordinary string-literal intake
 and lowering, which have landed since (`docs/C-SEMANTICS.md`, *String
 literals*). The Meson harness today
@@ -228,8 +229,8 @@ coverage qualification carries over: inih's file-based tests call
 `FILE *`, a call through an incompatible function type (C17 6.3.2.3p8,
 6.5.2.2p9), so passing them does not claim theorem coverage of that
 call. **inih is the first real project expected to compile**, once
-F3a, F3b (with the function-pointer identity cast), aggregates PR A
-and #808 (merged) land; nothing in this plan is needed
+F3a, F3b-i, the later F3b PR that admits the function-pointer identity
+cast (plan #712) and aggregates PR A land; nothing in this plan is needed
 for it beyond that work.
 
 ### 3.1 zlib
@@ -832,7 +833,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: the two pointer-conversion checks, to a pointee taken as larger and to a stricter-aligned structure or union (musl, Redis, SQLite's `sqlite3.c`, `shell.c` and testfixture, zlib, CPython; counts in 3), the testfixture's calls to the foreign Tcl `Tcl_GetIndexFromObjStruct` (seven parameters) and host zlib `deflateInit2_` (eight, from `zipfile.c`) for RC-8, and musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
-| void-ptr | 4 | retired: #808 admitted the identity pointer casts of object pointers, its last refusals in the collected programs; `void *` and #440's conversions merged | none (historically inih, SQLite, zlib, Redis, musl, CPython) | none; inih's function-pointer identity cast is fn-ptr work (#752, #782) |
+| void-ptr | 4 | retired: #808 admitted the identity pointer casts of object pointers, its last refusals in the collected programs; `void *` and #440's conversions merged | none (historically inih, SQLite, zlib, Redis, musl, CPython) | none; inih's function-pointer identity cast is fn-ptr work after F3b-i (#782; plan #712) |
 | jumps | 4 (`goto`) | issue #72 | SQLite, Redis, curl, musl | |
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |

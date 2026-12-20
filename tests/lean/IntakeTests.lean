@@ -2133,6 +2133,7 @@ private def withGen : ExprNode → Bool → ExprNode
 -- and a back-cast to a structure stay refused.
 #guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
 #guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
 #guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
 #guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
 #guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []

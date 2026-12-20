@@ -185,7 +185,8 @@ theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih 
     · exact Or.inl ⟨ha, hb⟩
     · obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
       exact Or.inr ⟨by simp [Typed.isPtr, Typed.tyOf, hτ], by simp [Typed.qIsPtr, hd, hτ], by simp [Typed.tyOf, hd]⟩
-  -- With the flag, neither type is floating: the integer conversion.
+  -- With the flag, neither type is floating: the integer conversion, or
+  -- the identity pointer cast.
   obtain ⟨he, hint | ⟨hp, hpty, hty⟩⟩ := key
   · obtain ⟨ke, hke⟩ := intTy_of hint.1
     obtain ⟨kt, hkt⟩ := slice_intTy hint.2

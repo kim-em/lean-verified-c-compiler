@@ -498,7 +498,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .conv .toTransparentUnion _ _ _, _ => fail "a conversion to a transparent union"
   | .conv _ e _ _, false => do
     -- Integer to integer: promotions, usual arithmetic conversions,
-    -- default argument promotions, assignment conversions and casts.
+    -- default argument promotions, assignment conversions and casts;
+    -- or a cast of a pointer to its own type (`Slice.identityPtrCast`),
+    -- the value itself.
     let v ← needVal (← rvalue X e)
     let t ← styOf X.T ty
     match v.1, t with

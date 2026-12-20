@@ -190,8 +190,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__real__` and `__imag__`, atomic operations (with the calls of the
   generic `libatomic` helpers that the frontend's lowering of one
   generates, `generated`), `sizeof` of a variable
-  length array, arithmetic on pointers to one, a cast of a pointer to
-  its own type (an identity `cast`), and a floating operation in the scope of
+  length array, arithmetic on pointers to one, a cast of a function
+  pointer to its own type (an object pointer's is admitted since #808,
+  `identityPtrCast`), and a floating operation in the scope of
   `#pragma STDC FENV_ACCESS ON` (its `fenvAccess` flag, also a
   parameter's conversion at entry). No `asm` statements, `#pragma`s in a
   function body, or the variable length array statements (`vlaBound`,
@@ -793,8 +794,9 @@ def ExprNode.fenvAccess : ExprNode → Bool
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
 `void *` included), between object pointer and integer types of the
-slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
-a scalar to `_Bool`. A function designator decays only as a callee
+slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
+pointer of the slice to its own type (`identityPtrCast`, #808), and
+conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with

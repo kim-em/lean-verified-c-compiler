@@ -1185,15 +1185,16 @@ def run(d):
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- A +voidptr case is reduced only under the real slice check: the
-    #     lexical check admits `*(int *)&x`, an identity cast the intake
-    #     refuses (#221).
+    #     lexical check admits `*(int *)(void *)(k ? &x : p)`, whose arms
+    #     the intake classifies differently and refuses (`slice.expr`).
     cfgv = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d)
     cdv = os.path.join(d, "case-voidptr")
     os.makedirs(cdv, exist_ok=True)
     with open(os.path.join(cdv, "meta.json"), "w") as f:
         json.dump({"config": cfgv.to_json(), "result": {"class": "cut-compile-fail"}}, f)
-    idc = wfile("idcast.c", "int x;\nint main(void) { return *(int *)&x; }\n")
-    t("lexical slice check: an identity pointer cast is admitted under +voidptr (why the next holds)",
+    idc = wfile("mixcast.c", "int x;\nint main(void) { int y = 0; int *p = &y; int k = x; "
+                "return *(int *)(void *)(k ? &x : p); }\n")
+    t("lexical slice check: a cast of a mixed-arm conditional is admitted under +voidptr (why the next holds)",
       difftest.membership(idc, cfgv)[0] == "in")
     t("reducer: a +voidptr case under the lexical check has no interestingness test",
       cfgv.lexical_unreducible() is not None

@@ -26,6 +26,36 @@ static int same(int *p, struct span *s, byte **pp) {
   return (int *)p == q;
 }
 
+/* Identity casts of the other pointee families, and of a null and a
+   one-past pointer, compared with the original and read through; and one
+   in a static initializer (C17 6.6p7, p9). */
+union pun { int i; unsigned char c; };
+static int a = 5;
+static int *sp = (int *)&a;
+
+static int more(void) {
+  union pun u = { 9 };
+  union pun *up = &u;
+  void *v = buf;
+  const int *cp = &a;
+  int rows[2][3];
+  rows[0][1] = 2;
+  int (*rp)[3] = rows;
+  double d = 1.5;
+  double *dp = &d;
+  float f = 2.5f;
+  float *fp = &f;
+  int *np = 0;
+  int *e = rows[0] + 3;
+  if (sp != &a || *(int *)sp != 5) return 1;
+  if (((union pun *)up)->i != 9 || (void *)v != buf) return 2;
+  if (*(const int *)cp != 5 || (const int *)cp != &a) return 3;
+  if ((*(int (*)[3])rp)[1] != 2 || (int (*)[3])rp != rows) return 4;
+  if (*(double *)dp != 1.5 || *(float *)fp != 2.5f) return 5;
+  if ((int *)np != 0 || (int *)e != rows[0] + 3) return 6;
+  return 0;
+}
+
 int main(void) {
   struct span s = { 3, 5 };
   fill((byte *)buf, &s, 7);
@@ -34,5 +64,6 @@ int main(void) {
   int x = 41;
   byte *b = buf;
   if (!same(&x, &s, &b) || x != 42 || s.count != 6 || b != buf + 1) return 2;
+  if (more() != 0) return 3;
   return 42;
 }
