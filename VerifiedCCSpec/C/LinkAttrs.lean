@@ -104,8 +104,9 @@ symbol resolution sees it:
   alone leaves `s` undefined). Only a weak reference may stay undefined;
   it is then null.
 * `overrides s`: an object file of the environment linked into the
-  executable has a strong definition of `s`, which prevails over a weak
-  definition in the units (a shared library's prevails over no other),
+  executable has a strong definition of `s`, or a common one (GCC's
+  `-fcommon`), which prevails over a weak definition in the units (a
+  shared library's prevails over no other),
   or storage the link selects from the environment supplies, or merges
   with, a common symbol `s` of the units: a common symbol of its own of
   that name, which the linker merges with theirs (and may make larger or
@@ -1255,9 +1256,11 @@ choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop where
   /-- The environment does not both define and leave undefined a symbol. -/
   env : ∀ s, ¬ (LE.undefined s = true ∧ LE.overrides s = true)
-  /-- No common symbol is weak: GCC would emit both `.comm c` and
-  `.weak c`, which GNU as refuses. The frontend's typed check refuses
-  such an entry, but its elaboration can merge an alternate name's
+  /-- No common symbol is weak (a conservative refusal of the merged
+  AST: where GCC emits both `.comm c` and `.weak c`, GNU as refuses the
+  pair, though GCC may omit `.weak c` when the weak name's reference is
+  dead). The frontend's typed check refuses such an entry, but its
+  elaboration can merge an alternate name's
   `weak` onto the common entry (`int c __attribute__((common));`, a
   declaration of `wc` with `__asm__("c")` and the `weak` attribute, and
   `int f(void) { return wc; }`, whose reference makes the merge), and resolution would

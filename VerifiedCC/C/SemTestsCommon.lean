@@ -26,7 +26,7 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   alignments (`common_align_refused`) or volatile bytes
   (`common_vol_refused`), a common definition with an initialiser
   (`common_init_refused`), an environment's storage for a common symbol
-  (`common_env_refused`), a common symbol with an assembler template
+  (`common_env_refused`), a common symbol with a non-empty assembler template
   (`common_asm_refused`, `common_shared_asm_refused`,
   `common_goto_asm_refused`), one with a name GNU ld assigns
   (`common_ld_name_refused`), and a weak common symbol

@@ -10693,7 +10693,7 @@ first in link order being its definition, the others declarations of
 it; a link with a common symbol is resolved, and refused if a common
 symbol meets a non-common definition that survives resolution,
 disagrees with another common definition, is weak, has a name GNU ld
-assigns, shares the link with an assembler template, or is given
+assigns, shares the link with a non-empty assembler template, or is given
 storage by the environment (all **model restrictions**).
 
 The semantics without attributes (`openInit`, `closedInit`, with
@@ -10899,8 +10899,8 @@ with the units' external symbols, as far as resolution sees it.
   may stay undefined (`ResolveOK.weakRefs`: an undefined strong
   reference does not link).
 * `overrides s`: a foreign object file linked into the executable has a
-  strong definition of `s`, which prevails over a weak definition in
-  the units. A shared library's definition prevails over no other
+  strong (or common) definition of `s`, which prevails over a weak
+  definition in the units. A shared library's definition prevails over no other
   definition of the executable (the dynamic linker searches the
   executable first). For a common symbol of the units, `overrides` also
   records the storage the environment gives it (the `LinkEnv`
