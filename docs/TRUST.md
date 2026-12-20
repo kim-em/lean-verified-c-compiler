@@ -1494,9 +1494,9 @@ assumes of the other code in the process:
   outside the domain, `C.DefCovered`) passes first, in the INTEGER class
   (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
   `C.inShapes`); the parameters' arguments follow. The environment must
-  provide there, for the whole call, a live, exposed, writable object of
-  the result's size and alignment none of whose bytes is volatile
-  (`Mem.Resolve`; the callee's stores are no volatile accesses, so the
+  provide there, for the whole call, an aligned span of the result's
+  size inside a live, exposed, writable block (`Mem.Resolve`; the block
+  may be larger), none of the span's bytes volatile (the callee's stores are no volatile accesses, so the
   caller of `vdst = f()` with a volatile `vdst` must pass a temporary
   and copy it): one it announced (`EnvOp.alloc`), outside what the
   executable's footprint reserves (`Open.footprint`); a block present at
@@ -1505,12 +1505,13 @@ assumes of the other code in the process:
   storage) only a foreign object a unit declares (`InitBlock.objEnv`),
   in the standalone semantics also an extra block of the environment's
   static storage (`EnvStatic`); or one of the units' it can reach.
-  The semantics checks the volatility only where it records it, the
-  units' declarations' ranges (`VolHit` of `Block.volatile` over the
-  object's bytes; a volatile sibling elsewhere in the block does not
-  matter): for an object the environment announces or keeps, whose
-  volatility the semantics does not see, it stays this premise's
-  obligation. A call in of
+  The semantics checks the volatility where it records it, from the
+  units' declarations (`VolHit` of `Block.volatile` over the result's
+  bytes; a foreign object a unit declares volatile is checked,
+  `InitBlock.objEnv`; a volatile sibling elsewhere in the block does
+  not matter): for an announced object, or foreign storage no unit
+  declares, whose volatility the semantics does not see, it stays this
+  premise's obligation. A call in of
   the right shapes (`C.CallInShape`), whose operations take place, and
   whose first argument is no such address is the environment's
   violation (no `InArgs`, `EnvViolation`); one of other shapes is

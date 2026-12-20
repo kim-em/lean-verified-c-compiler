@@ -746,8 +746,9 @@ bytes: the callee's stores are no volatile accesses, so a volatile
 object is no space for the result, C17 6.7.3p7, and the caller's
 volatile accesses are its own; a volatile sibling elsewhere in the
 block does not matter; the semantics sees only the ranges it records,
-the units' declarations', not those of an object the environment
-announces or keeps, whose volatility stays the environment's
+from the units' declarations, a foreign object a unit declares
+included, `InitBlock.objEnv`: for an announced object, or foreign
+storage no unit declares, the volatility stays the environment's
 obligation): an object the environment announced (`EnvOp.alloc`,
 outside what the executable's footprint reserves, `Open.footprint`), a
 block present at startup (`InitMem`: on the loaded image's executions,
