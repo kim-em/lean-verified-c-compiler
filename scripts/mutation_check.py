@@ -5355,8 +5355,8 @@ MUTATIONS += [
     dict(id="m4-slice1-goto-reinit-scope",
          what="Slice.sites: a block's objects are not in scope inside it",
          file=SLICE,
-         hunks=[("    sitesArr inits (if uninit then n :: blks else blks) (scope ++ xs.toList) (n + 1) body",
-                 "    sitesArr inits (if uninit then n :: blks else blks) scope (n + 1) body")],
+         hunks=[("    sitesArr inits uninits (if undeclared then n :: blks else blks) (scope ++ xs.toList) (n + 1) body",
+                 "    sitesArr inits uninits (if undeclared then n :: blks else blks) scope (n + 1) body")],
          test=(INTAKE_TESTS, "goto_reinit_rejected")),
     dict(id="m4-typed1-labels-nodup",
          what="Typed.labelsOk: the labels of a function body need not be distinct",
@@ -7820,7 +7820,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 722, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 725, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
