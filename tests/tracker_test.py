@@ -2157,25 +2157,87 @@ try:
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
     fibrow_ = re.search(r'(?s)<a href="p/fib.html">.*?</tr>', text["index.html"])
-    check("generate: the Theorem column: fib's statements and the proofs named, on the index and its page,"
-          " the page saying what the theorem is about; no theorem cell content for a program with no row",
-          fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
-          and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
-          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
+    cmrow_ = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"])
+    fib_sum_ = gen.load_theorems()["fib"]["summary"]
+    check("generate: the Theorem column: fib's summary, not the Lean text, on the index; on its page the summary,"
+          " the C statement's text, both statements and the proofs named, and what the theorem is about;"
+          " no theorem for a program with no row",
+          fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
+          and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
+          and fib_sum_ in html.unescape(text["p/fib.html"])
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
-          and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
-          and "<code>CSpec</code>" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
-          and "proofs named" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and cmrow_ is not None and 'class="thm"' not in cmrow_.group(0)
           and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
           and "<th>Theorem</th>" not in text["p/coremark.html"])
-    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
+    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4), ("M", 6, 7)], rev="abc1234",
+                summary="Line 3 is <x>", fact="def S : Prop := True")
     cell_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r")
     cell2_ = gen.theorem_cell(thm_, {"commit": "def5678"}, "https://github.com/o/r")
-    check("theorem_cell: a row with no proof named says so; a link only at the revision the lines were read at",
-          "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
-          and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
-          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
+    cellp_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r")
+    pagep_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r",
+                              page=True)
+    page0_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r", page=True)
+    check("theorem_cell: the summary (escaped) is the link to the C statement's lines, only at the revision the"
+          " lines were read at; no Lean text on the index; a row with no proof named says so; a dash for none",
+          cell_.startswith('<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                           " &lt;x&gt;</a>")
+          and "no proof named yet" in cell_ and "L6-L7" not in cell_ and "<code" not in cell_
+          and cellp_ == '<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                        " &lt;x&gt;</a></td>"
+          and "href" not in cell2_ and "Line 3 is &lt;x&gt;" in cell2_ and gen.theorem_cell(None, {}, "") == "<td>—</td>"
+          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L6-L7"><code>M</code>' in pagep_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"><code>S</code>' in pagep_
+          and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_
+          and "no proof named yet" in page0_ and "<code>S</code>" in page0_ and "<code>M</code>" in page0_)
+    # theorems.toml's summary is required, one line, and bounded: a row
+    # without one, or with a multi-line, padded or too long one, is refused
+    # by the shared loader (theoremrows.py) and so by generate.py.
+    import theoremrows
+    # The fixtures are the committed rows, parsed, changed and written
+    # back as tests/run.sh's theorems area writes them (json.dumps of each
+    # value, not escaping non-ASCII), so a reformatted table changes nothing.
+    trows0_ = tomlsubset.load(gen.THEOREMS)["theorem"]
+    def ttoml_(rows_):
+        return "\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in r_.items()) for r_ in rows_)
+    def trows_(rows_):
+        d_ = tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work)
+        p_ = os.path.join(d_, "theorems.toml")
+        with open(p_, "w", encoding="utf-8") as f:
+            f.write(ttoml_(rows_))
+        try:
+            theoremrows.load(p_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+            tr_ = None
+        except ValueError as e:
+            tr_ = str(e)
+        try:
+            gen.load_theorems(p_)
+            tg_ = None
+        except gen.DataError as e:
+            tg_ = str(e)
+        return tr_, tg_
+    def with_sum_(v_):
+        return [dict(trows0_[0], summary=v_)] + trows0_[1:]
+    no_sum_ = trows_([{k: v for k, v in trows0_[0].items() if k != "summary"}] + trows0_[1:])
+    bad_sums_ = [trows_(with_sum_(v_)) for v_ in ("line one\nline two", " padded", "padded ", "a\tb", "", "x" * 121, 3)]
+    good_sums_ = [trows_(with_sum_(v_)) for v_ in ("x" * 120, "\U0001d45b moves", "Line 38 is 39088169")]
+    with open(os.path.join(ROOT, "tests", "run.sh"), encoding="utf-8") as f:
+        runsh_ = f.read()
+    check("theorems.toml: a row with no summary, or a summary of two lines, padded at either end, with a tab, empty,"
+          " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
+          " supplementary-plane character, written as tests/run.sh writes them, are accepted",
+          trows_(trows0_) == (None, None)
+          and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
+          and no_sum_[1] is not None
+          and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
+          and all(r_ == (None, None) for r_ in good_sums_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+    sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
+    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")
@@ -2245,6 +2307,32 @@ try:
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num"><a href="#host-measured">300 ms</a></td>',
                     text["p/fib.html"]) is not None)
     idx = text["index.html"]
+    # The index's two programs tables (Kim, 2026-12-19): Compiles, with
+    # the Theorem and the ratio columns and no Blocked by; Refused (with
+    # the programs not collected or failed otherwise), with Blocked by and
+    # no Theorem or ratio column.
+    ctab_ = re.search(r'(?s)<h2 id="compiles">Compiles</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    rtab_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    def heads_(t_):
+        return [re.sub(r"<[^>]*>", "", h_) for h_ in re.findall(r"(?s)<th[^>]*>(.*?)</th>",
+                                                               re.search(r"(?s)<thead>(.*?)</thead>", t_).group(1))]
+    def rows_(t_):
+        return re.findall(r'href="p/([a-z0-9-]+)\.html"', t_)
+    check("generate: the index's Compiles table: the compiling programs, with Theorem, compile-time and runtime"
+          " columns and no Blocked by",
+          ctab_ is not None and rows_(ctab_.group(1)) == ["fib"]
+          and heads_(ctab_.group(1))[:4] == ["Program", "Kind", "lean-cc", "Theorem"]
+          and "compile time vs" in heads_(ctab_.group(1)) and "host runtime vs" in heads_(ctab_.group(1))
+          and "Blocked by" not in heads_(ctab_.group(1)) and 'class="tags"' not in ctab_.group(1))
+    check("generate: the index's Refused table: the refused programs, then those not collected or failed"
+          " otherwise, with Blocked by and no Theorem, compile-time or runtime column",
+          rtab_ is not None and rows_(rtab_.group(1)) == ["evil", "coremark"]
+          and heads_(rtab_.group(1)) == ["Program", "Kind", "lean-cc", "Blocked by", ""]
+          and 'class="num"' not in rtab_.group(1) and 'class="thm"' not in rtab_.group(1)
+          and '<th colspan=5>Refused, ordered by observed blockers</th>' in rtab_.group(1)
+          and '<th colspan=5>Not collected, or failed otherwise</th>' in rtab_.group(1)
+          and 'class="tags"><a class="tag" href="#u-' in rtab_.group(1)
+          and idx.find('<h2 id="compiles">') < idx.find('<h2 id="refused">'))
     check("generate: compiling programs first, then refused, then not collected",
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
     check("generate: the headline counts refusals only, not missing results",
@@ -2283,6 +2371,9 @@ try:
     with open(fpath, "w") as f:
         json.dump(fake, f)
     results["programs"][2].pop("missing")
+    # Compiled now, so in the Compiles table, the only one with runtime
+    # columns (the Refused table has none).
+    results["programs"][2]["results"] = {"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={})}}
     with open(rpath, "w") as f:
         json.dump(results, f)
     out2 = os.path.join(work, "site2")
@@ -2299,19 +2390,48 @@ try:
           '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
           and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
           and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+    rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
+    check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
+          rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
+          and "runtime" not in rtab2_.group(1) and "compile time" not in rtab2_.group(1))
+    cmrow2_ = re.search(r'(?s)<tr><td class="name"><a href="p/coremark.html">.*?</tr>', idx2)
+    cmcells2_ = re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0)) if cmrow2_ else []
+    check("generate: a compiling program with no theorem shows a dash in the Theorem column (the fourth)",
+          len(cmcells2_) > 4 and "CoreMark" in cmcells2_[0] and cmcells2_[2] == "compiles" and cmcells2_[3] == "—")
+    # A collection of compiling programs only, or of refused ones only:
+    # each table keeps its headings, with a row saying it has none.
+    def only_idx_(names_, tag_):
+        r_ = dict(results, programs=[p_ for p_ in results["programs"] if p_["name"] in names_])
+        rp_ = os.path.join(work, f"only-{tag_}.json")
+        with open(rp_, "w") as f:
+            json.dump(r_, f)
+        od_ = os.path.join(work, f"site-only-{tag_}")
+        gen.main(["--results", rp_, "--out", od_, "--bench"] + benchfiles)
+        return open(os.path.join(od_, "index.html"), encoding="utf-8").read()
+    only_fib_, only_evil_ = only_idx_({"fib"}, "fib"), only_idx_({"evil"}, "evil")
+    def tab_(idx_, id_):
+        m_ = re.search(rf'(?s)<h2 id="{id_}">[^<]*</h2>.*?<table[^>]*>(.*?)</table>', idx_)
+        return m_.group(1) if m_ else ""
+    check("generate: an empty Compiles or Refused table keeps its headings, with a row saying it has no programs",
+          "<th>Blocked by</th>" in tab_(only_fib_, "refused") and "<td colspan=5>None.</td>" in tab_(only_fib_, "refused")
+          and "Theorem</th>" in tab_(only_evil_, "compiles") and "None yet.</td>" in tab_(only_evil_, "compiles")
+          and not table_problems(only_fib_) and not table_problems(only_evil_)
+          and 'href="p/fib.html"' in tab_(only_fib_, "compiles") and 'href="p/evil.html"' in tab_(only_evil_, "refused"))
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
-    # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages. The fifth text
-    # column is the Theorem column (#698).
-    thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
+    # headless Chromium when it had four numeric columns: they left 227
+    # px at 1280 px; this check counts columns, it measures no width);
+    # every level is on the program pages. The fourth text
+    # column is the Theorem column (#698); Blocked by is the Refused
+    # table's.
+    thead2 = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
     heads2 = re.findall(r"<th[ >]", thead2)
     nums2 = re.findall(r'<th class="num">', thead2)
     check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
           "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
           len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
-          and len(heads2) == 5 + 3 + 6 + 1)
+          and len(heads2) == 4 + 3 + 6 + 1)
     pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', m.group(2))]
@@ -2431,7 +2551,7 @@ try:
                 bad_.append(f"{o_}/{r_}@{ref_}")
         return bad_
     # The programs table's runtime cells, by column (host runtime vs, runtime vs).
-    rt_thead_ = re.search(r"(?s)<h2>Programs</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
+    rt_thead_ = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
     rt_cols_, j_ = {}, 0
     for attrs_, inner_ in re.findall(r"<th([^>]*)>(.*?)</th>", rt_thead_):
         span_ = int((re.search(r"colspan=(\d+)", attrs_) or re.match("()", "")).group(1) or 1)
@@ -5956,6 +6076,37 @@ check("programs.toml: each package row has the sources, flags, inputs and run se
       and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
               and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
               for n_, s_ in LEAN_ROWS.items()))
+# nauty's sparse graph isomorphism (docs/TRACKER.md, Packages): the
+# release's dreadnaut, all its units with the release's (no) defines, run
+# on the committed script, which is its generator's output.
+dre_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "dreadnaut-sparse.dre")
+dre_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dre_), "dreadnaut-sparse.py")],
+                          capture_output=True)
+with open(dre_, "rb") as f:
+    dre_text_ = f.read()
+# The script's commands, its graphs (each in parentheses) and comments
+# taken out: in each mode the torus is saved and the relabelled and the
+# twisted torus compared with it, each x's statistics sent to /dev/null.
+dre_cmds_ = [l_ for l_ in re.sub(r"\([^)]*\)", "", dre_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+def DRE_MODE_(m_):
+    return [f'"{m_}, the torus:\\n"', "> /dev/null x ->", "o z @",
+            f'"{m_}, the torus, relabelled:\\n"', "> /dev/null x ->", "o z #",
+            f'"{m_}, the twisted torus:\\n"', "> /dev/null x ->", "o z #"]
+check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven units its link command names, no defines), linked and run on"
+      " the committed script, which its generator writes, testing sparse isomorphism in sparse mode (As) and with"
+      " Traces (At)",
+      prow_["nauty-dreadnaut"]["record"] == "nauty" and prow_["nauty-dreadnaut"]["root"] == prow_["nauty-geng"]["root"]
+      and prow_["nauty-dreadnaut"]["srcs"] == ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c",
+                                               "schreier.c", "naurng.c", "nautinv.c", "gtools.c",
+                                               "naututil.c", "traces.c"]
+      and prow_["nauty-dreadnaut"]["defs"] == [] and prow_["nauty-dreadnaut"]["link"] is True
+      and prow_["nauty-dreadnaut"]["run"] is True and "args" not in prow_["nauty-dreadnaut"]
+      and prow_["nauty-dreadnaut"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
+      and dre_gen_.returncode == 0 and dre_gen_.stdout == dre_text_
+      and re.search(rb"(?m)^As ", dre_text_) and re.search(rb"(?m)^At ", dre_text_)
+      and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
+      + DRE_MODE_("Traces") + ["q"]
+      and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -5974,7 +6125,8 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS)
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+                              *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
 check("programs.toml: every repository input a package row names exists"

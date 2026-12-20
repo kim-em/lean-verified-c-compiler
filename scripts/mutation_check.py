@@ -7555,7 +7555,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 717, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 719, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
@@ -14409,7 +14409,7 @@ MUTATIONS += [
                  '  | .align _ .explicit => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'align_pad')),
     dict(id='m53-itemdir-other',
-         what='itemDir: an item with no model directive (a comment, `.loc`) is an empty one',
+         what='itemDir: an item with no model directive (a comment) is an empty one',
          file=OBJ,
          hunks=[('  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => none\n',
                  '  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => some (Link.blank 0)\n')],
@@ -14424,6 +14424,21 @@ MUTATIONS += [
          file=OBJ,
          hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '  | pos, .cfi _ :: its => itemsModel (pos + 1) its\n')],
          test=(OBJ_MODELS_TESTS, 'cfi_no_bytes')),
+    dict(id='d1a-items-loc-refused',
+         what='itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '')],
+         test=(OBJ_MODELS_TESTS, 'loc_skipped')),
+    dict(id='d1a-items-loc-bytes',
+         what='itemsModel: a `.loc` line entry moves the offset by a byte',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => itemsModel (pos + 1) its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_no_bytes')),
+    dict(id='d1a-items-loc-dir',
+         what='itemsModel: a `.loc` line entry is an empty model directive of its own',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => (Link.blank 0 :: ·) <$> itemsModel pos its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_shared_offset')),
     dict(id='m53-alignof',
          what='alignOf: alignment items are ignored, so every section has alignment 1',
          file=OBJ,

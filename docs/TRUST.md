@@ -179,7 +179,8 @@ C source, one trusts:
   `emitText` returns assembles to `Object.asm`'s code and data) and its
   encoder's sizes: `Object.Models` makes the model the theorems see
   (`Object.sections`, `Object.defs`) the program's, item by item (CFI
-  directives aside: they have no model directive), with
+  directives and `.loc` line entries aside: they have no model
+  directive), with
   each instruction's size the encoder's near form (`dirSize?`), so what is
   trusted is that the printer and the host assembler encode each Kraken
   directive of `Object.asm` as that directive, in that size;
@@ -333,8 +334,8 @@ is gone: *Totality's link conjunct*, below):
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive has its model directive, in
-    order: a Kraken directive is itself, in
+  - each item other than a CFI directive or a `.loc` line entry has its
+    model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -345,7 +346,15 @@ is gone: *Totality's link conjunct*, below):
     call frame information into `.eh_frame`, a section the model does
     not describe: the execution and link models do not interpret the
     unwind rows, though `Object.checked` still asks that the asm
-    library's checker accept them). A branch whose encoding depends on the
+    library's checker accept them). Likewise a `.loc` line entry
+    (`.loc file line column`) has no model directive and moves no offset:
+    it sets the source position of the instructions that follow, and any
+    line row GNU `as` writes for it goes into `.debug_line` (a `.loc`
+    with no instruction after it in its section gives none), which the
+    model does not describe, and the file table it numbers into
+    (`Program.files`, the `.file` entries) is a field of the program,
+    not an item, so not in the model either. The line rows themselves
+    are unverified metadata. A branch whose encoding depends on the
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer
