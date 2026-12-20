@@ -1981,10 +1981,12 @@ def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
 /-- The position of a value of `x`'s initialiser that may read `x`, or
 modify it other than by the writes below. The semantics evaluates an
 initialiser's values in any order, each just before its store or
-earlier (`Step.initEarly`, C17 6.7.9p23), so a read of a subobject of
-`x` may come before that subobject's store, also when an earlier step
-stores it: in `int a[2] = {1, a[0]};` the read of `a[0]` may precede the
-store of 1. Before its store the subobject holds 0 in an automatic
+earlier (`Step.initEarly`, C17 6.7.9p23; a value with the implicit
+conversion as if by assignment, `convAtWrite`, only as the head step),
+so a read of a subobject of `x` may come before that subobject's store,
+also when an earlier step stores it: in `int a[2] = {1, a[0]};` the read
+of `a[0]` may precede the store of 1. Until an initialisation step or an
+evaluated expression writes it, the subobject holds 0 in an automatic
 object with a structure or union in it, which the semantics fills with
 zeros before its first step unless a single store at the empty path
 initialises the whole object (`Step.initAgg`; a zero step at the empty
@@ -1994,10 +1996,11 @@ lowering does too, where C17 gives it an indeterminate value: in
 always 0 in the semantics, though C17 also allows the unspecified value
 1 (6.2.6.1p3-p5, 6.3.2.1p2: `&s.b` takes the address), a defined
 execution. In an array of scalars, which gets no prefill
-(`Step.initS`), it holds an indeterminate value, whose rules
-(docs/C-SEMANTICS.md `c17-147`: a use of it is undefined where C17 gives
-an unspecified value) the intake does not rely on. So every value naming
-`x` that may read or modify an object is refused, conservatively, unless
+(`Step.initS`), it holds an indeterminate value until then, whose rules
+(docs/C-SEMANTICS.md `c17-147`: a use that needs its value is undefined
+where C17 gives an unspecified value) the intake does not rely on. So
+every value naming `x` that may read or modify an object is refused, by
+a syntactic test and conservatively, unless
 it uses `x` only by writes (`Expr.selfUsesStored`): a simple assignment,
 by a constant path and without reading `x`, to a subobject an earlier
 step stored, as in `{1, (a[0] = 9, 2)}` (which may come before or after
@@ -2046,7 +2049,7 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
           Expr.mentionsLocal x l
         | _ => false) v then
       some (v.loc, "an initialiser has a write, found syntactically and possibly never evaluated, to the object it initialises, or to an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
-    else some (v.loc, "an initialiser uses the object it initialises other than only by simply assigning, with a constant index or member path, subobjects earlier initialisers stored or a later initialiser stores a nonzero constant into: it reads the object, which the semantics may do before the store it reads (C17 6.7.9p23 leaves the values' evaluations indeterminately sequenced), giving a value C17 does not fix, or it uses the object in a form the slice does not look into (its address passed on or compared, a call, pointer arithmetic, an index that does not elaborate to an integer constant)")
+    else some (v.loc, "an initialiser uses the object it initialises other than only by simply assigning, with a constant index or member path, subobjects earlier initialisers stored or a later initialiser stores a nonzero constant into: it reads the object, found syntactically and refused conservatively, since a read in one initialiser may in general be evaluated before the store it reads (C17 6.7.9p23 leaves the values' evaluations indeterminately sequenced) and then has no value C17 fixes, or it uses the object in a form the slice does not look into (its address passed on or compared, a call, pointer arithmetic, an index that does not elaborate to an integer constant)")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
 /-- The position of the first value of `x`'s initialiser that names `x`
@@ -2054,8 +2057,9 @@ and may read or modify an object, when a step's path goes into a
 structure or union member: the frontend (GNU mode, `compoundAsList?`)
 elaborates a compound literal of a structure's type that initialises it
 as the braced list it holds, as GCC does, so in `struct S s = (struct
-S){1, (s.a = 9, 2)};` the write of 9 lands after the store of 1, where
-C17 gives the literal its own object (6.5.2.5p4-p6), whose value is then
+S){1, (s.a = 9, 2)};` the steps give `s.a == 9` when the second value
+is evaluated in place, after the store of 1 (as GCC does), and 1 when it
+is evaluated early (`Step.initEarly`), where C17 gives the literal its own object (6.5.2.5p4-p6), whose value is then
 `s`'s (6.7.9p13): `s.a` is 1 there. The steps do not tell that from
 `{1, (s.a = 9, 2)}`, so every such value is refused, conservatively.
 The test is on the steps (a member step), not the type: an array of
@@ -2131,7 +2135,10 @@ is accepted (no zero or string step). `selfReadAt?` also refuses `int a[3] = {[0
 frontend places at a time of its choosing (6.7.9p19 leaves it open),
 conservatively: the pinned frontend's place for those (right after the
 explicit step before them in layout, or first when none is, as for
-`a[0]` in `{[1] = a[0]}`) gives GCC's result in both, but the
+`a[0]` in `{[1] = a[0]}`), with each value evaluated just before its
+store, gives GCC's result in both (an early evaluation does not: the
+zero then overwrites the 9, or the read sees the indeterminate `a[0]`),
+but the
 intake does not rely on it. An out-of-order list whose values read
 nothing is accepted: its values do not depend on the order; so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
