@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Closed
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Semantics tests of the ABI relation's C side (decision 50, PR C1)
@@ -77,7 +78,8 @@ theorem callIn_arity_impossible (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ h
       have := congrArg List.length hsh
-      simp [hp] at this
+      simp only [inShapes] at this
+      split at this <;> simp [hp] at this
   rintro (⟨hsh, -⟩ | ⟨m₁, h₁, hsh, -⟩)
   · exact key m ht hsh
   · exact key m₁ (hops m₁ h₁) hsh
@@ -88,15 +90,17 @@ it. -/
 theorem callIn_ptr_unread (L : Linked) (E : EnvSpec) {stk m m₁ fa ops u d body} (q : QualType)
     (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
     EnvViolation L E log stk m (.callIn fa [.unread false 64] ops 0 0) := by
   refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
-  · rw [show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
+  · rw [inShapes_of_retInMem hr, show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
         tyShape L.target (L.comps u) (L.enums u) ∘ (·.incoming.ty.nonAtomic) from rfl, ← List.map_map, hp]
     rfl
-  · rw [hp]
-    rintro ⟨m₂, vs, h⟩
-    cases h with
+  · rintro ⟨m₂, vs, dest, hin⟩
+    have hl := (hin.scalar_of_retInMem hr).1
+    rw [hp] at hl
+    cases hl with
     | cons h _ => cases h
 
 /-- **A `float` argument the environment did not pass** has the shape of
@@ -104,15 +108,17 @@ the slot, 32 SSE bits, and is its violation. -/
 theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk m m₁ fa ops u d body}
     (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .float]) :
     EnvViolation L E log stk m (.callIn fa [.unread true 32] ops 0 0) := by
   refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
-  · rw [show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
+  · rw [inShapes_of_retInMem hr, show (fun p : Param => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
         tyShape L.target (L.comps u) (L.enums u) ∘ (·.incoming.ty.nonAtomic) from rfl, ← List.map_map, hp, hT]
     rfl
-  · rw [hp]
-    rintro ⟨m₂, vs, h⟩
-    cases h with
+  · rintro ⟨m₂, vs, dest, hin⟩
+    have hl := (hin.scalar_of_retInMem hr).1
+    rw [hp] at hl
+    cases hl with
     | cons h _ => cases h
 
 /-- **Negative for `EnvRespOK`'s call-in payload** (see `EnvRespOK`
@@ -121,10 +127,12 @@ and `OfAbiList`; issue #309; with permitted operations, see
 theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
     (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
     (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
     ¬ EnvRespOK L stk m (.callIn fa [.unread false 64] ops 0 0) := by
-  rintro ⟨u', d', body', h, -, -, m₂, vs, hdec⟩
+  rintro ⟨u', d', body', h, -, -, m₂, vs, dest, hdec⟩
   obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ h
+  have hdec := (hdec.scalar_of_retInMem hr).1
   rw [hp] at hdec
   cases hdec with
   | cons h _ => cases h

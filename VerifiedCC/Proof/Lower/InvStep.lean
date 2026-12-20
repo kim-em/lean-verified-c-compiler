@@ -267,11 +267,12 @@ theorem objPos_step (hO : ObjsPos ps)
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hinv.sinv
     rw [hc.2] at hv; cases hv
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
-  | retOut _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
+  | retOutMem _ h | retOutMemMissing _ h => exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOut _ _ hr hx => cases hm'; exact objPos_recordRet (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl))))
   | extRet _ hops hv _ => cases hm'; exact objPos_ofAbiRet hv (objPos_envOps hops (hp _ rfl))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
+    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
   | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)

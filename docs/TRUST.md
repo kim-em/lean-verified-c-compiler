@@ -1484,6 +1484,28 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** A
+  call in to a definition whose result is a complete structure of more
+  than 16 bytes (`C.retInMem`) passes first, in the INTEGER class
+  (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
+  `C.inShapes`); the parameters' arguments follow. The environment must
+  provide there, for the whole call, a live writable object of the
+  result's size and alignment that it announced (`EnvOp.alloc`) or that
+  is an object of the units it can reach (`Mem.Resolve`). A call in whose
+  first argument is no such address is the environment's violation (no
+  `InArgs`, `EnvViolation`), and so is a value's return when that object
+  can no longer be stored into: the environment freed it while the
+  activation waited for a call out, or it was an alias of memory the
+  environment also gave the units, which they freed (`Step.retOutMemGone`,
+  `.envWrong`; the space is the caller's, for the result alone). The callee stores the value there
+  while its objects live and returns the address in `%rax`, an INTEGER
+  result (`Step.retOutMem`; the snapshot shows the stored bytes). The
+  relation is unchanged: such a call is one with one more INTEGER
+  argument and an INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice
+  admits no such definition yet (it refuses structure results until PR
+  C1b), so the premise constrains no execution of the current units.
+  AArch64 passes the address in `x8`, no argument register: a later
+  branch (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's parameters, and a

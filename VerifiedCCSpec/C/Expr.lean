@@ -757,6 +757,14 @@ structure Act where
   offsets `va_start` writes (`CallStep.internalVa`); `none` for any other
   activation (docs/C-SEMANTICS.md, *Variadic functions*). -/
   va : Option VaFrame
+  /-- For an activation the environment started by a call in to a
+  definition whose result is returned in memory (`retInMem`), the object
+  the caller provided for the result, at the address the call passed
+  first (`InArgs.mem`); its return to the environment stores the value
+  there (`Step.retOutMem`). `none` for any other activation, every one
+  the units start included (`Act.start`), whose return passes the value
+  as it is (`Step.retInternal`). -/
+  resDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=

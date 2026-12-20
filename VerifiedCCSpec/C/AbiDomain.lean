@@ -138,6 +138,29 @@ def RetCovered (T : Target) (es : Array EnumInfo) (r : QualType) : Bool :=
   | .void => true
   | t => abiScalar T es t
 
+/-- **A result returned in memory** (psABI §3.2.3, class MEMORY): on
+System V x86-64 (`Target.vaList = .sysvX86_64`, as `CallStep.internalVa`
+tells the target), a structure of the unit's table `cs`, complete, of
+more than 16 bytes (more than two eightbytes, none of class SSEUP: the
+types have no vector members). The caller provides the space for the
+value and passes its address as if it were the first argument, in
+`%rdi`; the callee stores the value there and returns the address, in
+`%rax`. So the C semantics takes the address as the first argument of a
+call in to such a definition and returns it as an INTEGER result
+(`Step.callIn`, `InArgs.mem`, `Step.retOutMem`), and the ABI relation
+sees only scalars. A union, a structure of at most 16 bytes (its
+eightbytes are classified into registers) and any other type are not:
+they have no case yet (the register classification is a later step).
+AArch64 passes the address in `x8`, which is no argument register: a
+later branch of its own (docs/design/AARCH64.md). -/
+def retInMem (T : Target) (cs : Array Composite) : CType → Bool
+  | .composite c =>
+    T.vaList == .sysvX86_64 &&
+      match cs[c]? with
+      | some d => !d.isUnion && d.complete && decide (16 < d.size)
+      | none => false
+  | _ => false
+
 /-- **The calls `AbiMatch` covers through the type `ft`** in direction
 `d`. The result is covered (`RetCovered`), and every parameter is a
 scalar of the slice (`abiScalar`). The type has a prototype: without one,
@@ -156,7 +179,8 @@ def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInf
     ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
     (d == .outbound || !v)
 
-/-- **A definition a call in covers.** Its result is covered, it is not
+/-- **A definition a call in covers.** Its result is covered or returned
+in memory (`retInMem`: the call in passes its address first), it is not
 variadic, and each parameter its body binds is covered: the type the
 caller passes (`Param.incoming`, the promoted type for a K&R definition)
 is a scalar of the slice, neither it nor the declared type is a `va_list`
@@ -175,7 +199,7 @@ promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
 `Linked.WF.knrProto` distinguishes them. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  (match ft with | .mk r _ v _ => RetCovered T es r && !v) &&
+  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs r.ty) && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&

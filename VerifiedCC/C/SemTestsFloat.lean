@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTestsCallInMem
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Semantics tests of floating point (milestone 4, the floats slice)
@@ -786,16 +787,18 @@ theorem external_flt_no_call (L : Linked) (E : EnvSpec) (log : List Event) {e c 
 environment**: a passable value of that result type, returned to the
 environment, has no step to `.wrong`. -/
 theorem retOut_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {v k a m}
-    (hf : noAbiTy L.target a.fn.type.ret.ty = true) (hp : Passable m v) (hn : ¬ L.NoreturnFn a.fn) :
+    (hf : noAbiTy L.target a.fn.type.ret.ty = true) (hp : Passable m v) (hn : ¬ L.NoreturnFn a.fn)
+    (hd : a.resDest = none) :
     ¬ Step L E log (.ret v k a [] m) none .wrong := by
   intro h
   cases h with
   | retNoreturnUB h => exact hn h
-  | retOutUB _ hg _ =>
+  | retOutUB _ _ hg _ =>
     rcases hg with hg | hg
     · rw [hf] at hg; cases hg
     · exact hg hp
-  | retOutShareUB _ hg _ _ => rw [hf] at hg; cases hg
+  | retOutShareUB _ _ hg _ _ => rw [hf] at hg; cases hg
+  | retOutMemShareUB _ h | retOutMemMissingShareUB _ h => rw [hd] at h; cases h
 
 /-- A store of a negative NaN with a payload, loaded back: its bytes
 (`Mem.encode`) decode (`Decode.flt`) to the same value. -/
@@ -867,25 +870,26 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
       ∀ u' d' body', CallInTarget L m' f u' d' body' → u' = u ∧ body' = body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     {p₁ p₂ : Param} (hb : body.params.toList = [p₁, p₂]) (h₁ : p₁.incoming.ty = .int .int)
-    (h₂ : p₂.incoming.ty = .float .double) :
+    (h₂ : p₂.incoming.ty = .float .double) (hr : retInMem L.target (L.comps u) d.type.ret.ty = false) :
     OfAbiList L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] m₁ [.int i.toInt, .f64 x] ∧
       ¬ EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops 0 0) ∧
       EnvViolation L E log stk m (.callIn f [.mk 32 i, .unread true 64] ops 0 0) := by
   refine ⟨.cons (OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)) (.cons (.f64 (by rw [hT]; rfl)) .nil),
     ?_, .inr ⟨m₁, hops, .inr ⟨u, d, body, ht m₁ (.inr hops), hcov,
-        by simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
+        by simp only [inShapes_of_retInMem hr, hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
       .inr (.inr (.inl ⟨u, d, body, ht m₁ (.inr hops), ?_⟩))⟩⟩
   · have key : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L m' f [.mk 32 i, .mk 64 x] := by
       rintro m' hm' (hn | ⟨u', d', body', h', -, hs⟩)
       · exact hn ⟨_, _, _, ht m' hm'⟩
       · obtain ⟨rfl, rfl⟩ := huniq m' hm' u' d' body' h'
-        simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT] at hs
-        cases hs
+        simp only [inShapes] at hs
+        split at hs <;> simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT] at hs <;> cases hs
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact key m (.inl rfl) h
     · exact key m' (.inr h') h
-  · simp only [hb, List.map_cons, List.map_nil, h₁, h₂]
-    rintro ⟨m₂, vs, h⟩
+  · rintro ⟨m₂, vs, dest, hin⟩
+    have h := (hin.scalar_of_retInMem hr).1
+    simp only [hb, List.map_cons, List.map_nil, h₁, h₂] at h
     cases h with
     | cons _ h =>
       cases h with
@@ -897,11 +901,11 @@ operations are permitted (`hok`; see `Step.envPlaceUB`). -/
 theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops lo top}
     (hok : ∃ m₁, m.EnvOps (E.area log) ops m₁)
     (hno : ∀ u d body m₁, CallInTarget L m₁ f u d body → m.EnvOps (E.area log) ops m₁ →
-      ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
+      ¬ ∃ m₂ vs dest, InArgs L m₁ u d body args m₂ vs dest) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, _, hv⟩
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
 
 /-- **An old-style `float` parameter holds its promoted `double`
@@ -941,11 +945,12 @@ theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : L
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops ?_ hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -958,10 +963,11 @@ theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : En
     {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0)) .wrong := by
-  refine .callInUB hc ht hcov hops ?_ hno (Mem.not_envMeets_zero _ _)
+  refine .callInUB hc ht hcov hops (.scalar hr ?_) hno (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -985,6 +991,7 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     rw [hnc] at hc; cases hc
   | callInUB _ ht _ hops hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ _ (.inr hops) ht
+    obtain ⟨_, _, hv⟩ := hv.params
     rw [hq] at hv
     simp only [List.map_cons, List.map_nil, hi] at hv
     cases hv with
@@ -1030,19 +1037,20 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
 function's result is not a `long double` (`noAbiTy`, a floating-only
 exclusion) and the value cannot be passed ... -/
 theorem retOutUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
-    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (ht : noAbiTy L.target a.fn.type.ret.ty = false)
+    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none)
+    (ht : noAbiTy L.target a.fn.type.ret.ty = false)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
     (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
-  .retOutUB hn (.inl ht) hl hr
+  .retOutUB hn hd (.inl ht) hl hr
 
 /-- ... and, whatever the result type, when the value cannot be passed:
 returning an indeterminate `long double` to the environment is
 undefined. -/
 theorem retOutUB_indet (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
-    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hi : ¬ Passable m v)
+    (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hd : a.resDest = none) (hi : ¬ Passable m v)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
     (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
-  .retOutUB hn (.inr hi) hl hr
+  .retOutUB hn hd (.inr hi) hl hr
 
 /-! ### Floating values at the boundary (the C side of the ABI) -/
 
@@ -1143,11 +1151,11 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
 SSE value, its bits unchanged (`Step.retOut`). -/
 theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {k a stk m m₃ sn} (x : BitVec 64) (hs : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
-    (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃)
+    (hd : a.resDest = none) (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃)
     (hsn : m₃.SnapOK sn) :
     Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x)) sn))
       (.wait (recordEv stk (.retOut (some (.sse 64 x)) (Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
-  refine .retOut hs ?_ hcl hsn
+  refine .retOut hs hd ?_ hcl hsn
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))
 
@@ -1170,11 +1178,12 @@ theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK L E log m₁ stk (.callIn f [.sse 64 x] ops 0 0))
     (ht : CallInTarget L m₁ f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
     (hops : m.EnvOps (E.area log) ops m₁)
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops ?_ hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 

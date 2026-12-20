@@ -118,6 +118,16 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
+/-- **The intake guard of a structure result returned in memory** (Quake Q5
+PR C1a-i; docs/C-SEMANTICS.md, row `c17-143`): a definition returning a
+structure of more than 16 bytes, which the semantics returns to the
+environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
+is refused, its result type being outside the slice, until the
+compiler returns structures (PR C1b). -/
+def sretIntake : Bool :=
+  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
+    !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
+#guard sretIntake
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the

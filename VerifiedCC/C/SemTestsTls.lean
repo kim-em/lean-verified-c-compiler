@@ -1140,7 +1140,8 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : 
     (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) (.wait [] m)) :
     m.blocks 0 = some xBlk := by
   cases h with
-  | retOut _ hr hc _ =>
+  | retOutMem _ _ hv => cases hv
+  | retOut _ _ hr hc _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -1166,7 +1167,8 @@ snapshot maps 16, its low byte, to `3`. -/
 theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : Snapshot) (s' : State)
     (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) s') : sn 16 = some 3 := by
   cases h with
-  | retOut _ hr hc hsn =>
+  | retOutMem _ _ hv => cases hv
+  | retOut _ _ hr hc hsn =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -1212,7 +1214,8 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
   have hm : m = (mXL.free 1 locBlk).recordRet := by
     cases h with
-    | retOut _ hr hc _ =>
+    | retOutMem _ _ hv => cases hv
+    | retOut _ _ hr hc _ =>
       have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
         intro cs es t m₁ r' h'
         cases h' with
@@ -1311,7 +1314,7 @@ def snap7 : Snapshot := fun y => if y = 16 then some 7 else if 17 ≤ y ∧ y < 
 `snap7` is the snapshot, `h`'s function block needing no byte. -/
 theorem main_ret_step7 (E : EnvSpec) (log : List Event) :
     Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7.recordRet) := by
-  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
+  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
   · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
     split at hb'
     · cases hb'; rfl
@@ -1408,7 +1411,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil (Mem.not_envMeets_zero _ _))
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩

@@ -209,7 +209,8 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   cases h with
   | retInternal hp _ => exact absurd hp hnp
   | retIndetUB _ => exact ⟨rfl, rfl⟩
-  | retOut hne _ _ _ => exact absurd rfl (hne _ _ _ _ _)
+  | retOut hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
+  | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
   | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **The control**: returning a determinate value into `main` (0, one of

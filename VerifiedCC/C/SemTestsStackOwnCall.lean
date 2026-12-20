@@ -68,7 +68,7 @@ theorem callIn_callable_envWrong :
         (.stmt SemTestsR2.hBody.body (.endBlock [] .stop) (Act.start 0 SemTestsR2.hF SemTestsR2.hBody) [] hcMem) := by
   refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, SemTestsR2.hF, SemTestsR2.hBody, hcMem_target, by decide, rfl⟩,
       .inr (.inr (.inr hcMem_meets))⟩), fun s h => ?_,
-    Step.callIn (bs := []) trivial hcMem_target (by decide) .nil .nil rfl .nil hcMem_below⟩
+    Step.callIn (bs := []) trivial hcMem_target (by decide) .nil (.scalar rfl .nil) rfl .nil hcMem_below⟩
   cases h
   all_goals try rfl
   case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
@@ -103,6 +103,6 @@ theorem callIn_wrong_arity_no_violation :
   · cases hops
     rcases hs with hn | ⟨u, d, body, ht, -, hp⟩
     · exact hn ⟨_, _, _, hcMem_target⟩
-    · cases hcMem_target_eq ht; simp [SemTestsR2.hBody] at hp
+    · cases hcMem_target_eq ht; simp only [inShapes] at hp; split at hp <;> simp [SemTestsR2.hBody, AbiVal.shape] at hp
 
 end VerifiedCC.C.SemTestsStackOwnCall

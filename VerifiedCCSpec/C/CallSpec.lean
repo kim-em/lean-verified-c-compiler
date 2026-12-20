@@ -122,7 +122,7 @@ memory before the call's operations: the live shared revealed blocks,
 their defined integer bytes and their `va_list` records; the entry's
 operations take the waiting memory `m` to an
 outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
-arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
+arguments takes `m₁` to `m₂` (`InArgs`, which may change it: a null
 object-pointer argument bumps the ambiguity counter; a null function
 pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
@@ -297,12 +297,14 @@ body). It is vacuous at a target `u d body` unless that target is a
 `CallInTarget` at `fa` in an outcome `m₁` of the operations
 (`Mem.EnvOps`; the target is judged after them, as the `callIn` steps
 judge it, #487), `DefCovered` holds of it, and the arguments decode in `m₁`
-(`OfAbiList`); it constrains such a target whether or not a call in is
+(`InArgs`: the parameters' `OfAbiList`, after the address of the result
+object for a result returned in memory, `retInMem`, which the binding's
+activation keeps, `Act.startIn`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). `m₁` is the
 memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in:
 the outcome of the operations, which is `m` when they change nothing
 (no operations, `EnvOps.nil`) and can differ from it. Decoding is the
-`OfAbiList` derivation, which need not exist (a `_Bool` argument other
+`InArgs` derivation, which need not exist (a `_Bool` argument other
 than 0 or 1, or a missing argument), and the operations can change what
 binds (`p_admits_alloc` in `VerifiedCC/C/SemTestsCallSpec.lean`: a
 recorded address no parameter block can take before the environment's
@@ -314,10 +316,10 @@ only the shared view (`Mem.sharedView`). As for `SymAddr`, the outcomes
 are those over the image's area, which include those over the area after
 any trace (`EnvSpec.area`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
-  ∀ u d body m₁ m₂ vs, CallInTarget L m₁ fa u d body →
+  ∀ u d body m₁ m₂ vs dest, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
-    OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
-    ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs
+    InArgs L m₁ u d body args m₂ vs dest →
+    ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs
 
 /-- A waiting stack the environment can be at: its top frame, if any, is
 no internal one (a waiting state's top frame is a pending external call

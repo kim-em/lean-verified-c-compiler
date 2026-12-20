@@ -104,15 +104,26 @@ theorem Extends.contractOK (hx : Extends E L L') {log : List Event} {m : Mem} {s
   | [] => exact Iff.rfl
   | f :: _ => cases f <;> simp only [ContractOK, hx.profile]
 
+/-- The arguments of a call in, read in two links that agree on the
+callee's unit. -/
+theorem inArgs_agree {L L' : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {args : List AbiVal}
+    {m₂ : Mem} {vs : List Val} {dest : Option Ptr} (ht : L'.target = L.target) (hc : L'.comps u = L.comps u)
+    (he : L'.enums u = L.enums u) (h : InArgs L m u d body args m₂ vs dest) : InArgs L' m u d body args m₂ vs dest := by
+  cases h with
+  | scalar hr h => exact .scalar (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact h)
+  | mem hr ha hn hal hres hb hw h =>
+    exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc]; exact hn)
+      (by rw [ht, hc]; exact hal) hres hb hw (by rw [ht, hc, he]; exact h)
+
 theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     (h : CallAdmits L' E m fa args ops) : CallAdmits L E m fa args ops := by
-  intro u d body m₁ m₂ vs ht hcov hops hd
+  intro u d body m₁ m₂ vs dest ht hcov hops hd
   obtain ⟨_, _, _, _, _, _, _, _, h6, _⟩ := id ht
   have hu := funDefIn_lt h6
   have hA := hx.agreeAt hu
-  obtain ⟨a', m₃, bs, hb⟩ := h u d body m₁ m₂ vs (hx.callInTarget ht)
-    (by rw [hA.target, hA.comps, hA.enums]; exact hcov) hops (by rw [hA.target, hA.comps, hA.enums]; exact hd)
-  exact ⟨a', m₃, bs, bindParams_agree (a := Act.start u d body) hA.symm hb⟩
+  obtain ⟨a', m₃, bs, hb⟩ := h u d body m₁ m₂ vs dest (hx.callInTarget ht)
+    (by rw [hA.target, hA.comps, hA.enums]; exact hcov) hops (inArgs_agree hA.target hA.comps hA.enums hd)
+  exact ⟨a', m₃, bs, bindParams_agree (a := Act.startIn u d body dest) hA.symm hb⟩
 
 /-- The definition of `sym` is `L'`'s only one, if it has one. -/
 theorem Extends.funDefs_eq (hx : Extends E L L') {sym : Sym} {u : Nat} {d : FunctionDecl} {b : FunctionBody}
@@ -171,7 +182,7 @@ theorem Extends.bodyOK (hx : Extends E L L') (hnc : L.NoCalls) {spec : CallSpec}
   have hb' := bindParams_agree (a := Act.start u d body) hA.symm hb
   have hE := hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw hw₁ hc (fun m₁' h => (hinv m₁' h).1)
     (hx.targetIn hu hta) hops (hx.contractOK.1 hcon) (hx.callInTarget_back hu ht) hp (hx.callAdmits had) hd hb'
-  obtain ⟨hfn, hun⟩ := bindParams_act hb'
+  obtain ⟨hfn, hun, -⟩ := bindParams_act hb'
   have hg : Good L L' L.units.length (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃) := by
     refine ⟨?_, ?_, callerStack_recordEv hs _, ?_⟩
     · rw [hun]; exact hx.ctxAgree hu
@@ -199,8 +210,8 @@ theorem _root_.VerifiedCC.C.CImplementsFrom.link (hx : Extends E L L') (hnc : L.
     CImplementsFrom L' E (fun m => m.EnvClosed ∧ NB L.units.length m) sym spec := by
   by_cases hdefs' : L'.funDefs sym = [(u, d, body)]
   · have hf' : RetFacts L' (Act.start u d body) n := by
-      obtain ⟨hnr, rk, hret, hsz⟩ := hf
-      exact ⟨fun h => hnr ((hx.noreturn_iff hdefs).1 h), rk, hret, by rw [hx.target]; exact hsz⟩
+      obtain ⟨hd, hnr, rk, hret, hsz⟩ := hf
+      exact ⟨hd, fun h => hnr ((hx.noreturn_iff hdefs).1 h), rk, hret, by rw [hx.target]; exact hsz⟩
     exact cImplementsFrom_of_exec hdefs' hvol hf' (hx.bodyOK hnc hdefs hB) fun m h => NB.of_eq h rfl
   · intro stk m log fa args ops lo top _ _ _ hsa
     obtain ⟨u₀, d₀, b₀, h₀, -⟩ := hsa
