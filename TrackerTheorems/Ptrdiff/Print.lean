@@ -49,20 +49,20 @@ section
 variable {L : Linked} {E : EnvSpec} {u : Nat} {m : Mem} {x : Int} {M : Mem}
 
 theorem plEntry_eq (m : Mem) (v : Int) : plEntry m v = pushCell m 8 v := by
-  simp only [plEntry, plBody_params, pushArgs]; rfl
+  simp only [plEntry, plBody_params, pushArgs, pushVal]; rfl
 
 /-- **The entry memory** of a call `print_long(v)`. -/
 theorem PlInv.entry (hT : L.target = Target.x86_64_linux) (hok : MemOK m) (hext : ExtInv L E u pcFty m) {v : Int}
     (hv : PlArg v) : PlInv L E u m v (plEntry m v) := by
-  have hargs : IntArgs L.target plBody.params.toList [v] := by
-    rw [plBody_params]; exact .cons (plParam_int hT) (by simp only [Fits, ↓reduceIte]; unfold PlArg at hv; omega) .nil
+  have hargs : ArgsFit L.target plBody.params.toList [.int v] := by
+    rw [plBody_params]; exact .int (plParam_int hT) (by simp only [Fits, ↓reduceIte]; unfold PlArg at hv; omega) .nil
   refine ⟨?_, hext.of_ext (pushArgs_pushed hargs m).ext, PushedE.of_pushed (pushArgs_pushed hargs m), ?_, ?_⟩
   · rw [plEntry_eq]
     exact (hok.alloc (by decide) (by decide)).storeMem (fun blk hb => by
       simp [Mem.alloc, Mem.update] at hb; rw [← hb]) 8 _
-  · have := pushArgs_cell hargs m 0 (by simp) (n := 8) (sg := true) (plParam_int hT)
+  · have := pushArgs_cell hargs m 0 (by simp) rfl (n := 8) (sg := true) (plParam_int hT)
     simpa using this
-  · simp [plEntry, plBody_params, pushArgs, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
+  · simp [plEntry, plBody_params, pushArgs, pushVal, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
 /-- The caller's blocks are as they were. -/
 theorem PlInv.blocks (h : PlInv L E u m x M) (hf : VerifiedCC.Logic.Mem.Fresh m) {bp bc : Nat}

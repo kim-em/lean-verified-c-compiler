@@ -28,7 +28,7 @@ This file states what `main`'s proof assumes of it (`PrintSpec`), not
 its proof: from `print_long`'s entry for a call with a `long` argument
 `v` other than `LONG_MIN` (whose negation `-v` overflows, undefined
 behaviour; `main` passes `-1` to `11`), its parameter bound by the
-generic integer frame (`bindParams_ints`: one cell at the caller's
+generic integer frame (`bindParams_args`: one cell at the caller's
 `m.next`, `plEntry`, in the activation `plAct`), every execution makes
 the calls of `putchar` for `longText v` (`Common.Writes`, each answered
 as the contract allows) and returns no value, the caller's memory kept
@@ -97,7 +97,7 @@ abbrev plAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u plDecl plBod
 
 /-- The memory at `print_long`'s entry from the caller's `m`: one
 `long` cell, at `m.next`, holding `v`. -/
-abbrev plEntry (m : Mem) (v : Int) : Mem := pushArgs m plBody.params.toList [v]
+abbrev plEntry (m : Mem) (v : Int) : Mem := pushArgs m plBody.params.toList [.int v]
 
 /-- **A `long` argument `print_long` accepts**: in `long`'s range, and
 not `LONG_MIN`, whose negation overflows. -/

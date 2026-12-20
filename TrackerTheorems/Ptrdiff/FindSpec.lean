@@ -170,26 +170,86 @@ theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s
 
 end KeepsP
 
+/-! ### The frame of the binding -/
+
+/-- **`find`'s parameters**: `p` and `end` pointers, `v` an `int`. -/
+theorem fdBody_params : ∃ p₁ p₂ p₃, fdBody.params.toList = [p₁, p₂, p₃] ∧ PtrParam Target.x86_64_linux p₁ ∧
+    PtrParam Target.x86_64_linux p₂ ∧ IntParam Target.x86_64_linux p₃ 4 true :=
+  ⟨_, _, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl,
+    PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+
+/-- **The memory at `find`'s entry** from the caller's `m`: its
+parameters' cells pushed (`pushArgs`), holding `p`, `q` and `v`. -/
+abbrev fdEntry (m : Mem) (p q : Ptr) (v : Int) : Mem := pushArgs m fdBody.params.toList [.ptr p, .ptr q, .int v]
+
+theorem fdArgs_fit {T : Target} (hT : T = Target.x86_64_linux) {p q : Ptr} {v : Int} (hv : Fits true 4 v) :
+    ArgsFit T fdBody.params.toList [.ptr p, .ptr q, .int v] := by
+  subst hT
+  obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
+  rw [he]; exact .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
+
+theorem memOK_fdEntry {m : Mem} (h : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
+    MemOK (fdEntry m p q v) := MemOK.pushArgs (fdArgs_fit rfl hv) h
+
+/-- **The binding's frame is `FindFrame`'s**: `find`'s entry memory from
+a sound `m` meets it. -/
+theorem findFrame_fdEntry {m : Mem} (hok : MemOK m) (p q : Ptr) {v : Int} (hv : Fits true 4 v) :
+    FindFrame m (fdEntry m p q v) p q v := by
+  have hargs := fdArgs_fit (p := p) (q := q) rfl hv
+  have hp := pushArgs_pushed hargs m
+  have hokM := memOK_fdEntry hok p q hv
+  obtain ⟨p₁, p₂, p₃, he, h₁, h₂, h₃⟩ := fdBody_params
+  have hM : fdEntry m p q v = pushCell (pushPtr (pushPtr m p) q) 4 v := by
+    simp only [fdEntry, he, pushArgs, pushVal, h₃.var.align]
+  have hn2 : (pushPtr (pushPtr m p) q).next = m.next + 2 := by simp only [pushPtr_next]
+  refine ⟨hp.next, hp.old, by rw [hp.clock]; omega, ?_, hok.fresh, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · have e := hp.rest
+    conv => rhs; rw [← e]
+    rw [hp.ext]
+  · rw [hM]; unfold CellAt
+    have h1 : m.next ≠ (pushPtr (pushPtr m p) q).next := by rw [hn2]; simp
+    have h2 : m.next ≠ (pushPtr m p).next := by rw [pushPtr_next]; simp
+    rw [pushCell_blocks_ne h1, pushPtr_blocks_ne h2]
+    exact pushPtr_cellAt m p
+  · simpa using (pushArgs_ptr hargs m 0 (by simp) rfl).1
+  · rw [hM]; unfold CellAt
+    have h1 : m.next + 1 ≠ (pushPtr (pushPtr m p) q).next := by rw [hn2]; simp
+    rw [pushCell_blocks_ne h1]
+    have := pushPtr_cellAt (pushPtr m p) q
+    rwa [pushPtr_next] at this
+  · exact (pushArgs_ptr hargs m 1 (by simp) rfl).1
+  · have hargs' : ArgsFit Target.x86_64_linux [p₁, p₂, p₃] [.ptr p, .ptr q, .int v] := .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
+    have := pushArgs_cell hargs' m 2 (by simp) rfl h₃
+    simpa [fdEntry, he] using this
+  · intro c blk hc hb
+    by_cases hlt : c < m.next + 3
+    · obtain ⟨blk', hb', hs, hx, -⟩ := hp.new c hc (by simpa using hlt)
+      rw [hb] at hb'; cases hb'; exact ⟨hs, hx⟩
+    · have := hokM.fresh c (by rw [hp.next]; simpa using hlt)
+      rw [hb] at this; cases this
+
 /-! ### The specification -/
 
 /-- **`find(table, table + 12, v)` returns `table + scan v`** (module
 documentation): for the link and environment `L`, `E`, from `find`'s
-entry in `M`, its frame pushed on the caller's `m` with `p` the start
-of `table`'s block `bt`, `end` 48 bytes on, and `v` (`FindFrame`), `M`
-sound and `bt` holding the table in `m` (`TableBlock`), with the trace
+entry, its parameters bound on the caller's sound `m` (`fdEntry`, which
+meets `FindFrame`: `findFrame_fdEntry`) with `p` the start of `table`'s
+block `bt`, `end` 48 bytes on, and an `int` `v`, `bt` holding the table
+in `m` (`TableBlock`), with the trace
 `log` allowed (`P`), a derivation of `Reach` to its return of the
 pointer `4 * scan v` bytes into `bt`, in any activation of `find`
 (`a'.fn = fdDecl`), with no event, `m` kept but for the placement
 constraints (`KeepsP`) and the memory sound, from which the
 continuation goes on. -/
 def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
-  ∀ {P : List Event → Prop} {W Q : State × List Event → Prop} (v : Int) (m M : Mem) (log : List Event)
+  ∀ {P : List Event → Prop} {W Q : State × List Event → Prop} (v : Int) (m : Mem) (log : List Event)
     (stk : List Frame),
-    MemOK M → FindFrame m M (.blk bt 0) (.blk bt 48) v → TableBlock bt m → P log →
+    MemOK m → Fits true 4 v → TableBlock bt m → P log →
     (∀ m₂ (a' : Act), a'.fn = fdDecl → KeepsP m m₂ → MemOK m₂ →
       Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.ptr (.blk bt (4 * scan v))) .stop a' stk m₂, log)) →
     Reach (openLTS L E) (fun c => P c.2) W Q
-      (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk M, log)
+      (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
+        (fdEntry m (.blk bt 0) (.blk bt 48) v), log)
 
 /-- **The hypothesis `main`'s proof takes**: `find`'s specification
 holds of every link with `FdLink`, in every environment. -/

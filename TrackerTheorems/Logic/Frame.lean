@@ -557,6 +557,32 @@ theorem CallSlot.push (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n =
 theorem CallSlot.pushPtr (h : CallSlot m pl X) (q : Ptr) : CallSlot (pushPtr m q) (plAt m pl X) (X + 8) :=
   (h.alloc (n := 8) (by decide) (by decide) .unit false).setMem _ _ _
 
+/-- A pushed pointer parameter's block is a cell of 8 bytes, aligned to 8. -/
+theorem pushPtr_cellAt (m : Mem) (q : Ptr) : CellAt (pushPtr m q) m.next 8 8 :=
+  cellAt_storePtrMem (cellAt_alloc (by decide) (Nat.le_refl _) (Nat.dvd_refl _) (by decide))
+
+theorem MemOK.pushPtr {m : Mem} (h : MemOK m) (q : Ptr) : MemOK (VerifiedCC.Logic.pushPtr m q) :=
+  (h.alloc (by decide) (by decide)).setMem (fun blk hb => by simp [Mem.alloc, Mem.update] at hb; rw [← hb]) _ _
+
+theorem MemOK.pushCell {m : Mem} (h : MemOK m) {n : Nat} (hn : 0 < n) (h8 : n ≤ 8) (x : Int) :
+    MemOK (VerifiedCC.Logic.pushCell m n x) :=
+  (h.alloc hn (Nat.le_trans (by omega : n + n ≤ 16) (by decide))).storeMem
+    (fun blk hb => by simp [Mem.alloc, Mem.update] at hb; rw [← hb]) _ _
+
+/-- **Pushed arguments keep the memory sound.** -/
+theorem MemOK.pushArgs {T : Target} {ps : List Param} {vs : List Val} (hargs : ArgsFit T ps vs) :
+    ∀ {m : Mem}, MemOK m → MemOK (VerifiedCC.Logic.pushArgs m ps vs) := by
+  induction hargs with
+  | nil => intro m h; exact h
+  | @int p ps x vs n sg hp _ _ ih =>
+    intro m h
+    simp only [VerifiedCC.Logic.pushArgs, pushVal, hp.var.align]
+    exact ih (h.pushCell hp.var.pos hp.var.le_eight x)
+  | @ptr p ps q vs hp _ ih =>
+    intro m h
+    simp only [VerifiedCC.Logic.pushArgs, pushVal]
+    exact ih (h.pushPtr q)
+
 /-- **The entry memory's slot**, 8 bytes per parameter on, its placement
 agreeing with `pl` below `m.next`. -/
 theorem CallSlot.pushArgs {T : Target} {ps : List Param} {vs : List Val} (hargs : ArgsFit T ps vs) :

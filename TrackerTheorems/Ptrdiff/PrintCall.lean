@@ -34,15 +34,15 @@ theorem fits_long {x : Int} (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63) : Fits true 8
   simp only [Fits, ↓reduceIte]; exact ⟨h0, h1⟩
 
 theorem plArgs_fit (hT : L.target = Target.x86_64_linux) (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63) :
-    IntArgs L.target plBody.params.toList [x] := by
+    ArgsFit L.target plBody.params.toList [.int x] := by
   rw [plBody_params]
-  exact .cons (plParam_int hT) (fits_long h0 h1) .nil
+  exact .int (plParam_int hT) (fits_long h0 h1) .nil
 
 theorem bindParams_pl (hT : L.target = Target.x86_64_linux) (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63)
     {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
     BindParams L (Act.start u plDecl plBody) m plBody.params.toList [Val.int x] (plAct u m.next)
       (plEntry m x) (List.range' m.next 1) := by
-  have := bindParams_ints (plArgs_fit hT h0 h1) (a := Act.start u plDecl plBody) hs
+  have := bindParams_args (plArgs_fit hT h0 h1) (a := Act.start u plDecl plBody) hs
   rwa [plBody_names] at this
 
 theorem pl_callsInternal (hL : PlLink L E u bp bc) (hb : PlBlocks u bp bc m) {y : Int} :
@@ -87,7 +87,7 @@ theorem pl_callStep_inv (hL : PlLink L E u bp bc) (hb : PlBlocks u bp bc m) (h0 
   rw [hb₀] at hb'; cases hb'
   rw [hk₀] at hkd; cases hkd
   rw [hL.defn] at hdef; cases hdef
-  have := bindParams_ints_inv (plArgs_fit hL.target h0 h1) hbind
+  have := bindParams_args_inv (plArgs_fit hL.target h0 h1) hbind
   rw [plBody_names] at this
   obtain ⟨rfl, rfl, rfl⟩ := this
   rfl
