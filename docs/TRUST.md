@@ -1484,7 +1484,7 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
-- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** A
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** (Sketch; the definitions are normative: `C.retInMem` in `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs` (`mem`), `C.InArgsDecode`, `C.inShapes`, `C.CallInShape`, `C.EnvRespOK`, `C.Step.retOutMem`, `retOutMemMissing`, `retOutMemShareUB` and `retOutMemGone` in `VerifiedCCSpec/C/Step.lean`.) A
   call in to a definition whose result is a complete structure of more
   than 16 bytes (`C.retInMem`: the part of the psABI's MEMORY class the
   semantics supports; a union of that class, or a structure of at most

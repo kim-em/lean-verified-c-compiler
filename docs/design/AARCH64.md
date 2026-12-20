@@ -303,7 +303,8 @@ construct must be refused on AArch64:
   that recomputes natural alignment for short arrays is caught; C17
   6.2.8, 6.7.5p7). x86-64's value is unchanged.
 - **A structure result returned in memory** (`C.retInMem`,
-  `C/AbiDomain.lean`; Quake Q5 PR C1a-i). On `x86_64_linux` a call in
+  `C/AbiDomain.lean`; Quake Q5 PR C1a-i; sketch, the definitions are
+  normative: `C.InArgs`, `C.Step.retOutMem`, `C.Step.retOutMemMissing`). On `x86_64_linux` a call in
   to a definition whose result is a complete structure of more than 16
   bytes passes the address of the result's space as its first INTEGER
   argument (`C.InArgs.mem`, psABI §3.2.3), and a return with a value

@@ -6213,6 +6213,8 @@ a size), which no table `compOk` admits can tell apart.
 
 ## Quake Q5 PR C1a-i: a structure result returned in memory
 
+(Sketch; the definitions are normative: `C.retInMem`, `C.InArgs`,
+`C.InArgsDecode`, `C.EnvRespOK` and the `C.Step.retOutMem*` rules.)
 A covered definition (`DefCovered`: its parameters scalars of the
 slice) whose result is a complete structure of more than 16 bytes, on
 x86-64, returns it through an object of the environment's
