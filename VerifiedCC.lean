@@ -538,4 +538,5 @@ import VerifiedCC.C.SemTestsWritable
 import VerifiedCC.C.SemTestsWritableSteps
 import VerifiedCC.C.SemTestsWritableEdges
 import VerifiedCC.C.SemTestsWritableMore
+import VerifiedCC.C.SemTestsWritableCas
 import VerifiedCC.Frontend.CallTypeFacts
