@@ -110,7 +110,7 @@ of its body. -/
 abbrev retK (b : BlockId) : Cont := .seq [] (.endBlock (List.range' (b + 7) 3) (.endBlock (List.range' b 7) .stop))
 
 /-- The memory at `blend`'s entry from `m`, its parameters pushed. -/
-abbrev bEntry (m : Mem) (xs : List Int) : Mem := pushArgs m blendBody.params.toList xs
+abbrev bEntry (m : Mem) (xs : List Int) : Mem := pushArgs m blendBody.params.toList (xs.map .int)
 
 /-- **What a call of `blend` from `m` ends in**: its return of `v`, in a
 memory whose blocks, once the frame's die, keep `m`, with a placement
@@ -123,8 +123,8 @@ section
 variable {L : Linked} {u : Nat} {r1 g1 b1 r2 g2 b2 alpha : Nat}
 
 theorem args_fit (hT : L.target = Target.x86_64_linux) (hlt : ∀ x ∈ [r1, g1, b1, r2, g2, b2, alpha], x < 2 ^ 32) :
-    IntArgs L.target blendBody.params.toList (bArgs r1 g1 b1 r2 g2 b2 alpha) := by
-  refine IntArgs.of_all (bP_int hT) (fun x hx => ?_) rfl
+    ArgsFit L.target blendBody.params.toList ((bArgs r1 g1 b1 r2 g2 b2 alpha).map .int) := by
+  refine ArgsFit.of_ints (bP_int hT) (fun x hx => ?_) rfl
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals exact fits_unsigned (by simpa using hlt _ (by simp))
@@ -137,7 +137,7 @@ theorem bindParams_blend (hT : L.target = Target.x86_64_linux)
     BindParams L (Act.start u blendDecl blendBody) m blendBody.params.toList
       ((bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int) (bAct u m.next) (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha))
       (List.range' m.next 7) := by
-  have := bindParams_ints (args_fit hT hlt) (a := Act.start u blendDecl blendBody) hs
+  have := bindParams_args (args_fit hT hlt) (a := Act.start u blendDecl blendBody) hs
   rwa [blendBody_names] at this
 
 theorem bindParams_blend_inv (hT : L.target = Target.x86_64_linux)
@@ -145,7 +145,7 @@ theorem bindParams_blend_inv (hT : L.target = Target.x86_64_linux)
     (h : BindParams L (Act.start u blendDecl blendBody) m blendBody.params.toList
       ((bArgs r1 g1 b1 r2 g2 b2 alpha).map Val.int) a' m' bs) :
     bs = List.range' m.next 7 ∧ a' = bAct u m.next ∧ m' = bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha) := by
-  have := bindParams_ints_inv (args_fit hT hlt) h
+  have := bindParams_args_inv (args_fit hT hlt) h
   rwa [blendBody_names] at this
 end
 
@@ -170,11 +170,11 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
   obtain ⟨pl₀, hs₀, hag₀⟩ := hs.pushArgs hargs
   have hpc : ∀ i (hi : i < 7), cellVal (bEntry m (bArgs r1 g1 b1 r2 g2 b2 alpha)) (m.next + i) 4 false 4 =
       some (bArgs r1 g1 b1 r2 g2 b2 alpha)[i] :=
-    fun i hi => pushArgs_cell hargs m i hi (bP_int hT _ (List.getElem_mem _))
+    fun i hi => pushArgs_cell hargs m i (by simpa using hi) (List.getElem_map ..) (bP_int hT _ (List.getElem_mem _))
   obtain ⟨l₁, l₂, l₃, l₄, hb⟩ := blendBody_body
   rw [hb]
-  obtain ⟨m₁, hal, hp₁, hc₁, pl₁, hs₁, hag₁⟩ := allocLocals_ints (L := L) (xs := lNames) (a := bAct u m.next)
-    (fun x hx => ⟨bVar x, 4, false, localVar_blend (by simp [Act.start]) (.inr hx), bVar_int hT (.inr hx)⟩) hs₀
+  obtain ⟨m₁, hal, hp₁, hc₁, pl₁, hs₁, hag₁⟩ := allocLocals_objs (L := L) (xs := lNames) (a := bAct u m.next)
+    (fun x hx => ⟨bVar x, 4, localVar_blend (by simp [Act.start]) (.inr hx), (bVar_int hT (.inr hx)).obj⟩) hs₀
   rw [hn₀] at hal hc₁
   refine exec_block hal ?_
   -- The variables: their blocks and reads.
@@ -227,7 +227,7 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
   have hcr := chan_lt r1 r2 alpha
   have hcg := chan_lt g1 g2 alpha
   have hcb := chan_lt b1 b2 alpha
-  have hr₀ : CellAt m₁ (m.next + 7) 4 4 := hc₁ 0 (by decide) (hlv (by simp)) (hiv (by simp))
+  have hr₀ : CellAt m₁ (m.next + 7) 4 4 := hc₁ 0 (by decide) (hlv (by simp)) (hiv (by simp)).obj
   obtain ⟨p1, -, -, p4, -, -, p7⟩ := hparams hpar
   refine exec_nullSeq (exec_initInt l_r (hlv' (by simp)) (hiv (by simp)) hr₀ (pv_chan p1 p4 p7 hal l₁) ?_)
   -- `unsigned g = …;`
@@ -236,7 +236,7 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
       some (bArgs r1 g1 b1 r2 g2 b2 alpha)[i] := fun i hi => by
     rw [cellVal_storeMem_ne (by have := hne (j := 0) hi; simpa using this)]; exact hpar i hi
   have hg₀ : CellAt (storeMem m₁ (m.next + 7) 4 (chan r1 r2 alpha : Nat)) (m.next + 7 + 1) 4 4 :=
-    cellAt_storeMem_ne (by bomega) (hc₁ 1 (by decide) (hlv (by simp)) (hiv (by simp)))
+    cellAt_storeMem_ne (by bomega) (hc₁ 1 (by decide) (hlv (by simp)) (hiv (by simp)).obj)
   obtain ⟨-, q2, -, -, q5, -, q7⟩ := hparams hpar₂
   refine exec_nullSeq (exec_initInt l_g (hlv' (by simp)) (hiv (by simp)) hg₀ (pv_chan q2 q5 q7 hal l₂) ?_)
   -- `unsigned b = …;`
@@ -245,7 +245,7 @@ theorem body_spec (hT : L.target = Target.x86_64_linux) (E : EnvSpec) (log : Lis
     fun i hi => by rw [cellVal_storeMem_ne (hne hi)]; exact hpar₂ i hi
   have hb₀ : CellAt (storeMem (storeMem m₁ (m.next + 7) 4 (chan r1 r2 alpha : Nat)) (m.next + 7 + 1) 4
       (chan g1 g2 alpha : Nat)) (m.next + 7 + 2) 4 4 :=
-    cellAt_storeMem_ne (by bomega) (cellAt_storeMem_ne (by bomega) (hc₁ 2 (by decide) (hlv (by simp)) (hiv (by simp))))
+    cellAt_storeMem_ne (by bomega) (cellAt_storeMem_ne (by bomega) (hc₁ 2 (by decide) (hlv (by simp)) (hiv (by simp)).obj))
   obtain ⟨-, -, s3, -, -, s6, s7⟩ := hparams hpar₃
   refine exec_nullSeq (exec_initInt l_b (hlv' (by simp)) (hiv (by simp)) hb₀ (pv_chan s3 s6 s7 hal l₃) ?_)
   -- `return r << 16 | g << 8 | b;`

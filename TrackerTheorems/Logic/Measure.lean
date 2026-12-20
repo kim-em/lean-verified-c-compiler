@@ -28,6 +28,9 @@ def esz : Ast.Expr → Nat
   | .mk (.cmp _ _ a b _) _ _ _ => esz a + esz b + 2
   | .mk (.ptrAdd a i _ _) _ _ _ => esz a + esz i + 2
   | .mk (.deref e _) _ _ _ => esz e + 2
+  | .mk (.unary _ _ e) _ _ _ => esz e + 2
+  | .mk (.logNot e) _ _ _ => esz e + 2
+  | .mk (.ptrDiff a b _) _ _ _ => esz a + esz b + 2
   | .mk (.cond c t e) _ _ _ => esz c + esz t + esz e + 3
   | .mk (.call f args _ _) _ _ _ => esz f + (args.toList.map ew).sum + 3
   | _ => 1
@@ -50,7 +53,8 @@ end
 theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
     (∀ e, (pureVal X m e).isSome → esz e = ew e) ∧ ∀ e, (ptrVal X m e).isSome → esz e = ew e := by
   refine pureVal.mutual_induct X m (fun e => (pureVal X m e).isSome → esz e = ew e)
-    (fun e => (ptrVal X m e).isSome → esz e = ew e) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (fun e => (ptrVal X m e).isSome → esz e = ew e) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_
   all_goals intros
   all_goals rename_i hv
   all_goals first
@@ -59,10 +63,13 @@ theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, hta, htb, hk, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hta, htb, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
-       rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ <;>
+       rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, h, -⟩ <;>
          cases h <;>
          first
            | (obtain ⟨r, t, l, b, blk, rfl, -⟩ := decayPtr_some ‹decayPtr _ _ _ = _›; simp [esz, ew])
@@ -86,6 +93,7 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | val => simp [μ, W]
   | loc => simp [μ, W]
   | load _ _ ih => simp [μ, μl, W, Wl, ih]
+  | pload _ _ ih => simp [μ, μl, W, Wl, ih]
   | arith _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
   | cmp _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
   | conv _ _ _ ih => simp [μ, μl, W, Wl, ih]
@@ -95,6 +103,9 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | deref _ _ ih => simp [μ, μl, W, Wl, ih]
   | dload _ _ ih => simp [μ, μl, W, Wl, ih]
   | ptrAdd _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
+  | unary _ _ ih => simp [μ, μl, W, Wl, ih]
+  | logNot _ _ ih => simp [μ, μl, W, Wl, ih]
+  | ptrDiff _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
 
 theorem μl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : μ k' < μ k) :
     μl (kids.set i k') < μl kids := by
@@ -128,45 +139,19 @@ theorem pe_plug_red {X : Ctx} {m m' : Mem} {e : Ast.Expr} {r r₀ x r' : RExpr} 
 
 /-! ### Memories that read alike -/
 
-/-- Every read of a variable's block sees it alike in `m'` and `m`
-(`VarsAlike`): so every pure expression has the same value in both
-(`pureVal_alike`). -/
-def ReadsAlike (X : Ctx) (m' m : Mem) : Prop := VarsAlike X m' m
-
-/-- The blocks of the variables are as they were. -/
-theorem readsAlike_of_blocks {X : Ctx} {m' m : Mem}
-    (h : ∀ r b, refBlock X r = some b → m'.blocks b = m.blocks b) : ReadsAlike X m' m :=
-  fun r b hb => shapeOf_of_blocks (h r b hb)
+/-- Every read of the pure expressions of context `X` sees `m'` as it
+sees `m`: every live block is alike in both (`LiveAlike`, which does not
+depend on `X`: a pointer read from a variable may point to any object).
+So every pure expression has the same value in both (`pureVal_alike`). -/
+def ReadsAlike (_X : Ctx) (m' m : Mem) : Prop := LiveAlike m' m
 
 theorem pureVal_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (e : Ast.Expr) :
-    pureVal X m' e = pureVal X m e := (vals_varsAlike h).1 e
+    pureVal X m' e = pureVal X m e := (vals_liveAlike h).1 e
 
 theorem ptrVal_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (e : Ast.Expr) :
-    ptrVal X m' e = ptrVal X m e := (vals_varsAlike h).2 e
+    ptrVal X m' e = ptrVal X m e := (vals_liveAlike h).2 e
 
 theorem PE.alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) {e : Ast.Expr} {r : RExpr} (hp : PE X m e r) :
-    PE X m' e r := by
-  have hv := pureVal_alike h
-  have hq := ptrVal_alike h
-  induction hp with
-  | src hg =>
-    refine .src ?_
-    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩
-    · exact .inl (by rw [hv]; exact hg)
-    · exact .inr (.inl hg)
-    · exact .inr (.inr (.inl (by rw [hq]; exact hg)))
-    · exact .inr (.inr (.inr ⟨p, sb, t, l, rfl, by rw [hq]; exact hg⟩))
-  | val hp hr => exact .val (by rw [hv]; exact hp) hr
-  | loc hb => exact .loc hb
-  | load hp _ ih => exact .load (by rw [hv]; exact hp) ih
-  | arith hp _ _ iha ihb => exact .arith (by rw [hv]; exact hp) iha ihb
-  | cmp hp _ _ iha ihb => exact .cmp (by rw [hv]; exact hp) iha ihb
-  | conv hk hp _ ih => exact .conv hk (by rw [hv]; exact hp) ih
-  | ptr hp hr => exact .ptr (by rw [hq]; exact hp) hr
-  | decay hp _ ih => exact .decay (by rw [hq]; exact hp) ih
-  | ptrAdd hp _ _ iha ihb => exact .ptrAdd (by rw [hq]; exact hp) iha ihb
-  | dloc hp hr => exact .dloc (by rw [hq]; exact hp) hr
-  | deref hp _ ih => exact .deref (by rw [hq]; exact hp) ih
-  | dload hp _ ih => exact .dload (by rw [hv]; exact hp) ih
+    PE X m' e r := hp.liveAlike h
 
 end VerifiedCC.Logic
