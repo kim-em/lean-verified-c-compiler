@@ -1449,8 +1449,9 @@ names another, and that PR may refine, merge or replace them.
   over them that the response's operations reach is a bad operation,
   and a response of an admissible shape carrying it is `envBad`
   (`C.Mem.EnvBadOps.allocBad`, `C.EnvViolation`, `C.CallInShape`,
-  `C.RetShape`; `C.SemTestsStackOwn.alloc_nested_frames_envBad` during
-  a callback); a response of an admissible shape whose operations have
+  `C.RetShape`; an inline assembly block's reply by `C.Mem.AsmBadOps` and
+  `C.AsmViolation`; `C.SemTestsStackOwn.alloc_nested_frames_envBad`
+  during a callback); a response of an admissible shape whose operations have
   an outcome and leave a live announcement meeting a call in's `[lo,
   top)`, or at a return the innermost waiting call's `[lo, sp)`, is one
   too (`C.Mem.EnvMeets`, `C.RetBreach`; above). An executable keeps its

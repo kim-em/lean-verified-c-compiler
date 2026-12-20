@@ -369,9 +369,10 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
 /-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
 the loaded image's footprint, for either profile: the bytes the flat
 machine owns (`Cfg.Owned`: the 16 bytes below the stack, the units'
-initialised objects and functions), and every placed symbol's extent
-(`Bridge.InSym`, which includes the foreign objects the units declare,
-outside `Owned`). For the linked layout none lies in the stack above
+initialised objects, and their functions' entry addresses), and every
+placed symbol's modelled extent (`Bridge.InSym`, a function's of size
+one; it includes the foreign objects the units declare, outside
+`Owned`). For the linked layout none lies in the stack above
 the margin (`Bridge.FlatLayout.WF.sym`), the stack term a shared
 object's footprint leaves out. -/
 def SymsInFootprint (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (L : Link.Linked) (st : Link.Linked.Stack)

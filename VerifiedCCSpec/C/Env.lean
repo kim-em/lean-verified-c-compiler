@@ -812,11 +812,11 @@ structure EnvSpec where
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates. The
-  linked theorems ask it to include the footprint (`Target.Open.footprint`):
-  the stack (an executable's; of a shared object's, only the 16 bytes below
-  it), and the static storage and code of the image (the units' objects
-  and functions, and the objects and functions of the environment that
-  they declare). C11 7.22.3p1: an allocation yields an object disjoint
+  linked theorems ask it to include the footprint (`Target.Open.footprint`),
+  and it may include more: the stack term (an executable's stack with
+  the 16 bytes below it; a shared object's 16 bytes alone), the whole
+  `.text` hull, our pieces of every kind, and the extent of every object
+  symbol the link keeps (also a foreign object no unit declares). C11 7.22.3p1: an allocation yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
   an existing mapping), `mmap` returns no range already mapped, and
   `brk` only moves the program break, which starts after the
@@ -877,12 +877,15 @@ records). A shared object's footprint drops the stack term but for the
 outside its own `imageArea`, and these rules are what keep the
 announcements off our frames: between calls into the library it has
 no live frame; while a call into it runs or waits on a call out, the
-frames it holds lie in `EnvSpec.area`, where an announcement the
-response's operations reach is a bad operation (`EnvBadOps.allocBad`),
-and a response that leaves one meeting `[lo, top)` at a call in or
-`[lo, sp)` at a return is a violation (`Mem.EnvMeets`, `RetBreach`),
-each under the qualifications above (an admissible shape, operations
-with an outcome). -/
+frames it holds lie in `EnvSpec.area`. Two rules apply, each to a
+response of an admissible shape. An announcement there that a
+permitted prefix of the response's operations reaches is a bad
+operation (`EnvBadOps.allocBad`), and the response a violation; and a
+response whose whole operation list has an outcome and leaves a live
+announcement meeting `[lo, top)` at a call in, or `[lo, sp)` at a
+return, is a violation (`Mem.EnvMeets`, `RetBreach`). An inline
+assembly block's reply is judged by its own rules (`Mem.AsmBadOps`,
+`AsmViolation`). -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack

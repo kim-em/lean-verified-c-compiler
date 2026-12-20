@@ -892,7 +892,8 @@ the call, `Abi.outWitness`) lie in the environment's area
 (`C.EnvSpec.area`): an announcement over them that the response's
 operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
 response of an admissible shape carrying it is `envBad`
-(`C.EnvViolation`, `C.CallInShape`, `C.RetShape`). A response of an
+(`C.EnvViolation`, `C.CallInShape`, `C.RetShape`; an inline assembly
+block's reply, by `C.AsmViolation`). A response of an
 admissible shape whose operations have an outcome and that leaves a
 live announcement meeting a call in's `[lo, top)` (`C.Mem.EnvMeets`),
 or, at a return from a call out, the innermost waiting call's `[lo,

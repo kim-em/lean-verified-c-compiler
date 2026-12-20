@@ -359,6 +359,24 @@ theorem alloc_nested_frames_envBad :
   · cases h
     case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 1 (by decide) h7c
 
+/-- ... and every step on the straddling announcement is `envWrong`: no
+fallback (`.wrong`) takes it either. -/
+theorem alloc_straddle_only_envWrong (s : State)
+    (h : Step SemTests.L2 .any nestLog (.wait [gFrame] (bufMem 0x100)) (some (.envStep [.alloc 0x7bff 2])) s) :
+    s = .envWrong := by
+  have h7c : EnvSpec.any.area nestLog 0x7c00 :=
+    .inr ⟨⟨0x7000, 0x8000, some 0x7c00⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next], by decide,
+      by decide⟩
+  cases h
+  all_goals try rfl
+  case envStep =>
+    cases ‹Mem.EnvOps (EnvSpec.any.area nestLog) (bufMem 256) [EnvOp.alloc 31743 2] _› with
+    | alloc _ hA => exact absurd h7c (hA 1 (by decide))
+  case envPlaceUB =>
+    rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he
+    cases hf
+    exact absurd h7c (‹∀ i, i < 2 → ¬ EnvSpec.any.area nestLog (0x7bff + i)› 1 (by decide))
+
 /-- A running call holds its stack from its low end: `0x7100` is held
 before the call out, free during it, and held again after its return
 (`.extRet`). -/

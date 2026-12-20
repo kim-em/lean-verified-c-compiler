@@ -8562,10 +8562,13 @@ environment's area (`EnvSpec.area log`, since #645's PR C2a the image's
 area and the stack the calls in progress hold, `activeCalls`: the
 image's part in `env_alloc_area_violation`, the held stack's in
 `SemTestsStackOwn.alloc_frames_envBad` and `alloc_frames_no_step`). The image's area (`EnvSpec.imageArea`) holds the
-addresses the program occupies once linked and loaded, its stack (an
-executable's; of a shared object's, only the 16 bytes below it, since
-#645's PR C2b) and the static storage and code of the image (the units' objects and functions,
-and those of the environment they declare), fixed for the whole
+addresses the program occupies once linked and loaded; the main theorems
+ask it to include the loaded image's footprint (`Open.footprint`): the
+stack term (an executable's stack with the 16 bytes below it; a shared
+object's 16 bytes alone, since #645's PR C2b), the whole `.text` hull,
+our pieces of every kind, and the extent of every object symbol the link
+keeps, also a foreign object no unit declares (*Restrictions*, 8 (d)).
+It is fixed for the whole
 execution at the chosen load addresses and stack bounds, and given with
 the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
@@ -12741,7 +12744,8 @@ justified*):
    the environment's area (the image's, and since #645's PR C2a the
    stack the calls in progress hold) is a bad operation where the
    response's operations reach it, and the response, of an admissible
-   shape, is then a contract violation (`EnvViolation`). For an
+   shape, is then a contract violation (`EnvViolation`; an inline
+   assembly block's reply, by `AsmViolation`). For an
    executable the main theorems' premise asks the image's fixed area,
    `E.imageArea`, to cover the whole stack (`Open.footprint`), so a
    foreign function's automatic object that it shares with the units
