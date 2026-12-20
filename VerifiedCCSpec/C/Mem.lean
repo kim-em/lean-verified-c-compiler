@@ -89,7 +89,7 @@ structure Block where
   /-- The bytes of the volatile-qualified subobjects of the object, as
   ranges `[lo, hi)` (`C.volRanges` of the type it is defined with;
   milestone 4, volatile). They judge an access through a non-volatile
-  lvalue (C17 6.7.3p6, `RedUB.volObj`, `RedUB.volCopy`) only where its
+  lvalue (C17 6.7.3p7 (N1570's p6), `RedUB.volObj`, `RedUB.volCopy`) only where its
   designation does not (`C.VolTouch`): a named lvalue, `u.i` beside a
   volatile `u.v`, is judged by the object it designates, so a hit on
   these bytes alone is not undefined; an access through a pointer the

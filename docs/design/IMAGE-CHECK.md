@@ -491,11 +491,16 @@ source facts they need (lcf#200's `elaboratePinned`), the frozen path
 does not run them, so it can accept a unit the source path refuses.
 That gap affects only the parity exit (#236), not this guarantee.
 
-**Well-typedness.** Every public entry point that takes a frozen AST,
-and the image check's replay, checks it with the frontend's `WellTyped`
-checker first, as the driver does after elaboration, and checks the
-pruned unit again, since `compileProgram` alone accepts ASTs that
-describe no valid C program.
+**Well-typedness.** Every public entry point that takes a frozen AST
+checks it with the frontend's `WellTyped` checker first, as the driver
+does after elaboration, and checks the pruned unit again, since
+`compileProgram` alone accepts ASTs that describe no valid C program.
+The replay of a frozen record, the image check's included, makes the
+same checks in another order, the record's stored unit's first
+(`Driver.AstRecord.checkParsed`, then `checkFrozen`), so when both
+units are invalid the stored unit's diagnostic is the one reported; a
+recomputed unit that differs from the stored one is checked itself
+(`FrozenIntake.checkPruned`) before the mismatch is refused.
 
 **Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
 takes the tag, the semantic profile, the code model `cm`, the third
