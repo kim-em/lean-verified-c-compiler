@@ -309,9 +309,11 @@ construct must be refused on AArch64:
   argument (`C.InArgs.mem`, psABI §3.2.3), and the return gives the
   address back (`C.Step.retOutMem`). `retInMem` holds only when
   `vaList = .sysvX86_64`, so on `aarch64_linux` such a definition is
-  outside the covered domain (`DefCovered`), as before. AAPCS64 passes
-  the address in `x8`, which is no argument register (AAPCS64, *Result
-  return*): its rule needs an input outside `InArgs`' argument list, a
+  outside the covered domain (`DefCovered`), as before. When AAPCS64
+  classifies the result as indirect (a homogeneous aggregate of three
+  `double`s returns in `v0`–`v2` instead), it passes the address in
+  `x8`, which is no argument register (AAPCS64, *Result return*): its
+  rule needs an input outside `InArgs`' argument list, a
   later branch of its own.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain

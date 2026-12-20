@@ -603,7 +603,8 @@ Notes:
   would match any machine state. Today `EnvViolation` makes such a
   response an environment violation, which would excuse everything after
   it. So PR C makes a response whose values do not have the shapes of the
-  callee's parameters or the pending call's result *impossible* rather
+  callee's incoming list (its parameters, after a result returned in
+  memory's address, `C.inShapes`) or the pending call's result *impossible* rather
   than a violation, with the same `AbiShape` the ABI conversions use. This
   follows the precedent of a read that disagrees with memory
   (`EnvBadOps`). A value of the right shape that is no value of the type
@@ -633,7 +634,9 @@ Notes:
   machine call has to match it. `AbiMatch` cannot tell from the call's
   argument shapes whether the definition is covered. A covered
   `void f(long)` and an uncovered function taking a `long` and returning
-  a large struct look the same. `Ctx` has no signatures, and keeps none
+  a 16-byte union look the same (a large structure result is covered
+  since Quake Q5 PR C1a-i: its address is an argument of its own,
+  `C.retInMem`). `Ctx` has no signatures, and keeps none
   (decision 50:b). So the C semantics emits a distinct event for this
   call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
   is not covered (`DefCovered`: its result and variadicity from its

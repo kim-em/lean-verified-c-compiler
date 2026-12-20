@@ -742,9 +742,12 @@ the result can be stored into, of its size and alignment, writable
 (`Resolve`; the environment must have announced it, `EnvOp.alloc`, or
 it is an object of the units it can reach); the parameters' arguments
 follow. A call in whose first argument is no such address has no
-`InArgs`: the environment's violation (`EnvViolation`, as for an
-argument that is no value of its parameter's type), an obligation of
-the environment (docs/TRUST.md). -/
+`InArgs`: when its arguments have the right shapes (`CallInShape`;
+otherwise it is impossible) and its operations take place, the
+environment's violation (`EnvViolation`, as for an argument that is no
+value of its parameter's type), an obligation of the environment
+(docs/TRUST.md); when they fail at placement, `EnvRespOK` asks only that
+the arguments decode (`InArgsDecode`). -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
@@ -756,6 +759,18 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
       Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable →
       OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       InArgs m u d body (a :: args) m₂ vs (some p)
+
+/-- **The arguments of a call in decode** in memory `m`: `InArgs`
+without its check of the result object, which the environment may
+announce (`EnvOp.alloc`) in the call in's own operations. It is what
+`EnvRespOK` asks of a call in, whose operations fail at placement
+(`Step.envPlaceUB`) and so give no memory where the object could be
+looked for. -/
+def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (args : List AbiVal) : Prop :=
+  if retInMem L.target (L.comps u) d.type.ret.ty then
+    ∃ a args' m₀ p m₂ vs, args = a :: args' ∧ OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) ∧
+      OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args' m₂ vs
+  else ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs
 
 /-- The shapes of the arguments a call in to `d` (of unit `u`, with body
 `body`) takes: an INTEGER address of 64 bits first for a result returned
@@ -1226,10 +1241,12 @@ function, or a definition the environment cannot call, such as a static
 function it never saw), no signature gives the shapes, so any arguments
 fit: the call in is a violation whatever arguments it carries, if its
 operations are admissible (`EnvViolation`). At a
-covered definition (`DefCovered`), there is one value per parameter its
-body binds, of the shape of the type the caller passes (`tyShape` of
-`Param.incoming`), which an argument the environment did not pass
-(`AbiVal.unread`) has too. A call in to a definition that is not covered
+covered definition (`DefCovered`), there is one value per entry of its
+incoming list (`inShapes`): for a result returned in memory
+(`retInMem`), an INTEGER address of 64 bits first, then one per
+parameter its body binds, of the shape of the type the caller passes
+(`tyShape` of `Param.incoming`), which an argument the environment did
+not pass (`AbiVal.unread`) has too. A call in to a definition that is not covered
 is no `callIn`: its event is `callInUncovered`. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
   (¬ ∃ u d body, CallInTarget L m fa u d body) ∨
@@ -1288,7 +1305,8 @@ definition outside the ABI relation's domain (not `DefCovered`) that
 violation unless a read in it disagrees with memory before any
 violation. A response
 whose values do not have the shapes of the pending call's result
-(`RetShape`) or the callee's parameters (`CallInShape`) is impossible: it
+(`RetShape`) or the callee's incoming list (`CallInShape`, `inShapes`:
+its parameters, after a result returned in memory's address) is impossible: it
 is no violation, so the source cannot pick a response that says nothing
 about the machine's values. A value of the right shape that is no value
 of the type is a violation: a `_Bool` of 2, or an argument the
@@ -1332,7 +1350,10 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
 and arguments are judged in `m`, the memory before the response's
 operations: the rule applies when those operations fail at placement
 (`Mem.EnvPlaceFail`) and have no result (no `Mem.EnvOps`), so there is no
-memory after them (issue #487). -/
+memory after them (issue #487). So a call in's arguments need only
+decode (`InArgsDecode`): its result object, for a result returned in
+memory, is not looked for, since its operations may be what announce
+it. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -1340,8 +1361,7 @@ def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'
   | .callIn f args _ _ _ => ∃ u d body, CallInTarget L m f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
-      inShapes L u d body = args.map (fun a => some a.shape) ∧
-      ∃ m₂ vs dest, InArgs L m u d body args m₂ vs dest
+      inShapes L u d body = args.map (fun a => some a.shape) ∧ InArgsDecode L m u d body args
   | _ => True
 
 /-- The environment broke the contract of the innermost pending `asm`
@@ -2201,16 +2221,19 @@ inductive Step : State → Option Event → State → Prop
   object `p`, which the call in provided (`Act.resDest`), receives the
   value, its padding bytes taking unspecified values (`PadStore`,
   6.2.6.1p6; `Mem.StoreAgg`), while the activation's objects are alive;
-  the result is the object's address, as an INTEGER value (`ToAbi` of a
+  the block of every live pointer fragment among the stored bytes is
+  exposed (`Mem.ExposeFrags`, as `ToAbi.agg` exposes them for a result
+  returned in registers: the environment reads them as integers); the
+  result is the object's address, as an INTEGER value (`ToAbi` of a
   pointer: exposing its block), then the activation's objects die and
   what the environment can reach is shared, the value's pointers
   included (`ExposeClosure`), as for `retOut`, whose event this is. The
   snapshot shows the stored bytes. -/
-  | retOutMem {v k a stk m p bs bs' n al b off m₁ m₂ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁ (.pointer a.fn.type.ret) (.ptr p) m₂ r →
+      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ → m₁.ExposeFrags bs' m₁' →
+      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r →
       (m₂.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut (some r) s)) (.wait (recordEv stk (.retOut (some r) (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   /-- As `retOutMem`, for a definition that reached its closing `}`
@@ -2227,14 +2250,16 @@ inductive Step : State → Option Event → State → Prop
   *Restrictions*, 1 (b); issue #309). -/
   | retOutMemMissingShareUB {k a stk m p} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → (¬ ∃ m₃, (m.freeAll k.scopes).ExposeClosure [] m₃) → Step (.ret .void k a stk m) none .wrong
-  /-- The resource fallback of `retOutMem`'s conversion of the address
-  and sharing closure, as `retOutShareUB` (explicit restriction:
+  /-- The resource fallback of `retOutMem`'s exposure of the stored
+  pointer fragments, conversion of the address and sharing closure, as
+  `retOutShareUB` (explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
       PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      (¬ ∃ m₂ r m₃, ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁ (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+      (¬ ∃ m₁' m₂ r m₃, m₁.ExposeFrags bs' m₁' ∧
+        ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
         (m₂.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   /-- The result object the call in provided is no longer one the value
   can be stored into (`Resolve` fails, or its block is not writable:

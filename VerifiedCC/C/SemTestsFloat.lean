@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTestsCallInMem
-import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Semantics tests of floating point (milestone 4, the floats slice)
@@ -876,7 +875,7 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
       EnvViolation L E log stk m (.callIn f [.mk 32 i, .unread true 64] ops 0 0) := by
   refine ⟨.cons (OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)) (.cons (.f64 (by rw [hT]; rfl)) .nil),
     ?_, .inr ⟨m₁, hops, .inr ⟨u, d, body, ht m₁ (.inr hops), hcov,
-        by simp only [inShapes_of_retInMem hr, hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
+        by rw [inShapes, hr]; simp only [Bool.false_eq_true, ↓reduceIte, List.nil_append, hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
       .inr (.inr (.inl ⟨u, d, body, ht m₁ (.inr hops), ?_⟩))⟩⟩
   · have key : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L m' f [.mk 32 i, .mk 64 x] := by
       rintro m' hm' (hn | ⟨u', d', body', h', -, hs⟩)
@@ -887,8 +886,8 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact key m (.inl rfl) h
     · exact key m' (.inr h') h
-  · rintro ⟨m₂, vs, dest, hin⟩
-    have h := (hin.scalar_of_retInMem hr).1
+  · rintro ⟨m₂, vs, dest, ⟨-, h⟩ | ⟨hm⟩⟩
+    rotate_left; · exact absurd hm (by simp [hr])
     simp only [hb, List.map_cons, List.map_nil, h₁, h₂] at h
     cases h with
     | cons _ h =>
@@ -991,14 +990,15 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     rw [hnc] at hc; cases hc
   | callInUB _ ht _ hops hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ _ (.inr hops) ht
-    obtain ⟨_, _, hv⟩ := hv.params
-    rw [hq] at hv
-    simp only [List.map_cons, List.map_nil, hi] at hv
-    cases hv with
-    | cons ha _ =>
-      cases ha with
-      | f32 h => rw [hT] at h; cases h
-      | f64 h => rw [hT] at h; cases h
+    rcases hv with ⟨-, hv⟩ | ⟨-, -, -, -, -, -, -, hv⟩
+    all_goals
+      rw [hq] at hv
+      simp only [List.map_cons, List.map_nil, hi] at hv
+      cases hv with
+      | cons ha _ =>
+        cases ha with
+        | f32 h => rw [hT] at h; cases h
+        | f64 h => rw [hT] at h; cases h
 
 /-- A prototyped `float` parameter is bound as any scalar is
 (`BindParams`): it has a size and an access (a binary32 chunk of 4 bytes,

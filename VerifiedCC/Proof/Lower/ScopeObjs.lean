@@ -720,9 +720,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retOut _ _ hr hx =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
-  | retOutMem _ _ _ _ _ _ hst hr hx =>
+  | retOutMem _ _ _ _ _ _ hst hf hr hx =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
-    exact (ScopeObjs.back hs ((funBack_storeAgg hst).trans (funBack_toAbi hr))).leave _
+    exact (ScopeObjs.back hs (((funBack_storeAgg hst).trans (funBack_exposeFrags hf)).trans (funBack_toAbi hr))).leave _
       |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
   | retOutMemMissing _ _ hx =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢

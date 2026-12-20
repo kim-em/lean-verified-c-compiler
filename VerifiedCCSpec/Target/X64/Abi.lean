@@ -227,7 +227,8 @@ with `d` the machine data at the callee's first instruction and `top`
 the end of the geometric stack window (`Open.bound`): classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
 the list has the layout of its own shapes, which `C.CallInShape` makes
-a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a
+a covered callee's incoming shapes, `abiTy`: its parameters', after a
+result returned in memory's address, `C.inShapes`), each passed argument is in a
 readable slot (`Readable`) holding its bytes, and each `unread` one is
 in a slot that is not readable. The two are complementary, so given the
 machine event at most one argument list of a given shape matches. -/

@@ -14,7 +14,6 @@ import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsCompat
 import VerifiedCC.C.SemTestsCompLit
-import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Regression tests of the C semantics: atomics
@@ -2370,8 +2369,8 @@ theorem callIn_atomic_param (log : List Event) :
       · cases hb
     · exact Mem.not_envMeets_zero _ _ hm
   · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr (.inl ⟨0, _, _, ht, ?_⟩))⟩
-    rintro ⟨_, _, _, hin⟩
-    obtain ⟨hl, -⟩ := hin.scalar_of_retInMem rfl
+    rintro ⟨_, _, _, ⟨-, hl⟩ | ⟨hm⟩⟩
+    rotate_left; · exact absurd hm (by decide)
     cases hl with
     | cons h _ => cases h
   · intro hv

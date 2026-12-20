@@ -352,7 +352,8 @@ theorem stepWaitCallIn {E log stk m fa args ops lo top s'} (h : Step LH E log (.
     exact .inr (.inl ⟨rfl, hf, hn⟩)
   case callIn =>
     obtain ⟨rfl, rfl, rfl⟩ := target_LH ‹CallInTarget _ _ _ _ _ _›
-    obtain ⟨hd, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl
+    rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hd⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
     cases hd; cases ‹BindParams _ _ _ _ _ _ _ _›
     exact .inr (.inr ⟨rfl, _, ‹Mem.EnvOps _ _ _ _›, rfl⟩)
   case callInVol =>
@@ -360,7 +361,8 @@ theorem stepWaitCallIn {E log stk m fa args ops lo top s'} (h : Step LH E log (.
     cases ‹hasVolParam _ = true›
   case callInUB =>
     obtain ⟨rfl, rfl, rfl⟩ := target_LH ‹CallInTarget _ _ _ _ _ _›
-    obtain ⟨hd, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl
+    rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hd⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
     cases hd
     exact absurd ⟨_, _, _, .nil⟩ ‹¬ ∃ a' m₃ bs, BindParams _ _ _ _ _ a' m₃ bs›
 
@@ -738,7 +740,8 @@ theorem h_admits_any (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp
     CallAdmits LH EnvSpec.any m fa args ops := by
   intro u d body m₁ m₂ vs dest ht _ _ hd
   obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
-  obtain ⟨hl, rfl⟩ := hd.scalar_of_retInMem rfl
+  rcases hd with ⟨-, hl⟩ | ⟨hm⟩
+  all_goals try exact nomatch hm
   cases hl
   exact ⟨_, _, _, .nil⟩
 
@@ -1236,7 +1239,8 @@ theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
   intro u d body m₁ m₂ vs dest ht _ hops ha
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := fn_target p_def ht
-  obtain ⟨hl, rfl⟩ := ha.scalar_of_retInMem rfl
+  rcases ha with ⟨-, hl⟩ | ⟨hm⟩
+  all_goals try exact nomatch hm
   obtain ⟨rfl, rfl⟩ := p_decode hl
   have hc : Mem.Consistent ((fnMem "p").alloc 4 4 [] (localKind intTy)).1 (fun b => if b = 0 then 64 else 128) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
@@ -1380,7 +1384,8 @@ theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 6
     obtain ⟨rfl, rfl⟩ := hk
     rw [p_def] at hdef'
     cases hdef'
-    obtain ⟨hl, rfl⟩ := ha.scalar_of_retInMem rfl
+    rcases ha with ⟨-, hl⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
     obtain ⟨rfl, rfl⟩ := p_decode hl
     refine ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨fun b => if b = 0 then 64 else if b = 1 then 65 else 68,
       fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩

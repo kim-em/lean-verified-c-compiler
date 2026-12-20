@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
-import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)
@@ -98,6 +97,9 @@ def mem (bs : BlockId → Option Block) : Mem :=
 def mGood : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some bufBlk else none
 /-- `s` alone: nothing at 4096. -/
 def mBad : Mem := mem fun b => if b = 0 then some sBlk else none
+/-- `s` and a writable object at 4096 too short for the result: 16
+bytes. -/
+def mShort : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with size := 16 } else none
 
 /-- The activation of `s` with the object as its result object. -/
 def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0))
@@ -150,12 +152,25 @@ theorem resolve_obj {m : Mem} {q : Ptr} {n al : Nat} {b : BlockId} {off : Nat} (
   cases h with
   | blk hb _ ho | amb hb _ ho => exact ⟨_, hb, ho⟩
 
+theorem resolve_size {m : Mem} {q : Ptr} {n al : Nat} {b : BlockId} {off : Nat} (h : Mem.Resolve m q n al b off) :
+    ∃ blk, m.blocks b = some blk ∧ n ≤ blk.size := by
+  cases h with
+  | blk hb _ _ hle => exact ⟨_, hb, by omega⟩
+  | amb hb _ _ hle => exact ⟨_, hb, hle⟩
+
 /-- `mBad` has no object. -/
 theorem bad_no_obj (b : BlockId) (blk : Block) (hb : mBad.bumpAmb.blocks b = some blk) : blk.isObject = false := by
   by_cases h0 : b = 0
   · subst h0
     simp only [Mem.bumpAmb, mBad, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
   · simp [Mem.bumpAmb, mBad, mem, h0] at hb
+
+/-- No object of `mBad` is at 4096. -/
+theorem bad_no_cand (b : BlockId) (blk : Block) (a : Nat) : ¬ Mem.Cand mBad 4096 b blk a := by
+  rintro ⟨hb, -, ho, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp only [mBad, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk, Block.isObject] at ho
+  · simp [mBad, mem, h0] at hb
 
 /-- **No arguments for a call in to `s` with an address where there is
 no object.** -/
@@ -169,6 +184,32 @@ theorem bad_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mBad 0 sF sBody [.mk 64 4
     | ptr _ _ =>
       obtain ⟨blk, hb, ho⟩ := resolve_obj hres
       rw [bad_no_obj _ _ hb] at ho; cases ho
+
+/-- `mShort`'s blocks have at most 16 bytes. -/
+theorem short_size (b : BlockId) (blk : Block) (hb : mShort.bumpAmb.blocks b = some blk) : blk.size ≤ 16 := by
+  by_cases h0 : b = 0
+  · subst h0
+    simp only [Mem.bumpAmb, mShort, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+  · by_cases h1 : b = 1
+    · subst h1
+      simp only [Mem.bumpAmb, mShort, mem, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+    · simp [Mem.bumpAmb, mShort, mem, h0, h1] at hb
+
+/-- **No arguments for a call in to `s` with the address of a writable
+object too short for the result.** -/
+theorem short_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mShort 0 sF sBody [.mk 64 4096] m₂ vs dest := by
+  rintro ⟨m₂, vs, dest, h⟩
+  cases h with
+  | scalar hr => exact absurd hr (by decide)
+  | mem _ ha hn _ hres =>
+    cases hn
+    cases ha with
+    | funPtr hf => cases hf
+    | ptr _ _ =>
+      obtain ⟨blk, hb, hle⟩ := resolve_size hres
+      have := short_size _ _ hb
+      have h24 : (LS.comps 0)[0].size = 24 := rfl
+      omega
 
 /-- **Nor does a call in without the address read as one.** -/
 theorem no_inArgs_nil {m : Mem} : ¬ ∃ m₂ vs dest, InArgs LS m 0 sF sBody [] m₂ vs dest := by
@@ -187,6 +228,15 @@ units after it. -/
 theorem bad_envWrong :
     Step LS EnvSpec.any log (.wait [] mBad) (some (.callIn 64 [.mk 64 4096] [] 0 0)) .envWrong :=
   .envBad (bad_envViolation log)
+
+/-- **But with operations that fail at placement, the bad address is no
+violation that `Step.envPlaceUB` must see first**: the response passes
+`EnvRespOK`, whose call in need only decode (`InArgsDecode`), since the
+operations may be what announce the result object. -/
+theorem bad_respOK : EnvRespOK LS [] mBad (.callIn 64 [.mk 64 4096] [] 0 0) := by
+  refine ⟨0, sF, sBody, target_bad, s_covered, by decide, ?_⟩
+  rw [InArgsDecode, if_pos (show retInMem LS.target (LS.comps 0) sF.type.ret.ty = true from rfl)]
+  exact ⟨_, [], _, _, _, _, rfl, .ptr (fun _ h => nomatch h) (.none bad_no_cand), .nil⟩
 
 /-! ### A result object gone by the return -/
 

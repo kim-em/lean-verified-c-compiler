@@ -148,11 +148,17 @@ value and passes its address as if it were the first argument, in
 `%rax`. So the C semantics takes the address as the first argument of a
 call in to such a definition and returns it as an INTEGER result
 (`Step.callIn`, `InArgs.mem`, `Step.retOutMem`), and the ABI relation
-sees only scalars. A union, a structure of at most 16 bytes (its
-eightbytes are classified into registers) and any other type are not:
-they have no case yet (the register classification is a later step).
-AArch64 passes the address in `x8`, which is no argument register: a
-later branch of its own (docs/design/AARCH64.md). -/
+sees only scalars. This is the part of the MEMORY class the semantics
+supports, not the whole class: a union, and a structure of at most 16
+bytes, are not, though the psABI puts some there (a union of more than
+16 bytes, a structure with an unaligned member); no other type is. They
+are outside the domain (`DefCovered`; the register classification is a
+later step). The return also needs the type's padding layout
+(`PadStore`), which a member of no layout there, an enumeration, say,
+lacks (`Step.retOutMem`). AArch64, when AAPCS64 classifies the result as
+indirect (not, say, a homogeneous aggregate of three `double`s, which
+returns in `v0`–`v2`), passes the address in `x8`, which is no argument
+register: a later branch of its own (docs/design/AARCH64.md). -/
 def retInMem (T : Target) (cs : Array Composite) : CType → Bool
   | .composite c =>
     T.vaList == .sysvX86_64 &&

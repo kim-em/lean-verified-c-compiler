@@ -645,7 +645,7 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
     ∃ m' : Mem, s' = .wait (.pending f args (hist ++ [.retOut r (Snapshot.restrict sn m'.sharedMask)]) rt e c k' a' :: stk) m'.recordRet ∧ m'.SnapOK sn := by
   cases h with
-  | retOut _ _ _ _ hsn | retOutMem _ _ _ _ _ _ _ _ _ hsn | retOutMemMissing _ _ _ hsn => exact ⟨_, rfl, hsn⟩
+  | retOut _ _ _ _ hsn | retOutMem _ _ _ _ _ _ _ _ _ _ hsn | retOutMemMissing _ _ _ hsn => exact ⟨_, rfl, hsn⟩
 
 /-- **A callback's return while a nested external call is pending is
 recorded for that call only**: a callback of the outer call `g`, through
@@ -688,8 +688,8 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     exact .step (.retOut hn hd hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
-  | retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ =>
-    exact .step (.retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
+  | retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ =>
+    exact .step (.retOutMem hn h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
   | retOutMemMissing hn h₁ h₂ h₃ =>

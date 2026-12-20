@@ -6,7 +6,6 @@ import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsVolatileTactics
 import VerifiedCC.C.InitOrderFacts
-import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -1232,7 +1231,8 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
       subst hb
       cases hk
       cases hd
-      obtain ⟨hl, rfl⟩ := hv.scalar_of_retInMem rfl
+      rcases hv with ⟨-, hl⟩ | ⟨hm⟩
+      rotate_left; · exact absurd hm (by decide)
       cases hl with
       | cons h₁ h₂ =>
         cases h₂

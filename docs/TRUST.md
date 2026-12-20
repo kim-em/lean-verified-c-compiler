@@ -1486,30 +1486,59 @@ assumes of the other code in the process:
   (`ArgsInAt`).
 - **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** A
   call in to a definition whose result is a complete structure of more
-  than 16 bytes (`C.retInMem`) passes first, in the INTEGER class
+  than 16 bytes (`C.retInMem`: the part of the psABI's MEMORY class the
+  semantics supports; a union of that class, or a structure of at most
+  16 bytes the psABI puts there, one with an unaligned member, say, is
+  outside the domain, `C.DefCovered`) passes first, in the INTEGER class
   (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
   `C.inShapes`); the parameters' arguments follow. The environment must
   provide there, for the whole call, a live writable object of the
   result's size and alignment that it announced (`EnvOp.alloc`) or that
-  is an object of the units it can reach (`Mem.Resolve`). A call in whose
-  first argument is no such address is the environment's violation (no
-  `InArgs`, `EnvViolation`), and so is a value's return when that object
+  is an object of the units it can reach (`Mem.Resolve`). A call in of
+  the right shapes (`C.CallInShape`), whose operations take place, and
+  whose first argument is no such address is the environment's
+  violation (no `InArgs`, `EnvViolation`); one of other shapes is
+  impossible, as any is, and one whose operations fail at placement is
+  `Step.envPlaceUB`'s, which only decodes the address (`InArgsDecode`).
+  So is a value's return the environment's violation when that object
   can no longer be stored into: the environment freed it while the
   activation waited for a call out, or it was an alias of memory the
   environment also gave the units, which they freed (`Step.retOutMemGone`,
-  `.envWrong`; the space is the caller's, for the result alone). The callee stores the value there
-  while its objects live and returns the address in `%rax`, an INTEGER
+  `.envWrong`; the space is the caller's, for the result alone). A
+  definition that returns no value checks nothing at its return
+  (`Step.retOutMemMissing`). The premise also has what the semantics
+  does not check: the space must not overlap any data the callee can
+  reach by another name (psABI §3.2.3), so a caller lowering `g = f()`
+  must not pass `&g` when `f` can read `g`; the semantics stores the
+  result where it is given, whatever else aliases it. And, on an
+  executable's executions, the space cannot be on the modelled stack:
+  the executable's footprint reserves the whole stack (`Open.footprint`,
+  below), so the environment cannot announce an object there, and a
+  caller that passes a buffer in its own frame (`%rsp`, as GCC does for
+  `struct S r = f();`) is the environment's violation, a restriction
+  this premise inherits from that footprint; a shared object's caller
+  may announce its stack's objects outside our frames. The callee
+  stores the value there while its objects live, exposing the block of
+  every live pointer fragment it stores, as a result in registers does
+  (`Mem.ExposeFrags`), and returns the address in `%rax`, an INTEGER
   result (`Step.retOutMem`; the snapshot shows the stored bytes). The
-  relation is unchanged: such a call is one with one more INTEGER
-  argument and an INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice
-  admits no such definition yet (it refuses structure results until PR
-  C1b), so the premise constrains no execution of the current units.
-  AArch64 passes the address in `x8`, no argument register: a later
-  branch (docs/design/AARCH64.md).
+  store needs the result type's padding layout (`PadStore`, `LaidOut`):
+  a structure with a member of no layout there (an enumeration, say)
+  has no memory return, which PR C1b must close before the slice admits
+  structure results (#972 records the stuck store). The relation is
+  unchanged: such a call is one with one more INTEGER argument and an
+  INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice admits no such
+  definition yet (it refuses structure results until PR C1b), so the
+  premise constrains no execution of the current units. AArch64, when
+  AAPCS64 classifies the result as indirect (a homogeneous aggregate of
+  three `double`s, say, returns in `v0`–`v2` instead), passes the address
+  in `x8`, no argument register: a later branch
+  (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
-  an aggregate size) differ from the definition's parameters, and a
-  return from the environment (`extRet`) whose shape differs from the
+  an aggregate size) differ from the definition's incoming list (its
+  parameters, after a result returned in memory's address, `C.inShapes`),
+  and a return from the environment (`extRet`) whose shape differs from the
   pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is

@@ -6220,7 +6220,10 @@ first (`InArgs.mem`, `inShapes`), the activation keeps it
 (`Act.resDest`), and the return stores the result there
 (`Step.retOutMem`); `Step.retOut` and its fallbacks need no result
 object, and one gone by the return is the environment's violation
-(`Step.retOutMemGone`). The ten mutants below are not yet run (the
+(`Step.retOutMemGone`). A call in whose operations fail at placement
+(`Step.envPlaceUB`) need only decode its arguments (`EnvRespOK`,
+`InArgsDecode`): its result object may be what they announce. The
+eleven mutants below are not yet run (the
 weekly hosted run takes them); each removes a premise or case one
 assertion of `VerifiedCC/C/SemTestsRetMem.lean` uses.
 
@@ -6249,7 +6252,8 @@ mutated the other two, are withdrawn.
 | `q5-defcov-retmem` | C/AbiDomain | DefCovered: a result returned in memory not covered | C/SemTestsRetMem `s_covered` | not measured |
 | `q5-inshapes-addr` | C/Step | inShapes: no address first | C/SemTestsRetMem `s_inShapes` | not measured |
 | `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
-| `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `bad_no_inArgs` | not measured |
+| `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
+| `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 

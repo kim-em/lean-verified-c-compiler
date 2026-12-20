@@ -138,7 +138,9 @@ are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
 nothing; an aggregate result, once its padding is chosen
 (`PadStore`), exposes the live blocks its remaining pointer fragments
-point to, `ToAbi.agg`).
+point to, `ToAbi.agg`, and a structure result returned in memory does
+the same for the bytes it stores, then exposes its object as the
+INTEGER address it returns, `Step.retOutMem`).
 
 There is no separate visibility configuration parameter: the per-unit
 profile is part of `Linked` (`srcOf` copies the units' ASTs and the
@@ -339,7 +341,8 @@ want of a placement (`Mem.EnvPlaceFail`) and have no outcome
 (`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
 contract also permits the response (`ContractOK`) and the response
 passes its validation (`EnvRespOK`: for a call in, its target,
-coverage, shape and decoding in `m`; for a return, its shape and
+coverage, shape and decoding in `m`, `InArgsDecode`, which does not
+look for a result object; for a return, its shape and
 decoding as the pending call's result; for an environment step, a
 pending call; nothing more for the other responses). The
 environment caused it: `safe` assigns the placement failure of a

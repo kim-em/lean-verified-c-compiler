@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
-import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Tests of the function specifications with callbacks (#239)
@@ -537,7 +536,8 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
-        · obtain ⟨hl, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl; cases hl; cases ‹BindParams _ _ _ _ _ _ _ _›
+        · rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hl⟩
+          cases hl; cases ‹BindParams _ _ _ _ _ _ _ _›
           exact .inl (.q0 (w := (_, _)))
       · cases h1
       · cases h2
@@ -546,7 +546,8 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
-        · obtain ⟨hl, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl; cases hl
+        · rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hl⟩
+          cases hl
           neg_hyp ⟨_, _, _, .nil⟩
       · cases h1
       · cases h2
@@ -648,13 +649,15 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
       case callIn =>
         obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, rfl, rfl, rfl⟩ | ⟨h, -⟩
-        · obtain ⟨hl, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl; cases hl; cases ‹BindParams _ _ _ _ _ _ _ _›
+        · rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hl⟩
+          cases hl; cases ‹BindParams _ _ _ _ _ _ _ _›
           exact .inl .p0
         · cases h
       case callInUB =>
         obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, rfl, rfl, rfl⟩ | ⟨h, -⟩
-        · obtain ⟨hl, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem rfl; cases hl
+        · rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hl⟩
+          cases hl
           neg_hyp ⟨_, _, _, .nil⟩
         · cases h
       case callInVol =>
@@ -1328,7 +1331,8 @@ theorem ep_no_ops {A} : ¬ ∃ m', epMem.EnvOps A epOps m' := by
 allows (`EnvSpec.any`), is the environment's placement failure. -/
 theorem ep_step (log : List Event) :
     Step LPQ EnvSpec.any log (.wait [gPend] epMem) (some (.callIn 64 [] epOps 0 0)) .wrong :=
-  .envPlaceUB rfl trivial ⟨0, pF, pBody, ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl, _, _, _, .scalar rfl .nil⟩
+  .envPlaceUB rfl trivial ⟨0, pF, pBody, ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl,
+    by rw [InArgsDecode, if_neg (by decide)]; exact ⟨_, _, .nil⟩⟩
     ep_place_fail ep_no_ops
 
 abbrev SEP := openLTS LPQ EnvSpec.any

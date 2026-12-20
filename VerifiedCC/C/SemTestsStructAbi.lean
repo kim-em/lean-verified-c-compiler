@@ -1806,9 +1806,11 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
       (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
-/-- A function of unit 1 returning a `union u` to the environment
-returns its bytes with unit 1's table (`Step.retOut`; a union is not
-returned in memory, so the call in provided no result object). -/
+/-- A function of unit 1 returning a `union u` to the environment, from
+a return state given as a premise, returns its four bytes with unit 1's
+table (`Step.retOut`). The state is synthetic: no call in reaches it,
+since `DefCovered` refuses a definition with a union result; it has no
+result object (`hd`), as `retInMem` puts no union in memory. -/
 theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
     {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)

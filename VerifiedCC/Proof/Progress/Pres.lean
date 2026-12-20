@@ -754,8 +754,8 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     exact (hm₃.recordEv _).recordRet
   | retOutUB => trivial
   | retOutShareUB => trivial
-  | retOutMem _ _ _ _ _ _ hst hto hcl =>
-    obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 ((storeAgg_pres hst).trans (toAbi_pres hto))
+  | retOutMem _ _ _ _ _ _ hst hf hto hcl =>
+    obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hf)).trans (toAbi_pres hto))
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
     exact (hm₃.recordEv _).recordRet
