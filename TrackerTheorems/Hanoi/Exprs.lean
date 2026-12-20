@@ -84,14 +84,14 @@ theorem pv_recArgs {k : Nat} (hk : k + 1 < 2 ^ 31) {x y z : String} {bx by' bz :
     (hcy : cellVal m by' 4 true 4 = some vy)
     (hz : z = "n" ∨ z = "from" ∨ z = "to" ∨ z = "via") (hrz : refBlock ⟨L, hAct u b⟩ (.local z) = some bz)
     (hcz : cellVal m bz 4 true 4 = some vz) (l : List SrcPos) :
-    pureVals ⟨L, hAct u b⟩ m (recArgs x y z l).toList = some [(k : Int), vx, vy, vz] := by
+    argVals ⟨L, hAct u b⟩ m (recArgs x y z l).toList = some [.int (k : Int), .int vx, .int vy, .int vz] := by
   have h0 : pureVal ⟨L, hAct u b⟩ m (.mk (.arith .sub (.signed 32) (lvP "n" l[0]! l[1]!) (cI 1 l[2]!) false) tInt
       .rvalue l[3]!) = some (k : Int) := by
     rw [pv_arith rfl rfl rfl (pv_par hT (.inl rfl) ref_n hcn) pv_const,
       intArith_sub_signed (by simp only [FitsSigned]; omega)]
     simp
   rw [show (recArgs x y z l).toList = [_, lvP x l[4]! l[5]!, lvP y l[6]! l[7]!, lvP z l[8]! l[9]!] from rfl]
-  simp only [pureVals, h0, pv_par hT hx hrx hcx, pv_par hT hy hry hcy, pv_par hT hz hrz hcz]
+  simp only [argVals, argVal, h0, pv_par hT hx hrx hcx, pv_par hT hy hry hcy, pv_par hT hz hrz hcz]
 
 /-- The new value of `check`: one move folded in. -/
 theorem pv_checkRhs (hL : Link L u bh bm bk N) {C f t : Nat} (hf : f < 3) (ht : t < 3)

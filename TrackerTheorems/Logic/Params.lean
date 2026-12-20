@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.Call
 
 /-!
-# Binding integer parameters, any number
+# Binding integer and pointer parameters, any number
 
 `BindParams` binds a function's parameters one at a time, each to a
 fresh block holding its argument converted to the parameter's type
@@ -15,7 +15,10 @@ writable, non-volatile cell (`CellAt`: not `const`, not `volatile`)
 gives the first binding exactly and the rest of the binding from there,
 and `bindParams_cons_int_exists` builds one; by induction on the list,
 `BindParams` of `n` integer parameters is `n` such steps (`bindParams_one`
-is the case of one).
+is the case of one). A pointer parameter, its block a writable slot
+(`SlotAt`), binds the same way (`bindParams_cons_ptr`,
+`bindParams_cons_ptr_exists`), its argument stored whole
+(`storePtrMem`).
 -/
 
 namespace VerifiedCC.Logic
@@ -55,6 +58,38 @@ theorem bindParams_cons_int_exists (hsz : sizeOf L.target p.var.type.ty = some s
     (hrest : BindParams L (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x) ps vs a' m' bs) :
     BindParams L a m (p :: ps) (.int v :: vs) a' m' (m.next :: bs) := by
   have hin := initialise_cell (s := sg) hcell x
+  rw [← hev] at hin
+  exact .cons hsz hacc hpl hin hrest
+
+/-- **The first of several parameters, a pointer**, its block a
+writable, non-volatile slot: a fresh block holding the argument, then
+the rest. -/
+theorem bindParams_cons_ptr {q : Ptr} (h : BindParams L a m (p :: ps) (.ptr q :: vs) a' m' bs)
+    (hsz : sizeOf L.target p.var.type.ty = some sz) (hacc : accessOf L.target p.var.type = some (.ptr, al))
+    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
+    (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al) :
+    ∃ bs', bs = m.next :: bs' ∧
+      BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs' := by
+  cases h with
+  | cons hsz' hacc' _ hin hrest =>
+    rw [hsz] at hsz'; cases hsz'
+    rw [hacc] at hacc'; cases hacc'
+    rw [hev] at hin
+    rw [initialise_ptrCell_inv hcell hin] at hrest
+    exact ⟨_, rfl, hrest⟩
+  | consFlt => cases ‹FltConv _ _ _ _›
+
+/-- The binding of `bindParams_cons_ptr` exists, given a placement of
+the first block, a writable, non-volatile slot, and a binding of the
+rest. -/
+theorem bindParams_cons_ptr_exists {q : Ptr} (hsz : sizeOf L.target p.var.type.ty = some sz)
+    (hacc : accessOf L.target p.var.type = some (.ptr, al))
+    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
+    (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al)
+    (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl)
+    (hrest : BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs) :
+    BindParams L a m (p :: ps) (.ptr q :: vs) a' m' (m.next :: bs) := by
+  have hin := initialise_ptrCell hcell q
   rw [← hev] at hin
   exact .cons hsz hacc hpl hin hrest
 

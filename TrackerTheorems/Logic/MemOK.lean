@@ -97,18 +97,18 @@ theorem of_flags (h : MemOK m) (hw : MInv m') (hcl : Clocked m') (hcons : ConsBe
     obtain ⟨blk₀, hb₀', hs₀⟩ := h.words b blk i p hb₀ hsb (hsz ▸ hi) (hg ▸ hp) b₀ hpb
     exact hback b₀ blk₀ hb₀' hs₀
 
-/-- **A store of an integer to a block not shared.** -/
-theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (n : Nat)
-    (v : Int) : MemOK (VerifiedCC.Logic.storeMem m b n v) := by
-  unfold VerifiedCC.Logic.storeMem
+/-- **A write of bytes to a block not shared.** -/
+theorem setMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (off : Nat)
+    (bs : List AByte) : MemOK (VerifiedCC.Logic.setMem m b off bs) := by
+  unfold VerifiedCC.Logic.setMem
   split
   · next blk hblk =>
     have hsh := hb blk hblk
-    refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk 0 _) hblk
+    refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk off bs) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1
       ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc)) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
-    · have := clocked_storeMem h.clocked b n v
-      simpa [VerifiedCC.Logic.storeMem, hblk] using this
+    · have := clocked_setMem h.clocked b off bs
+      simpa [VerifiedCC.Logic.setMem, hblk] using this
     · by_cases e : b' = b
       · subst e; simp [Mem.update] at hb'; subst hb'
         exact .inr ⟨blk, hblk, rfl, rfl, rfl, fun hs => by rw [hsh] at hs; cases hs⟩
@@ -117,6 +117,10 @@ theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some bl
       · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
       · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
   · exact h
+
+/-- **A store of an integer to a block not shared.** -/
+theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (n : Nat)
+    (v : Int) : MemOK (VerifiedCC.Logic.storeMem m b n v) := h.setMem hb _ _
 
 /-- **An allocation of a block not shared** (as the units' are). -/
 theorem alloc (h : MemOK m) {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {o : Owner} {rl : Bool}
@@ -328,6 +332,11 @@ theorem alloc_extDefs (m : Mem) {size align vr kd o rl} : (m.alloc size align vr
 theorem storeMem_flags {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (n : Nat) (v : Int) :
     ∃ blk', (storeMem m b n v).blocks b = some blk' ∧ blk'.alive = blk.alive ∧ blk'.shared = blk.shared := by
   simp [storeMem, hb, Mem.update, Mem.setBytes]
+
+/-- A block's flags, alive and not shared, survive a write to it. -/
+theorem setMem_flags {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    ∃ blk', (setMem m b off bs).blocks b = some blk' ∧ blk'.alive = blk.alive ∧ blk'.shared = blk.shared := by
+  simp [setMem, hb, Mem.update, Mem.setBytes]
 
 theorem resetOf_flags {m m' : Mem} {b : BlockId} {n : Nat} {blk : Block} (hr : ResetOf m b n m')
     (hb : m.blocks b = some blk) :

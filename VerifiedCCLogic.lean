@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
+import VerifiedCCLogic.PtrCells
 import VerifiedCCLogic.Pure
 import VerifiedCCLogic.Arrays
 import VerifiedCCLogic.ExprStep
@@ -12,6 +13,7 @@ import VerifiedCCLogic.Assign
 import VerifiedCCLogic.IncDec
 import VerifiedCCLogic.Compound
 import VerifiedCCLogic.Rules
+import VerifiedCCLogic.PtrStmt
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
 

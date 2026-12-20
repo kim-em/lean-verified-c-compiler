@@ -8,8 +8,9 @@ import TrackerTheorems.Logic.Call1
 # A direct call with pure arguments, any number, up to the call
 
 `f(e₁, …, eₙ)` for a function designator `f` (a variable, decayed:
-`FnF`) and pure integer arguments `eᵢ` that `pureVal` evaluates (`PE`,
-each: `PEs`), as it is evaluated
+`FnF`) and pure arguments `eᵢ`, integers that `pureVal` evaluates or
+pointers that `ptrVal` does (`argVal`; `PE`, each: `PEs`), as it is
+evaluated
 (`CallN`), up to the call ready to be made (`readyN`, its arguments the
 values of the `eᵢ`, `ArgVals`): every execution from its source reaches
 it (`exec_callN`), with the memory unchanged. `Call1` is the case of one
@@ -31,18 +32,71 @@ abbrev readyN (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : Sr
     (fty : FunType) (gen : Bool) (ty : QualType) (bf : BlockId) (kas : List RExpr) : RExpr :=
   .op (.call (decayE r t lv pT lf) es fty gen) ty (.val (.ptr (.blk bf 0)) [] :: kas)
 
-/-- The values of pure expressions, in order (`pureVal`, each). -/
-def pureVals (X : Ctx) (m : Mem) : List Ast.Expr → Option (List Int)
+/-- **The value of a pure argument**: an integer (`pureVal`) or a
+pointer (`ptrVal`). -/
+def argVal (X : Ctx) (m : Mem) (e : Ast.Expr) : Option Val :=
+  match pureVal X m e with
+  | some v => some (.int v)
+  | none => (ptrVal X m e).map .ptr
+
+/-- The values of pure arguments, in order (`argVal`, each). -/
+def argVals (X : Ctx) (m : Mem) : List Ast.Expr → Option (List Val)
   | [] => some []
-  | e :: es => match pureVal X m e, pureVals X m es with
+  | e :: es => match argVal X m e, argVals X m es with
     | some v, some vs => some (v :: vs)
     | _, _ => none
 
 /-- The arguments `kas` are the values `vs`, each with a footprint of
 reads. -/
-inductive ArgVals : List RExpr → List Int → Prop
+inductive ArgVals : List RExpr → List Val → Prop
   | nil : ArgVals [] []
-  | cons {fp v kas vs} : Reads fp → ArgVals kas vs → ArgVals (.val (.int v) fp :: kas) (v :: vs)
+  | cons {fp v kas vs} : Reads fp → ArgVals kas vs → ArgVals (.val v fp :: kas) (v :: vs)
+
+section
+variable {X : Ctx} {m m' : Mem} {e : Ast.Expr}
+
+theorem argVal_of_pureVal {v : Int} (h : pureVal X m e = some v) : argVal X m e = some (.int v) := by
+  simp [argVal, h]
+
+theorem argVal_of_ptrVal {q : Ptr} (h : ptrVal X m e = some q) : argVal X m e = some (.ptr q) := by
+  cases hv : pureVal X m e with
+  | none => simp [argVal, hv, h]
+  | some v => exact (pureVal_ptrVal hv h).elim
+
+theorem argVal_cases {w : Val} (h : argVal X m e = some w) :
+    (∃ v, pureVal X m e = some v ∧ w = .int v) ∨ ∃ q, ptrVal X m e = some q ∧ w = .ptr q := by
+  unfold argVal at h
+  split at h
+  · cases h; exact .inl ⟨_, ‹_›, rfl⟩
+  · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h; exact .inr ⟨q, hq, rfl⟩
+
+theorem argVal_good {w : Val} (h : argVal X m e = some w) : Good X m e := by
+  rcases argVal_cases h with ⟨v, hv, -⟩ | ⟨q, hq, -⟩
+  · exact good_of_pureVal hv
+  · exact good_of_ptrVal hq
+
+theorem esz_of_argVal {w : Val} (h : argVal X m e = some w) : esz e = ew e := by
+  rcases argVal_cases h with ⟨v, hv, -⟩ | ⟨q, hq, -⟩
+  · exact esz_eq_ew (X := X) (m := m) (by simp [hv])
+  · exact esz_eq_ew_ptr (X := X) (m := m) (by simp [hq])
+
+theorem argVal_alike (hm : ReadsAlike X m' m) (e : Ast.Expr) : argVal X m' e = argVal X m e := by
+  simp only [argVal, pureVal_alike hm e, ptrVal_alike hm e]
+
+theorem argVals_alike (hm : ReadsAlike X m' m) (es : List Ast.Expr) : argVals X m' es = argVals X m es := by
+  induction es with
+  | nil => rfl
+  | cons e es ih => simp only [argVals, argVal_alike hm e, ih]
+
+/-- A pure argument, done, is its value. -/
+theorem PE.done_argVal {k : RExpr} (h : PE X m e k) (hd : k.done.isSome) {w : Val} (hv : argVal X m e = some w) :
+    ∃ fp, Reads fp ∧ k = .val w fp := by
+  rcases argVal_cases hv with ⟨v, hv', rfl⟩ | ⟨q, hq, rfl⟩
+  · obtain ⟨v', fp, hv'', hfp, rfl⟩ := h.done_val hd (by simp [hv'])
+    rw [hv'] at hv''; cases hv''; exact ⟨fp, hfp, rfl⟩
+  · obtain ⟨q', fp, hq', hfp, rfl⟩ := h.done_ptr hd (by simp [hq])
+    rw [hq] at hq'; cases hq'; exact ⟨fp, hfp, rfl⟩
+end
 
 /-- Each of `kas` is the corresponding one of `es` partly evaluated. -/
 inductive PEs (X : Ctx) (m : Mem) : List Ast.Expr → List RExpr → Prop
@@ -118,49 +172,48 @@ theorem PEs.alike {es : List Ast.Expr} {ks : List RExpr} (hm : ReadsAlike X m' m
   | nil => exact .nil
   | cons he _ ih => exact .cons (he.alike hm) ih
 
-theorem PEs.src {es : List Ast.Expr} {vs : List Int} (hv : pureVals X m es = some vs) : PEs X m es (es.map .src) := by
+theorem PEs.src {es : List Ast.Expr} {vs : List Val} (hv : argVals X m es = some vs) : PEs X m es (es.map .src) := by
   induction es generalizing vs with
   | nil => exact .nil
   | cons e es ih =>
-    simp only [pureVals] at hv
+    simp only [argVals] at hv
     split at hv
-    · exact .cons (.src (.inl (by simp [*]))) (ih ‹_›)
+    · exact .cons (.src (argVal_good ‹_›)) (ih ‹_›)
     · cases hv
 
-theorem μl_src {es : List Ast.Expr} {vs : List Int} (hv : pureVals X m es = some vs) :
+theorem μl_src {es : List Ast.Expr} {vs : List Val} (hv : argVals X m es = some vs) :
     μl (es.map .src) = (es.map ew).sum := by
   induction es generalizing vs with
   | nil => rfl
   | cons e es ih =>
-    simp only [pureVals] at hv
+    simp only [argVals] at hv
     split at hv
     · rename_i v vs' he hes
-      simp [μl, μ, esz_eq_ew (show (pureVal X m e).isSome by simp [he]), ih hes]
+      simp [μl, μ, esz_of_argVal he, ih hes]
     · cases hv
 
 /-- Pure arguments, all done, are their values. -/
-theorem PEs.done_vals {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) {vs : List Int}
-    (hv : pureVals X m es = some vs) (hd : ∀ k ∈ ks, k.done.isSome) : ArgVals ks vs := by
+theorem PEs.done_vals {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) {vs : List Val}
+    (hv : argVals X m es = some vs) (hd : ∀ k ∈ ks, k.done.isSome) : ArgVals ks vs := by
   induction h generalizing vs with
-  | nil => simp [pureVals] at hv; subst hv; exact .nil
+  | nil => simp [argVals] at hv; subst hv; exact .nil
   | @cons e es k ks he _ ih =>
-    simp only [pureVals] at hv
+    simp only [argVals] at hv
     split at hv
     · rename_i v vs' hev hes
       cases hv
-      obtain ⟨v', fp, hv', hfp, rfl⟩ := he.done_val (hd k (by simp)) (by simp [hev])
-      rw [hev] at hv'; cases hv'
+      obtain ⟨fp, hfp, rfl⟩ := he.done_argVal (hd k (by simp)) hev
       exact .cons hfp (ih hes fun k hk => hd k (by simp [hk]))
     · cases hv
 
 /-- Pure arguments not all done have a step, at an argument not done. -/
-theorem PEs.progress {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) {vs : List Int}
-    (hv : pureVals X m es = some vs) :
+theorem PEs.progress {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) {vs : List Val}
+    (hv : argVals X m es = some vs) :
     (∃ (i : Nat) (k r₀ x k' : RExpr), ks[i]? = some k ∧ Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m) ∨ ArgVals ks vs := by
   induction h generalizing vs with
-  | nil => simp [pureVals] at hv; subst hv; exact .inr .nil
+  | nil => simp [argVals] at hv; subst hv; exact .inr .nil
   | @cons e es k ks he hs ih =>
-    simp only [pureVals] at hv
+    simp only [argVals] at hv
     split at hv
     · rename_i v vs' hev hes
       cases hv
@@ -169,19 +222,18 @@ theorem PEs.progress {es : List Ast.Expr} {ks : List RExpr} (h : PEs X m es ks) 
         obtain ⟨r₀, x, k', hp, ⟨e₀, he₀⟩, hr⟩ := exists_red he hdk
         exact .inl ⟨0, k, r₀, x, k', rfl, hp, he₀.not_builtin, hr⟩
       | some f =>
-        obtain ⟨v', fp, hv', hfp, rfl⟩ := he.done_val (by simp [hdk]) (by simp [hev])
-        rw [hev] at hv'; cases hv'
+        obtain ⟨fp, hfp, rfl⟩ := he.done_argVal (by simp [hdk]) hev
         rcases ih hes with ⟨i, k₁, r₀, x, k', hi, hp, hb, hr⟩ | hav
         · exact .inl ⟨i + 1, k₁, r₀, x, k', by simpa using hi, hp, hb, hr⟩
         · exact .inr (.cons hfp hav)
     · cases hv
 
-theorem ArgVals.reads {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) : Reads (touchedList ks) := by
+theorem ArgVals.reads {ks : List RExpr} {vs : List Val} (h : ArgVals ks vs) : Reads (touchedList ks) := by
   induction h with
   | nil => exact reads_nil
   | cons hfp _ ih => simpa [touchedList, RExpr.touched] using reads_append hfp ih
 
-theorem ArgVals.done {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) : ∀ k ∈ ks, k.done.isSome := by
+theorem ArgVals.done {ks : List RExpr} {vs : List Val} (h : ArgVals ks vs) : ∀ k ∈ ks, k.done.isSome := by
   induction h with
   | nil => simp
   | cons _ _ ih =>
@@ -190,7 +242,7 @@ theorem ArgVals.done {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) : ∀
     · simp [RExpr.done]
     · exact ih k hk
 
-theorem ArgVals.mem {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) {k : RExpr} (hk : k ∈ ks) :
+theorem ArgVals.mem {ks : List RExpr} {vs : List Val} (h : ArgVals ks vs) {k : RExpr} (hk : k ∈ ks) :
     ∃ v fp, k = .val v fp := by
   induction h with
   | nil => cases hk
@@ -199,7 +251,7 @@ theorem ArgVals.mem {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) {k : R
     · exact ⟨_, _, rfl⟩
     · exact ih hk
 
-theorem ArgVals.rmwOpen {ks : List RExpr} {vs : List Int} (h : ArgVals ks vs) : rmwOpenList ks = false := by
+theorem ArgVals.rmwOpen {ks : List RExpr} {vs : List Val} (h : ArgVals ks vs) : rmwOpenList ks = false := by
   induction h with
   | nil => rfl
   | cons _ _ ih => simp [rmwOpenList, RExpr.rmwOpen, ih]
@@ -220,11 +272,11 @@ end
 section
 variable {X : Ctx} {m m' : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
   {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId}
-  {vs : List Int}
+  {vs : List Val}
 
 theorem CallN.step {L : Linked} {a : Act} {k r₀ x k' : RExpr}
     (h : CallN ⟨L, a⟩ m r t lv pT lf es fty gen ty cat l bf k)
-    (hb : refBlock ⟨L, a⟩ r = some bf) (hv : pureVals ⟨L, a⟩ m es.toList = some vs)
+    (hb : refBlock ⟨L, a⟩ r = some bf) (hv : argVals ⟨L, a⟩ m es.toList = some vs)
     (hp : Plug k r₀ x k') (hi : Inert L a m r₀) (hr : Red ⟨L, a⟩ r₀ m x m') :
     m' = m ∧ CallN ⟨L, a⟩ m r t lv pT lf es fty gen ty cat l bf k' ∧ μ k' < μ k := by
   cases h with
@@ -303,7 +355,7 @@ theorem CallN.not_plugRet_hole {k y k' : RExpr} {fp : Footprint} (h : CallN X m 
 
 /-- A call with its operands done is the call node itself, ready. -/
 theorem CallN.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
-    (h : CallN X m r t lv pT lf es fty gen ty cat l bf k) (hv : pureVals X m es.toList = some vs)
+    (h : CallN X m r t lv pT lf es fty gen ty cat l bf k) (hv : argVals X m es.toList = some vs)
     (hp : Plug k (.op (.call fn args fty' gen') ty' kids) x k') (hd : ∀ kd ∈ kids, kd.done.isSome) :
     k' = x ∧ ∃ kas, ArgVals kas vs ∧ k = readyN r t lv pT lf es fty gen ty bf kas := by
   cases h with
@@ -324,7 +376,7 @@ theorem CallN.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
 
 /-- The call not yet ready has a step. -/
 theorem CallN.progress {k : RExpr} (h : CallN X m r t lv pT lf es fty gen ty cat l bf k)
-    (hv : pureVals X m es.toList = some vs) :
+    (hv : argVals X m es.toList = some vs) :
     (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m) ∨
       ∃ kas, ArgVals kas vs ∧ k = readyN r t lv pT lf es fty gen ty bf kas := by
   cases h with
@@ -343,14 +395,14 @@ end
 
 /-- **Up to the call**: from the call's state in any form (`CallN`), in
 a continuation not in an `asm` (`NotAsm`), its designator resolving to
-`bf`, whose arguments have the pure integer values `vs` (`pureVals`), every
+`bf`, whose arguments have the pure values `vs` (`argVals`), every
 execution reaches the call ready to be made, its arguments' values
 `vs`, the memory unchanged. -/
 theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {r : VarRef}
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId} {c : ExprCont} {kk : Cont} {stk : List Frame}
-    {vs : List Int}
-    (hc : NotAsm c) (hb : refBlock ⟨L, a⟩ r = some bf) (hv : pureVals ⟨L, a⟩ m es.toList = some vs) :
+    {vs : List Val}
+    (hc : NotAsm c) (hb : refBlock ⟨L, a⟩ r = some bf) (hv : argVals ⟨L, a⟩ m es.toList = some vs) :
     ∀ k, CallN ⟨L, a⟩ m r t lv pT lf es fty gen ty cat l bf k →
       Exec L E log (fun s => ∃ kas, ArgVals kas vs ∧ s = .expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m)
         (.expr k c kk a stk m) := by
@@ -391,7 +443,7 @@ theorem exec_callN {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {r : VarRef} {t : QualType}
   {lv : SrcPos} {pT : QualType} {lf : SrcPos} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
-  {bf : BlockId} {vs : List Int} {kas : List RExpr} {c : ExprCont} {kk : Cont} {stk : List Frame}
+  {bf : BlockId} {vs : List Val} {kas : List RExpr} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
 theorem readyN_plug (hav : ArgVals kas vs) {r₀ x r' : RExpr} (hp : Plug (readyN r t lv pT lf es fty gen ty bf kas) r₀ x r') :
     (r₀ = readyN r t lv pT lf es fty gen ty bf kas ∧ r' = x) ∨ ∃ w fp, r₀ = .val w fp := by
