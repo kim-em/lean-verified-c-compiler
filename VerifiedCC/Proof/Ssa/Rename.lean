@@ -200,7 +200,7 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | fconv ha hr => exact ⟨_, .fconv (by rw [← eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
   | vload => cases h
   | vstore => cases h
-  | aload x p al o =>
+  | aload x p al o fn =>
     cases h with
     | aload hp hl hnv => exact ⟨_, .aload (by rw [← eval_ren hu]; exact hp) hl hnv, _, rfl, rfl⟩
   | astore p v al o =>
@@ -209,7 +209,7 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | astore hp hv hs hnv =>
       exact ⟨_, .astore (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hnv, rfl, rfl⟩
-  | armw op x p v al o =>
+  | armw op x p v al o fn =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
     | armw hp hv hl ha hs hnv =>

@@ -866,7 +866,7 @@ inductive FSig where
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
   (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
   through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
-  (the dynamic forms) and PR A3 (the atomic operations); their fixed
+  (the dynamic forms) and PR A4 (the atomic operations); their fixed
   rule emits no code and is never reached from a checked unit. -/
   | dyn
   deriving DecidableEq, Repr

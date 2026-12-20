@@ -125,9 +125,9 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .vstore p v al => .vstore (renE u p) (renE u v) al
   | .ptrAddDyn x p k sub st => .ptrAddDyn (renT d x) (renE u p) (renE u k) sub (renE u st)
   | .ptrDiffDyn x p q st => .ptrDiffDyn (renT d x) (renE u p) (renE u q) (renE u st)
-  | .aload x p al o => .aload (renT d x) (renE u p) al o
+  | .aload x p al o fn => .aload (renT d x) (renE u p) al o fn
   | .astore p v al o => .astore (renE u p) (renE u v) al o
-  | .armw op x p v al o => .armw op (renT d x) (renE u p) (renE u v) al o
+  | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
   | .afence o => .afence o
 
 /-! ### Versions and environments -/

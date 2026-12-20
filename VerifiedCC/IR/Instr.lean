@@ -134,21 +134,26 @@ inductive Instr where
   -- object access is indivisible, and the memory order chooses the
   -- instructions (docs/design/CONCURRENCY.md 7.1); with one thread the
   -- order changes nothing (`C.Mem.ALoad`, `C.Mem.AStore`, `C.Mem.ARmw`).
-  /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`). -/
-  | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder)
+  /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`);
+  `fn` for an object of a pointer-to-function type, whose bytes are read
+  at C's chunk of one (`C.Chunk.fnPtr`, as `LoadKind.fnPtr` reads them),
+  which the IR type `ptr` alone does not tell apart from a pointer to an
+  object. -/
+  | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
   /-- `*p := v`, an atomic store (`C.AtomicStep.store`). -/
   | astore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat) (order : LeanCFrontend.Ast.MemOrder)
   /-- `x := *p; *p := op(x, v)` in one indivisible access, yielding the
   old value (`C.AtomicStep.exchange`, and `C.AtomicStep.rmw` for the
-  operations whose new value the lowering reconstructs from it). -/
+  operations whose new value the lowering reconstructs from it); `fn`
+  as for `aload`, for the read of the old value. -/
   | armw {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t) (align : Nat)
-      (order : LeanCFrontend.Ast.MemOrder)
+      (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
   deriving Repr
 
 /-- The instruction is an atomic operation, which selection refuses
-until docs/design/ATOMICS.md's PR A3. -/
+until docs/design/ATOMICS.md's PR A4. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false

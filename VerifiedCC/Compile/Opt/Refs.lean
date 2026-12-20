@@ -70,8 +70,8 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .vstore p v _ => exprRefs fn p ++ exprRefs fn v
   | .ptrAddDyn _ p k _ st => exprRefs fn p ++ exprRefs fn k ++ exprRefs fn st
   | .ptrDiffDyn _ p q st => exprRefs fn p ++ exprRefs fn q ++ exprRefs fn st
-  | .aload _ p _ _ => exprRefs fn p
-  | .astore p v _ _ | .armw _ _ p v _ _ => exprRefs fn p ++ exprRefs fn v
+  | .aload _ p _ _ _ => exprRefs fn p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprRefs fn p ++ exprRefs fn v
   | .afence _ => []
 
 /-- The references of a block instruction: `alloc`, `free` and

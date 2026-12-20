@@ -70,9 +70,9 @@ def mapInstr : Instr → Instr
   | .vstore p v al => .vstore (k _ p) (k _ v) al
   | .ptrAddDyn x p n sub st => .ptrAddDyn x (k _ p) (k _ n) sub (k _ st)
   | .ptrDiffDyn x p q st => .ptrDiffDyn x (k _ p) (k _ q) (k _ st)
-  | .aload x p al o => .aload x (k _ p) al o
+  | .aload x p al o fn => .aload x (k _ p) al o fn
   | .astore p v al o => .astore (k _ p) (k _ v) al o
-  | .armw op x p v al o => .armw op x (k _ p) (k _ v) al o
+  | .armw op x p v al o fn => .armw op x (k _ p) (k _ v) al o fn
   | .afence o => .afence o
 
 def mapInst : Inst → Inst
@@ -190,8 +190,8 @@ def instrSize : Instr → Nat
   | .call _ (.indirect p) _ args => exprSize p + argsSize args
   | .ptrAddDyn _ p n _ st => exprSize p + exprSize n + exprSize st
   | .ptrDiffDyn _ p q st => exprSize p + exprSize q + exprSize st
-  | .aload _ p _ _ => exprSize p
-  | .astore p v _ _ | .armw _ _ p v _ _ => exprSize p + exprSize v
+  | .aload _ p _ _ _ => exprSize p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
   | .afence _ => 0
 
 def instSize : Inst → Nat
