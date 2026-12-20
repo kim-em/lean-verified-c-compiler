@@ -10376,6 +10376,16 @@ kept other name's own body, `sharedFunctions`, is not checked, a call
 through that name being refused). A typed static
 initialiser through another name is not resolved by the rules; lifting
 the refusal needs [#407](https://github.com/kim-em/lean-verified-c-compiler/issues/407).
+The frontend merges another name's `weak` onto the symbol's entry when
+it counts a reference through that name, dead ones included
+(`GlobalVar.ownAttrs`). Resolution reads the merged `attrs.weak`, where
+GCC binds the symbol by the references that survive its folding and
+inlining, which can depend on `-O`. So outside common symbols
+(`ResolveOK.commonWeak`) resolution can keep a definition GNU ld drops,
+or let a reference be null where the link fails. The intake refuses all
+such units (`slice.attribute` on the merged attributes, `slice.asm-shared`),
+so no statement is affected. The proposed refusal in resolution is
+[#992](https://github.com/kim-em/lean-verified-c-compiler/issues/992).
 
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
 51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
