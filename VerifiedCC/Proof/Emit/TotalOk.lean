@@ -18,8 +18,11 @@ the asm library). This file
 * states, declaratively, a sufficient condition `CheckOk p` for
   `p.check = []` on the fragment of programs emission produces, read off
   the checker's code and its module documentation
-  (`VerifiedAsm/Program/Check.lean`): standard sections only, no `.loc`,
-  common symbols, thread-local symbols or relocation modifiers, and CFI
+  (`VerifiedAsm/Program/Check.lean`): standard sections only, `.loc`
+  rows only in `.text`, each naming a file of the table at a line the
+  checker accepts and followed at once by an instruction, file names
+  the checker accepts, no common symbols, thread-local symbols or
+  relocation modifiers, and CFI
   directives only in `.text`, of the absolute forms emission writes with
   operands in range (`CfiOk`), nested in each section (`cfiNest`: every
   procedure closed, with its remembered states restored);
@@ -33,8 +36,9 @@ the asm library). This file
   giving the label table's keys), so that `CheckSpec` reduces to the
   symbol and reference passes (`check_nil_of`);
 * proves the clauses of `CheckOk (emitUnit o m al).asm` about
-  sections, files, data items and the emitted CFI (`emitUnit_items`,
-  `funcItems_cfi`, `emitUnit_cfiNested`), leaving the code's
+  sections, files, data items, the emitted CFI and the line rows
+  (`emitUnit_items`, `funcItems_cfi`, `emitUnit_cfiNested`,
+  `emitUnit_filesOk`, `textItems_loc`, `emitUnit_locs`), leaving the code's
   items and the label and symbol tables as `EmitResidual`;
 * states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
 -/
@@ -166,7 +170,8 @@ def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
   | .zero n => n < 2 ^ 63
   | .align k _ => k ≤ VerifiedAsm.maxLog2Align
   | .cfi c => sec = .text ∧ CfiOk c
-  | .loc .. | .comment _ | .comm _ => False
+  | .loc f l c => sec = .text ∧ 0 < f ∧ f ≤ p.files.length ∧ 0 < l ∧ l < 2 ^ 31 ∧ c < 2 ^ 32
+  | .comment _ | .comm _ => False
 
 /-- The section names a label or symbol may not take. -/
 def sectionNames (p : Program x86_64) : List String :=
@@ -188,15 +193,19 @@ def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
         | .untilLabel e => LaterIn p s.name e
 
 /-- **The checker's conditions on emission's fragment**: standard
-sections, no files, every item and symbol as the checker requires,
+sections, file names the checker accepts, every item and symbol as the
+checker requires, each `.loc` followed at once by an instruction,
 labels valid, distinct, not reserved, not section names, and each
 non-local label a symbol defined at it, symbols distinct. -/
 structure CheckOk (p : Program x86_64) : Prop where
   sections : ∀ s ∈ p.sections, StdSection s.name
-  files : p.files = []
+  /-- Every file name is one the checker accepts (`fileNameOk`). -/
+  files : ∀ f ∈ p.files, fileNameOk f = true
   items : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it
   /-- Each section's CFI directives are nested (`cfiNest`): each procedure closed, its remembered states restored. -/
   cfiNested : ∀ s ∈ p.sections, cfiNest none s.items = true
+  /-- Each `.loc` is followed at once by the instruction `as` attaches it to (`locsFollowed`). -/
+  locs : ∀ s ∈ p.sections, locsFollowed s.items = true
   labelsNodup : ((labelsOf p).map (·.1)).Nodup
   labels : ∀ l ∈ (labelsOf p).map (·.1), VerifiedAsm.Names.validName l = true ∧
     l ∉ VerifiedAsm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames ∧
@@ -309,8 +318,15 @@ theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx
 
 /-! ## Parts of the specification, against the checker's code -/
 
-theorem fileErrors_nil (p : Program x86_64) (h : p.files = []) : VerifiedAsm.Check.fileErrors p = [] := by
-  simp [VerifiedAsm.Check.fileErrors, h]
+theorem fileErrors_nil (p : Program x86_64) (h : ∀ f ∈ p.files, fileNameOk f = true) :
+    VerifiedAsm.Check.fileErrors p = [] := by
+  unfold VerifiedAsm.Check.fileErrors
+  refine List.filterMap_eq_nil_iff.mpr fun ⟨f, i⟩ hf => ?_
+  have := h f (List.fst_mem_of_mem_zipIdx hf)
+  simp only [fileNameOk, Bool.and_eq_true, Bool.not_eq_true'] at this
+  obtain ⟨⟨h1, h2⟩, h3⟩ := this
+  have h3' : '\x00' ∉ f.toList := by simpa using h3
+  simp [h1, h2, h3']
 
 /-- A loop in `Id` whose body leaves its state unchanged returns it. -/
 theorem forIn_id_fix {α β : Type} (l : List α) (b : β) (f : α → β → Id (ForInStep β))
@@ -320,19 +336,6 @@ theorem forIn_id_fix {α β : Type} (l : List α) (b : β) (f : α → β → Id
   | cons a l ih =>
     rw [List.forIn_cons, h a (by simp)]
     exact ih (fun a' ha' => h a' (by simp [ha']))
-/-- No `.loc` item: no location errors. -/
-theorem locErrors_nil (p : Program x86_64) (h : ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c) :
-    VerifiedAsm.Check.locErrors p = [] := by
-  unfold VerifiedAsm.Check.locErrors
-  simp only [Id.run]
-  rw [forIn_id_fix]
-  · rfl
-  · intro a ha
-    obtain ⟨pos, sec, it⟩ := a
-    cases it with
-    | loc f l c => exact absurd rfl (h _ ha f l c)
-    | kraken d => cases d <;> rfl
-    | _ => rfl
 /-- Standard sections only: no section errors. -/
 theorem sectionErrors_nil (p : Program x86_64) (h : ∀ s ∈ p.sections, StdSection s.name) :
     VerifiedAsm.Check.sectionErrors p = [] := by
@@ -406,7 +409,15 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
         obtain ⟨name, items⟩ := s
         simp only at hit hstd ⊢
         cases it with
-        | loc => exact hit.elim
+        | loc f l c =>
+          obtain ⟨htext, hf0, hfl, hl0, hl, hc⟩ := hit
+          subst htext
+          have e1 : (f == 0 || decide (f > p.files.length)) = false := by
+            simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]; omega
+          have e2 : (l == 0 || decide (l ≥ 2 ^ 31) || decide (c ≥ 2 ^ 32)) = false := by
+            simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]; omega
+          simp [SectionName.isNobits, SectionName.isCode, SectionName.flags, cfiAfter, itemCfi, e1, e2]
+          exact ⟨_, _, _, ⟨_, rfl⟩, rfl, rfl⟩
         | comment => exact hit.elim
         | comm => exact hit.elim
         | cfi c =>
@@ -483,16 +494,96 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
       subst hb1 hb2
       rfl
 
-/-- `CheckOk` items include no `.loc`. -/
-theorem CheckOk.noLoc {p : Program x86_64} (h : CheckOk p) :
-    ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c := by
-  intro x hx f l c he
-  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
-  obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hit, rfl⟩ := hx
-  simp only at he
-  subst he
-  exact h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hit)
+/-- Each `.loc` followed at once by an instruction, and every
+instruction in `.text`: no location errors. -/
+theorem locErrors_nil (p : Program x86_64)
+    (hl : locsFollowed ((VerifiedAsm.Check.items p).map (·.2.2)) = true)
+    (hi : ∀ x ∈ VerifiedAsm.Check.items p, isInstr x.2.2 = true → x.2.1 = .text) :
+    VerifiedAsm.Check.locErrors p = [] := by
+  have hnext : ∀ pre x y suf, VerifiedAsm.Check.items p = pre ++ x :: y :: suf → isLoc x.2.2 = true →
+      isInstr y.2.2 = true := by
+    intro pre x y suf he hx
+    rw [he] at hl
+    simp only [List.map_append, List.map_cons] at hl
+    exact locsFollowed_next hl hx
+  have hlast : ∀ pre x, VerifiedAsm.Check.items p = pre ++ [x] → isLoc x.2.2 = false := by
+    intro pre x he
+    rw [he] at hl
+    simp only [List.map_append, List.map_cons, List.map_nil] at hl
+    exact locsFollowed_last hl
+  unfold VerifiedAsm.Check.locErrors
+  simp only [Id.run]
+  refine id_bind_of (fun (b : Array VerifiedAsm.CheckError × Option Pos) => b.1 = #[] ∧ b.2 = none) ?_ ?_
+  · refine forIn_id_inv' (fun pre (b : Array VerifiedAsm.CheckError × Option Pos) => b.1 = #[] ∧
+        (b.2.isSome = true → ∃ pre' x, pre = pre' ++ [x] ∧ isLoc x.2.2 = true))
+      (fun (b : Array VerifiedAsm.CheckError × Option Pos) => b.1 = #[] ∧ b.2 = none) ⟨rfl, by simp⟩ ?_ ?_
+    · intro pre a suf b hsplit hb
+      obtain ⟨e, pend⟩ := b
+      obtain ⟨hb1, hb2⟩ := hb
+      simp only at hb1 hb2
+      subst hb1
+      have hpend : pend.isSome = true → isInstr a.2.2 = true := fun h => by
+        obtain ⟨pre', x, rfl, hx⟩ := hb2 h
+        exact hnext pre' x a suf (by rw [hsplit]; simp) hx
+      obtain ⟨pos, sec, it⟩ := a
+      cases it with
+      | loc f l c =>
+        cases pend with
+        | some lp => exact absurd (hpend rfl) (by simp [isInstr])
+        | none => exact ⟨_, rfl, rfl, fun _ => ⟨pre, _, rfl, rfl⟩⟩
+      | kraken d =>
+        cases d with
+        | instr i =>
+          have hsec : sec = .text := hi (pos, sec, .kraken (.instr i)) (by rw [hsplit]; simp) rfl
+          subst hsec
+          cases pend with
+          | some lp => exact ⟨_, rfl, rfl, by simp⟩
+          | none => exact ⟨_, rfl, rfl, by simp⟩
+        | _ =>
+          cases pend with
+          | some lp => exact absurd (hpend rfl) (by simp [isInstr])
+          | none => exact ⟨_, rfl, rfl, by simp⟩
+      | _ =>
+        cases pend with
+        | some lp => exact absurd (hpend rfl) (by simp [isInstr])
+        | none => exact ⟨_, rfl, rfl, by simp⟩
+    · rintro ⟨e, pend⟩ ⟨hb1, hb2⟩
+      refine ⟨hb1, ?_⟩
+      cases pend with
+      | none => rfl
+      | some lp =>
+        obtain ⟨pre', x, hpx, hx⟩ := hb2 rfl
+        have := hlast pre' x hpx
+        simp_all
+  · rintro ⟨e, pend⟩ ⟨he, hp⟩
+    simp only at he hp
+    subst he hp
+    rfl
 
+/-- `CheckOk`'s `.loc` clauses, over the checker's list of all the
+program's items: each `.loc` followed at once by an instruction, and
+every instruction in `.text`. -/
+theorem CheckOk.locsAll {p : Program x86_64} (h : CheckOk p) :
+    locsFollowed ((VerifiedAsm.Check.items p).map (·.2.2)) = true ∧
+      ∀ x ∈ VerifiedAsm.Check.items p, isInstr x.2.2 = true → x.2.1 = .text := by
+  refine ⟨?_, ?_⟩
+  · have : (VerifiedAsm.Check.items p).map (·.2.2) = p.sections.zipIdx.flatMap fun x => x.1.items := by
+      simp only [VerifiedAsm.Check.items, List.map_flatMap, List.map_map]
+      congr 1; funext x
+      rw [← List.zipIdx_map_fst 0 x.1.items]
+      simp [Function.comp_def]
+    rw [this]
+    exact locsFollowed_flatMap _ _ fun x hx => h.locs x.1 (List.fst_mem_of_mem_zipIdx hx)
+  · intro x hx hi
+    simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
+    obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hit, rfl⟩ := hx
+    simp only at hi ⊢
+    have hok := h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hit)
+    cases it with
+    | kraken d => cases d with
+      | instr i => exact hok.1
+      | _ => cases hi
+    | _ => cases hi
 
 /-- The label an item defines. -/
 def itemLabel : Item x86_64 → Option String
@@ -635,7 +726,7 @@ theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
   obtain ⟨defs, errs⟩ := d
   simp only at hl hs hr ⊢
   rw [sectionErrors_nil p h.sections, itemErrors_nil p h.sections h.items h.cfiNested, hl, hs, hr,
-    fileErrors_nil p h.files, locErrors_nil p h.noLoc]
+    fileErrors_nil p h.files, locErrors_nil p h.locsAll.1 h.locsAll.2]
   rfl
 
 /-! ## The emitted program's structural clauses -/
@@ -660,12 +751,75 @@ theorem emitUnit_sections (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignme
   cases k <;> simp [secName, StdSection]
 
 theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
-    (emitUnit o m alloc).asm.files = [] := rfl
+    (emitUnit o m alloc).asm.files = if m.lines then filesOf (lineTbl m) (textItems o m alloc) else [] := rfl
+
+/-- **The file table's names are ones the checker accepts.** -/
+theorem emitUnit_filesOk (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ f ∈ (emitUnit o m alloc).asm.files, fileNameOk f = true := by
+  rw [emitUnit_files]
+  intro f hf
+  by_cases hlin : m.lines = true
+  case neg => simp [hlin] at hf
+  simp only [hlin, if_true, filesOf, List.mem_append, lineTbl] at hf
+  rcases hf with hf | hf
+  · exact (List.mem_filter.mp hf).2
+  · split at hf
+    · simp only [List.mem_singleton] at hf; subst hf; exact fileNameOk_placeholder
+    · cases hf
+
+/-- **The rows are ones the checker accepts**: each `.loc` of the
+`.text` items names a file of the table (which has entries only when the
+unit asks for rows), at a line it accepts, column 0. -/
+theorem textItems_loc {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {f l c : Nat}
+    (h : Item.loc f l c ∈ textItems o m alloc) :
+    0 < f ∧ f ≤ (if m.lines then filesOf (lineTbl m) (textItems o m alloc) else []).length ∧
+      0 < l ∧ l < 2 ^ 31 ∧ c = 0 := by
+  have hrow : (RowOk (lineTbl m).length (f, l) ∧ c = 0) ∧ m.lines = true := by
+    have h' := h
+    unfold textItems at h'
+    simp only [List.mem_cons, reduceCtorEq, false_or, List.mem_flatMap] at h'
+    obtain ⟨⟨fn, fi⟩, -, hm⟩ := h'
+    split at hm
+    next hlin =>
+      refine ⟨?_, hlin⟩
+      simp only [funcLines] at hm
+      refine locate_rows (RowOk (lineTbl m).length) _ ?_ none _ _ (fun _ h => nomatch h) ?_
+        (funcItems_noLoc _ _ _ _ _) f l c hm
+      · cases fn.declPos with
+        | none => simp [RowOk, placeholderLine]
+        | some q => exact rowOf_ok _ _ q
+      · intro r hr
+        simp only [List.mem_map] at hr
+        obtain ⟨q, -, hq⟩ := hr
+        cases q with
+        | none => cases hq
+        | some q => simp only [Option.map_some, Option.some.injEq] at hq; subst hq; exact rowOf_ok _ _ q
+    · exact absurd (funcItems_noLoc _ _ _ _ _ _ hm) (by simp [isLoc])
+  obtain ⟨⟨⟨h0, hle, hl0, hl⟩, rfl⟩, hlin⟩ := hrow
+  refine ⟨h0, ?_, hl0, hl, rfl⟩
+  simp only at hle h0 hl0 hl
+  simp only [hlin, if_true, filesOf, List.length_append]
+  by_cases hf : f = (lineTbl m).length + 1
+  · have : (textItems o m alloc).any (isPlaceholderLoc (lineTbl m).length) = true :=
+      List.any_eq_true.mpr ⟨_, h, by simp [isPlaceholderLoc, hf]⟩
+    rw [this]; simp; omega
+  · omega
+
+/-- **No row of the `.text` items is left pending.** -/
+theorem textItems_locsFollowed (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    locsFollowed (textItems o m alloc) = true := by
+  unfold textItems
+  rw [locsFollowed_cons]
+  simp only [isLoc, Bool.not_false, Bool.true_or, Bool.true_and]
+  refine locsFollowed_flatMap _ _ fun x _ => ?_
+  split
+  · exact locsFollowed_locate _ _ _ _ (funcItems_noLoc _ _ _ _ _)
+  · exact locsFollowed_of_noLoc (funcItems_noLoc _ _ _ _ _)
+
 theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {s : Section x86_64}
     (hs : s ∈ (emitUnit o m alloc).asm.sections) :
     ∃ k es, s.name = secName k ∧
-      (k = .text ∧ s.items = .kraken (.label (startLabel o .text)) ::
-          m.funcs.zipIdx.flatMap (fun (f, fi) => funcItems o (funcNames m) fi f (alloc f)) ∨
+      (k = .text ∧ s.items = textItems o m alloc ∨
        k ≠ .text ∧ s.items = (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem ∧
         es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
           (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
@@ -799,6 +953,15 @@ theorem cfiRun_append (st : Option Nat) (xs ys : List (Item x86_64)) :
     split
     · exact ih st
     · cases cfiStep st _ <;> simp [ih]
+
+/-- The procedure state passes over `.loc` rows. -/
+theorem cfiRun_eraseLocs (st : Option Nat) (xs : List (Item x86_64)) : cfiRun st xs = cfiRun st (eraseLocs xs) := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons it xs ih =>
+    rw [eraseLocs_cons]
+    cases it <;> simp only [isLoc, ite_true, ite_false, Bool.false_eq_true] <;> simp only [cfiRun, itemCfi] <;>
+      first | exact ih st | simp only [ih]
 
 theorem cfiNest_of_run {st : Option Nat} {xs : List (Item x86_64)} (h : cfiRun st xs = some none) :
     cfiNest st xs = true := by
@@ -1052,6 +1215,15 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
   rw [hname]
   rcases hk with ⟨rfl, hits⟩ | ⟨-, hits, rfl⟩
   · rw [hits] at hit
+    by_cases hl : isLoc it = true
+    · cases it with
+      | loc f l c =>
+        show _ ∧ _ ∧ f ≤ (emitUnit o m alloc).asm.files.length ∧ _
+        obtain ⟨h0, hle, hl0, hl31, rfl⟩ := textItems_loc hit
+        rw [emitUnit_files]; exact ⟨rfl, h0, hle, hl0, hl31, by decide⟩
+      | _ => cases hl
+    have hit : it ∈ eraseLocs (textItems o m alloc) := List.mem_filter.mpr ⟨hit, by simpa using hl⟩
+    rw [eraseLocs_textItems] at hit
     simp only [List.mem_cons, List.mem_flatMap] at hit
     rcases hit with rfl | ⟨⟨f, fi⟩, hf, hit⟩
     · exact trivial
@@ -1093,9 +1265,23 @@ theorem emitUnit_cfiNested (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignm
   apply cfiNest_of_run
   obtain ⟨k, es, -, hk⟩ := emitUnit_mem_sections hs
   rcases hk with ⟨-, hits⟩ | ⟨-, hits, -⟩ <;> rw [hits]
-  · simp only [cfiRun, itemCfi]
+  · rw [cfiRun_eraseLocs, eraseLocs_textItems]
+    simp only [cfiRun, itemCfi]
     exact cfiRun_flatMap _ _ fun x _ => (funcItems_cfi o _ x.2 x.1 (alloc x.1)).2
   · apply cfiRun_kraken
+    intro it hit
+    simp only [List.mem_map] at hit
+    obtain ⟨e, -, rfl⟩ := hit
+    cases e <;> rfl
+
+/-- Each `.loc` of the emitted program is followed at once by an instruction. -/
+theorem emitUnit_locs (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ s ∈ (emitUnit o m alloc).asm.sections, locsFollowed s.items = true := by
+  intro s hs
+  obtain ⟨k, es, -, hk⟩ := emitUnit_mem_sections hs
+  rcases hk with ⟨-, hits⟩ | ⟨-, hits, -⟩ <;> rw [hits]
+  · exact textItems_locsFollowed o m alloc
+  · apply locsFollowed_of_noLoc
     intro it hit
     simp only [List.mem_map] at hit
     obtain ⟨e, -, rfl⟩ := hit
@@ -1121,9 +1307,10 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} 
     (hr : EmitResidual o m al) :
     CheckOk (emitUnit o m al).asm where
   sections := emitUnit_sections o m al
-  files := emitUnit_files o m al
+  files := emitUnit_filesOk o m al
   items := emitUnit_items hn hr.text
   cfiNested := emitUnit_cfiNested o m al
+  locs := emitUnit_locs o m al
   labelsNodup := hr.labelsNodup
   labels := hr.labels
   symbolsNodup := hr.symbolsNodup
