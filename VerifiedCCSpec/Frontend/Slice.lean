@@ -4252,7 +4252,8 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
 
 /-- **No incomplete entry with members**: in the table the frontend saves
 after elaboration, an entry left incomplete (a structure or union
-declared and never defined, C17 6.7.2.3p8) has no members (a defined
+declared and never defined, C17 6.7.2.3p7-9; complete at the end of its
+definition's list, p4) has no members (a defined
 one's members are installed with `complete := true`), so an entry that
 is incomplete but lists members is a malformed table, which no C
 program elaborates to, and is refused, every entry of the table whether
@@ -4263,7 +4264,8 @@ the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
 members of complete entries only), its block's volatile bytes
 (`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
 those the malformed members contribute. The first such entry is
-reported, with no source position (a table entry has none). -/
+reported, with no source position (a malformed entry has no reliable
+one). -/
 def checkIncomplete (p : Program) : Result :=
   match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
   | some d =>
