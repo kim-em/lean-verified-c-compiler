@@ -216,8 +216,9 @@ stack arguments and the INTEGER argument moves, for an indirect call the
 target into `r10`, the SSE argument moves, then `%al` (`alSet`) and the
 `call`, in that order. For a volatile load (`vload`) at position `j` of
 block `l`, its address, its label (`volLabel`) and its access, after
-which its code is a call's `callRet` (`instrAt_vload`): the store of a
-result into its destination's home, when there is one. Empty for other
+which its code is a call's `callRet` (`instrAt_vload`): the zero
+extension of `rax` from the load's width (`zext`, nothing at 64 bits),
+then the store of `rax` into the destination's home. Empty for other
 instructions. -/
 def callPre (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
   | .call f args _ =>

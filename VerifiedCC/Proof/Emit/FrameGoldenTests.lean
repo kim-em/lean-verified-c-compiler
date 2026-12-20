@@ -402,11 +402,24 @@ def volMix : Mx.Func where
     (3, { params := [], body := [.vload .b16 (Tests.v 5) { base := .reg (Tests.v 0) }],
           term := .ret (some (.b64, Tests.v 5)) })]
 
-def volMixUnit : Mx.Unit := { unit1 with globals := [], decls := [], funcs := [volMix] }
+/-- A second function with an eight-byte and a four-byte volatile store,
+so the table's order across functions is pinned too. -/
+def volMix2 : Mx.Func where
+  name := { name := "volmix2" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, Tests.v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.vstore .b64 { base := .reg (Tests.v 0) } (.reg (Tests.v 0)),
+            .vstore .b32 { base := .reg (Tests.v 0), disp := 8 } (.imm 7)],
+          term := .ret none })]
+
+def volMixUnit : Mx.Unit := { unit1 with globals := [], decls := [], funcs := [volMix, volMix2] }
 
 #guard (match emit opts1 volMixUnit spillAll with | .ok obj => obj.vols | .error _ => []) ==
   [(".Lvu1_0_v0v1", ⟨false, 4⟩), (".Lvu1_0_v0v3", ⟨true, 2⟩), (".Lvu1_0_v7v0", ⟨false, 1⟩),
-    (".Lvu1_0_v3v0", ⟨false, 2⟩)]
+    (".Lvu1_0_v3v0", ⟨false, 2⟩), (".Lvu1_1_v0v0", ⟨true, 8⟩), (".Lvu1_1_v0v1", ⟨true, 4⟩)]
 
 /- Each label is just before its access instruction in the printed code. -/
 #guard [".Lvu1_0_v0v1:\n\tmovl (%rcx), %eax", ".Lvu1_0_v0v3:\n\tmovw %ax, (%rcx)",

@@ -32,7 +32,8 @@ So the size of every instruction is the encoder's, fixed before the link
 **Names.** An external symbol keeps its name; an internal-linkage one is
 qualified by the unit's tag (`symLabel`), and the local labels of each
 function are `.Lv<tag>_<function>_<suffix>`: its blocks' (`blockLabel`),
-its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
+its trampolines' (`trampLabel`), its volatile accesses' (`volLabel`,
+`v<block>v<position>`), its end (`endLabel`) and, in a PIC
 compile and with external linkage, its alias (`aliasLabel`), so these
 `.Lv` labels are distinct across a link whenever the tags are
 (docs/design/LINKING.md). For all the units' labels, see `uLabels_cross`;

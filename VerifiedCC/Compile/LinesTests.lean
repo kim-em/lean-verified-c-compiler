@@ -390,11 +390,17 @@ def checkHandVol : IO Unit := do
   check ((fr.map (·.1.2)).eraseDups == [19, 20, 21, 23, 24, 25]) s!"volatile: the rows in order {fr}"
   check ((fr.filter (·.2.startsWith "addq %rcx, %rax")).map (·.1.2) == [21, 24]) s!"volatile: the additions' rows {fr}"
   check ((fr.filter (·.2.startsWith "movl (%rcx), %eax")).map (·.1.2) == [23]) s!"volatile: the load's row {fr}"
-  -- the load's result-home write, just after its read
+  -- the load's continuation, just after its read: the zero extension,
+  -- then the result-home write, both on the load's row
   let ir := fr.findIdx (·.2.startsWith "movl (%rcx), %eax")
-  check ((fr[ir + 1]?.map (·.1.2)) == some 23 && (fr[ir + 1]?.map (·.2.startsWith "mov")) == some true)
+  check ((fr[ir + 1]?.map (·.1.2)) == some 23 && (fr[ir + 1]?.map (·.2.startsWith "movl %eax, %eax")) == some true)
+    s!"volatile: the load's zero extension's row {fr}"
+  check ((fr[ir + 2]?.map (·.1.2)) == some 23 && (fr[ir + 2]?.map (·.2.startsWith "movq %rax, ")) == some true)
     s!"volatile: the load's home write's row {fr}"
-  check (obj.vols.length == 2) s!"volatile: the table {repr obj.vols}"
+  -- the table: the four-byte store, then the four-byte load, at their positions
+  check (obj.vols.map (·.2) == [⟨true, 4⟩, ⟨false, 4⟩]) s!"volatile: the table {repr obj.vols}"
+  check ((obj.vols.map (·.1)).zip ["_0_v0v0", "_0_v0v2"] |>.all fun (l, t) => l.endsWith t)
+    s!"volatile: the table's labels {repr obj.vols}"
   let fns := X64.funcNames u
   check ((X64.codePos o fns 0 volF (X64.place volF)).length == (X64.emitFunc o fns 0 volF (X64.place volF)).length)
     "volatile: one position per directive"
