@@ -32,9 +32,11 @@ decreases.
 What they assume of `g` (`CalleeSpec`): its block, a definition of the
 units with no volatile parameter and not variadic, a call step from
 every ready call of it, and, from the state that step enters, every
-execution returns `w` into the caller's expression, in a memory with the
-caller's invariant `I` that reads the caller's variables alike
-(`ReadsAlike`).
+execution returns `w` into the caller's expression. `I` is a
+precondition of the call, asked of the memory it is made in; at the
+return the memory is `Keeps` of that one (so it reads the caller's
+variables alike, `ReadsAlike`) and `MemOK`, and need not satisfy `I`
+again.
 -/
 
 namespace VerifiedCC.Logic
