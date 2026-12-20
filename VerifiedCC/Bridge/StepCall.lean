@@ -176,7 +176,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
         | some blk₀ =>
           have := hold b blk₀ hm
           rw [hb] at this; cases this
-          exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm])⟩ }
+          exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm]), id⟩ }
 
 /-- **An external call**: the source passes the flat machine's ABI
 values, and its step to the environment is related. -/
