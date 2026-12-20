@@ -1357,6 +1357,8 @@ theorem defect_self_init : True := by
   -- An array of unknown size through a typedef or `typeof` (Codex round 1).
   run_tac expectEq ((defectOf "typedef char A[];\nint a[4];\nint f(void) { static A a = { [sizeof a[0]] = 1 }; return sizeof a; }").map (·.1)) (some .selfInit)
   run_tac expectEq ((defectOf "char seed[2];\nint a[4];\nint f(void) { static __typeof__(seed) a = { [sizeof a[0]] = 1 }; return sizeof a; }").map (·.1)) (some .selfInit)
+  -- An automatic one: `arrayObjects` reads the function's locals (Fable round 4).
+  run_tac expectEq ((defectOf "typedef char A[];\nint a[4];\nint f(void) { A a = { [sizeof a[0]] = 1 }; return sizeof a; }").map (·.1)) (some .selfInit)
   trivial
 
 /-- `driver.volatile-literal`: a compound literal whose type is volatile

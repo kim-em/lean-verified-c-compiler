@@ -37,8 +37,9 @@ before the slice check. The scan needs no elaborated program:
     gives `sizeof a` 8, GCC 16: no `sizeof` is needed), an array's
     initialiser for its length before the initialiser's own
     declarations, and a GNU compound literal's `__typeof__` type name only
-    provisionally. A prototype's or a cast's tag body is refused only
-    because the scan does not tell those parentheses apart;
+    provisionally. A prototype's tag body is refused only because the
+    scan does not tell those parentheses apart (a cast's can itself
+    misbind, as in the array bound above);
   - a `struct`, `union` or `enum` keyword inside a generic selection or
     `__builtin_constant_p` (also `(__builtin_constant_p)(...)`), a body or
     not: a forward reference (`struct S *`) declares the tag there, and is
