@@ -693,6 +693,9 @@ ctl "a map to a directory ending in '/'" -g "-fdebug-prefix-map=$(pwd -P)=/rbmap
 ctl "ld -r with gcc's thread-local unit" rT.o
 ctl "ld -r with gcc's 64-bit DWARF 3 unit" rG.o
 ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
+grep -q "^lean-cc: rb-app: discarded unit u.c " rb.std rb.err \
+  && echo "PASS readback: the --gc-sections control's u.c is listed as discarded" \
+  || echo "FAIL readback: the --gc-sections control did not discard u.c"
 if command -v clang > /dev/null; then
   # A foreign clang -g object: its DWARF 5 forms are not read at the
   # checked link (the output is probed by section headers only).
@@ -700,12 +703,13 @@ if command -v clang > /dev/null; then
   if clang -g -c g64.c -o gcl.o 2> rb.err && "$cc" -fvcc-require-image-check c4.o m4.o gcl.o -o rb-app 2>> rb.err && ./rb-app; then
     echo "PASS readback: a checked link with a clang -g object"
   else echo "FAIL readback: a checked link with a clang -g object: $(head -2 rb.err)"; fi
-else echo "PASS readback: clang not installed, the clang -g object control is not run"; fi
+else echo "SKIP readback: a checked link with a clang -g object: clang not installed"; fi
 ) > rb.out 2>&1
 while IFS= read -r l; do
   case $l in
     "PASS "*) pass "${l#PASS }" ;;
     "FAIL "*) fail "${l#FAIL }" ;;
+    "SKIP "*) skip "${l#SKIP }" ;;
     *) fail "readback: setup: $l" ;;
   esac
 done < rb.out

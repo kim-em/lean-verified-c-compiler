@@ -317,9 +317,12 @@ reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are
 read from separate headers: the unit's header and its line program's
-header. The rest of the sections is unread. An image without debug
-sections gets a note, not a verdict; an input of the checked link
-without them is refused. Compressed sections are refused, not read
+header. The rest of the sections is unread. When a unit being checked
+expects a compilation unit, an image without debug sections gets a note,
+not a verdict, and an input of the checked link without them is refused.
+The verdict covers the compilation units that carry a checked unit's
+name and directory; in an input with several records, or an image,
+others are not looked at. Compressed sections are refused, not read
 (#990). This reader is trusted (docs/DRIVER.md, *The debug-section
 read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,

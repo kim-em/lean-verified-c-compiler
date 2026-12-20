@@ -5119,6 +5119,11 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 #guard errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 4 (some 4)]) [eA, { eA with what := "b", version := 4 }] false false) "cannot be told apart" &&
   errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [eA, { eA with what := "b", present := false }] false false) "cannot be told apart" &&
   okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA, { eA with what := "b" }] false false)
+-- Two units expecting none (data-only units, whose pair is ("", dir))
+-- at different versions, beside another unit's compilation unit: not
+-- ambiguous, since neither expects a version.
+#guard okV (verdict "i" (dbgOf [cuX]) [{ eA with name := "", present := false, version := 3 },
+    { eA with what := "b", name := "", present := false, version := 4 }] false false)
 -- No debug sections: refused for an input expecting them (exclusive or
 -- not), a note for an image, nothing when none is expected.
 #guard errHas (verdict "o" none' [eA] true true) "has no debug sections" &&

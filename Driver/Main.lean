@@ -1123,7 +1123,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         if allExp.any (·.present) then
           -- Only the section headers: the output's other units' DWARF
           -- (a foreign compiler's forms) is not read here.
-          match DebugRead.sections (← IO.FS.readBinFile path) with
+          match DebugRead.sections (← IO.FS.readBinFile path) (payloads := false) with
           | .ok secs =>
             unless secs.any (fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name) do
               IO.eprintln s!"lean-cc: {out}: note: the image carries no debug information (the link removed it); its units' debug sections were checked in the link's inputs"

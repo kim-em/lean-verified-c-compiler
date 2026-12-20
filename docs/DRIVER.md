@@ -1495,29 +1495,40 @@ under DWARF 5 is `.file 0`'s (`CUnit.debugUnitName`). Under DWARF 4 and
 older it is the file table's first name. The compilation directory is
 `Record.compDir`, as given: GNU `as` 2.41 keeps a trailing `/` in
 `DW_AT_comp_dir` and drops it from the line table's directory 0, as it
-does for GCC's output.
+does for GCC's output (a directory mapped to `/` stays `/` in both).
 
 The verdicts, with the units grouped by pair (each record counted once
 per occurrence):
 - A group whose units differ in whether they expect a compilation unit,
-  or in the DWARF version they expect, is refused as ambiguous. The
-  debug level itself is not compared: levels 1 and 2 at one version
-  expect the same.
+  or, when they expect one, in its DWARF version, is refused as
+  ambiguous. The debug level itself is not compared: levels 1 and 2 at
+  one version expect the same.
 - A group of units at a debug level above 0 with code needs as many
   compilation units of its pair as it has units. Each of them must have
   the recorded version in its header and in its line program's header.
 - A unit at level 0, or one without code, must have no compilation
   unit of its pair.
-- An input with exactly one unit record holds exactly that unit's debug
-  sections. If the unit expects none, any `.debug_info` or `.debug_line`
-  section is refused: this catches a level-0 unit's `-S` output
-  assembled with `--gdwarf-5`. If it expects one, every compilation unit
-  must be its own, so an `ld -r` object of one lean-cc unit and a
-  foreign unit is refused.
+- An input with exactly one unit record is read as holding only that
+  unit's debug information. If the unit expects none, a `.debug_info` or
+  `.debug_line` section is refused (other debug sections are not
+  looked at): this catches a level-0 unit's `-S` output assembled with
+  `--gdwarf-5`, in an input of its own. If it expects one, every
+  compilation unit must be its own, so an `ld -r` object of one lean-cc
+  unit and a foreign unit is refused.
   - An input with several records, and an image, may hold other units'
     compilation units, so those cases are refused only at the link.
-- An input that should have debug sections and has none is refused,
-  whatever its number of records.
+- An input that should have debug sections, because a unit in it
+  expects a compilation unit, and has none is refused, whatever its
+  number of records. A partial link that removed a unit's compilation
+  unit (`ld -r --gc-sections` may) is refused too: link its objects
+  directly.
+- What this establishes is a property of the compilation units with
+  each unit's pair: they exist, in the number of units, with the
+  recorded versions. In an input with several records, and in an image,
+  a compilation unit with another pair is not looked at, so a unit's
+  assembly assembled otherwise there is caught only if its compilation
+  unit keeps the pair (and only in an input of its own when it does
+  not).
 - An image without them, though a unit expected them, gets the note
   "no debug information" and no version verdict. So does the output of
   a link under `-Wl,--strip-debug`, whose inputs were checked.

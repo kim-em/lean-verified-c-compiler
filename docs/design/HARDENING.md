@@ -1637,8 +1637,11 @@ sketched:
   which the driver allows on checked links and under which GNU ld 2.41
   removes `.debug_line` and `.debug_info`) is still checked there and
   reported as delivering no debug information; standalone
-  `--check-image` on an image without those sections reports "no debug
-  information" and gives no version verdict, rather than refusing.
+  `--check-image` on an image without those sections, where a kept unit
+  expected them, reports "no debug information" and gives no version
+  verdict, rather than refusing (the verdicts, with the one-record and
+  pair-matching qualifications, are in docs/DRIVER.md, *The
+  debug-section read-back*).
   Compressed debug sections, which the checked link's
   `--compress-debug-sections` allows, are recognised in its two zlib
   encodings (the 2.41 manual also lists zstd, which the installed
@@ -1646,7 +1649,7 @@ sketched:
   `.zdebug_line`, and `zlib-gabi` keeps the name and sets `SHF_COMPRESSED`, each
   only for a section that compression makes smaller. Compressed
   sections are refused for now (coordinator ruling Q8 (c), 20 Dec),
-  with their own "compressed debug information" verdict, distinct from
+  with their own "its debug sections are compressed" verdict, distinct from
   stripped output, rather than decompressed: a trusted inflate would
   enlarge the trusted base before anything needs it, and the refusal is
   only a completeness limit (docs/COMPLETENESS.md; the inflate is

@@ -70,8 +70,9 @@ def kept (n : String) (ty : Nat) : Bool :=
 
 /-- The sections of the ELF file `b` (64-bit, little-endian), in header
 order, with extended section numbering as `UnitRecord.elfScan` reads it.
-Each section's name is read within the section name table. -/
-def sections (b : ByteArray) : Except String (Array Section) := do
+Each section's name is read within the section name table; without
+`payloads` no section's bytes are copied (the headers alone). -/
+def sections (b : ByteArray) (payloads : Bool := true) : Except String (Array Section) := do
   unless isElf b do throw "not an ELF file"
   unless readLE b 4 1 == some 2 && readLE b 5 1 == some 1 do throw "not a 64-bit little-endian ELF file"
   let some shoff := readLE b 0x28 8 | throw "a truncated ELF header"
@@ -118,7 +119,7 @@ def sections (b : ByteArray) : Except String (Array Section) := do
     let name ← match strAt strtab nm with
       | .ok n => pure n
       | .error e => throw s!"section {i}'s name: {e}"
-    let data ← if ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
+    let data ← if !payloads || ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
       if off + sz > b.size then throw s!"the section {name} is outside the file"
       pure (b.extract off (off + sz))
     out := out.push { name, type := ty, flags := fl, link := lk, info := inf, entsize := es, data }
@@ -224,9 +225,10 @@ def relocsFor (b : ByteArray) (secs : Array Section) (target : Nat) :
   for s in secs do
     unless (s.type == 4 || s.type == 9) && s.info == target do continue
     if s.type == 9 then throw s!"a SHT_REL relocation section {s.name} for a debug section, which this reader does not read"
-    unless s.data.size % 24 == 0 do throw s!"the relocation section {s.name} has a partial entry"
+    unless s.entsize == 24 && s.data.size % 24 == 0 do throw s!"the relocation section {s.name} does not have whole 24-byte entries"
     let some st := secs[s.link]? | throw "a relocation section whose symbol table is out of range"
     unless st.type == 2 do throw s!"the relocation section {s.name} does not link a symbol table"
+    unless st.entsize == 24 && st.data.size % 24 == 0 do throw s!"the symbol table {st.name} does not have whole 24-byte entries"
     if let some t := symtab then
       unless t == st.data do throw "two relocation sections for one debug section with different symbol tables"
     symtab := some st.data
@@ -262,6 +264,9 @@ def fieldAt (d : ByteArray) (r : Relocs) (off n : Nat) (into : String) : Except 
     if x.addend ≥ 2 ^ 63 then throw "a negative addend in a debug section's relocation"
     let some sv := readLE r.symtab (x.sym * 24 + 8) 8 | throw "a relocation's symbol is outside its symbol table"
     let some shndx := readLE r.symtab (x.sym * 24 + 6) 2 | throw "a relocation's symbol is outside its symbol table"
+    -- A reserved index (`SHN_XINDEX` among them, whose index is in
+    -- `SHT_SYMTAB_SHNDX`) is not read.
+    if shndx ≥ 0xff00 then throw "a relocation's symbol has a reserved section index, which this reader does not read"
     unless (r.secs[shndx]?.map (·.name)) == some into do
       throw s!"a relocation of a debug section's offset into {into} against a symbol of another section"
     let v := sv + x.addend
@@ -342,8 +347,10 @@ def rootEntry (info abv str lineStr : ByteArray) (r : Relocs) (off : Nat) :
     let (sz, val) : Nat × Option (Except String (Sum Nat String)) ← match fm with
       | 0x01 => pure (asz, none)                                   -- addr
       | 0x0b => pure (1, none) | 0x05 => pure (2, none)              -- data1, data2
-      | 0x06 => pure (4, if isStmt then some (.inl <$> fieldAt info r p 4 ".debug_line") else none)  -- data4
-      | 0x07 => pure (8, if isStmt then some (.inl <$> fieldAt info r p 8 ".debug_line") else none)  -- data8
+      -- data4 and data8: a DWARF 2 or 3 statement list offset, of the
+      -- unit's offset size (DWARF 4 and 5 give it `sec_offset`).
+      | 0x06 => pure (4, if isStmt then some (if v ≤ 3 && !w64 then .inl <$> fieldAt info r p 4 ".debug_line" else .error "a data4 statement list outside 32-bit DWARF 2 or 3") else none)
+      | 0x07 => pure (8, if isStmt then some (if v ≤ 3 && w64 then .inl <$> fieldAt info r p 8 ".debug_line" else .error "a data8 statement list outside 64-bit DWARF 2 or 3") else none)
       | 0x0c => pure (1, none) | 0x19 => pure (0, none)              -- flag, flag_present
       | 0x0f | 0x0d => do                                          -- udata, sdata
         let p' ← lebEnd info p
@@ -407,7 +414,12 @@ def read (b : ByteArray) : Except String Debug := do
     let lv ← match stmt with
       | none => pure none
       | some o => do
-        let (v, _, _, _) ← unitHeader ".debug_line" line o lineMin
+        let (v, len, hdr, w64) ← unitHeader ".debug_line" line o lineMin
+        -- Its prologue (up to the line rows, which are not read) lies in
+        -- the unit: `header_length` counts from after itself.
+        let hlOff := o + hdr + 2 + (if v == 5 then 2 else 0)
+        let some hl := readLE line hlOff (if w64 then 8 else 4) | throw "a truncated line program header"
+        if hlOff + (if w64 then 8 else 4) + hl > o + hdr + len then throw "a line program header that overruns its unit"
         pure (some v)
     out := out.push { cu with lineVersion := lv }
     off := next
@@ -461,7 +473,9 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
     Except String (Option String) := do
   if us.isEmpty then return none
   if d.compressed then
-    throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: link without --compress-debug-sections, -gz or -Wa,--compress-debug-sections)"
+    let how := if input then "rebuild it without -gz or -Wa,--compress-debug-sections, or decompress it with objcopy --decompress-debug-sections"
+      else "link it without -Wl,--compress-debug-sections, or check an uncompressed copy (objcopy --decompress-debug-sections)"
+    throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: {how})"
   let want := us.filter (·.present)
   if !d.present then
     match want.head? with
@@ -474,12 +488,13 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
     throw s!"lean-cc: {file}: it has debug sections, but its unit {", ".intercalate (us.map (·.what))} records none (debug level 0, or no code; assembled otherwise than lean-cc assembles it)"
   for u in us do
     let grp := us.filter fun v => v.name == u.name && v.dir == u.dir
-    if grp.any fun v => v.present != u.present || v.version != u.version then
+    if grp.any fun v => v.present != u.present || (u.present && v.version != u.version) then
       throw s!"lean-cc: {file}: two units, {u.what} and another, name the compilation unit {repr u.name} in {repr u.dir} with different debug settings, so its debug sections cannot be told apart"
     let ms := d.units.filter fun c => c.name == some u.name && c.compDir == some u.dir
     if u.present then
       if ms.length < grp.length || (exclusive && ms.length != grp.length) then
-        throw s!"lean-cc: {file}: {grp.length} of its units, {u.what} among them, record DWARF {u.version} debug information, but {file} has {ms.length} compilation units named {repr u.name} in {repr u.dir}"
+        let hint := if input && !exclusive then " (a partial link that removed a unit's debug information, as `ld -r --gc-sections` may, is refused: link its objects directly)" else ""
+        throw s!"lean-cc: {file}: {grp.length} of its units, {u.what} among them, record DWARF {u.version} debug information, but {file} has {ms.length} compilation units named {repr u.name} in {repr u.dir}{hint}"
       for c in ms do
         unless c.version == u.version && c.lineVersion == some u.version do
           throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but its compilation unit in {file} is version {c.version} with a line table of version {(c.lineVersion.map toString).getD "none"} (assembled otherwise than lean-cc assembles it)"

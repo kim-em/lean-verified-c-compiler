@@ -627,11 +627,15 @@ needs a trusted inflate
 debug information** (M11 D1b3b-ii). The checked link reads the debug
 sections of an input with exactly one unit record as that unit's alone.
 A compilation unit that is not that unit's is therefore refused, and so
-is any debug section when the unit has none (a level-0 unit's `-S`
-output assembled with `--gdwarf-5`). `ld -r` of such a unit with a
-foreign object that has debug information is refused for the same
-reason. An `ld -r` object holding two or more lean-cc units, or a final
-link with the foreign object as its own input, is accepted.
+is a `.debug_info` or `.debug_line` section when the unit has none (a
+level-0 unit's `-S` output assembled with `--gdwarf-5`). `ld -r` of such
+a unit with a foreign object that has debug information is refused for
+the same reason. Two or more lean-cc units in the `ld -r` object remove
+that refusal, and so does giving the foreign object to the final link as
+its own input. In either case a foreign compilation unit whose root has a
+form the reader does not read is still refused, wherever it is read: in
+the `ld -r` object at the checked link, and in the image at
+`--check-image`.
 
 ## Refusals kept for agreement with GCC
 
