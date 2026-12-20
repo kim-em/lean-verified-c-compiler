@@ -159,11 +159,19 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra
+  -- Each lemma, keyed by the head of the relation it reads.
+  let mut keyed : Array (Name × Name) := #[]
+  for l in lemmas do
+    let info ← getConstInfo l
+    let key ← forallTelescopeReducing info.type fun xs _ => do
+      let some x := xs.back? | pure Name.anonymous
+      pure ((← inferType x).getAppFn.constName?.getD Name.anonymous)
+    keyed := keyed.push (key, l)
   let mut ids : Array Ident := #[]
   let mut i := 0
   for h in (← getLCtx) do
     if h.isImplementationDetail then continue
-    let ty ← whnfR (← instantiateMVars h.type)
+    let ty ← instantiateMVars h.type
     if ty.isAppOfArity ``Eq 3 then
       if (ty.getArg! 1).isAppOf ``Mem.vaSlots then
         let n := Name.mkSimple s!"hva_{i}"
@@ -174,7 +182,9 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
           pure g
         ids := ids.push (mkIdent n)
         continue
-    for l in lemmas do
+    let some hd := ty.getAppFn.constName? | continue
+    for (key, l) in keyed do
+      if key != hd then continue
       try
         let e ← instantiateMVars (← mkAppM l #[h.toExpr])
         if e.hasMVar then continue
