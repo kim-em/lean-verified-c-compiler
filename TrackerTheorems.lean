@@ -7,6 +7,7 @@ import TrackerTheorems.Statements
 import TrackerTheorems.Embed
 import TrackerTheorems.Run
 import TrackerTheorems.Writes
+import TrackerTheorems.Decimal
 import TrackerTheorems.Says
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Call
@@ -92,3 +93,9 @@ import TrackerTheorems.Rgb.Whole
 import TrackerTheorems.Rgb.Output
 import TrackerTheorems.Ptrdiff.Program
 import TrackerTheorems.Ptrdiff.Spec
+import TrackerTheorems.Ptrdiff.Output
+import TrackerTheorems.Ptrdiff.PrintSpec
+import TrackerTheorems.Ptrdiff.PrintBody
+import TrackerTheorems.Ptrdiff.PrintCall
+import TrackerTheorems.Ptrdiff.PrintFacts
+import TrackerTheorems.Ptrdiff.Print
