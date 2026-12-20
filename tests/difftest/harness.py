@@ -326,7 +326,8 @@ STMT_EXPR_ATTR_MSG = (
     "(__attribute__((fallthrough)); or another) after an expression statement, in the operand of "
     "sizeof, an alignof, typeof or _Generic, is outside the verified subset: the pinned frontend "
     "takes the attribute statement for a null statement and gives the statement expression the "
-    "type of that expression, where GCC gives it the type void (issue #997; refused until "
+    "type of that expression, where GCC gives it the type void after a fallthrough or assume "
+    "attribute statement, and the scan cannot rule that out here (issue #997; refused until "
     "lean-c-frontend fixes it) [driver.stmt-expr-attr]")
 GNU_FOLD_MSGS = (ALIGNOF_FUNCTION_MSG, ALIGNOF_ASSIGN_MSG, STMT_EXPR_DECL_MSG, STMT_EXPR_ATTR_MSG)
 POSITION = re.compile(r".*:\d+(:\d+)?")

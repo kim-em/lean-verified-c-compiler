@@ -1732,7 +1732,10 @@ theorem gnu_fold_stmt_expr_decl : True := by
     "sizeof (({ typedef int G(void); 1L; G g; }))", "sizeof (({ 1L; __typeof__(main) g; }))",
     "sizeof (({ 1L; int (x); }))", "sizeof (({ typedef int L(void); 1L; L y; }))",
     "sizeof (({ 1L; _Atomic L; }))", "sizeof (({ 1L; volatile _Atomic L; }))",
-    "sizeof (({ 1L; typedef int T; ; }))"] (some "stmt-expr-decl")) true
+    "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; __attribute__((unused)); }))",
+    "sizeof (({ 1L; __attribute__((unused)); typedef int T; }))",
+    "sizeof (({ 1L; typedef int T; __attribute__(()); }))",
+    "sizeof (({ 1L; __attribute__(()); typedef int T; }))"] (some "stmt-expr-decl")) true
   run_tac expectEq (gnuFoldAll "typedef long L;\ntypedef int F(void);" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
     "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
     "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
@@ -1771,7 +1774,13 @@ theorem gnu_fold_stmt_expr_attr : True := by
     "sizeof (__typeof__(({ 1L; __attribute__((fallthrough)); })))",
     "__alignof__(({ 1L; __attribute__((fallthrough)); }))",
     "sizeof (({ 1L; __attribute__((unused)); }))", "sizeof (({ (char)1; __attribute__((fallthrough)); }))",
-    "sizeof (({ 1L; L: __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+    "sizeof (({ 1L; L: __attribute__((fallthrough)); }))",
+    "sizeof (__extension__ ({ 1L; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
+  -- Through unary prefix operators; and a last item that may be a
+  -- declaration through a typedef name (right, but refused).
+  run_tac expectEq (gnuFoldAll "long x;\ntypedef long T;" ["sizeof *({ &x; __attribute__((fallthrough)); })",
+    "__alignof__ *({ &x; __attribute__((fallthrough)); })",
+    "sizeof (({ 1L; T *p; __attribute__((fallthrough)); }))"] (some "stmt-expr-attr")) true
   run_tac expectEq (gnuFoldAll "" ["sizeof (({ __attribute__((fallthrough)); 1L; }))", "sizeof (({ 1L; ; }))",
     "sizeof (({ 1L; __attribute__((fallthrough)); typedef int T; }))",
     "sizeof (({ 1L; typedef int T; __attribute__((fallthrough)); }))",

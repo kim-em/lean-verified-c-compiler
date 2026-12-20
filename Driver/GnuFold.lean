@@ -106,9 +106,10 @@ the frontend fixes its case.
   (char)1; typedef int T; }))`; a generic selection on it is wrong), a
   parenthesised object declarator (`int (x);`), a labelled null
   statement (taken as a null statement), and a statement expression in
-  an unselected generic association. An attribute statement between the
-  declaration and the expression statement ends the search (GCC's value
-  is `void` there too). Outside those operands the frontend refuses such a
+  an unselected generic association. A `fallthrough` or `assume`
+  attribute statement after the expression statement ends the search
+  (GCC's value is `void` there too); another attribute statement, which
+  GCC may ignore, is taken as a null statement. Outside those operands the frontend refuses such a
   statement expression used as a value, and its type is otherwise
   observed only by `__builtin_constant_p` of a conditional with it in an
   arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
@@ -129,7 +130,12 @@ the frontend fixes its case.
   expression statement of type `void`, or under `sizeof` of the same
   size (`({ (char)1; __attribute__((fallthrough)); })`), and an
   attribute statement after a label or `__extension__` (`L:
-  __attribute__((fallthrough));`, which the frontend also types `void`).
+  __attribute__((fallthrough));`, which the frontend also types `void`),
+  and a last expression statement that may be a declaration through a
+  typedef name (`T *p;` with `typedef long T;`, which a local object
+  named `T` would make a multiplication). Both statement-expression
+  scans reach an operand through unary prefix operators (`sizeof *({
+  ... })`).
 
 The scans are linear in the tokens but for the operands of alignof,
 each scanned once per enclosing alignof (a statement expression's body is
@@ -627,6 +633,10 @@ structure ItemKind where
   /-- A null statement with an attribute (`__attribute__((fallthrough));`,
   `[[...]];`): an attribute statement, which GCC does not skip. -/
   attr : Bool := false
+  /-- An attribute statement naming `fallthrough` or `assume` (either
+  spelling), which GCC 14 keeps as a statement; another attribute may be
+  one GCC ignores, leaving a null statement. -/
+  eff : Bool := false
   deriving Inhabited
 
 /-- The kind of the block item `[a, e)`. -/
@@ -636,8 +646,12 @@ def itemKind (s : Scan) (a e : Nat) : ItemKind :=
   match s.kind i with
   | .punct .semi =>
     -- An attribute before the `;`, past labels and `__extension__`.
-    { null := true, attr := (List.range (i - a)).any fun k =>
-        s.kind (a + k) == .kw .attribute || s.kind (a + k) == .punct .lbracket }
+    let ks := (List.range (i - a)).map fun k => s.kind (a + k)
+    { null := true,
+      attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket,
+      eff := ks.any fun k => match k with
+        | .ident n => n == "fallthrough" || n == "__fallthrough__" || n == "assume" || n == "__assume__"
+        | _ => false }
   | .pragma _ | .kw .staticAssert => { null := true }
   | .kw k =>
     if declKw k then { pd := s.mayDeclareNoObject i e }
@@ -688,14 +702,15 @@ item that may be a declaration GCC skips, after items GCC skips, after
 an expression statement (the module docstring). -/
 def declLast (s : Scan) (o : Nat) : Bool := Id.run do
   let its := (s.items o).map fun (a, e) => s.itemKind a e
-  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null || its[k]!.attr)
+  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null || its[k]!.eff)
     | return false
   if !its[l]!.pd then return false
   for k in (List.range l).reverse do
     let it := its[k]!
-    -- After an attribute statement GCC's value is `void`, as the
-    -- frontend's is after the declaration.
-    if it.attr then return false
+    -- After a `fallthrough` or `assume` statement GCC's value is `void`,
+    -- as the frontend's is after the declaration; another attribute may
+    -- be one GCC ignores, taken as a null statement.
+    if it.eff then return false
     if it.null then continue
     if it.pe then return true
     if !it.pd then return false
@@ -724,8 +739,15 @@ def stmtExprAt (s : Scan) (body : Scan → Nat → Bool) : Option SrcPos := Id.r
   for h : j in [0:s.toks.size] do
     let k := s.toks[j].kind
     if isOpen k then
+      -- Past `__extension__`s and unary prefix operators (`sizeof
+      -- *({ ... })`): a chain of them after an observer keyword is its
+      -- operand's.
       let mut p := j
-      while p > 0 && s.kind (p - 1) == .kw .extension do p := p - 1
+      while p > 0 && (match s.kind (p - 1) with
+          | .kw .extension | .kw .real | .kw .imag => true
+          | .punct q => q == .star || q == .amp || q == .plus || q == .minus || q == .tilde
+              || q == .bang || q == .inc || q == .dec
+          | _ => false) do p := p - 1
       let obs := stack.head?.getD false || (k == .punct .lparen && p > 0 && observer (s.kind (p - 1)))
       stack := obs :: stack
       if obs && k == .punct .lparen && s.kind (j + 1) == .punct .lbrace && body s (j + 1) then
