@@ -414,10 +414,11 @@ theorem conv_src_ty {Y : Typed.Ctx} {ck e cf fe ty c l}
         split
         · rename_i ik h'; exact absurd rfl (hn _ h' ik)
         · rfl
-      rcases h with h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
+      rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
       all_goals first
         | (simp [Typed.lvalue] at h; done)
         | (simp [Typed.callee] at h; done)
+        | (simp [AggSrcT] at h; done)
         | (simp only [Typed.expr, Typed.fltNode] at h
            cases hx : (Typed.isFlt e || (Slice.QualType.flt? ty).isSome) <;> simp_all [Typed.nodeF, Typed.node'])
     exact Classical.byContradiction fun hne => key fun τ hτ ik he => hne ⟨ik, he ▸ hτ⟩
@@ -506,6 +507,7 @@ theorem head_fltConv {cf fe : Bool} {ck e ty k n v n₁ t st}
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
   have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>

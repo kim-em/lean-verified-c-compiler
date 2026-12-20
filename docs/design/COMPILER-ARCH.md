@@ -492,8 +492,10 @@ the target of its simulation).
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
-  environment never allocates, contains the stack, the 16 bytes below
-  it, the units' objects and functions and the symbols they declare),
+  environment never allocates, contains `Owned` (the 16 bytes below the
+  stack, the units' initialized objects and their functions) and the
+  extents of the symbols they declare; the linked footprint today also
+  reserves the whole stack),
   for units with `ProgOk gs`, `FuncSymsUnique gs` and
   `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
@@ -636,8 +638,10 @@ the target of its simulation).
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,
-  destruction, emission) instantiates it with `Mx.EnvStack.below FL`, the free
-  stack below the wait state's bound, as the flat semantics has it; the
+  destruction, emission) instantiates it with `Mx.EnvStack.windows FL` (its calls in
+  at or below `envTop`), the free
+  stack below the wait state's bound and the pending calls' argument
+  windows, outside the live allocations, as the flat semantics has it; the
   schematic `Mx.lts ms FL` in this document means that instance (#645
   plans another for the library profile).
 * **Relation.** Same memory, same stack and frames; each virtual

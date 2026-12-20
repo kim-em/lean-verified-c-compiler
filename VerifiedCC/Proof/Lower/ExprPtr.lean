@@ -69,10 +69,10 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
           · obtain ⟨m₄, a₄, h₄, hnf⟩ : ∃ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ ∧ ¬ Sty.IntFits w s a₄.toNat := by
               apply Classical.byContradiction; intro hc; apply hall; intro m₄ a₄ h₄
               exact Classical.byContradiction fun hn => hc ⟨m₄, a₄, h₄, hn⟩
-            exact .inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin))
+            exact .inl (.inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin)))
         | _ => simp_all
       | convEnumFlt hk' => rcases hk' with h | h | h <;> cases h
-    · exact .inl ⟨inSlice1 rfl hn, hr⟩
+    · exact .inl (.inl ⟨inSlice1 rfl hn, hr⟩)
   · exact hw.ctx (isCtx_one _ _)
 
 /-- **Pointer difference**: the lowered `ptrDiff` is C's `Red.ptrDiff`,

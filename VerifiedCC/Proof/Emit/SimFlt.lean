@@ -30,8 +30,8 @@ def FltK : Mx.Instr → Prop
 theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl) (hi : FltK i) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
@@ -45,7 +45,7 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     cases i <;> first | exact absurd hi id | exact List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)
   have hW := fun {v} (hv : v ∈ a.fn.vregs) => homeWritable_of_body hP hbody hin hv
   have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
-  have wrong : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m i = .wrong →
+  have wrong : Mx.exec E.P E.FL (Mx.accReserved E.FL a stk) a m i = .wrong →
       SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := fun he =>
     .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong he) (Star.refl _), Or.inl trivial⟩
   cases i with

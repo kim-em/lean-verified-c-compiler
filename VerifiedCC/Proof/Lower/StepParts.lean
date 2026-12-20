@@ -91,6 +91,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   T : L.target = Target.x86_64_linux
   minv : C.MInv m
   pos : ObjPos m
+  /-- The unit's table of structures and unions is the lowering's. -/
+  comps : L.comps a.unit = X.P.composites
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -160,21 +162,23 @@ inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
 theorem ptrAdd_idx {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
     (h : SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl = true ∧ Typed.isIntTy i = true := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
       exact ⟨h.1.1.1.1.2, h.1.1.2⟩
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The element size of typed pointer arithmetic is positive. -/
 theorem ptrAdd_sz {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
     (h : SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
 its slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
@@ -189,10 +193,11 @@ theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.
 theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y fl (.mk (.conv ck e cf fe) ty c l)) : Typed.expr Y e fl = true := by
-  rcases h with h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
+  rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
   all_goals first
     | (simp [Typed.lvalue] at h; done)
     | (simp [Typed.callee] at h; done)
+    | (simp [AggSrcT] at h; done)
     | (cases fl
        · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; simp_all
        · simp only [Typed.expr, Typed.fltNode] at h
@@ -242,13 +247,25 @@ inductive OvfHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → P
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
 
-/-- **`__builtin_memcpy` at its own code**: its operands' code has run
-(`MRAt.memcpy`), and the `copy` is next. -/
+/-- **`__builtin_memcpy` and a structure assignment at their own code**:
+the operands' code has run (`MRAt.memcpy`, `MRAt.assignAgg`,
+`MRAt.assignAggOp`), and the `copy` is next. -/
 inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
       MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
       CopyHeadAt (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
         (some ⟨.ptr, pd⟩) n₁
+  /-- A structure assignment's operands' code has run (`MRAt.assignAgg`
+  with no code before the `copy`). -/
+  | agg {lv e cf fe rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt X G ρ m fl kl n [] a n₁ → LowLAt X fl e n₁ [] b n₂ → AggCopy X k sz →
+      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+        n [.instr (.copy a b sz)] none n₂
+  /-- The same, the right operand unfolded (`MRAt.assignAggOp`). -/
+  | aggOp {lv e cf fe rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
+      MLAt X G ρ m fl kl n [] a n₁ → MLAt X G ρ m fl ke n₁ [] b n₂ → AggCopy X k sz →
+      CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+        n [.instr (.copy a b sz)] none n₂
 
 end
 
