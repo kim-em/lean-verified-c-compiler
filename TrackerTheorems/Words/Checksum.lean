@@ -1,0 +1,291 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Words.CkFacts
+import TrackerTheorems.Logic.CastCall
+import TrackerTheorems.Logic.PushedE
+
+/-!
+# `checksum` returns the checksum of the caller's words
+
+From its entry for the call `checksum(data, 8)`, with `data` the start
+of an array of the 8 words (`DataBlock`) and `bytes_of`'s block live,
+`checksum` returns `sumTo 8`, silently, the caller's memory kept once
+its frame dies (`ckSpec`). The proof is by a loop invariant
+(`ck_loop`, by induction on the passes left): after `j` passes the
+memory `M` is the entry memory with the block of `s` and `i` pushed
+(`F`, `Pushed`), then kept (`Keeps F M`): `s` holding `sumTo j`, `i`
+holding `j` (`CkFrame`). A pass declares `b` and `w` (`allocLocals_memOK`),
+calls `bytes_of(&data[i])`, which returns its argument
+(`castCallee`), converts it back, `(const unsigned *)b`, aligned for
+`unsigned` (`ptrVal_castB`), reads word `i` through it and stores
+`step (sumTo j) (word i) = sumTo (j + 1)` in `s` (`pureVal_stepE`); at
+the end of its block `b` and `w` die (`Keeps.callN`), and `i++`.
+-/
+
+namespace TrackerTheorems.Words
+
+open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic TrackerTheorems.Common LeanCFrontend
+  LeanCFrontend.Ast
+
+/-! ### Reads that depend on one block -/
+
+section
+variable {m m' : Mem} {b : BlockId}
+
+theorem cellVal_eqB (h : m'.blocks b = m.blocks b) (n : Nat) (s : Bool) (al : Nat) :
+    cellVal m' b n s al = cellVal m b n s al := by simp only [cellVal, h]
+theorem cellValAt_eqB (h : m'.blocks b = m.blocks b) (off n : Nat) (s : Bool) (al : Nat) :
+    cellValAt m' b off n s al = cellValAt m b off n s al := by simp only [cellValAt, h]
+theorem ptrCellAt_eqB (h : m'.blocks b = m.blocks b) (off al : Nat) :
+    ptrCellAt m' b off al = ptrCellAt m b off al := by simp only [ptrCellAt, h]
+theorem cellAt_eqB {n al : Nat} (h : m'.blocks b = m.blocks b) (hc : CellAt m b n al) : CellAt m' b n al := by
+  obtain ⟨blk, hb, hok⟩ := hc; exact ⟨blk, h.trans hb, hok⟩
+end
+
+/-! ### The entry -/
+
+section
+variable {L : Linked} (hT : L.target = Target.x86_64_linux)
+include hT
+
+theorem ckArgs_fit (bd : BlockId) : ArgsFit L.target ckBody.params.toList [.ptr (.blk bd 0), .int 8] := by
+  obtain ⟨p₁, p₂, he, h₁, h₂⟩ := ckBody_params
+  rw [he, hT]; exact .ptr h₁ (.int h₂ (by simp [Fits]) .nil)
+
+/-- The facts of the entry memory the proof uses. -/
+theorem ckEntry_facts (m : Mem) (bd : BlockId) :
+    Pushed m (ckEntry m bd) 2 ∧ (ckEntry m bd).next = m.next + 2 ∧
+      ptrCellAt (ckEntry m bd) m.next 0 8 = some (.blk bd 0) ∧
+      cellVal (ckEntry m bd) (m.next + 1) 4 true 4 = some 8 := by
+  have hf := ckArgs_fit hT bd
+  refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
+  · simpa using (pushArgs_ptr hf m 0 (by simp) rfl).1
+  · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := ckBody_params
+    have hf' : ArgsFit L.target [p₁, p₂] [.ptr (.blk bd 0), .int 8] := he ▸ hf
+    have h₂' : IntParam L.target p₂ 4 true := hT ▸ h₂
+    have := pushArgs_cell hf' m 1 (by simp) (x := 8) rfl (n := 4) (sg := true) h₂'
+    simp only [ckEntry, he]
+    simpa using this
+end
+
+/-! ### The loop's invariant -/
+
+/-- **The memory of `checksum`'s loop after `j` passes**, from the
+caller's `m`: the block of `s` and `i` pushed onto the entry memory
+(`F`), then kept (`Keeps F M`: every later block dead, the loop body's),
+the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
+structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
+  pushed : Pushed (ckEntry m bd) F 2
+  keeps : Keeps F M
+  ok : MemOK M
+  cs : cellVal F (m.next + 2) 4 false 4 = some (sumTo j : Int)
+  ci : cellVal F (m.next + 3) 4 true 4 = some (j : Int)
+
+section
+variable {L : Linked} {m : Mem} {bd : BlockId} {j : Nat} {F M : Mem} (hT : L.target = Target.x86_64_linux)
+
+include hT in
+theorem CkFrame.fnext (h : CkFrame m bd j F M) : F.next = m.next + 4 := by
+  rw [h.pushed.next, (ckEntry_facts hT m bd).2.1]
+include hT in
+theorem CkFrame.frame (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next + 4) : M.blocks c = F.blocks c :=
+  h.keeps.old c (by rw [h.fnext hT]; exact hc)
+include hT in
+theorem CkFrame.entry (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next + 2) :
+    M.blocks c = (ckEntry m bd).blocks c := by
+  rw [h.frame hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.add_le_add_left (by decide) _)), h.pushed.old c (by rw [(ckEntry_facts hT m bd).2.1]; exact hc)]
+include hT in
+theorem CkFrame.old (h : CkFrame m bd j F M) {c : BlockId} (hc : c < m.next) : M.blocks c = m.blocks c := by
+  rw [h.entry hT (c := c) (Nat.lt_of_lt_of_le hc (Nat.le_add_right _ _)), (ckEntry_facts hT m bd).1.old c hc]
+include hT in
+theorem CkFrame.next_le (h : CkFrame m bd j F M) : m.next + 4 ≤ M.next := by
+  have := h.keeps.next_le; rw [h.fnext hT] at this; exact this
+include hT in
+theorem CkFrame.priv (h : CkFrame m bd j F M) {c : BlockId} (h1 : m.next + 2 ≤ c) (h2 : c < m.next + 4) :
+    ∀ blk, M.blocks c = some blk → blk.shared = false := by
+  intro blk hb
+  obtain ⟨blk', hb', hs, -⟩ := h.pushed.new c (by rw [(ckEntry_facts hT m bd).2.1]; exact h1)
+    (by rw [(ckEntry_facts hT m bd).2.1]; omega)
+  rw [h.frame hT h2, hb'] at hb; cases hb; exact hs
+end
+
+/-! ### Values -/
+
+section
+variable {L : Linked} {u : Nat} {b : BlockId} {A : Act} {M : Mem} (hT : L.target = Target.x86_64_linux)
+  (hA : CkA u b A)
+include hT hA
+
+theorem pureVal_ltN {j : Nat} (hi : cellVal M (b + 3) 4 true 4 = some (j : Int))
+    (hn : cellVal M (b + 1) 4 true 4 = some 8) (lc : List SrcPos) :
+    pureVal ⟨L, A⟩ M (ltI (rdV "n" tI lc[3]! lc[4]!) lc) = some (if (j : Int) < 8 then 1 else 0) := by
+  have hri : pureVal ⟨L, A⟩ M (rdV "i" tI lc[0]! lc[1]!) = some (j : Int) :=
+    pureVal_rdInt rfl (hA.declVol (by simp)) (by simp [refBlock, hA.i]) (access_tI hT) hi
+  have hrn : pureVal ⟨L, A⟩ M (rdV "n" tI lc[3]! lc[4]!) = some 8 :=
+    pureVal_rdInt rfl (hA.declVol (by simp)) (by simp [refBlock, hA.n]) (access_tI hT) hn
+  rw [pureVal, hri, hrn]
+  simp (config := { decide := true }) [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
+end
+
+/-! ### The loop -/
+
+section
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {u bb : Nat}
+
+/-- **`checksum`'s loop**, after `j` passes, makes the rest, then the
+continuation `hk` goes on from the memory after 8. -/
+theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hbo : BoBlock u bb m)
+    (hD : DataBlock bd m) {stk : List Frame} {K : Cont} {lc li : List SrcPos} {bT bP : QualType}
+    {lb lw lx lxw : List SrcPos} {f₁ f₂ : Bool} {a c : SrcPos}
+    (hk : ∀ A F M, CkA u m.next A → CkFrame m bd 8 F M → Exec L E log Q (.stmt .null K A stk M)) :
+    ∀ n j, j + n = 8 → ∀ A F M, CkA u m.next A → CkFrame m bd j F M →
+      Exec L E log Q (.stmt (ckLoop lc li bT bP lb lw lx lxw f₁ f₂ a c) K A stk M) := by
+  have hT := hL.target
+  obtain ⟨hE, hEn, hEd, hEn8⟩ := ckEntry_facts hT m bd
+  have hfr : ∀ {c' blk}, m.blocks c' = some blk → c' < m.next := fun h =>
+    Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at h; cases h
+  obtain ⟨⟨blkD, hbD, hokD⟩, hwD⟩ := hD
+  obtain ⟨blkB, hbB, haB, hkB⟩ := hbo
+  have hbdl : bd < m.next := hfr hbD
+  have hbbl : bb < m.next := hfr hbB
+  intro n
+  induction n with
+  | zero =>
+    intro j hj A F M hA hF
+    obtain rfl : j = 8 := by omega
+    have hi : cellVal M (m.next + 3) 4 true 4 = some ((8 : Nat) : Int) := by
+      rw [cellVal_eqB (hF.frame hT (c := m.next + 3) (by bomega)), hF.ci]
+    have hn : cellVal M (m.next + 1) 4 true 4 = some 8 := by
+      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
+    exact exec_for (pureVal_ltN hT hA hi hn lc) (fun h1 => by simp at h1) (fun _ => hk A F M hA hF)
+  | succ n ih =>
+    intro j hj A F M hA hF
+    have hj8 : j < 8 := by omega
+    have hi : cellVal M (m.next + 3) 4 true 4 = some (j : Int) := by
+      rw [cellVal_eqB (hF.frame hT (c := m.next + 3) (by bomega)), hF.ci]
+    have hn : cellVal M (m.next + 1) 4 true 4 = some 8 := by
+      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
+    refine exec_for (pureVal_ltN hT hA hi hn lc) (fun _ => ?_) (fun h0 => by simp at h0; omega)
+    -- The body's block: `b` and `w` allocated.
+    have hloc : ∀ x ∈ ["b", "w"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+      intro x hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl
+      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_b_ptr hT).obj.local _⟩
+      · exact ⟨_, 8, 8, hA.lv_eq (by simp), (ckLV_w_ptr hT).obj.local _⟩
+    obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hF.ok
+    have hcb₁ : CellAt M₁ M.next 8 8 := by
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp)) ((ckLV_b_ptr hT).obj.local _)
+    have hcw₁ : CellAt M₁ (M.next + 1) 8 8 := by
+      simpa using hc₁ 1 (by decide) (hA.lv_eq (by simp)) ((ckLV_w_ptr hT).obj.local _)
+    refine exec_block hal (exec_nullSeq ?_)
+    have hnl : m.next + 4 ≤ M.next := hF.next_le hT
+    have hM₁n : M₁.next = M.next + 2 := hp₁.next
+    have hold₁ : ∀ c', c' < M.next → M₁.blocks c' = M.blocks c' := hp₁.old
+    have hA' := hA.inner M.next
+    -- `const unsigned char *b = bytes_of(&data[i]);`
+    have hcs := castCallee (E := E) hL.castFn log hA'.unit (bf := bb) (b := bd) (o := 4 * j)
+      (es := #[elemP lb]) rfl
+    have hI : ∀ M', Keeps M₁ M' → MemOK M' → CastArg L u "bytes_of" bb bd (4 * j) tcUC M' := by
+      intro M' hk' _
+      have e1 : ∀ c', c' < m.next → M'.blocks c' = m.blocks c' := fun c' hc' => by
+        rw [hk'.old c' (by bomega), hold₁ c' (by bomega), hF.old hT hc']
+      have ha1 : ptrAlign L.target (L.prog u) tcUC = 1 := by rw [hT]; rfl
+      exact ⟨⟨blkB, by rw [e1 _ hbbl, hbB], haB, hkB⟩, blkD, by rw [e1 _ hbdl, hbD], hokD.2.1,
+        by rw [ha1]; exact Nat.one_dvd _, by rw [ha1]; exact Nat.one_dvd _⟩
+    have hdM₁ : ptrCellAt M₁ m.next 0 8 = some (.blk bd 0) := by
+      rw [ptrCellAt_eqB (hold₁ _ (by bomega)), ptrCellAt_eqB (hF.entry hT (by bomega)), hEd]
+    have hiM₁ : cellVal M₁ (m.next + 3) 4 true 4 = some (j : Int) := by
+      rw [cellVal_eqB (hold₁ _ (by bomega)), hi]
+    have hDM₁ : CellAt M₁ bd 32 16 :=
+      ⟨blkD, by rw [hold₁ _ (by bomega), hF.old hT hbdl, hbD], hokD⟩
+    refine exec_initPtrCall hcs hI hok₁ ckIAct_b (hA'.lv_eq (by simp)) (ckLV_b_ptr hT) hcb₁
+      (by rw [hM₁n]; bomega) (by simp [refBlock, hA.unit, hL.resolveBo])
+      (argVals_elemP hT hA hdM₁ hiM₁ hj8 hDM₁ lb) fun M₂ hk₂ hok₂ => ?_
+    -- `const unsigned *w = (const unsigned *)b;`
+    have hold₂ : ∀ c', c' < M.next + 2 → M₂.blocks c' = M₁.blocks c' := fun c' hc' =>
+      hk₂.old c' (by rw [hM₁n]; exact hc')
+    have hqb : ptrCellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) M.next 0 8 = some (.blk bd (4 * j)) :=
+      ptrCellAt_storePtrMem (cellAt_eqB (hold₂ _ (by bomega)) hcb₁).readAt (.blk bd (4 * j))
+    have hcw₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) (M.next + 1) 8 8 :=
+      cellAt_eqB (by rw [setMem_blocks_ne (by bomega), hold₂ _ (by bomega)]) hcw₁
+    have hold₃ : ∀ c', c' < M.next → (storePtrMem M₂ M.next 0 (.blk bd (4 * j))).blocks c' = M.blocks c' := fun c' hc' => by
+      rw [setMem_blocks_ne (by bomega), hold₂ _ (by bomega), hold₁ _ hc']
+    have hDM₃ : CellAt (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) bd 32 16 :=
+      ⟨blkD, by rw [hold₃ _ (by bomega), hF.old hT hbdl, hbD], hokD⟩
+    refine exec_nullSeq (exec_initPtrVar ckIAct_w (hA'.lv_eq (by simp)) (ckLV_w_ptr hT) hcw₃
+      (ptrVal_castB hT hA hqb hDM₃ lw f₁ f₂) (exec_nullSeq ?_))
+    -- `s = (s << 5 | s >> 27) ^ *w;`
+    generalize hM₄ : storePtrMem (storePtrMem M₂ M.next 0 (.blk bd (4 * j))) (M.next + 1) 0
+      (.blk bd (4 * j)) = M₄
+    have hold₄ : ∀ c', c' < M.next → M₄.blocks c' = M.blocks c' := fun c' hc' => by
+      rw [← hM₄, setMem_blocks_ne (by bomega), hold₃ _ hc']
+    have hsM₄ : cellVal M₄ (m.next + 2) 4 false 4 = some (sumTo j : Int) := by
+      rw [cellVal_eqB (hold₄ _ (by bomega)), cellVal_eqB (hF.frame hT (by bomega)), hF.cs]
+    have hwM₄ : ptrCellAt M₄ (M.next + 1) 0 8 = some (.blk bd (4 * j)) := by
+      rw [← hM₄]; exact ptrCellAt_storePtrMem hcw₃.readAt _
+    have hvM₄ : cellValAt M₄ bd (4 * j) 4 false 4 = some (word j : Int) := by
+      rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact hwD j hj8
+    have hcsM₄ : CellAt M₄ (m.next + 2) 4 4 :=
+      cellAt_eqB ((hold₄ _ (by bomega)).trans (hF.frame hT (by bomega))) (cellAt_of_cellVal hF.cs)
+    have hst := pureVal_stepE hT hA (c := M.next) hsM₄ (sumTo_lt (by bomega)) hwM₄ hvM₄ (word_lt hj8) lx lxw
+    rw [← sumTo_succ] at hst
+    refine exec_assignStmt ⟨⟨.local "s", tU, a, rfl, by simp [refBlock, hA'.s], rfl, hA'.declVol (by simp),
+      access_tU hT⟩, hcsM₄, hst⟩ (exec_nullSeqEnd (exec_nullEnd ?_))
+    -- The block ends: `b` and `w` die.
+    generalize hv : ((sumTo (j + 1) : Nat) : Int) = v at *
+    have hPX : Pushed (storeMem M (m.next + 2) 4 v) (storeMem (storePtrMem (storePtrMem M₁ M.next 0
+        (.blk bd (4 * j))) (M.next + 1) 0 (.blk bd (4 * j))) (m.next + 2) 4 v) 2 :=
+      Pushed.storeMem ((hp₁.setNew (Nat.le_refl _) _ _).setNew (by bomega) _ _) (by bomega) 4 v
+    have hKX : Keeps (storeMem (storePtrMem (storePtrMem M₁ M.next 0 (.blk bd (4 * j))) (M.next + 1) 0
+        (.blk bd (4 * j))) (m.next + 2) 4 v) (storeMem M₄ (m.next + 2) 4 v) := by
+      rw [← hM₄]
+      exact Keeps.storeMem (Keeps.setMem (Keeps.setMem hk₂ (by bomega) _ _) (by simp; bomega) _ _) (by simp; bomega) 4 v
+    have hshS : ∀ blk, M.blocks (m.next + 2) = some blk → blk.shared = false := hF.priv hT (by bomega) (by bomega)
+    have hokS : MemOK (storeMem M (m.next + 2) 4 v) := hF.ok.storeMem hshS 4 v
+    have hnS : (storeMem M (m.next + 2) 4 v).next = M.next := storeMem_next
+    have hpriv : ∀ c', M.next ≤ c' → c' < M.next + 2 → ∀ blk, M₂.blocks c' = some blk → blk.shared = false := by
+      intro c' h1 h2 blk hb
+      obtain ⟨blk', hb', hs, -⟩ := hp₁.new c' h1 h2
+      rw [hold₂ _ h2, hb'] at hb; cases hb; exact hs
+    have hok₄ : MemOK M₄ := by
+      rw [← hM₄]
+      refine (hok₂.setMem (hpriv _ (Nat.le_refl _) (by bomega)) _ _).setMem (fun blk hb => ?_) _ _
+      rw [setMem_blocks_ne (by bomega)] at hb; exact hpriv _ (by bomega) (by bomega) blk hb
+    have hok₅ : MemOK (storeMem M₄ (m.next + 2) 4 v) := hok₄.storeMem (fun blk hb => by
+      rw [hold₄ _ (by bomega)] at hb; exact hshS blk hb) 4 v
+    obtain ⟨pl₅, hpl₅⟩ := hok₅.minv.consistent
+    have hK₆ := Keeps.callN hokS.fresh hPX hKX
+    have hC₆ := Keeps.callN_consistent hPX hKX hpl₅
+    rw [hnS] at hK₆ hC₆
+    have hok₆ := hokS.keeps hK₆ ⟨_, hC₆⟩
+    generalize hM₆ : (storeMem M₄ (m.next + 2) 4 v).freeAll (List.range' M.next 2) = M₆ at hK₆ hok₆
+    have hold₆ : ∀ c', c' < M.next → M₆.blocks c' = (storeMem M (m.next + 2) 4 v).blocks c' := fun c' hc' =>
+      hK₆.old c' (by rw [hnS]; exact hc')
+    -- `i++`
+    have hiM₆ : cellVal M₆ (m.next + 3) 4 true 4 = some (j : Int) := by
+      rw [cellVal_eqB (hold₆ _ (by bomega)), cellVal_storeMem_ne (by bomega), hi]
+    have hinc : Inc ⟨L, ckIAct A M.next⟩ M₆ (lvV "i" tI li[0]!) true (.signed 32) tI (m.next + 3) 4 true 4 j
+        (j + 1) .int :=
+      ⟨⟨.local "i", tI, li[0]!, rfl, by simp [refBlock, hA'.i], rfl, hA'.declVol (by simp), access_tI hT, rfl⟩, hiM₆,
+        .int, true, 32, rfl, rfl, by rw [convInt_int hT (by bomega) (by bomega)]; exact intArith_add_signed ⟨by bomega, by bomega⟩⟩
+    refine exec_nullForIncDec hinc ?_
+    rw [convInt_int hT (by bomega) (by bomega)]
+    -- The invariant after the pass.
+    have hciF : CellAt (storeMem F (m.next + 2) 4 v) (m.next + 3) 4 4 :=
+      cellAt_storeMem_ne (by bomega) (cellAt_of_cellVal hF.ci)
+    refine ih (j + 1) (by bomega) _ (storeMem (storeMem F (m.next + 2) 4 v) (m.next + 3) 4 ((j : Int) + 1)) _ hA' ?_
+    have hFn := hF.fnext hT
+    refine ⟨(hF.pushed.store (by rw [hEn]; bomega) 4 v).store (by rw [hEn]; bomega) 4 _, ?_, ?_, ?_, ?_⟩
+    · exact Keeps.storeMem ((Keeps.storeMem hF.keeps (by bomega) 4 v).trans hK₆) (by rw [storeMem_next]; bomega) 4 _
+    · exact hok₆.storeMem (fun blk hb => by
+        rw [hold₆ _ (by bomega), storeMem_blocks_ne (by bomega)] at hb; exact hF.priv hT (by bomega) (by bomega) blk hb) 4 _
+    · rw [cellVal_storeMem_ne (by bomega), cellVal_storeMem' (cellAt_of_cellVal hF.cs), ← hv,
+        (ckLV_s_int hT).wrap (fits_unsigned (by simpa using sumTo_lt (j := j + 1) (by bomega)))]
+    · rw [cellVal_storeMem' hciF, (ckLV_i_int hT).wrap (by simp only [Fits, ↓reduceIte]; bomega)]
+      push_cast; rfl
+end
+
+end TrackerTheorems.Words
