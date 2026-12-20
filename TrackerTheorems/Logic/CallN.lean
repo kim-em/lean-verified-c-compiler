@@ -14,7 +14,8 @@ evaluated
 (`CallN`), up to the call ready to be made (`readyN`, its arguments the
 values of the `eᵢ`, `ArgVals`): every execution from its source reaches
 it (`exec_callN`), with the memory unchanged. `Call1` is the case of one
-argument.
+integer argument (`exec_call1` asks its `pureVal`); a call of one pointer
+argument, `f(p)`, is `exec_callN`'s.
 -/
 
 namespace VerifiedCC.Logic
