@@ -756,7 +756,10 @@ the target of its simulation).
   the sequence's other accesses (a store's memory source, the homes'
   reads and writes, spill slots) are ordinary, labelled steps that match
   no source event, erasable as every ordinary access is while the
-  volatile ranges are empty (`volRanges = []`, until c-1c).
+  volatile ranges are empty (`volRanges = []`, until c-1c). The source
+  checks a store's memory source as the ordinary read it is
+  (`Mx.vexec` reads it under `Mx.ordReserved`), so one that touches a
+  volatile byte of the layout (`FlatLayout.vols`) goes wrong in `Mx`.
   The access instruction is labelled (`volLabel`, just before it in
   `SCtx.instrAt`'s code for the instruction's block position, which
   every body proof runs through `SCtx.bodyFrom`), and the unit's table

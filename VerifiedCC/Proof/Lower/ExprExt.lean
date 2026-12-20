@@ -126,9 +126,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     (h : InstrStep G ρ i m ρ' m') : InstrStep G ρ i (m.withExt d) ρ' (m'.withExt d) := by
   cases h with
   | set h1 => exact .set h1
-  | load h1 h2 => exact .load h1 (h2.ext d)
-  | store h1 h2 h3 => exact .store h1 h2 (h3.ext d)
-  | init h1 h2 h3 h4 => exact .init h1 h2 (h3.ext d) h4
+  | load h1 h2 h3 => exact .load h1 (h2.ext d) h3
+  | store h1 h2 h3 h4 => exact .store h1 h2 (h3.ext d) h4
+  | init h1 h2 h3 h4 h5 => exact .init h1 h2 (h3.ext d) h4 h5
   | ptrAdd h1 h2 hw h3 =>
     rw [commitAdd_ext]
     exact .ptrAdd h1 h2 (fun sz h => ⟨(hw sz h).1, (hw sz h).2.1.imp fun _ h => h.ext d, (hw sz h).2.2⟩) (h3.ext d)
@@ -141,9 +141,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     simpa [norm_ext] using this
   | intToPtr h1 h2 => rw [bumpAmb_ext]; exact .intToPtr h1 (h2.ext d)
   | ptrTruth h1 h2 => exact .ptrTruth h1 (by rw [truth_ext]; exact h2)
-  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 =>
+  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
     rw [update_ext, commit_ext, commit_ext]
-    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8
+    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
   | copyZero h1 h2 h3 h4 =>
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
