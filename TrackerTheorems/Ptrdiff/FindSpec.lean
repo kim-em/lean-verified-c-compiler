@@ -29,8 +29,9 @@ the parameters meets), with `table`'s block holding the table
 (`TableBlock`), every execution returns the pointer `4 * scan v` bytes
 into the block (`Output.lean`'s `scan`: the first element equal to
 `v`, or the one-past pointer), silently, in any activation of `find`,
-the caller's memory kept but for the placement constraints its
-comparisons of pointers record (`KeepsP`), and sound.
+the caller's memory, once the frame's blocks die at the return, kept
+but for the placement constraints its comparisons of pointers record
+(`KeepsP`), and sound.
 
 What the proof may assume of the link: `FdLink` (unit `u` defines
 `find`, whose block is `bf`); its block alive is `FindBlock`.
@@ -238,15 +239,19 @@ block `bt`, `end` 48 bytes on, and an `int` `v`, `bt` holding the table
 in `m` (`TableBlock`), with the trace
 `log` allowed (`P`), a derivation of `Reach` to its return of the
 pointer `4 * scan v` bytes into `bt`, in any activation of `find`
-(`a'.fn = fdDecl`), with no event, `m` kept but for the placement
+(`a'.fn = fdDecl`) and continuation `k` (the body's blocks, whose
+scopes `k.scopes` die at the return), with no event, the pointer
+passable, and, once the scopes are freed (`m₂.freeAll k.scopes`, what
+the return's step continues in), `m` kept but for the placement
 constraints (`KeepsP`) and the memory sound, from which the
 continuation goes on. -/
 def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
   ∀ {P : List Event → Prop} {W Q : State × List Event → Prop} (v : Int) (m : Mem) (log : List Event)
     (stk : List Frame),
     MemOK m → Fits true 4 v → TableBlock bt m → P log →
-    (∀ m₂ (a' : Act), a'.fn = fdDecl → KeepsP m m₂ → MemOK m₂ →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.ptr (.blk bt (4 * scan v))) .stop a' stk m₂, log)) →
+    (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v))) →
+      KeepsP m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂, log)) →
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
         (fdEntry m (.blk bt 0) (.blk bt 48) v), log)
