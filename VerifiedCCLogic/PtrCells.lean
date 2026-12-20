@@ -123,17 +123,16 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
 
 /-- The block, its bytes `bs` written back over what a write left
 (`Red.defer`'s revert). -/
-theorem setMem_revert {blk : Block} (hb : m.blocks b = some blk) {bs' : List AByte} (hl : bs'.length = bs.length) :
-    (setMem m b off bs').update b (Mem.setBytes (Mem.setBytes blk off bs') off (Mem.getBytes blk off bs.length)) =
-      m := by
-  have hblk : Mem.setBytes (Mem.setBytes blk off bs') off (Mem.getBytes blk off bs.length) = blk := by
+theorem setMem_revert {blk : Block} (hb : m.blocks b = some blk) {n : Nat} (hl : bs.length = n) :
+    (setMem m b off bs).update b (Mem.setBytes (Mem.setBytes blk off bs) off (Mem.getBytes blk off n)) = m := by
+  have hblk : Mem.setBytes (Mem.setBytes blk off bs) off (Mem.getBytes blk off n) = blk := by
     cases blk
     simp only [Mem.setBytes, Block.mk.injEq, and_true, true_and]
     funext j
     simp only [Mem.getBytes, List.length_map, List.length_range]
     split
     · rename_i hj
-      have hj2 : j - off < bs.length := by omega
+      have hj2 : j - off < n := by omega
       simp [List.getD_eq_getElem?_getD, List.getElem?_range hj2]
       congr 1; omega
     · split
