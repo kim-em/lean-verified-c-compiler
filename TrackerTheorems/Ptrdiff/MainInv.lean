@@ -38,6 +38,7 @@ structure MInv (L : Linked) (E : EnvSpec) (u bt bf bp bc N : Nat) (b : BlockId) 
   hN : N ≤ b
   next : b + 1 < M.next
   ce : ptrCellAt M b 0 8 = some (.blk bt 48)
+  eblk : ∃ blk, M.blocks b = some blk ∧ blk.alive = true
   cv : cellVal M (b + 1) 4 true 4 = some x
   vblk : ∃ blk, M.blocks (b + 1) = some blk ∧ blk.alive = true ∧ blk.shared = false
 
@@ -63,6 +64,7 @@ theorem MInv.of_frame (h : MInv L E u bt bf bp bc N b x M) {x' : Int}
   obtain ⟨⟨blk, hb, ha, hk⟩, blk', hb', ha', hk'⟩ := h.pb
   obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := h.fb
   obtain ⟨blk₃, hb₃, hrest⟩ := h.tb
+  obtain ⟨blk₅, hb₅, ha₅⟩ := h.eblk
   exact {
     target := h.target
     ok := hok
@@ -73,6 +75,7 @@ theorem MInv.of_frame (h : MInv L E u bt bf bp bc N b x M) {x' : Int}
     hN := h.hN
     next := Nat.lt_of_lt_of_le h.next hn
     ce := by rw [ptrCellAt_of_blocks he]; exact h.ce
+    eblk := ⟨blk₅, by rw [he, hb₅], ha₅⟩
     cv := hcv
     vblk := hvb }
 

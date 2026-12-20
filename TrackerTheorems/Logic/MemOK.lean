@@ -157,6 +157,14 @@ theorem freeAll_one (h : MemOK m) {b : BlockId} {blk : Block} (hb : m.blocks b =
     MemOK (m.freeAll [b]) := by
   simp only [Mem.freeAll, hb]; exact h.free hb hal
 
+/-- The end of a scope of two live blocks. -/
+theorem freeAll_two (h : MemOK m) {b c : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
+    (ha : blk.alive = true) (hc : m.blocks c = some blk') (ha' : blk'.alive = true) (hne : c ≠ b) :
+    MemOK (m.freeAll [b, c]) := by
+  have hc' : (m.free b blk).blocks c = some blk' := by simp [Mem.free, Mem.update, hne, hc]
+  simp only [Mem.freeAll, hb]
+  exact (h.free hb ha).freeAll_one hc' ha'
+
 /-- The end of a scope with no block. -/
 theorem freeAll_nil (h : MemOK m) : MemOK (m.freeAll []) := h
 
