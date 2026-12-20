@@ -233,7 +233,7 @@ destination against the call's result type), but `Inv` does not record
 it. -/
 def RetDstTyped (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
   ∀ tr r a dst body term a' stk m log, Star (Cfg.lts gs E) (.wait [] m₀, []) tr
-    (.run [] (.ret r) a (.internal dst body term a' :: stk) m, log) → ∀ x, dst = some x → some x.1 = a.fn.sig.ret
+    (.run [] (.ret r []) a (.internal dst body term a' :: stk) m, log) → ∀ x, dst = some x → some x.1 = a.fn.sig.ret
 
 /-- The source's return value and the flat one. -/
 theorem ret_rel {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (ha : ActRel FL ta m a fa) (hsr : SymRel gs FL ta m)
@@ -365,13 +365,13 @@ theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m
 the flat one are related. -/
 theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {dst : Option ATemp}
     {rest : List Inst} {term : Term} {fstk : List FFrame} {f f' : FMem} {s : Cfg.State} {log : List Event} {res : Option FVal}
-    {temps : FTemps} (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) (.internal c dst rest term :: fstk) f) s log)
+    {temps : FTemps} (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r []) (.internal c dst rest term :: fstk) f) s log)
     (hfm : FrameMem fa.sp fa.base f f') (hset : setDst c.temps dst res = some temps)
-    (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
+    (hval : ∀ a stk m, s = .run [] (.ret r []) a stk m → ∀ val, retVal instrSem gs a r = some val →
       res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     StepGoal gs E FL m₀ s log none (.run { c with temps, heap := fa.heap } rest term fstk f') := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r []) a stk m, log) :=
     fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
   cases hsk with
   | @internal _ _ _ a' _ stk' _ hac hsk' =>
@@ -380,7 +380,7 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
     | some val =>
       by_cases hind : val.Indet
       · exact .inl (silentBad_one (cstep (Step.retIndetUB (R := instrSem) hv hind)) trivial)
-      · have hs : Step instrSem gs E log (.run [] (.ret r) a (.internal dst rest term a' :: stk') m) none
+      · have hs : Step instrSem gs E log (.run [] (.ret r []) a (.internal dst rest term a' :: stk') m) none
             (.run rest term (a'.setDst dst val) stk' (m.freeAll a.live)) := Step.retInternal (R := instrSem) hv hind
         obtain ⟨hgf, hgn⟩ := hI.geo
         obtain ⟨hM', hsr', hsk₁, hfi', hown', hfn', -⟩ :=
@@ -415,14 +415,14 @@ theorem retInternal_goal {ta : TA} {fa : FAct} {r : Option AExpr} {c : FAct} {ds
 flat one are related. -/
 theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame}
     {f f' : FMem} {s : Cfg.State} {log : List Event} {res : Option FVal} {sn : Snapshot}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hni : NotInternal fstk)
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r []) fstk f) s log) (hni : NotInternal fstk)
     (hty : res.map (·.1) = fa.fn.sig.ret) (hfm : FrameMem fa.sp fa.base f f')
     (hsn : Cfg.SnapAt FL fstk fa.callerSp fa.heap f' sn)
-    (hval : ∀ a stk m, s = .run [] (.ret r) a stk m → ∀ val, retVal instrSem gs a r = some val →
+    (hval : ∀ a stk m, s = .run [] (.ret r []) a stk m → ∀ val, retVal instrSem gs a r = some val →
       res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     StepGoal gs E FL m₀ s log (some (.retOut (res.map FVal.abi) sn)) (.wait fstk f' fa.callerSp fa.heap) := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r []) a stk m, log) :=
     fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
   have hni' : ∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk' := by
     intro dst body term a' stk' he
@@ -456,7 +456,7 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
       have hg₃ := hg₃₀.trans (Grow.recordRet m₃)
       have hk₃ := Keeps.ofGrow hg₃
       have he₃ := hg₃.memExt ta
-      have hs : Step instrSem gs E log (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi) sn))
+      have hs : Step instrSem gs E log (.run [] (.ret r []) a stk m) (some (.retOut (res.map FVal.abi) sn))
           (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
         Step.retOut (R := instrSem) hni' hv hab₁ hexp hsnC
       refine .inr ⟨_, ?_, plus1 hs⟩
@@ -482,12 +482,12 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
 
 theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : FAct}
     {r : Option AExpr} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event} {l : Option Event} {t' : FState}
-    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r) fstk f) s log) (hst : FStep gs FL (.run fa [] (.ret r) fstk f) l t') :
+    (hI : Inv gs E FL m₀ ta (.run fa [] (.ret r []) fstk f) s log) (hst : FStep gs FL (.run fa [] (.ret r []) fstk f) l t') :
     StepGoal gs E FL m₀ s log l t' := by
   obtain ⟨a, stk, m, rfl, hM, hsr, ha, hsk, hfi⟩ := inv_run hI
-  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r) a stk m, log) :=
+  have bad : retVal instrSem gs a r = none → SilentBad (Cfg.lts gs E) (.run [] (.ret r []) a stk m, log) :=
     fun h => silentBad_one (cstep (Step.retUB (R := instrSem) h)) trivial
-  have hvoid : ∀ (t : Sty) (x : BitVec t.width) a₁ stk₁ m₁, Cfg.State.run [] (.ret none) a stk m = .run [] (.ret none) a₁ stk₁ m₁ →
+  have hvoid : ∀ (t : Sty) (x : BitVec t.width) a₁ stk₁ m₁, Cfg.State.run [] (.ret none []) a stk m = .run [] (.ret none []) a₁ stk₁ m₁ →
       ∀ val, retVal instrSem gs a₁ none = some val →
         (some (⟨t, x⟩ : FVal)) = none ∨ ∃ t' y, (some (⟨t, x⟩ : FVal)) = some ⟨t', y⟩ ∧ TRel ta m₁ t' val y := by
     intro t x a₁ stk₁ m₁ _ val hv
@@ -605,7 +605,10 @@ theorem termSim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
   cases term with
   | jump e => exact jump_sim hok hI hst
   | branch c et ef => exact branch_sim hok hI hst
-  | ret r => exact ret_sim hlo hok hdt hI hst
+  | ret r first =>
+    cases first with
+    | nil => exact ret_sim hlo hok hdt hI hst
+    | cons => cases hst
   | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

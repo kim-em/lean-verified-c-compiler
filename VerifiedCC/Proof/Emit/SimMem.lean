@@ -720,7 +720,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.store w x o)) :=
     allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  rw [hdrop, bodyFrom_cons_of _ rfl, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
   have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   have hne : (ectxOf E a.unit (fidx E a) a.fn).instr (.store w x o) ≠ [] := by
     simp only [SCtx.instr]
@@ -730,7 +730,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
-  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (Q := fun e => RegsKeep s.data e scratchRegs ∧ e.df = s.data.df ∧
       e.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes ((v.truncate (kw w).bits).toInt))
     (instr_store hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW fun e h1 h2 h3 => ⟨h1, h2, h3⟩)
@@ -932,32 +932,39 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
         cases b <;> simp [Mx.Instr.vregs, Mx.Opnd.vregs, Mx.Addr.vregs])) (by simp [scratchRegs])
     | _ => trivial
   obtain ⟨i', hi'⟩ : ∃ i', storeAt w = [.instr i'] := by cases w <;> exact ⟨_, rfl⟩
-  have hcode : c.instr (.vstore w x o) = (c.ldOp w .rax o ++ c.addr x) ++ [.instr i'] := by
+  have hcode0 : c.instr (.vstore w x o) = (c.ldOp w .rax o ++ c.addr x) ++ [.instr i'] := by
     simp only [SCtx.instr, hi']
+  -- the code at body position `k`: the access instruction carries its label
+  have hcode : c.instrAt l k (.vstore w x o) =
+      (c.ldOp w .rax o ++ c.addr x) ++ (.label (volLabel c.o c.fi l k) :: [.instr i']) := by
+    simp only [SCtx.instrAt, hi', List.append_assoc]
+  have hcode' : c.instrAt l k (.vstore w x o) =
+      (c.ldOp w .rax o ++ c.addr x ++ [.label (volLabel c.o c.fi l k)]) ++ .instr i' :: [] := by
+    rw [hcode]; simp
   -- the code's spans
-  have hall : AllI (c.instr (.vstore w x o)) :=
-    allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
+  have hall : AllI (c.ldOp w .rax o ++ c.addr x) := fun d hd =>
+    allI_instr c (.vstore w x o) (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h) d
+      (by rw [hcode0]; exact List.mem_append_left _ hd)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hcdef, hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
-  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
-  rw [hcode, sized_append] at hS
-  have hSpre := (Spans.append.mp hS).1
+  rw [hcdef, hdrop, bodyFrom_cons, List.append_assoc, List.append_assoc, hcode, List.append_assoc,
+    sized_append] at hpl hrun
+  have hSpre := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
   -- the next body position
   have hk : b.body[k]? = some (.vstore w x o) := getElem?_of_drop hdrop
   have hnext : E.pl.body a.unit (fidx E a) l (k + 1) =
-      E.pl.body a.unit (fidx E a) l k + (c.ldOp w .rax o ++ c.addr x).length + 1 := by
+      E.pl.body a.unit (fidx E a) l k + (c.ldOp w .rax o ++ c.addr x ++ [(.label (volLabel c.o c.fi l k) : Directive)]).length + 1 := by
     rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk]
-    have : (sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn)).instr (.vstore w x o) =
-        c.instr (.vstore w x o) := by rw [← hcdef]; rfl
+    have : (sctxOf (E.opts a.unit) (E.fns a.unit) (fidx E a) a.fn (E.al a.fn)).instrAt l k (.vstore w x o) =
+        c.instrAt l k (.vstore w x o) := by rw [← hcdef]; rfl
     rw [this, hcode]; simp; omega
-  refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode)
-    (seq_storePre (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
+  refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
+    (SeqWp.snoc_label (seq_storePre (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
       e.regs.get64 .rax = v ∧ e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre
       hov hokO hA hao
-      fun e h1 h2 h3 => ⟨h1, h2, h3⟩) ?_
+      fun e h1 h2 h3 => ⟨h1, h2, h3⟩)) ?_
   intro t htpc hexec _ ⟨hm, hmx, hmA⟩
   have hrA : (t.data.regs.get64 .rcx).toNat = p := by rw [hmA, hpA]
-  refine ⟨fun t' => t'.pc = E.addr (E.pl.body a.unit (fidx E a) l k + (c.ldOp w .rax o ++ c.addr x).length + 1) ∧
+  refine ⟨fun t' => t'.pc = E.addr (E.pl.body a.unit (fidx E a) l k + (c.ldOp w .rax o ++ c.addr x ++ [(.label (volLabel c.o c.fi l k) : Directive)]).length + 1) ∧
       t'.data = { t.data with
         dmem := Mem.storeInt t.data.dmem (t.data.regs.get64 .rcx) (kw w).bytes
           ((t.data.regs.get64 .rax).truncate (kw w).bits).toInt }, ?_, ?_⟩
@@ -1075,21 +1082,27 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
       obtain ⟨bb, ix, dp⟩ := x; cases ix <;> cases hq
       cases bb <;> simp [Mx.Instr.vregs, Mx.Addr.vregs])) (by simp [scratchRegs])
   obtain ⟨i', hi'⟩ : ∃ i', loadAt w .rax = [.instr i'] := by cases w <;> exact ⟨_, rfl⟩
-  have hcode : c.instr (.vload w d x) = c.addr x ++ .instr i' :: callRet c.toFCtx false (some (w, d)) := by
-    rw [instr_vload]; simp only [callPre, hi', List.append_assoc, List.singleton_append]
-  have hall : AllI (c.instr (.vload w d x)) :=
-    allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
+  -- the code at body position `k`: the access instruction carries its label
+  have hcode : c.instrAt l k (.vload w d x) =
+      c.addr x ++ (.label (volLabel c.o c.fi l k) :: .instr i' :: callRet c.toFCtx false (some (w, d))) := by
+    rw [instrAt_vload]; simp only [callPre, hi', List.append_assoc, List.cons_append, List.nil_append]
+  have hcode' : c.instrAt l k (.vload w d x) =
+      (c.addr x ++ [.label (volLabel c.o c.fi l k)]) ++ .instr i' :: callRet c.toFCtx false (some (w, d)) := by
+    rw [hcode]; simp
+  have hall : AllI (c.addr x) := fun dd hd =>
+    allI_instr c (.vload w d x) (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h)
+      (fun _ _ _ _ _ _ h => nomatch h) dd
+      (by simp only [SCtx.instr, SCtx.ldOp, List.append_assoc]; exact List.mem_append_left _ hd)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hcdef, hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
-  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
-  rw [hcode, sized_append] at hS
-  have hSpre := (Spans.append.mp hS).1
-  have hcont : E.pl.cont a.unit (fidx E a) l k = E.pl.body a.unit (fidx E a) l k + (c.addr x).length + 1 := by
+  rw [hcdef, hdrop, bodyFrom_cons, List.append_assoc, List.append_assoc, hcode, List.append_assoc,
+    sized_append] at hpl hrun
+  have hSpre := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hcont : E.pl.cont a.unit (fidx E a) l k = E.pl.body a.unit (fidx E a) l k + (c.addr x ++ [(.label (volLabel c.o c.fi l k) : Directive)]).length + 1 := by
     rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hcdef]
-    simp only [callPre, hi', List.length_append, List.length_singleton]; omega
-  refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode)
-    (seq_addr (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
-      e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre hA hix fun e h1 h2 => ⟨h1, h2⟩) ?_
+    simp only [callPre, hi', List.length_append, List.length_cons, List.length_nil]; omega
+  refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
+    (SeqWp.snoc_label (seq_addr (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
+      e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre hA hix fun e h1 h2 => ⟨h1, h2⟩)) ?_
   intro t htpc hexec hnx ⟨hm, hmA⟩
   have hrA : (t.data.regs.get64 .rcx).toNat = p := by rw [hmA, hpA]
   have hr : readBytes (byte t.data.dmem) (t.data.regs.get64 .rcx).toNat (kw w).bytes = some bs := by
@@ -1099,7 +1112,7 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
     (by rw [hi']; exact ⟨hnx ▸ hexec, trivial⟩) hr fun e h1 h2 => ⟨h1, h2⟩
   rw [hi'] at hw
   simp only [sized, List.map, SeqWp, Step1, hnx] at hw
-  refine ⟨fun t' => t'.pc = E.addr (E.pl.body a.unit (fidx E a) l k + (c.addr x).length + 1) ∧
+  refine ⟨fun t' => t'.pc = E.addr (E.pl.body a.unit (fidx E a) l k + (c.addr x ++ [(.label (volLabel c.o c.fi l k) : Directive)]).length + 1) ∧
     RegEffect t.data t'.data [.rax] ∧ t'.data.regs.get64 .rax = ldVal w bs, hw, ?_⟩
   intro t' accs ⟨ht'pc, he, hrax⟩ ho
   have h1 := outA_loadAt (s := t.data) hi' (by rw [hrA]; exact hend) ho t' rfl

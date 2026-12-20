@@ -252,7 +252,7 @@ theorem callTyped_map (i : Inst) : Bridge.CallTyped (mapInst k i) ↔ Bridge.Cal
   | free => exact Iff.rfl
 
 theorem retTyped_map (f : Func) (t : Term) : Bridge.RetTyped (mapFunc k f) (mapTerm k t) ↔ Bridge.RetTyped f t := by
-  rcases t with _ | _ | v | _
+  rcases t with _ | _ | ⟨v, _⟩ | _
   · exact Iff.rfl
   · exact Iff.rfl
   · cases v <;> exact Iff.rfl

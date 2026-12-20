@@ -709,7 +709,29 @@ pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
 + 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
 and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
 one and the one through a union, stay admitted until #574 lands
-(ledger 104, option a). #574's own program, whose
+(ledger 104, option a). A floating read is the same: a plain lvalue
+conversion at `float` or `double` of an object any of whose bytes is
+indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
+arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
+automatic object that could have been declared `register`, C17's
+condition as `c17-2` gives it, whose read itself is undefined: `float
+f; return f >= 0.0f;`), C17 gives
+the value an unspecified value (every bit pattern of these formats is a
+value on this target, 6.2.6.1p5). With `struct F { float f; } in;
+unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,
+whose address is taken, every completion of the low two bytes is a
+positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
+`Step.initIndet` path of the declaration the semantics has no step for
+the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
+the bytes are those of `1.0f` and it gives 1. The intake admits it on a
+member of a structure without an initialiser, as here, on a scalar
+`float` or `double` whose address is taken (since #927, through a
+character view of it), and, since #949,
+on a member read after a structure assignment copies the indeterminate
+bytes (`out = in; return
+out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean
+`agg_indet_float_intake`); it stays admitted until #574 lands, as the
+integer spellings do. #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
 since the indeterminate-read fix's C1: the compound assignment's
 character read of the never-written `p[0]` (of `x`, whose address is
@@ -1004,7 +1026,15 @@ copies `p`'s fragment 0 into `out` while `local` lives, and the read of
 `out.c` after `local` dies gives `undef`, where C17 gives `out.c` the
 byte `before` read, so the comparison gives 1 (6.2.6.1p4, 6.5.16.1p2;
 `SemTestsLostFragAgg.agg_frag_copy`, whose copy gives `lost_frag_copy`'s
-memory). <a id="c17-143"></a>*Less
+memory). Since the Quake Q5 PR A (#949) the copied structure's member
+may be a `float` or a `double` too, whose load after the death is
+`mixed` (`Decode.indet`: `Decode.flt` needs every byte's integer value): with `struct D { double d; } out; union U { int
+*p; struct D s; } u;`, `{ int x = 0; u.p = &x; out = u.s; } return out.d
+!= out.d;` goes `wrong` at the comparison, where C17 keeps the `double`
+the copied bytes represent (a finite one for a user-space address), and
+so returns 0; `struct F { unsigned tag; float f; }` reaches it through the
+pointer's high four bytes (tests/lean/StructsTests.lean
+`agg_frag_intake`). <a id="c17-143"></a>*Less
 defined than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
 indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
 decode through `Mem.intBytes` of a pointer-fragment byte (integer, at
@@ -2423,8 +2453,8 @@ operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
-array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, floating, enumerated, atomic or complex member,
+`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
+`volatile` (so no union, `long double`, enumerated, atomic or complex member,
 and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
@@ -5136,12 +5166,20 @@ integers.
   defined, 3.19.2), while with `x` reset it copies an indeterminate
   value (*Bytes and the uninitialised-read rule*). The first slice
   (`Slice.checkGotos`) refuses such a jump all the same (the lowering
-  has not been checked against `initIndet`). The rule is coarse: it does
-  not use where the declaration is. A `goto` whose label is at or before
-  it in source order is refused (`slice.goto-back`) if a block enclosing
-  both has an object without an `init` statement with steps. Only
-  such a `goto` reaches a declaration again while its block stays live:
-  a `switch` and a loop enter their blocks anew. The slice also refuses
+  has not been checked against `initIndet`). A `goto` whose label is at
+  or before it in source order is refused (`slice.goto-back`) if, in
+  source order, a declaration without an initialiser of a block that
+  encloses both lies after the label and before the `goto` among that
+  block's items (`Slice.JumpSite.uninits`), whether or not execution
+  from the label would reach it. So a jump back to a label past the
+  declarations, as in `int c; again: c = *s++; if (c == ' ') goto again;`,
+  is in the slice: it can reach no declaration again. A `goto` whose label
+  is at or before it is also refused if a block around both has an
+  object with no `init` statement among its items (`Slice.declNames`),
+  such as a compound literal's. A backward `goto` is the only edge that
+  crosses back over a declaration while its declaring block stays live
+  (a later forward jump may then reach it): a `switch` and a loop body
+  are entered anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
   (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a
@@ -8034,9 +8072,13 @@ excludes it, so it has no step without the event
 undefined (`Step.atomicVolUB`, `step_atomicVolUB`). A volatile atomic
 exchange is one step too, with one event that carries the value read and
 the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
-operation is one indivisible access (7.17.7.3), which GCC emits as one
-locked `xchg`, so no other event can come between its read and its
-write. This is the form the pinned frontend gives
+operation is one indivisible access (7.17.7.3), so no other event can
+come between its read and its write. The event rule covers the
+exchanges the semantics supports in value form; an exchange elaborated
+to a helper call follows the ordinary call rules. (For comparison, GCC
+emits an inline exchange of a type such as `_Atomic int` as one locked
+`xchg`, and calls `__atomic_exchange_16` for a 16-byte type, a `long
+double` say, and the generic `__atomic_exchange` for a wider one.) This is the form the pinned frontend gives
 `__atomic_test_and_set` through a `void *` (`tas_void_steps`; through
 `&x` on a non-volatile object it is the plain exchange,
 `tas_plain_steps`, with the same value and store). An indeterminate old
@@ -16389,8 +16431,10 @@ refusal.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)
-  `long double`, and the volatile read-modify-writes, exchanges and
-  compare-exchanges, are outside. The `libatomic` calls (non-lock-free
+  `long double`, and the volatile read-modify-writes and
+  compare-exchanges, and the volatile exchanges other than the
+  value-form one `AtomicVolStep.exchange` makes (`Event.volRMW`,
+  `tas_void_steps`), are outside. The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
   arguments (a load, the generic buffer builtins with a runtime order or a
   buffer of another type) are ordinary calls of the symbol: where it
