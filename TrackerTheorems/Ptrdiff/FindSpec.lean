@@ -144,32 +144,6 @@ structure FindFrame (m M : Mem) (p q : Ptr) (v : Int) : Prop where
   vVal : cellVal M (m.next + 2) 4 true 4 = some v
   priv : ∀ c blk, m.next ≤ c → M.blocks c = some blk → blk.shared = false ∧ blk.exposed = false
 
-/-- **`m₂` keeps `m`** (`Keeps`) but for its placement constraints: a
-comparison of pointers records one (`Mem.observe`), and nothing else
-changes them. -/
-def KeepsP (m m₂ : Mem) : Prop := Keeps m { m₂ with constraints := m.constraints }
-
-namespace KeepsP
-variable {m m₂ : Mem}
-
-theorem of_keeps (h : Keeps m m₂) : KeepsP m m₂ := by
-  unfold KeepsP; rw [← h.constraints]; exact h
-
-theorem next_le (h : KeepsP m m₂) : m.next ≤ m₂.next := (show Keeps _ _ from h).next_le
-
-theorem old (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) : m₂.blocks b = m.blocks b :=
-  (show Keeps _ _ from h).old b hb
-
-theorem blocks_of (h : KeepsP m m₂) (hf : VerifiedCC.Logic.Mem.Fresh m) {b : BlockId} {blk : Block}
-    (hb : m.blocks b = some blk) : m₂.blocks b = some blk := Keeps.blocks_of h hf hb
-
-theorem ext (h : KeepsP m m₂) : m₂.extDefs = m.extDefs := (show Keeps _ _ from h).ext
-
-theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
-    VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := Keeps.cellVal h hb n s al
-
-end KeepsP
-
 /-! ### The frame of the binding -/
 
 /-- **`find`'s parameters**: `p` and `end` pointers, `v` an `int`. -/

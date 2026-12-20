@@ -228,4 +228,63 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
 
 end KeepsE
 
+/-- **A call that keeps `m` but for its placement constraints**: `m₂`
+keeps `m` (`Keeps`) once its constraints are set back to `m`'s. A
+callee that compares pointers records constraints (`Mem.observe`,
+`Observed`), and nothing else it does changes them. -/
+def KeepsP (m m₂ : Mem) : Prop := Keeps m { m₂ with constraints := m.constraints }
+
+/-- The frame with the constraints set to `cs` on both sides. -/
+theorem Keeps.setCons {m m₂ : Mem} (h : Keeps m m₂) (cs : List PlaceCon) :
+    Keeps { m with constraints := cs } { m₂ with constraints := cs } where
+  next_le := h.next_le
+  old := h.old
+  dead := h.dead
+  priv := h.priv
+  fresh := h.fresh
+  clock_le := h.clock_le
+  rest := by
+    have e := h.rest
+    cases m; cases m₂
+    simp only [Mem.mk.injEq] at e ⊢
+    obtain ⟨-, -, -, h1, h2, h3, -, h5, h6, h7, h8⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, trivial, h5, h6, h7, h8⟩
+  ext := h.ext
+
+namespace KeepsP
+variable {m m₂ m₃ : Mem}
+
+theorem of_keeps (h : Keeps m m₂) : KeepsP m m₂ := by
+  unfold KeepsP; rw [← h.constraints]; exact h
+
+theorem refl (h : Mem.Fresh m) : KeepsP m m := of_keeps (Keeps.refl h)
+
+/-- Kept, then observed (`Observed`: constraints added): kept but for
+the constraints. -/
+theorem of_observed (h : KeepsP m m₂) (ho : Observed m₂ m₃) : KeepsP m m₃ := by
+  obtain ⟨cs, rfl, -⟩ := ho; exact h
+
+theorem trans (h₁ : KeepsP m m₂) (h₂ : KeepsP m₂ m₃) : KeepsP m m₃ :=
+  Keeps.trans h₁ (h₂.setCons m.constraints)
+
+theorem of_keepsE (h₁ : KeepsP m m₂) (h₂ : Keeps m₂ m₃) : KeepsP m m₃ := h₁.trans (of_keeps h₂)
+
+theorem next_le (h : KeepsP m m₂) : m.next ≤ m₂.next := (show Keeps _ _ from h).next_le
+
+theorem old (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) : m₂.blocks b = m.blocks b := Keeps.old h b hb
+
+theorem blocks_of (h : KeepsP m m₂) (hf : Mem.Fresh m) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) : m₂.blocks b = some blk := Keeps.blocks_of h hf hb
+
+theorem ext (h : KeepsP m m₂) : m₂.extDefs = m.extDefs := (show Keeps _ _ from h).ext
+
+theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
+    VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := Keeps.cellVal h hb n s al
+
+/-- A memory kept but for its constraints reads alike (`Keeps.liveAlike`). -/
+theorem liveAlike (hf : Mem.Fresh m) (h : KeepsP m m₂) : LiveAlike m₂ m :=
+  fun b hb => (show Keeps _ _ from h).liveAlike hf b hb
+
+end KeepsP
+
 end VerifiedCC.Logic
