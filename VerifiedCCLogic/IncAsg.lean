@@ -1302,4 +1302,199 @@ theorem IAS.OK.stores (hS : S.OK L a m) :
 
 end
 
+/-! ### `*(O + I) = R` -/
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
+
+theorem DF.not_bitField {k : RExpr} {M : Mem} (h : DF L a m S k M) :
+    ∀ x c i t ks, k ≠ .op (.bitField x c i) t ks := by
+  intro x c i t ks he
+  cases h with
+  | src => cases he
+  | node => cases he
+  | vd hv => cases hv with
+    | node => cases he
+    | loc => cases he
+  | vp => cases he
+
+theorem LV.not_bitField {k : RExpr} (h : LV L a m S k) : ∀ x c i t ks, k ≠ .op (.bitField x c i) t ks := by
+  intro x c i t ks he; cases h <;> cases he
+
+theorem AF.nc {k : RExpr} {M : Mem} (h : AF L a m S k M) : ¬ ExprConflict k := by
+  cases h with
+  | src => exact not_exprConflict_src
+  | node hL hR htR =>
+    have hc := not_conflict_avoid (bx := S.bx) hR.reads htR hL.wat
+    exact not_exprConflict_two hL.nc hR.not_exprConflict (not_kidsConflict_pair hc.2 hc.1)
+  | vp hL hR htR =>
+    have hc := not_conflict_avoid (bx := S.bx) hR.reads htR hL.wat
+    exact not_exprConflict_pend' (not_exprConflict_two hL.nc hR.not_exprConflict (not_kidsConflict_pair hc.2 hc.1))
+  | done => exact not_exprConflict_val
+  | pA => exact not_exprConflict_pend
+  | pI => exact not_exprConflict_pend
+  | pIA => exact not_exprConflict_pend' not_exprConflict_pend
+
+variable (hS : S.OK L a m)
+include hS
+
+theorem AF.inert {k r₀ x k' : RExpr} {M : Mem} (h : AF L a m S k M) (hp : Plug k r₀ x k') : Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact inert_src (by intros; simp)
+  | node hL hR htR =>
+    rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+    · exact hS.inert_asg (hS.slotM hL.inM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩)
+        hL.not_bitField hR htR
+    · exact hL.inert hS hp'
+    · exact hR.inert_agree (hS.agRM hL.inM) hp'
+  | vp hL hR htR =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp =>
+      rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+      · exact hS.inert_asg hS.slot (fun hd => hL.done_q hd) hL.not_bitField hR htR
+      · exact hL.inert hS (.inl rfl) hp'
+      · obtain ⟨_, he₀, -⟩ := plug_PE hp' hR; exact he₀.inert
+  | done => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val
+  | pA =>
+    cases hp with
+    | here => exact inert_pendA (hS.slotM (.inr rfl))
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  | pI =>
+    cases hp with
+    | here => exact hS.incA.inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact inert_val
+  | pIA =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' =>
+      cases hp' with
+      | here => exact inert_pendA hS.slot
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; exact inert_val
+
+theorem AF.inertRet {k r₀ x k' : RExpr} {M : Mem} (h : AF L a m S k M) (hp : PlugRet k r₀ x k') :
+    Inert L a M r₀ := by
+  cases h with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact inert_src (by intros; simp)
+  | node hL hR htR =>
+    rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+    · exact hS.inert_asg (hS.slotM hL.inM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩)
+        hL.not_bitField hR htR
+    · exact hL.inertRet hS hp'
+    · exact hR.inertRet_agree (hS.agRM hL.inM) hp'
+  | vp hL hR htR =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp =>
+      rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+      · exact hS.inert_asg hS.slot (fun hd => hL.done_q hd) hL.not_bitField hR htR
+      · exact hL.inertRet hS (.inl rfl) hp'
+      · obtain ⟨_, he₀⟩ := plugRet_PE hp' hR; exact he₀.inert
+  | done => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val
+  | pA =>
+    cases hp with
+    | here => exact inert_pendA (hS.slotM (.inr rfl))
+    | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  | pI =>
+    cases hp with
+    | here => exact hS.incA.inert_pend
+    | pend hp' => obtain ⟨rfl, -⟩ := plugRet_val hp'; exact inert_val
+  | pIA =>
+    cases hp with
+    | here => exact hS.inc.inert_pend
+    | pend hp' =>
+      cases hp' with
+      | here => exact inert_pendA hS.slot
+      | pend hp'' => obtain ⟨rfl, -⟩ := plugRet_val hp''; exact inert_val
+
+/-- **The steps of `*(O + I) = R`.** -/
+theorem AF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : AF L a m S k M) (hp : Plug k r₀ x k')
+    (hred : Red ⟨L, a⟩ r₀ M x M') : AF L a m S k' M' ∧ aW S.O S.lv S.R k' < aW S.O S.lv S.R k := by
+  cases h with
+  | src =>
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    cases hred with
+    | unfold hk' =>
+      simp [kidsOf] at hk'; subst hk'
+      exact ⟨.node .src (.src hS.rhs_good) TAvoid.src, by simp [aW, dW, W, Wl]⟩
+    | vmUnfold hk' => simp [vmKids] at hk'
+  | @node kL kR M₁ hL hR htR =>
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
+    · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
+      · obtain ⟨f₁, rfl, hf₁, rfl⟩ := hL.done_q hdone.1
+        obtain ⟨f₂, hf₂, rfl⟩ := hS.rhs_done hR hdone.2
+        rcases hS.red_asg (hS.slotM (.inr rfl)) rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+        · exact ⟨.done, by simp [aW]⟩
+        · exact ⟨.pA, by simp [aW]⟩
+      · cases hred
+        case pendLift i _ _ _ hk =>
+          match i, hk with
+          | 0, hk =>
+            simp at hk; subst hk
+            cases hL with
+            | vp hv => exact ⟨by simpa using AF.vp hv hR htR, by simp [aW, dW]; omega⟩
+            | vd hv => exact (hv.not_pend rfl).elim
+          | 1, hk => simp at hk; subst hk; exact hR.not_pend.elim
+        all_goals first
+          | (simp_all [RExpr.done, compoundLhs]; done)
+          | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
+          | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done, compoundLhs]; done)
+    · obtain ⟨hL', hw⟩ := hL.step hS hp' hred
+      exact ⟨.node hL' hR htR, by simp [aW]; omega⟩
+    · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hS.agRM hL.inM) hS.avR htR hp' hred
+      exact ⟨.node hL hR' htR', by simp [aW]; omega⟩
+  | @vp kL kR hL hR htR =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hS.inc.red_pend hred
+      exact ⟨.node (.vd hL) hR htR, by simp [aW]⟩
+    | pend hp =>
+      rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
+      · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
+        · obtain ⟨f₁, rfl, hf₁⟩ := hL.done_q hdone.1
+          obtain ⟨f₂, hf₂, rfl⟩ := hS.rhs_done hR hdone.2
+          rcases hS.red_asg hS.slot rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
+          · exact ⟨.pI, by simp [aW]⟩
+          · exact ⟨.pIA, by simp [aW]⟩
+        · cases hred
+          case pendLift i _ _ _ hk =>
+            match i, hk with
+            | 0, hk => simp at hk; subst hk; exact (hL.not_pend rfl).elim
+            | 1, hk => simp at hk; subst hk; exact hR.not_pend.elim
+          all_goals first
+            | (simp_all [RExpr.done, compoundLhs]; done)
+            | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
+            | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done, compoundLhs]; done)
+      · obtain ⟨rfl, hL', hw⟩ := hL.step hS (.inl rfl) hp' hred
+        exact ⟨.vp hL' hR htR, by simp [aW]; omega⟩
+      · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (fun e₀ _ => valsAgree_refl e₀) hS.avR htR hp' hred
+        exact ⟨.vp hL hR' htR', by simp [aW]; omega⟩
+  | done => obtain ⟨rfl, -⟩ := plug_val hp; cases hred
+  | pA =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := red_pendA (hS.slotM (.inr rfl)) hred
+      exact ⟨.done, by simp [aW]⟩
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | pI =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hS.incA.red_pend hred
+      rw [hS.stores]
+      exact ⟨.done, by simp [aW]⟩
+    | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | pIA =>
+    cases hp with
+    | here =>
+      obtain ⟨rfl, rfl⟩ := hS.inc.red_pend hred
+      exact ⟨.pA, by simp [aW]⟩
+    | pend hp' =>
+      cases hp' with
+      | here =>
+        obtain ⟨rfl, rfl⟩ := red_pendA hS.slot hred
+        exact ⟨.pI, by simp [aW]⟩
+      | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+
+end
+
 end VerifiedCC.Logic
