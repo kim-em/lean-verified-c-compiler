@@ -532,6 +532,8 @@ import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
+import VerifiedCC.C.SemTestsR1Base
+import VerifiedCC.C.SemTestsCompLitBase
 import VerifiedCC.C.SemTestsWritable
 import VerifiedCC.C.SemTestsWritableSteps
 import VerifiedCC.Frontend.CallTypeFacts
