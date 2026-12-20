@@ -1475,14 +1475,12 @@ theorem bool_init_typeof : True := by
 also a block-scope static) may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces;
 another integer object's no `_Bool` and only the identifiers RC-1
-admits (`bool_init_idents`). After `sizeof` or an alignment query
-(`_Alignof`, C23 `alignof`, GNU `__alignof__`) the scan skips a
-parenthesised group, or unary operators, a primary token and its
-postfix groups, members and `++`/`--` (`BoolInit.intInitBadBy`);
-skipping less than the operand only refuses more (the braces of
-`sizeof (struct S){ .x = 2 }` are scanned as ordinary tokens). In a
-unit with a scope hazard (`BoolInit.scopeHazard`) the scan refuses
-every identifier and `__builtin_offsetof` anywhere in the initialiser,
+admits (`bool_init_idents`), outside the operand forms of `sizeof` and
+alignment queries that the scan skips (`BoolInit.intInitBadBy`, `_Generic`
+and its group among them; skipping less than the operand only refuses
+more, as for the braces of `sizeof (struct S){ .x = 2 }`). In a unit
+with a scope hazard (`BoolInit.scopeHazard`) that scan of an integer
+object's initialiser refuses every identifier and `__builtin_offsetof`,
 skipped tokens included (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])

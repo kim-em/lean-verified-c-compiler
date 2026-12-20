@@ -1107,15 +1107,14 @@ def litSlots (x : String) (ty : QualType) (steps : List InitStep) : List RExpr :
 expression `e` is evaluated: held for every store whose value expression
 is `e` (equal as terms; the frontend's `BEq` on expressions is opaque to
 the logic, so it is not used). This is the hold step's sharing rule
-(`Red.litHold`). The frontend replicates the value of a GNU range
-designator whose value its conservative classifier deems free of side
-effects: each element of the range that no later designator of the
-list overrides (C17 6.7.9p19) gets a store of the same expression, at
-the same source position (`[0 ... 1] = i`), so the model evaluates it
-once, if any such store remains, and holds the value for each of those
-stores (the frontend gives an expression it
-deems effectful, in a range over more than one element, a temporary
-instead, `RangeTemp`). Two expressions written separately differ in their
+(`Red.litHold`). A GNU range designator whose expression value the
+frontend replicates gives `.store` steps of the same expression, at the
+same source position (`[0 ... 1] = i`; which elements keep one is
+`Slice.lean`'s *GNU range designators without a temporary*), so the
+model evaluates it once and holds the value for each of them. A string
+literal over a range gives string steps instead (`Red.litString`), with
+no expression to share, and an expression the frontend deems effectful
+gets a temporary (`RangeTemp`). Two expressions written separately differ in their
 positions (`Expr.loc`), but terms the frontend synthesizes at the default
 position can be equal without a range, and are shared too, with no change
 in value. -/

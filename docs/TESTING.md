@@ -533,8 +533,8 @@ them, `sizeof`, integer suffixes).
    reports an error or has an observation that is not permitted, and
    `launch-fail` when it cannot be started). Otherwise, both programs
    are first checked for an abnormal run (a timeout or a death by a
-   signal; for corpora also a miss of the suite's own oracle): one on
-   either path is a `disagree` before any observation is compared.
+   signal): one on either path is a `disagree` before any observation
+   is compared (a corpus file has further rules, *Corpora*).
    Then a compiled or delivered program with an
    observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes

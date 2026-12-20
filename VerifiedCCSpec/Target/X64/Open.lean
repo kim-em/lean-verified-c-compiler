@@ -57,25 +57,22 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`). A call in enters its target (`C.Step.callIn`,
-  `callInVol`) when its operations are permitted (`C.Mem.EnvOps`) and
-  the rule's other premises (contract, target, arguments, stack) hold in
-  the memory after them, so a call whose own read
+  `C.CallInShape`). Its source steps are the `C.Step` rules for the
+  event. It enters its target (`callIn`, `callInVol`), or goes wrong
+  because its parameters cannot be placed (`callInUB`), when its
+  operations are permitted (`C.Mem.EnvOps`) and the rule's other
+  premises hold in the memory after them, so a call whose own read
   shares its callee can make it a target
   (`C.SemTestsCallInVis.callIn_after_reads`). It is the environment's
-  violation when some outcome of its operations (one way of placing
-  what their reads expose; outcomes can differ in which function an
-  address holds) gives a case of `C.EnvViolation`: operations that are
-  themselves a violation (`C.Mem.EnvBadOps`, decided in order: the first
-  violation decides, and a read of a shared byte that `C.Mem.ReadOK`
-  rejects ends that outcome), with the call's shape holding before
-  them; or permitted operations after which the shape holds and the
-  contract, target, arguments or stack fail. A response that neither
-  enters nor is a violation steps only by `C.Step.envPlaceUB` (a read
-  fails at exposure or closure, `C.Mem.EnvPlaceFail`, with the target
-  and arguments judged before the operations, `C.EnvRespOK`), or not at
-  all: in `C.SemTestsCallInVis.callIn_after_reads_arity`, a call with an
-  argument its callee does not take has no step. A callback from inside an external call (`qsort` calling our
+  violation (`envBad`) when some outcome of its operations (one way of
+  placing what their reads expose; outcomes can differ in which
+  function an address holds) gives a case of `C.EnvViolation`. It goes
+  wrong at placement (`envPlaceUB`) under that rule's premises: among
+  them, the contract and the target judged in the memory before the
+  operations (`C.ContractOK`, `C.EnvRespOK`), a read that fails at exposure or closure
+  (`C.Mem.EnvPlaceFail`), and no permitted outcome. With none of these
+  it has no step, as in `C.SemTestsCallInVis.callIn_after_reads_arity`
+  (an argument its callee does not take). A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the

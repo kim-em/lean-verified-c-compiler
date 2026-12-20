@@ -2365,7 +2365,10 @@ defines, or declares and uses, through members, pointer members included
 collects the candidate pairs of those (`Driver.CLinkCheck.memberPairs`)
 and compares them (`Linked.CompatTy`, `C.CompMatch`): by tag and kind,
 and, where both are complete, member by member, by names, offsets,
-bit-field layouts and types (`C.memberMatch`), and with the same size
+bit-field layouts and types compatible by the model's rules
+(`C.memberMatch`, `qtCompatIn`, with their restrictions, such as two
+complete enumerated types having the same compatible integer type,
+*Type compatibility*), and with the same size
 and alignment. That is C17 6.2.7p1 with this
 model's layout requirement added (`struct S { char tag; char data[]; }`
 and the same with `char data[1]` are compatible in C17, of sizes 1 and 2,
@@ -10237,7 +10240,9 @@ same target; an old-style definition (a K&R one, `knr = true`, or
 prototype, which the frontend gives no prototype and `knr = false`;
 when its unit also declares `int f(void);`, before or after the
 definition, the frontend keeps the composite type, prototyped, as the
-function's, C17 6.2.7p3, so `int f() { ... }` is then no old-style
+function's, C17 6.2.7p3 and p4 for a declaration after a visible one,
+merging the unit's declarations into one entry also when the definition
+comes first, so `int f() { ... }` is then no old-style
 definition here, while a K&R one stays one) agrees with
 every declaration of it that has a prototype: no ellipsis, as many
 parameters, each compatible with the promoted type of the definition's
@@ -10336,9 +10341,10 @@ driver's source path refuses them on
 members, scanning the retained syntax tree after elaboration and the
 intake's decision, in system headers too, but for GCC's exact
 definition of `max_align_t`, whose members' `aligned` attributes it
-admits (`Driver.alignedMemberAt`, *Structures and unions*). So in the units
-of the source path `Member.align` holds the effective alignment the target
-layout gives, never a written specifier but `max_align_t`'s (a frozen AST's can hold a
+admits (`Driver.alignedMemberAt`, *Structures and unions*). `Member.align`
+always holds the effective alignment the target layout gives, and in the
+units of the source path, the scan's `max_align_t` apart, no member has
+a written specifier (a frozen AST's can hold a
 specifier's effective alignment, `_Alignas(8) int x`'s 8, which the
 slice's natural-alignment checks still judge wherever they apply): the
 type's own (`struct S { int x; }` records 4), what `packed` or
@@ -12798,9 +12804,11 @@ justified*):
    `EnvViolation`, so a callee its earlier reads would make callable is
    not one there, and any argument list fits); a `callInUncovered`'s
    target is uncovered in that memory. A response of the wrong shape, or
-   one whose earlier operation is impossible (a read reporting a shared
-   byte's wrong value), is no step, and the allocation is never reached
-   (*The decision-72 refusals*). The main statements and the bridge ask the image's
+   one with an impossible operation before any violation (a read
+   reporting a shared byte's wrong value), is no step, and the
+   allocation is never reached; an earlier violation (an invalid `free`,
+   say) makes the response `envBad` itself (*The decision-72
+   refusals*). The main statements and the bridge ask the image's
    fixed area, `E.imageArea`, to cover the whole stack (`Open.footprint`
    includes `[stackLo - 16, top)`; `Bridge.Correct`, `ImageAreaOK`; the
    trace's held ranges do not count toward it), so a foreign function's
@@ -14076,21 +14084,21 @@ initialisers, so for `extern int a[2]; _Bool f = a + 100;`, with `a`
 defined only by foreign code and named by nothing else, `a` has no
 block, the typed expression stops at `a` (`Red.globalVar` resolves no
 block) before the addition, and `InitExprsOK` holds (TODO: the typed
-initialisers' references among the used symbols). Every other
-evaluated operand the frontend replaces by its value in both
-representations, without checking the pointer arithmetic in it
-(6.5.6p8) or its index's overflow: each operand the constant folder
-evaluates (`StaticInit.evalArith`: of an arithmetic, comparison or
-logical operator, a conversion or a conditional), the whole initialiser
-of a scalar of another integer type, and, in a kept pointer operand,
-each index, each integer converted to a pointer and each conditional's
-condition, the conditional becoming its selected arm (`foldPtrConds`).
-So `int x = (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);`, `_Bool
-f = (a + 100) ? a : a + 1;` and `_Bool f = (_Bool)(a + 100) ? a + 1 :
-a;` would hide undefined behaviour; an operand that is not evaluated
-has none to hide (C17 6.5.13p4, 6.5.14p4, 6.5.15p4: `1 ? 0 : (_Bool)(a
-+ 100)`, `0 && (_Bool)(a + 100)`) (the elaborated
-program has the folded value, not the 6.5.6p8 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
+initialisers' references among the used symbols). The typed part
+likewise keeps a pointer-width conversion of an address constant to an
+integer at the top of a scalar (`(unsigned long)((a + 100) - 100)`
+keeps its additions). What the frontend erases, in both
+representations and without checking its pointer arithmetic (6.5.6p8)
+or its index's overflow, is every evaluated operand it reduces to a
+number: an operand of `StaticInit.evalArith` (a conversion to `_Bool`
+below the top included), and, in a kept pointer operand, an index, an
+integer converted to a pointer, or a conditional's condition, the
+conditional becoming its selected arm (`foldPtrConds`). So `int x =
+(_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
+(_Bool)(a + 100) ? a + 1 : a;` would hide undefined behaviour; an
+operand that is not evaluated has none to hide (C17 6.5.13p4,
+6.5.14p4, 6.5.15p4) (the elaborated
+program has the folded value, not the 6.5.6p8 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased, a restriction the frontend change below lifts); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
@@ -14163,8 +14171,8 @@ keywords (any spelling above) and no typedef name declared with one (`compInitBa
 objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
 of every evaluated conversion of a pointer to `_Bool` that its folding
 erases (by the rule above, in any static initialiser), as it does for
-the top-level conversion of a `_Bool` scalar and for a pointer
-converted to an integer, then a repin, with tests of an evaluated
+the top-level conversion of a `_Bool` scalar and for a top-level
+pointer-width conversion of a pointer to an integer, then a repin, with tests of an evaluated
 logical operand, `1 && (_Bool)(a + 100)`, a short-circuited one, `0 &&
 (_Bool)(a + 100)`, and a pointer conditional's condition, `(_Bool)(a +
 100) ? a + 1 : a`; the token check can then be narrowed only for what the typed

@@ -12,9 +12,10 @@ import VerifiedCC.Proof.CStep.Mem
 A foreign function that returns the address of its own static storage
 (GCC's `int *get(void) { static int x = 7; return &x; }`) exposes an
 object the source semantics has no block for: the units declare no `x`,
-and the startup memory has only the static objects' blocks, the
-symbols' and the units' string literals' (`C.Linked.statics`,
-`Main.ImageMem`).
+and the startup memory the main statements take (`Main.ImageMem`) has
+only the blocks of the symbols and of the units' string literals
+(`C.Linked.statics`; plain `C.InitMem` also admits blocks the
+environment owns, `C.EnvStatic`).
 The contract format describes it as an **announcement**: the response
 that first hands out the address allocates the object (`EnvOp.alloc`) and
 writes its current bytes (`EnvOp.write`), so the returned pointer has the

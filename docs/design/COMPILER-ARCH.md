@@ -657,8 +657,10 @@ the target of its simulation).
   byte is reserved: `Mx`'s reserved bytes (`stkReserved`) bind its
   reads and writes, and its allocation rule asks only for mapped bytes
   outside the empty owned area (`Flat.EnvOps.alloc`). Selection's
-  proof maps each `Mx` response to a flat response or violation
-  (`resp_widen`, `Proof/Select/Correct.lean`).
+  proof maps each `Mx` response's operations to flat ones that are
+  permitted or bad (`Cfg.EnvResp ∨ Cfg.EnvRespBad`, `resp_widen`,
+  `Proof/Select/Correct.lean`); whether an event carrying them is a
+  violation is left to the step's shape premises.
   The stack the environment may use while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
   in. Every refinement of the compiler chain (selection, allocation,

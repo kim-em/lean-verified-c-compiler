@@ -1746,11 +1746,11 @@ assumes of the other code in the process:
   `Open.volsOf`, `Open.objAlignsOf`), and at an address lies inside
   one foreign non-`.text` piece; and the extent `[a, a + n)` of every
   volatile object at an address lies wholly before or after
-  (`a + n ≤ a'` or `a' + n' ≤ a`) that of each other declared object
-  at an address that `Open.volsFit` lists, where an object declared
-  only without a size must also have a symbol size that is a positive
-  multiple of each `k` its rows record; `Open.volsFit` gives the exact
-  lists; it
+  (`a + n ≤ a'` or `a' + n' ≤ a`) that of each other label at an
+  address in three lists: `Open.Iface.objs`, the entries of `vols` of
+  no C size, and the entries of `objAligns` whose labels `objs` does
+  not list, the last also with a symbol size that is a positive
+  multiple of each `k` their rows record (`Open.volsFit`); it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is

@@ -58,8 +58,12 @@ This file reduces it to per-step obligations, and proves the reduction.
   included). Waiting states match with the pending calls (`Pend`), the
   same live allocations, the bound `sp` at `Open.bound`, and memory
   equal outside the reserved bytes but for the free stack below `sp`,
-  where only the mapping agrees (`WaitAgree`); faults, halts match
-  themselves; a source that has gone wrong matches anything.
+  where only the mapping agrees (`WaitAgree`). A source fault matches a
+  target fault, or a running target at the entry of a function whose
+  frame does not fit, whose probes are to fault (`PFault`); halts match
+  themselves, and a target trap the source's `.trapped`; a source that
+  has gone wrong (`.wrong`, or the environment's violation, `.envWrong`)
+  matches anything.
 * **The obligations** (`EmitSim`): one field per kind of source state
   (an instruction other than a call, a direct call, an indirect call,
   `jmp`, `br`, `ret`, the environment's turn). Each is the `Ev` of the

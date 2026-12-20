@@ -4869,12 +4869,11 @@ statements are stated the same way, over thread-tagged events:
   goes into `X`, the machine's `mem` event carries the PC, and `skip`
   may erase an access to a volatile range only at a PC in that table,
   and only the access the table names for that instruction (its memory
-  operand, at the address the TSO step reports, which the simulation
-  relates to the source access, and the width the table records, of a
-  kind the checked instruction makes), never an
-  access to another object. **The matcher does
-  not see the source atomic access**, which makes no event; that the
-  erased span is the one the source step used is a **simulation
+  operand, at the address the TSO step reports, and the width the
+  table records, of a kind the checked instruction makes). **The
+  matcher does not see the source atomic access**, which makes no
+  event; that the erased span is the one the source step used, and so
+  never an access to another object, is a **simulation
   obligation** of the per-thread proof (7.2), which relates each inline
   atomic instruction to its source atomic step and their spans (5.2),
   so the matcher checks the PC, the span's width and the access kind

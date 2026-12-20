@@ -419,12 +419,12 @@ Steps:
   the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
   moves the address (`rcx = 64` accesses `rsp`). At a narrower address
   size the rule is the same equality of final addresses, the word
-  offset being added modulo the address size before the zero extension
+  offset being added modulo `2^aw.bits` before the zero extension
   (`StackAddr`, `opAddrOff`: a word offset of `2^32` bytes, from
   `bt qword [esp - 8], rcx` with `rcx = 2^35`, vanishes there, and an
   index can cancel a word offset); for `bt dword [esp - 8], ecx` it
-  comes to two conditions: it is a stack access exactly when `rsp - 8`
-  lies below `2^32` and `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
+  comes to two conditions: it is a stack access exactly when the 64-bit
+  baseline `rsp - 8` lies below `2^32` and `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
   witnesses it (an instruction's implicit stack access is classified on
@@ -1397,17 +1397,13 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 A volatile event of the C semantics has one of two forms:
 `C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
-or, for a volatile atomic exchange of the form without `buffer`
-(`.atomicExchange` with `buffer = false`, as for a lock-free object with
-a memory order known at translation time), its one event
-`C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`;
-docs/C-SEMANTICS.md, *Atomics*). A buffer-form exchange (GCC's generic
-`__atomic_exchange` on a lock-free object, with buffers of its type
-that are not volatile and a constant memory order; otherwise the
-frontend lowers it to the `libatomic` call) has no rule and is stuck, a
-coverage restriction (docs/C-SEMANTICS.md, *The profile and its
-costs*), and one lowered to a `libatomic` call (`__atomic_exchange`)
-is a call instead. Which accesses make events is the
+or `C.Event.volRMW addr old new`, the one event of a step of
+`C.AtomicVolStep.exchange`, whose premises give the node (an
+`.atomicExchange` without `buffer`), its access and its values
+(docs/C-SEMANTICS.md, *Atomics*). Which node, if any, an exchange
+builtin becomes (that one, a buffer form, which has no rule, or a
+`libatomic` call) is the frontend's lowering (its `Elab/Body.lean`).
+Which accesses make events is the
 profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)):
 the initialisation of a volatile structure or union object, for one,

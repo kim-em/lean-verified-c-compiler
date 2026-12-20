@@ -135,9 +135,12 @@ caller-owned stack buffers of section 10 have their rules in the trusted
 semantics (#645 PR C2a): on the target, the environment's unlisted
 changes of the stack spare its live recorded allocations
 (`Open.FreeStack`); in the source, it may announce no storage in the
-stack the calls in progress hold (`C.EnvSpec.area`), and a call in or a
-return from a call out that leaves a live announcement where the units'
-frames go is its violation (`C.Mem.EnvMeets`, `C.RetBreach`). The
+stack the calls in progress hold (`C.EnvSpec.area`), and a well-shaped
+call in or return from a call out whose permitted operations leave a
+live announcement where the units' frames go is its violation
+(`C.EnvViolation`: for a call in, `C.Mem.EnvMeets` of its own stack
+interval; for a return, `C.RetBreach`, from the innermost call in
+progress that waits for a call out). The
 statements do not yet use them: their premise that `E.imageArea` covers
 `Open.footprint`, the whole modelled stack included, for either
 profile, refuses every announcement of a stack byte, so these rules

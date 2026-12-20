@@ -761,29 +761,21 @@ included none of the recorded units its inputs carry (an archive of
 lean-cc's units of which it took no member), or whose kept units have
 no code or data (declarations alone, `CUnit.hasCheckedBytes`). An
 executable's link of either kind gets a note (`Driver.uncheckedNote`,
-with that reason), and `-fvcc-require-image-check` refuses it after the
-link, publishing neither the executable nor a requested link map
-(`-Map`; a compile step's output, such as a `-MD` dependency file, may
-already be written); a freestanding one is refused before that by
-the checked-`main` requirement (`CLinkCheck.mainProblem`), and under
-`-shared` each is refused (docs/DRIVER.md, *Shared objects*). A link
-whose image has a symbol table and carries the units' records, and in
-which every unit appears discarded (each has code or data, and none of
-its anchors or symbols is in the image's tables, as after `ld -x`
-strips the local symbols of units with internal linkage only), is
-refused (`ImageCheck.Problem.allDiscarded`), not let through as one
-that checks nothing. A link in which some units appear discarded and
-no unit has a local anchor in the image to witness that its local
-symbols were not stripped (a declarations-only unit has none) is
-refused too (`ImageCheck.Problem.discardUnwitnessed`). The note above
-for kept units of declarations alone comes only after these discard
-checks pass: a unit of declarations alone never appears discarded, so
-a link whose recorded units are all declarations alone gets it. An
-image with no `SHT_SYMTAB` section (`.symtab`; stripped, whether or not
-it keeps `.dynsym`) is refused by the ELF reader
-(`Elf.Error.noSymtab`) when the image comparison runs (a link that kept
-none of its recorded units, or whose kept units are declarations alone,
-gets the note instead, stripped or not). Objects compiled by `lean-cc -c` (or `-r`) carry unit
+with that reason); under `-fvcc-require-image-check` it gets a refusal
+instead, after the link, publishing neither the executable nor a
+requested link map (`-Map`; a compile step's output, such as a `-MD`
+dependency file, may already be written); a freestanding one is
+refused before that by the checked-`main` requirement
+(`CLinkCheck.mainProblem`), and under `-shared` each is refused
+(docs/DRIVER.md, *Shared objects*). Both cases are decided after the
+discard classification (`ImageCheck.discardsOf`, `Driver/Main.lean`),
+which refuses a link whose units all appear discarded
+(`ImageCheck.Problem.allDiscarded`, as after `ld -x` strips the local
+symbols of units with internal linkage only) or whose apparent discards
+no unit's local anchor witnesses (`discardUnwitnessed`), rather than
+let it through as one that checks nothing; and before the comparison,
+whose ELF reader refuses an image with no `SHT_SYMTAB` section
+(`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
