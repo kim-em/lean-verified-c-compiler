@@ -107,12 +107,15 @@ inductive Event where
   objects on the same stack*; #645 PR C2): no live announcement may meet
   it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
   the call is in progress the environment may announce nothing in the
-  part of it the call holds (`activeCalls`, `EnvSpec.area`). The linked
-  environment's `EnvSpec.imageArea` still covers the whole modelled
-  stack (`Open.footprint`), so a caller may announce no stack byte yet
-  (an `EnvOp.alloc` there is refused, `EnvOps.alloc`), and these rules
-  refuse nothing more for an execution the ABI relation matches.
-  Contracts never see the witness (`Event.erase`). -/
+  part of it the call holds (`activeCalls`, `EnvSpec.area`). For an
+  executable the linked footprint has the whole modelled stack
+  (`Open.footprint`), which the linked environment's `EnvSpec.imageArea`
+  covers, so a caller may announce no stack byte (an `EnvOp.alloc` there
+  is refused, `EnvOps.alloc`); a shared object's footprint keeps, of the
+  stack, only the 16 bytes below it (its other terms still count, and
+  its `EnvSpec.imageArea` may reserve more),
+  and these rules keep the caller's announcements off the parts of the
+  frames our calls in progress hold. Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
   /-- A function the environment called returns, with the memory `mem`
   at the return (`Mem.SnapOK`: every byte of a live object shared with
@@ -814,10 +817,12 @@ structure EnvSpec where
   different contracts). -/
   asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
-  is linked and loaded, at which the environment never allocates: the
-  stack, and the static storage and code of the image (the units' objects
-  and functions, and the objects and functions of the environment that
-  they declare). C11 7.22.3p1: an allocation yields an object disjoint
+  is linked and loaded, at which the environment never allocates. The
+  linked theorems ask it to include the footprint (`Target.Open.footprint`:
+  the stack term, an executable's stack with the 16 bytes below it and a
+  shared object's 16 bytes alone; the whole `.text` hull; our pieces of
+  every kind; and the extent of every object symbol the link keeps, also
+  a foreign object no unit declares), and it may include more. C11 7.22.3p1: a successful allocation of nonzero size yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
   an existing mapping), `mmap` returns no range already mapped, and
   `brk` only moves the program break, which starts after the
@@ -827,8 +832,9 @@ structure EnvSpec where
   premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
-  revealed, and over the stack, which the semantics does not know
-  (docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
+  revealed, and, for an executable, over the stack, which the semantics
+  does not know (a shared object's stack is kept per call instead,
+  `area`; docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
@@ -867,13 +873,31 @@ environment may not announce storage there (`EnvSpec.area`), and two of
 its responses that would leave an announcement where the units' frames
 go are violations (`Mem.EnvMeets`, `C.EnvViolation`, judged after the
 response's operations, for a response of an admissible shape whose
-operations have an outcome). The linked
-environment's `EnvSpec.imageArea` still covers the whole modelled stack
-(`Target.Open.footprint`, of either profile), so no caller may announce
-storage of its stack yet, and these rules refuse nothing more for an
-execution the ABI relation matches; a `lib` link's footprint leaving
-the stack out, which lets a shared object's caller announce storage of
-its own stack, is #645 PR C2b. -/
+operations have an outcome). An executable's linked footprint has the
+whole modelled stack (`Target.Open.footprint`), which its environment's
+`EnvSpec.imageArea` covers, so no caller may announce storage of its
+stack (as before: the stack is the process's own from startup, and the
+planned closed corollary calls `main` silently, a call no held range
+records). A shared object's footprint drops the stack term but for the
+16 bytes below it (symbol extents still count wherever they lie), so its caller may announce storage of its own stack
+outside its own `imageArea`, and these rules are what keep the
+announcements off our frames: when no call into the library is in
+progress it has no live frame; while a call into it runs or waits on a call out, the
+frames it holds lie in `EnvSpec.area` (`ActiveCall.Holds`: `[lo, top)`
+while it runs, `[sp, top)` from a pending call out's witness `sp` while
+it waits). Two rules apply, each to a
+response of an admissible shape (a call in's shape is judged in the
+memory before its operations for the first rule, after them for the
+second, `EnvViolation`). An announcement there that a
+permitted prefix of the response's operations reaches is a bad
+operation (`EnvBadOps.allocBad`), and the response a violation; and a
+response whose whole operation list has an outcome and leaves a live
+announcement meeting the callee's `[lo, top)` at a call in, or, at a
+return from a call out, `[lo, sp)` of the innermost call in progress
+when that call waits on the call out (no older call is read), is a
+violation (`Mem.EnvMeets`, `RetBreach`). An inline
+assembly block's reply is judged by its own rules (`Mem.AsmBadOps`,
+`AsmViolation`). -/
 
 /-- **A call of the units in progress**, read off the trace: its call
 in's witness (`lo`, the stack's bottom, and `top`, the caller's stack
