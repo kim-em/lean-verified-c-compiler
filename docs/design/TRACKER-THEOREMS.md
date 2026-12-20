@@ -130,7 +130,8 @@ structure World where
   start : Start := .main
 
 inductive Start where
-  /-- `int main(void)`, called with no arguments (`Libc.hostedTop`). -/
+  /-- `int main(void)`, called with no arguments (`Libc.hostedTopAt`,
+  or `hostedTopS` with `fputs`; section 3.1). -/
   | main
   /-- `int main(int argc, char **argv)`, with these strings after
   `argv[0]` (section 6). -/
@@ -299,7 +300,9 @@ has no failed output call (`¬ OutFailed`, section 5), so the universal
 conjunct gives its written text the fact. Without that, a contract that
 admitted only failing outputs would still have a returning execution,
 with `written = []`, a prefix of any text (PLAN.md asks for a successful
-output witness for this reason). Since `Says` and `Leaves` admit a run in which the
+output witness for this reason; its milestone also asks for the process
+to terminate after the output, which this witness, ending at `main`'s
+return, does not by itself show). Since `Says` and `Leaves` admit a run in which the
 environment never calls, without it a caller whose entry the program
 cannot take (a descriptor of the wrong shape, an `argv` caller for `int
 main(void)`), or one no memory can place (a buffer of `Mem.addrBound`
@@ -493,8 +496,14 @@ The negative fixtures carry one too. The new fields are:
     wc, `["getchar", "printf"]`; for hello, `["printf"]`), default
     `["putchar"]`. `CallsOK` proves that every external call is to a
     listed function, so a list missing a called function fails the
-    theorem. `--check` compares the generated world's list with the row.
-  - Without `world`, the world is `{}`.
+    theorem. For every row, generated, handwritten or default world
+    alike, theorem-proofs.py compares the elaborated `W.libc` with the
+    row's resolved `libc`, so a handwritten group-D world cannot install
+    `memcpy` while the row advertises `putchar` only. A row with a
+    non-default `libc` and no input (hello) still gets a generated world
+    module, which carries the list.
+  - Without `world`, the world is `{}`, and the row's `libc` must be
+    absent or `["putchar"]`.
 
 **What `theorem-proofs.py` checks.** For every row, drafts without
 `proofs` included, it checks the statement shape below and evaluates the
@@ -512,13 +521,20 @@ The negative fixtures for these are otherwise valid drafts.
 - `FACT` is one of the accepted forms:
   - `Common.Says W (Common.Piece sep k s)`, with literal arguments, a
     non-empty `s` and the statement's `W`;
-  - the conjunction, `fun b => Common.Says W … b ∧ Common.Exits W n b`;
+  - the conjunction, `fun b => Common.Says W … b ∧ Common.Exits W n b`,
+    only for a hosted start (`.main` or `.argv`): a library function's
+    return is not the process's exit (C17 5.1.2.2.3p1), and a `.call` row
+    with this form is a negative case;
   - `Common.Leaves W c Q`, where `W.start = .call sym c`, with `Q` a conjunction of
     `Common.BufIs` and `Common.RetIs` over literals (section 8.2). Each
     `BufIs` has a non-empty byte list. The descriptor declares its output
     extents (`CallIn.outs`, section 8.1), and `c.outs` must be non-empty,
     unless `Q` has a `RetIs` of a value (`RetIs (some v)`; a `void`
-    function's `RetIs none` does not count, and is a negative row). Each extent must lie in bytes the descriptor
+    function's `RetIs none` does not count, and is a negative row). A
+    `RetIs` is checked against the entry's return type and its ABI shape,
+    and a buffer-relative result against the descriptor's buffers, so a
+    fabricated `RetIs (some (.mk 32 0))` for the `void` `Md5Calculate` is
+    refused (a negative row; C17 6.8.6.4p1). Each extent must lie in bytes the descriptor
     leaves uninitialised (`none`), so an input buffer cannot be declared
     an output: `outs = [(0, 0, 3)]` over `Md5Calculate`'s `abc` is refused,
     together with its `BufIs 0 0 "abc"`. `Q` has, for each extent, a
@@ -584,15 +600,20 @@ The recording compile is not the timed one: producing the record (two
 AST round trips, an object read, digests) would add to the published
 compile time of rows with theorems only. collect.py makes the recording
 compile as a separate, untimed invocation with the same flags, and
-requires its object to be byte-identical to the timed compile's, so the
-theorem's AST is the one behind the measured artifact.
+requires its object to be byte-identical to the timed compile's. That
+establishes that the recorded AST produces the measured object. It does
+not establish that the timed invocation elaborated the same AST: a
+`__has_include` answer that controls only an unused declaration can
+change the AST and leave the object unchanged. The guarantee is stated at
+the object level: the theorem is about the recorded AST, which compiles
+to the object that was measured and run.
 
-Committed bench rows (fib, hanoi) keep today's comparison: units, unit
-digests and defines against the committed module. Their modules record
-the headers of the host that generated them, which can differ from the
-collector's, so an AST-digest comparison would detach their theorems.
-The page does not require it for them, and PR 2 tests a real fib and
-hanoi collection as a positive migration fixture. The module records:
+Committed bench rows (fib, hanoi) keep today's attachment predicate
+unchanged (the page section below states both predicates). Their modules
+record the headers of the host that generated them, which can differ
+from the collector's, so an AST-digest comparison would detach their
+theorems. PR 2 tests a real fib and hanoi collection as a positive
+migration fixture. The module records:
 
 - the SHA-256 of the source, and of every file in that list (a
   header-only library's `utf8.h` included by our `unit.c`);
@@ -665,10 +686,16 @@ these modules are not committed:
 - the modules that import them, those rows' `Spec.lean` and proofs, are
   a separate Lake library, `TrackerTheoremsGen`, which is not a default
   target. `scripts/audit.sh`'s enumeration of library modules, CI's
-  default build and theorem-proofs.py's umbrella import cover it only
-  where the cache is present, so a clean checkout builds and audits
-  everything else and reports SKIP for it. Each of these three entry
-  points is exercised from a clean checkout and from one with the cache;
+  default build and theorem-proofs.py's umbrella import cover it per
+  closure: a generated row is eligible on a host only when every record
+  its closure imports is in the cache and the host's system headers are
+  the manifest's recorded ones. An ineligible row is SKIP locally (a
+  checkout that fetched only `wjcryptlib` builds the WjCryptLib rows and
+  skips the rest), and the rest is built and audited. On the designated
+  merge gate, a missing prerequisite is fatal, and is reported apart from
+  a digest mismatch with prerequisites present. The three entry points
+  are exercised from a clean checkout, a partial cache, a full cache, and
+  a host with different headers;
 - the replay host builds and audits it in full (above).
 
 The program's own modules (statements, models, proofs) are original work,
@@ -685,7 +712,17 @@ generated artifact:
   from Wikipedia in `sha-256.c` (tests/MANIFEST), so that exception
   decides what notice the artifact needs.
 
-**The page.** generate.py's `theorem_of` is generalised in the same PR:
+**The page.** generate.py's `theorem_of` is generalised in the same PR,
+with one attachment predicate per kind of row:
+
+- **a committed row** (fib, hanoi: a `bench` workload, committed AST)
+  attaches by today's predicate, unchanged: the workload, the units and
+  their source digests, and the defines against the committed module.
+  It has no manifest entry, and none of the generated-row evidence below
+  is required of it;
+- **a generated row** attaches by all of the following.
+
+For a generated row:
 
 - the result's ordered `units` and `unit_sha256` must equal the
   manifest's sources and digests;
@@ -756,7 +793,10 @@ The rules every contract follows:
      theorem prove more, namely that the program makes no such call. That
      is sound.
    - An `allowed` that rules out a response glibc can give turns that
-     real run into `envBad`, where the theorem says nothing. So each
+     real run into `envBad`, where the theorem says nothing (a response
+     of the right shape whose operations have an outcome; a wrong-shaped
+     one, or one with a disagreeing read, has no source step at all,
+     section 3.4). So each
      excluded response is either impossible for glibc under the stated
      premises, or a named premise (section 4.9).
 2. **Reads are permitted, and writes are listed.**
@@ -965,9 +1005,13 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   its width (`AbiVal.mk 32` for `%d`, `%u` and `%c`; `AbiVal.mk 64` for
   `%ld`, `%lu` and `%s`). A call whose widths do not fit
   (`printf("%ld", (int)7)`, whose upper half is unread) admits no
-  response: any response is a breach, so rules 6 and 8 and the no-write
-  guarantee hold for it too. `CallsOK` excludes such a call from a proved
-  sample. The tests check `allowed` on it directly. Otherwise the
+  response: `allowed` is `False`, so rules 6 and 8 and the no-write
+  guarantee hold for it too. A response to it of the right shape (a
+  32-bit result) whose operations have an outcome is a breach; one of the
+  wrong shape (a 64-bit result, `RetShape`) has no source step. `CallsOK`
+  excludes such a call from a proved sample. The tests check `allowed` on
+  it directly, and the step verdict on a well-shaped and a wrong-shaped
+  response. Otherwise the
   responses are:
   - while the call is pending, `envStep`s, each with at least one output
     and any reads (a `printf` may write part of its output and block,
@@ -1065,8 +1109,10 @@ operation, then `EOF` with none; C17 7.21.7.1p2), the last byte, and
 repeated `EOF`.
 
 The statement is "on this input". A response that differs from this
-contract is outside it, and is a breach (when its operations have an
-outcome; a disagreeing read makes it impossible, section 3.4): another
+contract is outside it, and is a breach when it has the right shape (an
+`int` result, C17 7.21.7.6) and its operations have an outcome; a
+wrong-shaped result or a disagreeing read makes it impossible (section
+3.4): another
 byte, or `EOF` before the end. After the last byte, a read error returns the same `EOF` as the
 end of the file, and the trace cannot tell them apart. The contract
 accepts both. That is right for wc, whose output depends only on the
@@ -1219,8 +1265,9 @@ The contracts treat failures in two ways:
 - **Input and allocation failures are premises.** A `getchar` response
   other than the fixed input's, and `malloc` returning null for `n > 0`,
   change what the program computes. A fact covering them would need
-  per-program disjuncts. The contracts exclude them, so such a run is
-  `envBad`, and the statement reads "on this input, with memory enough".
+  per-program disjuncts. The contracts exclude them, so such a run, with
+  a response of the right shape, is `envBad`, and the statement reads
+  "on this input, with memory enough".
   So is `malloc(0)`'s non-null result.
 
 Section 13, Q1 asks about this split.
@@ -1545,7 +1592,8 @@ the one `CallInShape` demands for its parameter (a pointer parameter gets
 a buffer argument, an `int` parameter a 32-bit scalar); each scalar's
 value decodes at its parameter's type (`OfAbiList`: a `_Bool` takes 0 or
 1 only); each buffer index, offset and output extent is inside its
-buffer; and the sizes are positive. `Realizable` (section 3.3) then shows that the call is in fact
+buffer; the sizes are positive; and each alignment is a power of two
+(zero is refused, and tested; C17 6.2.8p4). `Realizable` (section 3.3) then shows that the call is in fact
 made and returns.
 
 `callTop fa c`'s first response is a `callIn` at exactly `fa`. Its
@@ -1701,8 +1749,14 @@ premise:
 
 `Inv` must hold of every outcome of the entry's operations, so:
 
-- it mentions no allocation counter or other part of memory that the
-  caller's allocations and writes change;
+- it mentions no part of memory that the caller's allocations and writes
+  change, except through bounds preserved as `next` grows;
+- every recorded placement constraint mentions only allocated blocks
+  (`ConsBelow m m.next`, as `Logic/Stack.lean` has it). An arbitrary
+  `MInv` memory may constrain a future block number, say the body's
+  first local, to base 0; the entry would succeed and `AllocLocals` then
+  fail, `Step.blockUB` reaching `.wrong` inside the invocation. The
+  bound is preserved over entries, body steps and yields;
 - every live exposed object block has positive size. `MInv` permits
   zero-size ones, and two of them at the base of a new buffer would be
   candidates (`Cand`) that `IntToPtr.two` could pick, leaving out the
@@ -2134,6 +2188,9 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      execution for `Realizable`, which their `c_run` does not give (it is
      universal) and is built from the same derivation with an empty
      image area;
+   - the driver change it rests on: the AST record carries the
+     frontend's reads (`Intake.reads`), so one compile gives both
+     (section 3.6);
    - theorem-ast.py brought to programs.toml rows and record sources,
      with the dependency lists, relocatable paths and the generated
      directory;
