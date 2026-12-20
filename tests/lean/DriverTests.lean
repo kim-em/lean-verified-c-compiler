@@ -1500,7 +1500,8 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 expression that may designate a function declared `aligned` above 1
 (GCC: the function's alignment; the pinned frontend: 1) is refused,
 through parentheses, `*&`, `*`, a cast to the function's pointer type, a
-zero offset, `__extension__` and `_Generic`; the rvalues (`&g`, `g()`,
+zero offset, `__extension__`, `_Generic` and an integer-cast offset
+(`*((int)0 + g)`); the rvalues (`&g`, `g()`,
 `0, g`, `g + 0`), an indirection through a cast to a pointer to a type
 spelled with keywords (`*(char *)g`, GCC's 1), a type name, and a
 function with no `aligned` above 1 are not. Each value was compared with
@@ -1512,7 +1513,9 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof(g)",
     "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
     "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
-    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)"]
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)",
+    "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
+    "__alignof__(*((int)1 + g - 1))"]
     (some "alignof-function")) true
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
     "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
@@ -1529,7 +1532,7 @@ indirection through a cast of an assignment's result (GCC: the alignment
 of the assigned pointer's target, 8; the pinned frontend: that of the
 indirection's type) is refused, for `=`, `+=` and `-=`, through further
 casts, `&*`, a zero offset, a subscript either way round, `__extension__`
-and `_Generic`; with no cast (`*(p = q)`), with no assignment
+`_Generic` and `__real__`; with no cast (`*(p = q)`), under `__imag__`, with no assignment
 (`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
 or for `p++`, it is not. Each value was compared with GCC 11's.
 `*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
@@ -1541,11 +1544,13 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(((char *)(p = q))[0])", "__alignof__(0[(char *)(p = q)])",
     "__alignof__(*(char *)((p = q) + 0))", "__alignof__(*((char *)(p = q) + 0))",
     "__alignof__(*(char *)(__extension__ (p = q)))", "__alignof__(_Generic(0, int: *(char *)(p = q)))",
-    "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))"] (some "alignof-assign")) true
+    "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))",
+    "__alignof__(__real__ *(char *)(p = q))", "__alignof__(__real__ (*(int *)(p = q)))",
+    "__alignof__(__real__ ((char *)(p -= 1))[0])"] (some "alignof-assign")) true
   run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
     "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
     "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
-    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))"] none) true
+    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))"] none) true
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 

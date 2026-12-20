@@ -16,7 +16,7 @@ tokens of the preprocessed unit (system headers included), as
 `Driver.BoolInit` and `Driver.FoldedRem` do. Each refusal is lifted when
 the frontend fixes its case.
 
-* `driver.alignof-function` (`alignofFunctionAt`): GNU `__alignof__` (or
+* `driver.alignof-function` (`Scan.alignofFunction`): GNU `__alignof__` (or
   `__alignof`) of an expression that may designate a function declared
   with an `aligned` attribute greater than 1 (`void g(void)
   __attribute__((aligned(32)));` then `__alignof__(g)`, also `(g)`,
@@ -27,14 +27,19 @@ the frontend fixes its case.
   recognises (`&g`, `g()`, `0, g`, `g + 0`: GCC and the frontend agree on
   the alignment of the value's type) nor an indirection whose pointer
   operand starts with a cast to a pointer to a type spelled with keywords
-  only (`*(char *)g`, `*(long *)&g`, whose type is not a function type,
-  so neither GCC nor the frontend takes the function's alignment). An
+  only (`*(char *)g`, `*(long *)&g`, `*((char *)g + 1)`, whose type is
+  not a function type, so neither GCC nor the frontend takes the
+  function's alignment; an integer cast, `*((int)0 + g)`, is no such
+  cast), and `__real__` is looked through. Refused too, although the
+  value is right, because the scan sees neither types nor scopes: an
   indirection of another shape that GCC does not fold to the function
-  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`) is refused too,
-  although its value is right. A function's alignment is that of all its
+  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`); an operand that
+  names the function only in an index (`a[sizeof(&g)]`) or in an
+  unselected generic association; and a name of a block-scope object
+  that hides the function. A function's alignment is that of all its
   declarations (`FunctionDecl.align`), so an `aligned` declaration after
   the `__alignof__`, which GCC does not see there, also counts.
-* `driver.alignof-assign` (`alignofAssignAt`): GNU `__alignof__` of an
+* `driver.alignof-assign` (`Scan.alignofAssign`): GNU `__alignof__` of an
   indirection (`*P` or a subscript) whose pointer operand converts, by a
   cast, the result of an assignment (`=`, `+=` or `-=`) with no call, no
   keyword's parenthesis (`sizeof`, `__builtin_...`) and no other named
@@ -47,10 +52,17 @@ the frontend fixes its case.
   (`*(p = q)`), the indirection's type is that target, and the values
   agree. The scan does not tell an integer assignment converted to a
   pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
-  both; it also refuses an assignment in the left operand of a comma
+  both, nor the assignment of a null pointer (`*(char *)(p = 0)`: 1 for
+  both); it also refuses an assignment in the left operand of a comma
   under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
-  frontend 8, a wrong value too).
-* `driver.stmt-expr-decl` (`stmtExprDeclAt`): a statement expression
+  frontend 8, another wrong value). It pairs the assignment with any cast
+  before it at a smaller depth, and takes a parenthesis after a `)` for a
+  cast's operand, so it also refuses some right values in which the cast
+  converts something else (`*((long)0 + (p = q))`, an assignment in an
+  index) or the parenthesis is a call's (`*(char *)(fn)(p = q)`), and
+  one in an unselected generic association. `__real__` is looked
+  through (`__real__ *(char *)(p = q)`).
+* `driver.stmt-expr-decl` (`Scan.stmtExprDeclAt`): a statement expression
   whose last block item (past null statements, static assertions and
   pragmas) is a declaration GCC skips, after an expression statement,
   inside the operand of `sizeof`, an alignof, a `typeof` or a generic
@@ -66,13 +78,21 @@ the frontend fixes its case.
   attribute or an assembler name with a `*` before it or a type not named
   by a typedef name or a `typeof` (which may be a function type: `F g;`
   with `typedef int F(void);`; a file-scope typedef name of another type
-  that no block redeclares is not one), and a block item that starts with a typedef name of the
-  unit as both a declaration and an expression. Outside those operands the
+  that no block redeclares is not one; an identifier anywhere in a
+  block's typedef declaration counts as redeclared), and a block item
+  that starts with a typedef name of the unit as both a declaration and
+  an expression. It refuses some right values: an expression statement
+  of type `void` or of the same size (`({ (char)1; typedef int T; })`),
+  a parenthesised object declarator (`int (x);`), a labelled null
+  statement (taken as a null statement), and a statement expression in
+  an unselected generic association. Outside those operands the
   frontend refuses such a statement expression used as a value, and its
   type is not observed otherwise.
 
 The scans are linear in the tokens but for the operands of alignof and
-the bodies of statement expressions, each scanned once per enclosing one.
+the bodies of statement expressions, each scanned once per enclosing one
+(an alignof operand's assignment scan, `Scan.castAssign`, is quadratic in
+its nesting depth).
 -/
 
 namespace Driver.GnuFold
@@ -170,8 +190,10 @@ inductive Form where
   | subscript
   /-- A generic selection, which GCC and the frontend look through. -/
   | generic
-  /-- An rvalue: a call, a member, an operator's result, a cast, a
-  constant, a compound literal or a statement expression. -/
+  /-- What the scan treats as no designator of a function and no
+  indirection: a call, a member, an operator's result, a cast, a
+  constant, a compound literal or a statement expression (not a C value
+  category: a member or a compound literal is an lvalue). -/
   | value
   /-- Anything else (the scan fails closed). -/
   | unknown
@@ -224,8 +246,11 @@ partial def unary (s : Scan) (i b : Nat) : Nat × Form :=
   if i ≥ b then (i, .unknown) else
   match s.kind i with
   | .punct .star => let e := (s.castExpr (i + 1) b).1; (e, .deref i e)
+  -- `__real__` of a real operand is the operand (the frontend keeps it,
+  -- lvalue and all): looked through.
+  | .kw .real => s.castExpr (i + 1) b
   | .punct .amp | .punct .plus | .punct .minus | .punct .tilde | .punct .bang
-  | .punct .inc | .punct .dec | .punct .ampamp | .kw .real | .kw .imag =>
+  | .punct .inc | .punct .dec | .punct .ampamp | .kw .imag =>
     ((s.castExpr (i + 1) b).1, .value)
   | .kw .sizeof | .kw .alignof | .kw .gnuAlignof =>
     if s.typeParen (i + 1) then (s.mateOf (i + 1) + 1, .value)
@@ -279,10 +304,12 @@ def mentionsAligned (s : Scan) (a b : Nat) : Bool := Id.run do
       if s.aligned.contains n then return true
   return false
 
-/-- A type name spelled with keywords and `*` only (and a tag's name
-after `struct`, `union` or `enum`), in `[a, b)`: never a function type, nor
-a pointer to one. -/
+/-- A pointer type name spelled with keywords and `*` only (and a tag's
+name after `struct`, `union` or `enum`), with at least one `*`, in `[a,
+b)`: a pointer to no function type. (An integer cast at the head of the
+operand, `*((int)0 + g)`, converts only an offset.) -/
 def keywordTypeName (s : Scan) (a b : Nat) : Bool := Id.run do
+  let mut star := false
   for j in [a:b] do
     match s.kind j with
     | .kw k => match k with
@@ -290,12 +317,12 @@ def keywordTypeName (s : Scan) (a b : Nat) : Bool := Id.run do
       | .bool | .complex | .struct | .union | .enum | .const | .volatile | .restrict
       | .int128 | .int128T | .uint128T => pure ()
       | _ => return false
-    | .punct .star => pure ()
+    | .punct .star => star := true
     | .ident _ =>
       if !(j > a && (s.kind (j - 1) == .kw .struct || s.kind (j - 1) == .kw .union
           || s.kind (j - 1) == .kw .enum)) then return false
     | _ => return false
-  return true
+  return star
 
 /-- The pointer operand `[star + 1, e)` of an indirection starts with a
 cast to a pointer whose type name `keywordTypeName` takes (after the

@@ -1209,8 +1209,8 @@ assert not bad and want == names, (bad, sorted(want ^ names))' "$root" \
 cb="$t/codegen"; mkdir -p "$cb"
 # A small corpus with each kind of excluded path, run with one seed.
 fx="$cb/corpus"
-mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/build-systems/common"
-for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do
+mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/intake/driver-reject" "$fx/tests/build-systems/common"
+for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/intake/driver-reject/w.c tests/build-systems/common/z.c; do
   echo 'int main(void) { return 0; }' > "$fx/$p"
 done
 # The fixture's own generator, which marks its programs: the script must

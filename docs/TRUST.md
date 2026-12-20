@@ -158,8 +158,10 @@ C source, one trusts:
   GCC gives 8; `driver.alignof-assign`); and `sizeof` of a statement
   expression whose body ends in a declaration takes it as `void`, 1
   (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8, skipping the
-  declaration; `driver.stmt-expr-decl`). What is trusted is that the
-  scans refuse every unit that has these shapes. Reported to
+  declaration; `driver.stmt-expr-decl`). The driver is not trusted code:
+  for a unit it admits, this bullet's trust in the frontend's
+  elaboration stands as before, and the module's docstring gives the
+  shapes its scans refuse. Reported to
   lean-c-frontend (PR #978's review, round 1); each refusal is lifted,
   with its bullet here, when the frontend's fix is pinned;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,

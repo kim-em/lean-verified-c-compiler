@@ -6272,7 +6272,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   as in GCC 14, `frontend_stmt_expr_void`); when that item is not an
   expression statement (the AST's value is `none`), the semantics gives
   `.void` (`Step.stmtExprVoid`). GCC 14 also skips a trailing declaration
-  (`sizeof (({ 1L; typedef int T; }))` is 8), which the pinned frontend
+  that creates no object (a typedef, a tag declaration, one of functions
+  only, an `extern` one: `sizeof (({ 1L; typedef int T; }))` is 8; after
+  `int x;` the value is `void` for both), which the pinned frontend
   does not (it gives the statement expression type `void`, so that
   `sizeof` is 1, and refuses its use as a value): a difference from GCC
   in a GNU extension, reported to lean-c-frontend, and refused by the
@@ -14605,12 +14607,13 @@ refusal.
   (GCC: N); `__alignof__` of the pointee of a pointer assignment's
   result folds to the outer type's alignment (`__alignof__(*(char *)(p =
   q))` with `long *p, *q` is 1, GCC 8); and `sizeof` of a statement
-  expression whose body ends in a declaration is `sizeof (void)`, 1
-  (GCC skips the declaration: 8). The semantics takes the folded
-  constants as written; they are refused by the driver, #980
+  expression whose body ends in a declaration that creates no object
+  is `sizeof (void)`, 1 (GCC skips the declaration: 8). The semantics
+  takes the folded constants as written; the driver refuses them, #980
   (`driver.alignof-function`, `driver.alignof-assign` and
-  `driver.stmt-expr-decl`, `Driver/GnuFold.lean`; docs/TRUST.md). These
-  are wrong values, not less-defined cases.
+  `driver.stmt-expr-decl`, `Driver/GnuFold.lean`, whose docstring gives
+  the shapes the token scans refuse; docs/TRUST.md). These are wrong
+  values, not less-defined cases.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
