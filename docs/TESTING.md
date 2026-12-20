@@ -31,9 +31,16 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
-generator or tool is fetched (see *Third-party generators*); the only
-third-party input is the c-testsuite corpus (see *Corpora*). Python is
-always run as `python3 -I`.
+program generator is fetched (see *Third-party generators*); the
+third-party test inputs are the c-testsuite corpus and the listed test
+files of the pinned lean-c-frontend (see *Corpora*), and the pinned real
+projects the build-systems tests build, expat, zlib and inih (*Build
+systems*); `tests/run.sh`'s Lake area also uses a separately pinned
+Lean release, `tests/MANIFEST`'s `[lean-toolchain-v4-37-0]`
+(docs/DRIVER.md, *Lean's Lake*). The workflows also fetch pinned
+third-party tools: CI fetches actionlint (*Nightly*), and the nightly
+job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
+The differential and ABI harnesses always run Python as `python3 -I`.
 
 ## The compiler under test
 
@@ -456,20 +463,28 @@ them, `sizeof`, integer suffixes).
 
 `difftest.py run` does the following for each seed:
 1. It generates `prog.c`.
-2. It compiles `prog.c` with the compiler under test, then links it with
-   gcc and `rt.c`; and it has the compiler under test deliver the
-   program itself (`CC prog.c rt.o -o prog`, *The compiler under test*).
-   If this fails, the class is `cut-compile-fail`, `cut-link-fail` or
-   `cut-deliver-fail`.
+2. It compiles `prog.c` with the compiler under test (`CC -c`). A
+   failure is recorded, and classified at step 9.
 3. It checks that `prog.c` is in the first slice (*The slice check*),
-   independently of whether the compiler under test compiled it. If not,
-   the class is `out-of-slice`.
+   independently of whether the compiler under test compiled it. If the
+   check refuses it, the class is `out-of-slice`; if the checker itself
+   fails, `slice-check-error`. Either way nothing is linked.
 4. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
    that mark a broken program (implicit declarations, missing returns,
-   pointer/int conversions).
-5. It runs the reference and both compiled programs, with a 10 s
-   timeout. A program that cannot be started at all (a launch failure,
-   for instance an executable on a `noexec` file system) is
+   pointer/int conversions), links it with `rt.o` (`rt.c` compiled once
+   by gcc) and runs it. A reference with no observation ends the seed
+   (`difftest.classify` gives its classes): if it does not compile, a
+   failure step 2 recorded with another status than the refusal exit
+   is `cut-compile-fail` at once.
+5. If step 2 compiled, it links the compiler under test's object with
+   gcc and `rt.o` and, if that link succeeds, runs it; and, unless
+   `--no-deliver` is given, whether or not that link succeeded, has
+   the compiler under test deliver the program itself (`CC prog.c rt.o
+   -o prog`, *The compiler under test*) and runs that. A failed link or
+   delivery is recorded, and classified at step 9. Runs have the
+   timeout `--timeout`, 10 s by default. A
+   program that cannot be started at all (a launch failure, for
+   instance an executable on a `noexec` file system) is
    `launch-fail`: it is never turned into an exit status and compared.
 6. If an interpreter is given, it gets the interpreter's verdict, and
    validates it (see *Interpreter hook*).
@@ -479,7 +494,7 @@ them, `sizeof`, integer suffixes).
    unique observation by construction, so without an interpreter, or
    with an inconclusive verdict, exact equality with gcc is required).
 8. It builds the program with every sanitizer that works on the host,
-   and runs each build. A build whose run shows any sanitizer report is
+   and runs each build (with four times the `--timeout`). A build whose run shows any sanitizer report is
    `invalid`, whatever it printed and however it exited: the runtimes
    are run with `exitcode=223` (a status no generated program has), and
    stderr is searched for their diagnostics (`runtime error:`,
@@ -503,10 +518,17 @@ them, `sizeof`, integer suffixes).
    build is not used. A reference that fails, times out or crashes is
    also `invalid`. An invalid program is a generator bug, and counts as
    a failure.
-9. It classifies: a compiled or delivered program with an observation
-   that is not permitted is a `disagree`, or an `interp-disagree` if it
-   agrees with the reference and the interpreter's verdict excludes
-   both. A reference outside a conclusive verdict is `interp-disagree`.
+9. It classifies (`difftest.classify` gives the order): a failure
+   recorded at step 2 or 5 is `cut-compile-fail`, `cut-link-fail` or
+   `cut-deliver-fail` unless an earlier step has classified the seed;
+   then a tested program's timeout or death by a signal is a
+   `disagree`; then a compiled or delivered program with an
+   observation that is not permitted is a `disagree`, or an
+   `interp-disagree` if it agrees with the reference and the
+   interpreter's verdict excludes both. A reference outside a
+   conclusive verdict is `interp-disagree`. Otherwise the seed is
+   `interp-inconclusive` (an inconclusive verdict) or `agree`. A corpus
+   file has further rules (*Corpora*).
 
 At the end, `run` prints the counters, writes `summary.json`, and exits 0
 only if there was no failure:
@@ -1032,7 +1054,8 @@ one that stopped early, or returned 0 having run nothing, is not a pass
 and bench tests, end the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
-- the unit tests of `harness_test.py`, each a regression for a way the
+- the unit tests of `harness_test.py` (run by `tests/difftest/quick.sh`
+  only; they cover both harnesses' pieces), each a regression for a way the
   harnesses could pass without testing: empty seed ranges, launch
   failures, the two lean-cc refusals (exit 1 with the message; a crash, a
   timeout or another status after it is broken) and the slice-check
@@ -1062,9 +1085,10 @@ by `tests/run.sh`) check:
   pointers), the fresh budget of every top-level call, and the ABI
   probes;
 - the generators are seed-reproducible, and their output passes the
-  lexical check and, whenever `lean-cc` has the frontend, the real slice
-  check (360 differential programs, 200 ABI pairs); the opt-in function
-  pointers are rejected by both;
+  lexical check (240 differential programs, with single programs for the
+  feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
+  frontend, the real slice check (1,320 differential programs, 200 ABI
+  pairs); the opt-in function pointers are rejected by both;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the
