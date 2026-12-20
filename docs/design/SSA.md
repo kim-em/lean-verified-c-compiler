@@ -332,7 +332,7 @@ measures.
    the extra ones are only wasteful. Pruning unreachable blocks
    first is a later, separate cleanup, not part of this pass.
 5. **Output**: the renamed blocks, with the new parameters, and the
-   unchanged function header (`name`, `sig`, `slots`, `params`).
+   unchanged function header (`name`, `sig`, `slots`, `tables`, `params`).
 
 Why this rather than Cytron et al.'s own algorithm, whose placement
 criterion it reproduces: its correctness proof (section 3.3) is local and

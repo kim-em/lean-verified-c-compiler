@@ -19,7 +19,7 @@ namespace VerifiedCC.Proof.Ssa
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile.Ssa
 open VerifiedCC.Compile (ssa)
 
-/-! ### Slot allocation and parameters depend on the slot declarations only -/
+/-! ### Slot allocation and parameters depend on the slot declarations and the object tables only -/
 
 theorem allocSlots_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {u σ m ss σ' m' bs}
     (ha : AllocSlots f u σ m ss σ' m' bs) (ht : f.tables = g.tables := by rfl) : AllocSlots g u σ m ss σ' m' bs := by

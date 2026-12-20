@@ -369,8 +369,15 @@ of the environment reads them, and the compiled IRs do not keep them.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
-(docs/C-SEMANTICS.md, *External contracts*). -/
-def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
+(docs/C-SEMANTICS.md, *External contracts*). Each block's declared type
+and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
+are the semantics' record of the source's types, which an `asm` block
+does not see, and a startup memory may pick either of two compatible
+declarations' types for an environment object (`InitBlock.objEnv`), so
+a contract reading them could tell equal executions apart. -/
+def envView (m : Mem) : Mem :=
+  { m with extDefs := fun _ => none,
+           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :

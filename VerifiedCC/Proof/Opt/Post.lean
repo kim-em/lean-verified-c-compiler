@@ -14,7 +14,7 @@ The pipeline passes `middleAt o lc`, the middle end's output `middle lc`
 after the passes of `o`'s level, to selection. Every pass of the schedule keeps the
 headers (`Pass.Correct.header`), so `middleAt o lc` is `middle lc` with
 each function `middleFunc f` replaced by `postFunc o lc f`, of the same
-name, signature, slots and parameters (`middleAt_unit`, `postFunc_name`,
+name, signature, slots, object tables and parameters (`middleAt_unit`, `postFunc_name`,
 …). The composition (`Main/Compose.lean`) and the lemmas it uses are
 stated for the units after the passes, `middles os lcs` (unit `u` at
 its own options `os[u]`), through these lemmas, so no proof reads the

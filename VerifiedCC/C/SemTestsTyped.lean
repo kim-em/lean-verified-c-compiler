@@ -119,16 +119,39 @@ theorem sub_q1b : ∃ p' c i qc w q d mb, [SubobjectStep.element 1, .member 3 1]
     d.members[i]? = some mb ∧ mb.bitField = some bfQ :=
   sub_of_bfSubobject_root bfSubobject_q1b
 
+def OQ : ObjType := obj (.mk (.composite 3) {} none)
+
+/-- Bit 0 of byte 4 of `struct Q` is in the bit-field `b`'s leaf, at its
+storage unit's offset. -/
+theorem q_b_leaf : Leaf OQ 8 4 0 [.member 3 1] 4 uintTy {} :=
+  Leaf.bitField (O := OQ) (n := 8) (p := []) (o := 0) (c := 3) (qc := {}) (w := none) (q := {}) (d := qComp)
+    (i := 1) (mb := qB) (bf := bfQ) (j := 4) (k := 0) Sub.self rfl rfl rfl (by decide) (by decide)
+    ⟨rfl, by decide, by decide⟩
+
+/-- Bit 5 of byte 4, past `b`'s three bits, is padding. -/
+theorem q_pad_leaf : Leaf OQ 8 4 5 [] 0 (reprTy {}) {} := by
+  refine Leaf.pad (O := OQ) (n := 8) (p := []) (o := 0) (c := 3) (qc := {}) (w := none) (q := {}) (d := qComp)
+    (j := 4) (k := 5) Sub.self rfl rfl (by decide) (by decide) (by decide) ?_
+  intro mb hmb
+  have : mb = qX ∨ mb = qB := by simpa [qComp] using hmb
+  rcases this with rfl | rfl
+  · rintro ⟨s, hs, -, h⟩
+    rw [show qX.type.ty = intTy.ty from rfl, show OQ.size intTy.ty = some 4 by decide +kernel] at hs
+    cases hs; simp [qX] at h
+  · rintro ⟨-, -, h⟩; simp [bfQ] at h
+
 /-- An element of a flexible array member is a subobject when it fits in
 the block: `f.a[1]` of a 12-byte `struct F` is at offset 8. -/
 theorem sub_f_a1 : Sub OF 12 [.member 2 1, .element 1] 8 intTy {} :=
   Sub.famElem (O := OF) (n := 12) (p := [.member 2 1]) (o := 4) (e := intTy) (qa := {}) (w := none) (q := {})
     (i := 1) (sz := 4)
     (Sub.member (O := OF) (n := 12) (p := []) (o := 0) (c := 2) (qc := {}) (w := none) (q := {}) (d := fComp)
-      (i := 1) (mb := fA) Sub.self rfl rfl rfl) (by decide +kernel) (by decide)
+      (i := 1) (mb := fA) Sub.self rfl rfl rfl) (by decide) (by decide +kernel) (by decide)
 
-/-- A `double _Complex` has the target's complex size, 16 bytes (not
-`layoutSize`'s view), so `cd[1]` is at offset 16. -/
+/-- A `double _Complex` has the target's complex size, 16 bytes, so
+`cd[1]` is at offset 16. On x86-64 `layoutSize`'s twice the real type's
+size is also 16; what `typedSize`'s complex arm decides for every target
+is pinned by `typedSize_of_objSize` (`VerifiedCC/Proof/CStep/Sub.lean`). -/
 theorem typedSize_cdouble : typedSize T cs #[] (.complex .double) = some 16 := by decide +kernel
 
 def cdTy : QualType := .mk (.complex .double) {} none
@@ -148,7 +171,7 @@ theorem sub_scalar {O : ObjType} {n p o t q} (hc : ∀ c, O.type.ty ≠ .composi
   | self => exact ⟨rfl, rfl, rfl, rfl⟩
   | member _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (hc _)
   | elem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
-  | famElem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
+  | famElem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
 
 /-- Every leaf of a scalar object of its own size carries the object's
 qualifiers. -/
@@ -243,10 +266,7 @@ theorem union_v_not_const : ¬ ConstAt OV 4 0 0 ∧ ¬ ConstAt OV 4 2 0 := by
   · have hnot : ¬ memberHasBit OV vD (2 - 0) 0 := by
       rintro ⟨s, hs, -, h2⟩
       rw [show vD.type.ty = charTy.ty from rfl, hsz] at hs
-      cases hs
-      rcases h2 with h2 | ⟨c, d, hc, -⟩
-      · simp [vD] at h2
-      · cases hc
+      cases hs; simp [vD] at h2
     have := h _ _ _ _ (Leaf.unionRepr (O := OV) (n := 4) (j := 2) (k := 0) (d := vComp) (mb := vD)
       hV rfl rfl (by decide) (by decide) (by decide) (by simp [vComp]) hnot)
     cases this
@@ -267,5 +287,21 @@ theorem p_a_not_const : ¬ ConstAt OP 12 0 0 := by
   have := h _ _ _ _ (Leaf.scalar (O := OP) (n := 12) (j := 0) (k := 0) (s := 4) ha
     (by intro c h; cases h) (by intro e l h; cases h) (by decide +kernel) (by decide) (by decide) (by decide))
   cases this
+
+/-! ### An `asm` block's view
+
+The view an `asm` block's contract gets (`Mem.envView`) cannot tell two
+memories apart that differ only in a block's declared type or
+effective-type tags. -/
+
+theorem envView_ty (m : Mem) (b : BlockId) (blk : Block) (ty : DeclTy) (e : Nat → Option (ObjType × Nat × Nat))
+    (h : m.blocks b = some blk) :
+    Mem.envView { m with blocks := fun b' => if b' = b then some { blk with ty, eff := e } else m.blocks b' } =
+      Mem.envView m := by
+  simp only [Mem.envView, Mem.mk.injEq, and_true]
+  funext b'
+  by_cases hb : b' = b
+  · subst hb; simp [h]
+  · simp [hb]
 
 end VerifiedCC.C.SemTestsTyped

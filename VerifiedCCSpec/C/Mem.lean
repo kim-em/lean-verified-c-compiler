@@ -132,33 +132,34 @@ def Block.isObject (blk : Block) : Bool :=
   | .function _ _ => false
 
 /-- Bit `k` of byte `j` of the block is `const` (`C.ConstAt` of its
-declared type); never in storage with no declared type, nor where the
-type is unknown. -/
+declared type), for a byte of the block (a declared type larger than its
+block, as an environment object's can be, says nothing past the block);
+never in storage with no declared type, nor where the type is unknown. -/
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => C.ConstAt O blk.size j k
+  | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k
   | .untyped | .unknown => False
 
 /-- Bit `k` of byte `j` of the block is volatile (`C.VolatileAt` of its
-declared type); never without a declared type. -/
+declared type), for a byte of the block; never without a declared type. -/
 def Block.VolatileAt (blk : Block) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => C.VolatileAt O blk.size j k
+  | .declared O => j < blk.size ∧ C.VolatileAt O blk.size j k
   | .untyped | .unknown => False
 
 /-- Byte `j` of the block lies in an atomic object (`C.AtomicAt` of its
-declared type); never without a declared type. -/
+declared type), for a byte of the block; never without a declared type. -/
 def Block.AtomicAt (blk : Block) (j : Nat) : Prop :=
   match blk.ty with
-  | .declared O => C.AtomicAt O blk.size j
+  | .declared O => j < blk.size ∧ C.AtomicAt O blk.size j
   | .untyped | .unknown => False
 
 /-- Bit `k` of byte `j` of the block lies in the memory location
-designated by `path` (`C.MemLoc` of its declared type); none is known
-without a declared type. -/
+designated by `path` (`C.MemLoc` of its declared type), for a byte of
+the block; none is known without a declared type. -/
 def Block.MemLoc (blk : Block) (path : List LeanCFrontend.Ast.SubobjectStep) (j k : Nat) : Prop :=
   match blk.ty with
-  | .declared O => C.MemLoc O blk.size path j k
+  | .declared O => j < blk.size ∧ C.MemLoc O blk.size path j k
   | .untyped | .unknown => False
 
 /-- The block is a writable object. -/
@@ -339,8 +340,8 @@ def update (m : Mem) (b : BlockId) (blk : Block) : Mem :=
   { m with blocks := fun b' => if b' = b then some blk else m.blocks b' }
 
 /-- Allocate a fresh block of `size` bytes, alignment `align`, declared
-type `ty` (`Block.ty`), with indeterminate contents and no effective
-type; `volatile` is the bytes of its volatile-qualified subobjects
+type `ty` (`Block.ty`), with indeterminate contents and no stored
+effective-type tag (`Block.eff`); `volatile` is the bytes of its volatile-qualified subobjects
 (`Block.volatile`). Every argument is given at each allocation site. -/
 def alloc (m : Mem) (size align : Nat) (ty : DeclTy) (volatile : List (Nat × Nat)) (kind : BlockKind)
     (owner : Owner) (regLike : Bool) : Mem × BlockId :=

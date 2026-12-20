@@ -500,7 +500,7 @@ from `middle lc` to `middleAt o lc`.
 bridge and SSA construction, and no proof of it reads the schedule. The
 headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
-name, signature, slots and parameters (`middleAt_unit`,
+name, signature, slots, object tables and parameters (`middleAt_unit`,
 `postFunc_name`, …; `heads_middles`). From the headers follow the
 symbols and their C-side sizes (`Bridge.symsOf`) and the C side of the
 startup memory's blocks; `FuncSymsUnique` is proved before the passes,

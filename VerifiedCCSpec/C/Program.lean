@@ -764,8 +764,9 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
   dead pointer's fragment is not `.undef`, and reads as `undef`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
-  /-- No byte has an effective type yet (`Block.eff`: representation only,
-  set by no rule). -/
+  /-- No byte holds a stored effective-type tag (`Block.eff`:
+  representation only, set by no rule; a declared object's effective type
+  is its declared type, C17 6.5p6, which `Block.ty` records). -/
   noEff : ∀ b blk, m.blocks b = some blk → blk.eff = fun _ => none
 
 /-- Every address in the units' flattened static initialisers is within

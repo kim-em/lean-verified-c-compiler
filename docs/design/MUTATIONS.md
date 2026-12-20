@@ -7960,7 +7960,7 @@ attributes they give (`ConstAt`, `VolatileAt`, `AtomicAt`), in
 and 4.3). The tests are `VerifiedCC/C/SemTestsTyped.lean`; `typedSize`'s
 complex arm is what makes the initialisation rules' sizes agree with
 `Sub`'s (`typedSize_of_objSize`, `VerifiedCC/Proof/CStep/Sub.lean`): on
-x86-64 the two sizes coincide, so no semantics test can tell them apart.
+x86-64 the two sizes coincide, so no semantics test on that target can tell them apart.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -7972,4 +7972,6 @@ x86-64 the two sizes coincide, so no semantics test can tell them apart.
 | `tb-leaf-union-repr` | C/Layout | Leaf.unionRepr: never | C/SemTestsTyped `union_v_not_const` | not measured |
 | `tb-constat-some` | C/Layout | ConstAt: some leaf, not every one | C/SemTestsTyped `union_v_not_const` | not measured |
 | `tb-volatileat-any` | C/Layout | VolatileAt: every bit with a leaf | C/SemTestsTyped `constAt_x` | not measured |
+| `tb-leaf-pad-none` | C/Layout | Leaf.pad: never | C/SemTestsTyped `q_pad_leaf` | not measured |
+| `tb-envview-ty` | C/Env | Mem.envView: `ty` and `eff` visible to `asm` | C/SemTestsTyped `envView_ty` | not measured |
 | `tb-atomicat-any` | C/Layout | AtomicAt: every byte with a leaf | C/SemTestsTyped `plain_w` | not measured |

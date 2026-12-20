@@ -439,17 +439,26 @@ containing allocation, `n`, rounded down to whole elements, as `famElem`
 admits them. That extent is the object's storage; the bound of pointer
 arithmetic is a separate datum (section 8).
 
-`famElem` admits the elements that fit in the block, which for a flexible
-array member is more defined than 6.7.2.1p18: there the replacement
-array may not make the structure larger than the object, so `struct {
-long n; char a[]; }` in 9 bytes has no `a[0]`, while here it has (GCC's
-layout of the member). Since those elements may lie past the
-structure's size, a structure with a flexible array member covers, as a
-union's member, every byte from its offset on (`HasFam` in
-`memberHasBit`), so a union's representation leaf does not mask their
-qualifiers; and the leaf of a byte past the type's size (`Leaf.tail`)
-is only for a type of no bytes, the reserved byte of section 4.5's
-zero-size VLA, so it does not mask them either.
+`famElem` admits the elements that fit in the block, when the
+incomplete array is the object itself or a member of it. For a flexible
+array member this is more defined than 6.7.2.1p18: there the
+replacement array may not make the structure larger than the object, so
+`struct { long n; char a[]; }` in 9 bytes has an `a[0]` whose address
+may be formed but which may not be accessed, while here it is a stored,
+accessible element (GCC's layout of the member). A structure with a
+flexible array member that is a union's member (6.7.2.1p3 allows it) has
+no elements past its own size: a model choice, since a union's
+representation leaf for a bit past an alternative would otherwise
+compete with the elements' qualifiers at every depth of unions; such a
+union is written through as through its other members. The leaf of a
+byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
+the reserved byte of section 4.5's zero-size VLA. So every bit of the
+type's own bytes has a leaf, and so does every bit of each whole
+flexible element past them; a partial trailing element has none, and no
+attribute holds there. The block-level forms (`Block.ConstAt` and the
+others) hold only for bytes of the block, so a declared type larger than
+its block (an environment object's, sized by a declaration the
+size-premises cannot size) says nothing past it.
 
 The attributes are what holds **of every leaf covering a bit** (the
 same reading as `PadAt`: in a union, a byte of a `const` member is also
