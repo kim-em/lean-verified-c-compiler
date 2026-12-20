@@ -521,7 +521,8 @@ rule*), apart from the character read below:
   1)])`, `profile.vla`) and the atomic builtins (`profile.atomics`), and
   the tests elaborate them with permissive frontend options. For GNU
   `asm` (J.5.10): <a id="c17-148"></a>an operand whose constraint allows
-  memory only (`"m"`, `"=m"`, `"+m"`, `"=mi"`) marks its object too, as
+  memory and no register (`"m"`, `"=m"`, `"+m"`, `"=mi"`, an input
+  `"mi"`) marks its object too, as
   GCC requires such an operand's object to have an address (a `register`
   one is refused), also in a statement expression that is not evaluated
   (`(void)sizeof ({ __asm__ ("" : "=m" (c)); 0; })`, or in an unselected
@@ -4853,7 +4854,7 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* an earlier element's write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`, evaluated early only as the head step) (#812). Since #688 the list-order restriction on the values' evaluations is lifted: the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations, those with a destination (`InitStoreOK`), is the semantics', except that a value with an implicit conversion as if by assignment (`convAtWrite`) is evaluated after every earlier step's write (*The order of an initialiser's writes*), each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (a GNU range temporary; an overridden value, [c17-38](#c17-38); no value is hoisted since lean-c-frontend's decision 56, lean-c-frontend#318). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. A scalar initialiser whose value cannot be stored
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* an earlier element's write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`, evaluated early only as the head step) (#812). Since #688 the list-order restriction on the values' evaluations is lifted: the evaluations are in any order, each value just before its store or earlier, held until its store's turn (`Step.initEarly`, *The order of an initialiser's writes*), so every permutation of the retained values' evaluations, those with a destination (`InitStoreOK`), is the semantics', except that a value with an implicit conversion as if by assignment (`convAtWrite`) is evaluated after every earlier step's write (*The order of an initialiser's writes*), each write between two whole evaluations (a write between two sequence points of a sibling's evaluation is missing, #812; the writes' own places, an implicit zero's included, stay fixed, [c17-57](#c17-57)), except for the fixed-order values listed there (while a store assigning a GNU range temporary is pending, `RangeTemp` disables `Step.initEarly` for the whole pending list, so in `int a[4] = {f(), g(), [2 ... 3] = n};` `f()` is evaluated before `g()`; an overridden value, [c17-38](#c17-38); no value is hoisted since lean-c-frontend's decision 56, lean-c-frontend#318). The writes stay in the frontend's step order, which is list order (6.7.9p19) since lean-c-frontend 63fa194. A scalar initialiser whose value cannot be stored
   (`Mem.Initialise` fails) is undefined (`Step.initUB`; a bit-field's,
   `Step.initBFUB`). A volatile store with no event rule (outside
   `Step.initVolUB`'s cases, such as a complex one) is stuck, as an
@@ -6839,7 +6840,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates the initialisers in any order, each just
   before its store or earlier, held for it (`Step.initEarly`, issue
   #688), as 6.7.9p23 leaves the order of the evaluations unspecified;
-  the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike (a converted value, `convAtWrite`, only as the head step's), each write between whole evaluations ([c17-39](#c17-39), #812); a value that reads the object it initialises (`int a[2] = {1, a[0]};`) may be evaluated before the store it reads (`Step.initEarly`), so it reads `a[0]` indeterminate (`c17-147`), and the intake refuses it (`Slice.selfReadAt?`; since lean-c-frontend's decision 56 the frontend hoists no value). A zero step over
+  the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike (a converted value, `convAtWrite`, only as the head step's; none early while a store assigning a GNU range temporary is pending, `RangeTemp`), each write between whole evaluations ([c17-39](#c17-39), #812); a value that reads the object it initialises (`int a[2] = {1, a[0]};`) may be evaluated before the store it reads (`Step.initEarly`), so it reads `a[0]` indeterminate (`c17-147`), and the intake refuses it (`Slice.selfReadAt?`; since lean-c-frontend's decision 56 the frontend hoists no value). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -12536,7 +12537,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, a plain multi-byte integer load gives `mixed`, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0, or, in an array of scalars, an indeterminate value, `c17-147` for a multi-byte integer element, where a character element picks a byte; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
+| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0 unless another value's write changed it, or, in an array of scalars, an indeterminate value, `c17-147` for a multi-byte integer element, where a character element picks a byte; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
@@ -14950,7 +14951,9 @@ refusal.
   or after it, as GCC 11 at `-O0`
   does; the intake refuses such a read (below,
   tests/intake/reject/init-self-read.c). In an object with a structure
-  or union in it, a read before the subobject's store sees the prefill: the semantics fills the
+  or union in it, a read before the subobject's store sees the prefill, unless another value's
+  write has changed it (in `struct { int x, y; } s = {(s.y = 9, 1), s.y};`
+  the second value may read 9 or, evaluated early, 0; refused): the semantics fills the
   object with zeros before its first step (`Step.initAgg`,
   [c17-11](#c17-11)), so in `struct S { unsigned char a, b; } s = {1, 1 /
   *(&s.b)};` the read of `s.b` gives 0 and the division is undefined in
@@ -14988,7 +14991,7 @@ refusal.
   since the pinned GCC at `-O0` zeroes a large object first and skips
   its explicit stores of 0, so `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order,
-  tests/intake/reject/init-self-write-zero.c, decision 43; a value that reads nothing, an address computation, is accepted;
+  tests/intake/reject/init-self-write-zero.c, decision 43; a value that reads nothing (`Expr.initPure`), an address computation, is accepted, though not one converted to an integer (`unsigned long a[2] = {1UL, (unsigned long)&a[0]};` is refused: the conversion may expose the block);
   after one is stored (any value naming the object that reads nothing,
   `&s.a != 0` too, conservatively), or after a value writes the object,
   a later value naming the object must read nothing too, since a read of
@@ -15045,8 +15048,11 @@ refusal.
   (below), and, since #440 PR 3b, an integer-to-pointer conversion in a
   value beside another value, at a different source byte offset, that
   may read an object or have a side effect (`intToPtrSiblingAt?`; the
-  copies of one range value share an offset and fall to
-  `checkReplicated` instead). Lifting the refusal means the semantics adopting layout order
+  copies of one expression leaf of a range value share an offset, so
+  they do not trigger it against one another and fall to
+  `checkReplicated` instead, while another leaf of the same range can:
+  `[0 ... 1] = {(int *)16, (int *)32}` gets both `slice.range` and
+  `slice.init-order`). Lifting the refusal means the semantics adopting layout order
   (decision 43; docs/COMPLETENESS.md). Zero steps and string steps carry
   no source position. An explicit `{}` (GNU and C23) and a string take
   their initialiser's place in the list, and an implicit zero, for a
@@ -15451,7 +15457,9 @@ refusal.
   the ordinary initialiser's steps, so a scalar expression is one store,
   `[0 ... 0] = n++` included, and `[0 ... 0] = {n, 1}` two). For an automatic object
   the intake accepts the repeated expression stores only when every
-  evaluation gives the same value (`Slice.checkReplicated`, a check
+  defined evaluation gives the same value (it does not show the
+  evaluation defined: `[0 ... 2] = 1 / 0` is accepted, undefined however
+  often it is evaluated; `Slice.checkReplicated`, a check
   separate from the temporary's; a static object's typed initialiser is
   checked recursively, `Slice.checkStaticInit`, and `Slice.checkGlobal`
   checks its flattened values too, so `int *p[2] = {[0 ... 1] = (int

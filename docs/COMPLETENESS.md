@@ -640,7 +640,8 @@ structural comparison of `Ast.Program`).
      whose converted value is evaluated after the store of `1L`, is
      refused too), and before its store an element holds an
      indeterminate value (no prefill for an array of scalars,
-     `Step.initS`; a structure would read the prefill's 0,
+     `Step.initS`, unless another value's write stored it; a structure
+     would read the prefill's 0, unless another value's write changed it,
      `Step.initAgg`, where C17 has an indeterminate, possibly unspecified
      value), whose use the semantics makes undefined where C17 gives an
      unspecified value for a multi-byte integer element (`c17-147`:
@@ -753,7 +754,9 @@ structural comparison of `Ast.Program`).
   automatic object's steps (an expression as a store, a string as a
   string step, `{}` as a zero step; a static object's range is in its
   typed initialiser and flattened data); the intake accepts the repeated expression stores only when
-  every evaluation gives one value (`Slice.checkReplicated`, for an
+  every defined evaluation gives one value (`[0 ... 2] = 1 / 0` is
+  accepted: the check does not show an evaluation defined;
+  `Slice.checkReplicated`, for an
   automatic object; a static one's typed initialiser is checked
   recursively, `Slice.checkStaticInit`, and its flattened values by
   `Slice.checkGlobal`, so `unsigned long p[2] = {[0 ... 1] = (unsigned

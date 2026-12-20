@@ -270,6 +270,8 @@ theorem self_read_rejected : True := by
       "int f(void) { unsigned char a[2] = {1, a[0]}; return a[1]; }",
       "int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
       "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
+      -- A read on the right of an assignment to another local.
+      "int f(void) { int t; int a[2] = {1, t = a[0]}; return a[1] + t; }",
       "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
       "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
       "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
@@ -434,6 +436,8 @@ theorem self_write_stored_accepted : True := by
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- After a write, a value naming the object that reads nothing.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
+      -- A write on the right of an assignment to another local.
+      "int f(void) { int t; int a[2] = {1, t = (a[0] = 9)}; return a[1] + t; }",
       -- Two writes to stored elements in one value: the second is checked
       -- before `dirty` is set.
       "int f(void) { int a[3] = {1, 2, (a[0] = 3, a[1] = 4, 5)}; return a[2]; }",
@@ -2088,6 +2092,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { int *v[2] = { [1] = (int *)16, [0] = 0 }; return v[0] == 0; }" == some ["slice.init-order"]
 #guard ids? "int x; int f(void) { unsigned long v[2] = { [0 ... 1] = (unsigned long)&x }; return v[0] == v[1]; }" == some ["slice.range"]
 #guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
+-- Its null pointer constant and `_Bool` neighbours are accepted
+-- (`.nullToPointer`, `.toBool`: not excluded by `Expr.readsNothing`).
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = 0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(void) { int x; int v[2] = { [0 ... 1] = (_Bool)&x }; return v[0]; }" == some []
+-- Two leaves of one braced range at their own offsets: each cast is
+-- replicated (`checkReplicated`) and the other one's sibling
+-- (`intToPtrSiblingAt?`).
+#guard ids? "int f(void) { struct S { int *p, *q; } a[2] = { [0 ... 1] = {(int *)16, (int *)32} }; return 0; }" ==
+  some ["slice.range", "slice.init-order"]
 #guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
 #guard ids? "int *p[2] = { [1] = (int *)16, [0] = 0 };" == some []
 #guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.init-order"]
