@@ -346,8 +346,8 @@ if [ "$real_slice" -eq 1 ]; then
   # Each call form gets an execution marker (`(dt_mark_a(), dt_apply)(...)`,
   # `= (dt_mark_f(), fpN)(...)`), counted at exit, so a call in an untaken
   # branch on an executed line does not count; the run is bounded, as the
-  # harness's are (10 s): killed, it reports no counts (the destructor
-  # runs only at a normal exit), so a timeout or a signal fails the pin.
+  # harness's are (10 s), and it must end by exit (its own status, often
+  # nonzero, allowed), not by a signal or the timeout.
   cov="$out/fnptr-m5-marks"; mkdir -p "$cov"
   cat > "$cov/mark.c" <<'MARKS'
 #include <stdio.h>
@@ -359,7 +359,12 @@ MARKS
   { echo 'void dt_mark_a(void); void dt_mark_f(void);'
     sed -E '/^int dt_apply\(/!s/\bdt_apply\(/(dt_mark_a(), dt_apply)(/g; s/= (fp[0-9]+)\(/= (dt_mark_f(), \1)(/g' "$out/fnptr-m5.c"; } > "$cov/m5.c"
   if [ "$pin_ok" -eq 1 ] && gcc -O0 -w "$cov/m5.c" "$here/rt.c" "$cov/mark.c" -o "$cov/m5" \
-     && { timeout 10 "$cov/m5" > /dev/null 2> "$cov/m5.err"; true; } \
+     && py -c 'import subprocess, sys
+try:
+    r = subprocess.run([sys.argv[1]], stdout=subprocess.DEVNULL, stderr=open(sys.argv[2], "w"), timeout=10)
+except subprocess.TimeoutExpired:
+    sys.exit(1)
+sys.exit(0 if r.returncode >= 0 else 1)' "$cov/m5" "$cov/m5.err" \
      && grep -qE '^dt_marks [1-9][0-9]* [1-9][0-9]*$' "$cov/m5.err"; then :; else pin_ok=0; fi
   if [ "$pin_ok" -eq 1 ] \
      && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1

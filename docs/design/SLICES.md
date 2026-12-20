@@ -1418,8 +1418,10 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
   structure or union member holding one (`Slice.fnPtrMemberOk`: an
   object type of the slice, so a structure or union can contain a
-  callback or an array of them, and is assigned whole, `*d = *s`, C17
-  6.5.16.1p2, when its layout allows, subject to the other member checks; it
+  callback or an array of them, subject to the other member checks; a
+  structure holding one is assigned whole, `*d = *s` (C17 6.5.16.1p2),
+  under the structure-assignment rule, `Slice.copyOk`, which assigns no
+  union and no structure holding one, callback or not; it
   lifts the function-pointer restriction only, so the member must also
   meet the other member rules, `Slice.memberOk`: not `const`, say, so
   `struct S { const F cb; }` stays refused); a conversion between two
@@ -1433,7 +1435,7 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
   `&` and `*` cancel, so `&*z` of a null `z` is `z`; the model evaluates
   the `*` rather than cancel it, which gives the same value for a pointer,
-  but no step for one holding an indeterminate byte, `mixed`, where C17's
+  but no step for one whose load gives `mixed`, `Mem.Decode.fnIndet`, where C17's
   `(void)&*p` is `(void)p`: docs/C-SEMANTICS.md, c17-155, #839; and
   `&*` of a call, or of a comma or conditional whose value may be one's,
   is refused, `slice.expr`, whatever the pointer type, an object

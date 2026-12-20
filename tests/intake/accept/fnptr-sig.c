@@ -101,7 +101,7 @@ int main(void) {
   r = cpick();
   r = &*(npick = npick + 1, r);
   put((r == dbl) + 10 * npick);
-  put((none() == 0) + ((long (*)(long))none() == 0) + 10 * ((long (*)(long))z == 0) + 100 * ((unop)(long (*)(long))z == r));
+  put((none() == 0) + ((long (*)(long))none() == 0) + 10 * ((long (*)(long))z == 0) + 100 * ((unop)(long (*)(long))z == z) + 1000 * ((unop)(long (*)(long))r == r));
   put(grid[0][1](3) + grid[1][1](3) + rowcall(grid + 1, 0, 4) + rowcall(&grid[0], 0, 9));
   {
     struct one src = { inc }, dst = { dbl };

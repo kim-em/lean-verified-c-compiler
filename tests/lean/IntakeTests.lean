@@ -3176,6 +3176,11 @@ theorem fnptr_slice_types :
 -- `volatile` element is.
 #guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) { volatile := true } none)) {} none])).splitOn "whose element type").length == 1
 #guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)) {} none])).splitOn "whose element type").length > 1
+-- An aligned array typedef (`typedef int A[2] __attribute__((aligned(32)))`)
+-- is not blamed on its `int` element either, and the same array without
+-- the alignment is in the slice.
+#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) { align := 32 } none)) {} none])).splitOn "whose element type").length == 1
+#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none]))).isSome
 
 /-- A conversion between two pointers to functions of the slice is
 admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a

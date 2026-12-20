@@ -680,12 +680,13 @@ def CType.arrShapeOut : CType → Bool
   | _ => false
 
 /-- An array reached through pointers (not into a function type), each
-pointer on the way to it of the slice's qualifiers (`sliceQuals`: not
-`volatile`, no alignment), for `fnSigWhy`'s messages: then the element
-type is what is refused, not a qualifier of a pointer before it
-(`int (*volatile *)[2]`). -/
+pointer on the way to it, and the array itself, of the slice's
+qualifiers (`sliceQuals`: not `volatile`, no alignment), for
+`fnSigWhy`'s messages: then the element type is what is refused, not a
+qualifier of a pointer before it (`int (*volatile *)[2]`) or of the
+array (an aligned array typedef). -/
 def CType.arrHeld : CType → Bool
-  | .pointer (.mk (.array ..) _ _) => true
+  | .pointer (.mk (.array ..) q _) => sliceQuals q
   | .pointer (.mk t q _) => sliceQuals q && CType.arrHeld t
   | .array .. => true
   | _ => false

@@ -671,13 +671,11 @@ message suggests `&fp` when the operand reaches the slice check (under
 `[conv.incompatible-pointer]`, C17 6.5.2.2p2, 6.5.16.1p1, before it
 can) and its outermost conversion, implicit or explicit, is from the
 function pointer
-(`__builtin_memcpy(b, fp, 8)`, `__builtin_memcpy((void *)fp, b, 8)`,
+(`__builtin_memcpy(b, fp, 8)`, tests/intake/reject/fnptr-memcpy.c, `__builtin_memcpy((void *)fp, b, 8)`,
 `__builtin_memcpy(b, (const void *)fp, 8)`); when the function
 pointer's conversion is inside another, as `(void *)fp` as the source
 is, which the frontend converts again to `const void *`, the inner cast
-gets its own J.5.7 message, without the suggestion
-(`fnptr-memcpy.c`;
-a copy of a function pointer object's bytes through `unsigned char`
+gets its own J.5.7 message, without the suggestion (a copy of a function pointer object's bytes through `unsigned char`
 storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`
 refuses it too (the operand's conversion needs an object pointer), so
 the intake refuses it first. F3a also refused a function pointer as a

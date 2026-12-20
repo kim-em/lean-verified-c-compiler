@@ -1287,22 +1287,30 @@ def run(d):
     t("reducer: make_checker gives a +fnptr case under the real slice check an interestingness test",
       callable(difftest.make_checker(os.path.join(cdfr, "meta.json"), d)))
     # ... which consults the configured checker: with a compiler under
-    # test that fails every compile (`false`), one that rejects every
-    # candidate (and records that it ran) makes the test false for the
-    # lexically admitted fnunproto.c.
+    # test that fails every compile (`false`) and no runtime (the
+    # standalone fnunproto.c defines none of rt.o's symbols, so its
+    # reference links), one that accepts every candidate makes the test
+    # true for the lexically admitted fnunproto.c, and one that rejects
+    # every candidate (and records that it ran) makes it false: the
+    # verdict, not a link failure, decides.
+    def fnptr_case(name, script):
+        sh = wfile(name + ".sh", script)
+        os.chmod(sh, 0o755)
+        cd_ = os.path.join(d, "case-fnptr-" + name)
+        os.makedirs(cd_, exist_ok=True)
+        with open(os.path.join(cd_, "meta.json"), "w") as f:
+            json.dump({"config": difftest.Config(["false"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
+                                                 slice_argv=[sh], runtime="none").to_json(),
+                       "result": {"class": "cut-compile-fail"}}, f)
+        return difftest.make_checker(os.path.join(cd_, "meta.json"), d)
     mark = os.path.join(d, "fnptr-checker-ran")
-    rej = wfile("reject-all.sh", "#!/bin/sh\n: > '%s'\nfor a; do f=$a; done\n"
-                "echo \"$f:1:1: error: refused [slice.type]\" >&2\nexit 1\n" % mark)
-    os.chmod(rej, 0o755)
-    cdfx = os.path.join(d, "case-fnptr-reject")
-    os.makedirs(cdfx, exist_ok=True)
-    with open(os.path.join(cdfx, "meta.json"), "w") as f:
-        json.dump({"config": difftest.Config(["false"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
-                                             slice_argv=[rej]).to_json(),
-                   "result": {"class": "cut-compile-fail"}}, f)
-    chkx = difftest.make_checker(os.path.join(cdfx, "meta.json"), d)
-    t("reducer: a +fnptr case's interestingness test is false for a candidate its configured slice check rejects",
-      chkx(os.path.join(d, "fnunproto.c")) is False and os.path.exists(mark))
+    chka = fnptr_case("accept", "#!/bin/sh\nexit 0\n")
+    chkx = fnptr_case("reject", "#!/bin/sh\n: > '%s'\nfor a; do f=$a; done\n"
+                      "echo \"$f:1:1: error: refused [slice.type]\" >&2\nexit 1\n" % mark)
+    t("reducer: a +fnptr case's interestingness test follows its configured slice check: true when it accepts, "
+      "false when it rejects",
+      chka(os.path.join(d, "fnunproto.c")) is True
+      and chkx(os.path.join(d, "fnunproto.c")) is False and os.path.exists(mark))
     def reduce_status(case):
         e = io.StringIO()
         with contextlib.redirect_stderr(e):
