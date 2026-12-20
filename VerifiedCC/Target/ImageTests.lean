@@ -884,6 +884,24 @@ theorem model_piece_align : True := by
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
   trivial
 
+/-- The checker's model (`modelFast`, as the driver runs it) of the image
+of `alignFile` with `aux` at `a0`, of the unit `auxLabelled`: its link's
+table, and the address its entry's label resolves to. -/
+def modelVols (a0 : Nat) : Option (List (Label × VolAcc) × Option Int64) :=
+  let f := alignFile 0x403010
+  match modelFast { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with value := a0 } else s }
+      alignRaw [auxLabelled] [] envRetL with
+  | .ok (_, L) => some (L.vols, L.addr ".Lvaux_0_v0v0")
+  | .error _ => none
+
+/-- The table survives the whole model, and its entry's label follows the
+code where the image puts it (`aux`, so the read, at `0x401020` or
+`0x401040`). -/
+theorem model_vols : True := by
+  run_tac expectEq (modelVols 0x401020) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401020)))
+  run_tac expectEq (modelVols 0x401040) (some ([(".Lvaux_0_v0v0", ⟨false, 8⟩)], some (Int64.ofNat 0x401040)))
+  trivial
+
 /-- `model` with `aux` of visibility `v` in the image and the units
 `us`: `.ok` with the problems it reports beside the model it builds, or
 `.error` with those that stop it. -/

@@ -381,9 +381,10 @@ width. -/
   [(".Lvu1_4_v0v0", ⟨false, 2⟩), (".Lvu1_4_v0v1", ⟨true, 1⟩), (".Lvu1_4_v0v2", ⟨false, 8⟩),
     (".Lvu1_4_v0v3", ⟨true, 2⟩), (".Lvu1_4_v0v4", ⟨false, 4⟩)]
 
-/-- Volatile accesses between ordinary instructions and in a second
-block (labelled 7): an entry's label numbers the access's position in its
-block, ordinary instructions included, under its block's label. -/
+/-- Volatile accesses between ordinary instructions and in later blocks
+(labelled 7, then 3, so code order is not label order): an entry's label
+numbers the access's position in its block, ordinary instructions
+included, under its block's label, and the table is in code order. -/
 def volMix : Mx.Func where
   name := { name := "volmix" }
   sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
@@ -397,16 +398,19 @@ def volMix : Mx.Func where
             .vstore .b16 { base := .reg (Tests.v 0), disp := 2 } (.reg (Tests.v 3))],
           term := .jmp { target := 7, args := [] } }),
     (7, { params := [], body := [.vload .b8 (Tests.v 4) { base := .reg (Tests.v 0) }],
-          term := .ret (some (.b64, Tests.v 4)) })]
+          term := .jmp { target := 3, args := [] } }),
+    (3, { params := [], body := [.vload .b16 (Tests.v 5) { base := .reg (Tests.v 0) }],
+          term := .ret (some (.b64, Tests.v 5)) })]
 
 def volMixUnit : Mx.Unit := { unit1 with globals := [], decls := [], funcs := [volMix] }
 
 #guard (match emit opts1 volMixUnit spillAll with | .ok obj => obj.vols | .error _ => []) ==
-  [(".Lvu1_0_v0v1", ⟨false, 4⟩), (".Lvu1_0_v0v3", ⟨true, 2⟩), (".Lvu1_0_v7v0", ⟨false, 1⟩)]
+  [(".Lvu1_0_v0v1", ⟨false, 4⟩), (".Lvu1_0_v0v3", ⟨true, 2⟩), (".Lvu1_0_v7v0", ⟨false, 1⟩),
+    (".Lvu1_0_v3v0", ⟨false, 2⟩)]
 
 /- Each label is just before its access instruction in the printed code. -/
 #guard [".Lvu1_0_v0v1:\n\tmovl (%rcx), %eax", ".Lvu1_0_v0v3:\n\tmovw %ax, (%rcx)",
-    ".Lvu1_0_v7v0:\n\tmovzbl (%rcx), %eax"].all fun t =>
+    ".Lvu1_0_v7v0:\n\tmovzbl (%rcx), %eax", ".Lvu1_0_v3v0:\n\tmovzwl (%rcx), %eax"].all fun t =>
   ((printed opts1 volMixUnit spillAll).splitOn t).length == 2
 
 /-- The golden of `regsUnit` under `regsAl`: callee-saved registers saved and restored. -/

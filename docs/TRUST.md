@@ -336,9 +336,11 @@ accesses: the link keeps only entries at an instruction of the unit that
 are no symbol of it (`Link.Component.ownVols`), so an entry at an absent
 label is dropped, but a wrong entry at one of its instructions, or a
 missing one, reaches `Linked.vols`. No theorem's event relation
-reads that metadata today: which machine accesses are volatile events is
-decided by the accesses a step makes (`Open.memLabel`) and the volatile
-ranges, which come from the source (`Open.volRangesOf`), not from the
+reads that metadata today: a step's machine accesses are recorded by
+`Open.memLabel`, `Abi.AccsMatch` matches them against the source's block
+of events, and the volatile ranges (`Open.volRangesOf`, of the source's
+objects at the linked image's addresses) decide only whether an access
+that matches no event may be skipped; none of these consults the
 table.
 
 **Known weakness of the statements** (PR #96's second review; a

@@ -747,7 +747,8 @@ the target of its simulation).
   `SCtx.instrAt`'s code for the instruction's block position, which
   every body proof runs through `SCtx.bodyFrom`), and the unit's table
   of volatile accesses (`Obj.vols`) lists that label with the access's
-  kind and width: the table is built from every access (`unitVols`,
+  kind and width: the table has one entry per `Mx.vload` and `Mx.vstore`,
+  at its volatile read or final write, in code order (`unitVols`,
   `emit_vols_eq`), and each entry labels its access instruction
   (`emit_vols`).
   `Proof/Emit/OpenAccess.lean` (one access per load or store directive,

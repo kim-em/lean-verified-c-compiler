@@ -7945,7 +7945,8 @@ exchange is one step too, with one event that carries the value read and
 the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
 operation is one indivisible access (7.17.7.3), which GCC emits, for an
 inline exchange of a type such as `_Atomic int`, as one locked `xchg`
-(a wider one, a `long double` say, it calls `__atomic_exchange_16` for), so no other event can come between its read and its
+(a 16-byte one, a `long double` say, it calls `__atomic_exchange_16` for,
+and a wider one the generic `__atomic_exchange`), so no other event can come between its read and its
 write. This is the form the pinned frontend gives
 `__atomic_test_and_set` through a `void *` (`tas_void_steps`; through
 `&x` on a non-volatile object it is the plain exchange,

@@ -1431,7 +1431,8 @@ from `Obj.vols` by `CUnit.unitOfObj`) into the components it places,
 but does not validate its entries, so a passing check says nothing about
 a table. The compiler labels each volatile access just before its access
 instruction (`Seq.volLabel`, `SCtx.instrAt`) and builds the table from
-every access of every block in code order, with its kind and width
+every `Mx.vload` and `Mx.vstore` of every block, in code order (one entry
+each, at its volatile read or final write), with its kind and width
 (`Emit.unitVols`; `emit_vols_eq`: an emitted object's table is it);
 `emit_vols` proves that every entry present labels such an instruction.
 
@@ -1492,8 +1493,9 @@ accs` event is matched to a block of the source's events, in order:
   of the bytes written, only with the tag set (`xchg`): GCC lowers an
   inline store to a `volatile _Atomic int` to `xchg` when its order is
   sequentially consistent or not a compile-time constant (with a constant
-  relaxed or release order it emits a plain `mov`; a type too wide for an
-  inline access goes to `__atomic_store_16`);
+  relaxed or release order it emits a plain `mov`; a 16-byte type, a
+  `long double` say, goes to `__atomic_store_16`, and a wider one to the
+  generic `__atomic_store`);
 - an access that performs no event matches when it touches no range of
   `Ctx.volRanges` (`skip`);
 - an access that performs no event and touches a range ends the block
@@ -1546,12 +1548,17 @@ lowering emits no volatile access, so the tables of objects compiled
 from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
 nonempty one, as the emission tests' does), and the lowering lowers no
 global object with a volatile part (`Lower.global`; the intake's
-`Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
-boundary relation has no volatile range (`NoVol`), and every access is
-`skip`ped.
+`Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
+compiled from C the boundary relation has no volatile range (the
+emission theorem's `IfaceMx.noVol`: `Open.volRangesOf` is empty), and
+every ordinary access is `skip`ped. (The backend simulation itself
+matches a volatile event of a hand-built `Mx` unit's `vload` or `vstore`
+with empty ranges.)
 
 Tests: `Target/OpenVolTests.lean`, with mutations in
-docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
+docs/design/MUTATIONS.md (*The switch to machine events (decision 50, PR
+C2c)* for the current matching; the table of *Milestone 4, volatile,
+part (b)*, with `m4vb-vol-entry`, is historical).
 
 ## Known gaps
 

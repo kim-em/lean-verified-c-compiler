@@ -275,9 +275,11 @@ them (`Mx.Unit.lines`), each function's items get their `.loc` rows
 (`funcLines`) and the program its file table (`lineFiles`). -/
 
 /-- The positions of the directives of function `fi`'s code
-(`emitFunc`), one each, in order: an instruction of a block's body has
-its `Mx` instruction's position (`Mx.Func.pos`), a terminator's code
-has the terminator's, and the rest (the entry labels, the prologue, the
+(`emitFunc`), one each, in order: every directive of the code of an
+instruction of a block's body has its `Mx` instruction's position
+(`Mx.Func.pos`; a volatile access's label, `SCtx.instrAt`, is one of
+them and takes a slot, though `locate` emits no `.loc` for a label), a
+terminator's code has the terminator's, and the rest (the entry labels, the prologue, the
 jump to the entry block, the block labels, the trampolines, the end
 label) has none, for a function whose blocks have distinct labels (as
 a well-formed one's do). A function whose table is not the shape of its

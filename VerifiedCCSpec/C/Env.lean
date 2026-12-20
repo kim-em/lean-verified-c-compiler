@@ -157,7 +157,9 @@ inductive Event where
   5.1.2.3p6): one indivisible access to the object at address `addr`,
   which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
   event, not a read and a write, since no other access can come between
-  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
+  the two (for an inline exchange of a type such as `_Atomic int`, GCC
+  emits one locked `xchg`; a 16-byte one it calls
+  `__atomic_exchange_16` for, a wider one `__atomic_exchange`; `Step.atomicVol`,
   `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
   has no case for it yet: the intake refuses every atomic operation. -/
   | volRMW (addr : Nat) (old new : AbiVal)
