@@ -2693,9 +2693,10 @@ it to be closed.
    refused for every element type, `Slice.rowsOnPath`, `slice.init`),
    pointers to floating types, qualified floating types, the run-time
    floating builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; `<math.h>`'s
-   `fabs` and `sqrt` are ordinary external calls), floating trailing
-   arguments of a variadic call (`Slice.checkVaArgs`; a `double` one is
-   admitted since #868, section 8), and, in a unit
+   `fabs` and `sqrt` are ordinary external calls), at S3b floating
+   trailing arguments of a variadic call (`Slice.checkVaArgs`; since
+   #868 a `double` one, a promoted `float` included, is admitted, section
+   8), and, in a unit
    the frontend elaborates, a file-scope `#pragma STDC FENV_ACCESS` (C17
    7.6.1; `slice.fenv`) and any `#pragma` in a function body
    (`slice.pragma`, as `<math.h>`'s `FENV_ROUND FE_DYNAMIC`). A

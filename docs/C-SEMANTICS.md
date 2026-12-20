@@ -6774,9 +6774,11 @@ arguments asks nothing of them (`ArgsOK.extra`, through `ExtTypeOK`),
 `noAbiTy` is asked of the result only and `VarAggs` of structures and
 unions only, the argument's ABI value is `ToAbi.f64`'s (`.sse 64`, as
 for a named `double`), and a contract's precondition sees it as
-`ArgView.f64` (`Mem.argView`). The specification gives the `printf`
-family no contract of its own (`EnvSpec.contract` defaults to
-`Contract.any`); where an `EnvSpec`'s contract's precondition fails for a
+`ArgView.f64` (`Mem.argView`). The specification gives plain `printf`,
+`fprintf` and `snprintf` no format contract of its own (`EnvSpec.contract`
+defaults to `Contract.any`; the fortified checking functions have an
+opt-in contract shape, `Contract.chk`, in *Object sizes, overflow predicates and the checking
+functions*); where an `EnvSpec`'s contract's precondition fails for a
 `double`, at a placement that the call's exposure and sharing may choose,
 the otherwise eligible call is undefined there (`Step.callPreUB`), not
 stuck.
