@@ -56,7 +56,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | V8 | Where the dynamic discipline is checked | a proved checker on `Cfg`, `Cfg.DynOk` (section 4.3), run by `Compile.checkLinearised` after unreachable blocks are pruned: one allocation site per dynamic slot, direct slot operands only while the slot is live, frees last-in first-out, the function entered with none live, and an `alloca` only where none is live. Lowering of accepted units passes it (totality): the intake checks the source facts it rests on (the slice's VLA structure check, section 3.1), since the totality domain has no frontend `WellTyped` premise. `Mx`'s semantics tracks the same dynamic stack, and a `release` whose operand is not a live mark, or that would cross a live `alloca` block, is undefined there |
 | V9 | Allocation sequence | lvcc's own, in the shape of its prologue's `grow`: under the default policy, the request rounded up to 16 and the outgoing-argument area added (under `-fstack-clash-protection`, whole pages by S2b's shared calculation, V11), then steps of at most 4096 bytes, **each followed by a probe at the new `%rsp`**, the last one included; no wrapping test and no `ud2` (section 5.3). The block is **above** the outgoing-argument area at the new `%rsp`. The companion's `Frame.dynAlloc` is not used: its last partial step is not probed and its wrapping test traps where the source may be defined (section 5.3) |
 | V10 | Alignment | 16 for every admitted dynamic block: `vlaAlign al = max al 16`, and the intake's alignment check for a VLA is `checkAlign`'s `align ≤ 16` branch (`QualType.object?` does not recognise a VLA type), so `al ≤ 16`; `allocaAlign` is 16. With `%rsp` 16-aligned and every step a multiple of 16, the sequence needs no mask. An alignment above 16 needs a masking step and its proof, outside this slice |
-| V11 | Zero bytes | the block of a request of `n` bytes has `vlaBytes n = max n 1` bytes (`vla_alloc_empty_ok`, `alloca_zero_unique`); under the default policy the object reservation is that rounded up to 16 (16 bytes for `alloca(0)`), and the stack pointer moves by that plus `O` (144 bytes in a function with `O = 128`; under `-fstack-clash-protection` the reservation is whole pages, 4096 bytes there, with the base at `old sp - 3968`, by S2b's shared calculation, HARDENING.md §5, S2b), so the block's base is distinct from every other live dynamic block's |
+| V11 | Zero bytes | the block of a request of `n` bytes has `vlaBytes n = max n 1` bytes (`vla_alloc_empty_ok`, `alloca_zero_unique`); under the default policy the object reservation is that rounded up to 16 (16 bytes for `alloca(0)`), and the stack pointer moves by that plus `O` (under `-fstack-clash-protection` the reservation is whole pages, by S2b's shared calculation, HARDENING.md §5, S2b; sketch: PRs 4a and S2b fix the exact byte counts), so the block's base is distinct from every other live dynamic block's |
 | V12 | Stack-bound certificate | **not in this slice now** (coordinator). Its design PR (PR 8) states it in a separate `VerifiedCCSpec/StackBound.lean`; any change to the fault disjunct of `RefinesAt` is `VerifiedCCSpec/Correctness.lean` text and goes to the coordinator for Kim's ledger before it is written |
 
 No PR of this slice changes the text of `VerifiedCCSpec/Correctness.lean`.
@@ -531,7 +531,7 @@ AST-only fixture, and the driver's `-fpermissive` refusal is named
   is separate from `--check-image`'s, refuses the flag with its own
   diagnostic, pinned; a `<alloca.h>` `alloca(1)`, which expands to the
   explicit builtin, is admitted under both settings, beside a
-  macro-free matching declaration that gets the gate diagnostic; where the gate and `slice.vla-alloca` both apply, `extern void *alloca(unsigned long); int a[n]; use(alloca(8));` under `-fno-builtin-alloca`, the slice diagnostic is reported, as `frontendSlice` completes before the driver gates run, pinned on the source and replay paths), unless the frontend gains a setting that keeps the
+  macro-free matching declaration that gets the gate diagnostic; where the gate and `slice.vla-alloca` both apply, both refuse the unit; sketch: PR 7c fixes the exact fixture, including which diagnostic is reported, on the source and replay paths), unless the frontend gains a setting that keeps the
   ordinary call, which the driver then passes. The refusal is a driver
   gate re-checked on replay from the effective setting (`noBuiltinAlloca`,
   computed from the parsed `Codegen.noBuiltin` and `noBuiltinFns`, so
@@ -1259,18 +1259,17 @@ The steps:
   only at the boundary `B = p`; `Abi.ArgsInAt` reads below
   `Open.bound = p`, so the proof shows, per slot, that the value bytes of every
   passed stack argument end by `p`, `B + 8j + width(j) ≤ p` for the
-  `j`-th, which with slot padding is not a sum of widths: three
-  stack-passed `char` arguments with `B = p - 16` have widths summing to
-  three, but the third starts at `p` and is unreadable, a fixture of
-  its own), and an
+  `j`-th, which with slot padding is not a sum of widths; sketch: PR 4b fixes
+  the exact fixture, stack-passed `char` arguments whose widths fit
+  below `p` while a later slot starts at `p`), and an
   explicit pointer argument may let it read a live VLA. Fixtures (PR
   4b): a callback entered at `B = p` with register arguments only, a
   negative control at `B = p` with a seventh INTEGER argument (which
   matches the machine event as `.unread` but which `Cfg.Flat.ofAbiList`
   cannot bind, so the abstract outcome is `EnvWrong` before the
-  callback body runs, asserted), and a deeper entry (`B = p -
-  32`) with distinct words at `B` and `p`, asserting the actual seventh
-  argument.
+  callback body runs, asserted), and a deeper entry with distinct
+  words at `B` and `p`, asserting the actual seventh argument (sketch:
+  PR 4b fixes the exact fixtures).
 * `FrameLayout.WF` (`Bridge/Layout.lean`) gains the outgoing area.
   The flat layout sees a `Cfg.Func` and its size and slot offsets only,
   not the selected `Mx` function, its homes or emission's policy, and
@@ -1288,10 +1287,9 @@ The steps:
   header size `h`, 8, 16 or 24), and is disjoint from every static
   slot; the slot bound uses the same effective header size (today's
   `d.size + 8 ≤ off` becomes `d.size + h ≤ off`, so no static slot can
-  occupy a dynamic frame's saved-`%rbp` word or the canary; pinned: a
-  dynamic leaf with `O = 0`, `frame.size = 32` and an eight-byte slot at
-  `off = 16`, rejected, and a control with the slot immediately below
-  the header, at `off = 24`, accepted); disjointness from every code-generator home (spills, saves,
+  occupy a dynamic frame's saved-`%rbp` word or the canary; sketch:
+  PR 4a fixes the exact fixture, a slot on the saved-`%rbp` word
+  rejected and one immediately below the header accepted); disjointness from every code-generator home (spills, saves,
   edge buffers) is the concrete frame theorem's, emission's side, where
   the emitted layout's outgoing area is its bottom part below the edge
   buffers (the bound the current proof uses,
@@ -1320,8 +1318,8 @@ The steps:
   `Slice.checkVaArgs` and `Typed.callArity` at source level and checked
   by emission's `callArgsOk` (C17 6.5.2.2p7: `extern void g(int, ...)`
   has one named parameter), which the proof names as premises wherever
-  it uses call capacity: a hand-built call with 23
-  INTEGER arguments needs 136 bytes; the 22/23 boundary is pinned), since with `O = 0` a one-byte VLA's
+  it uses call capacity; sketch: PR 4a fixes the exact fixture at the
+  arity boundary where the stack arguments exceed the area), since with `O = 0` a one-byte VLA's
   base would be the new `sp` and the environment's unlisted `[sp, sp +
   128)` could change it. The emitted layout discharges this. Negative
   layout tests: `size = O = 128` with the return word inside the area,
@@ -1573,10 +1571,9 @@ always, as the frame pointer.
   the assembled instruction boundaries) while more than 4096 bytes
   remain, `sub $4096, %rsp`
   and the probe `cmp byte [rsp], 0`, then the remaining count in the
-  scratch decremented by 4096 (an exactly fitting 8208-byte
-  reservation is two full-page steps and a 16-byte one: `%rdx` is 16
-  after the loop and the final `sub %rdx, %rsp` leaves it 16; the
-  fixture checks completion through `%rsp` and the final probe); the loop's
+  scratch decremented by 4096 (sketch: PR 6a fixes the exact fixture: a reservation of whole
+  pages plus a tail, completion checked through `%rsp` and the final
+  probe); the loop's
   labels are fresh per allocation site (indexed by the instruction's
   position in its block, since today's emitter emits the body by
   `flatMap c.instr` with no index; two allocation sites in one `Mx`
@@ -2050,6 +2047,12 @@ current `sp`, section 5.1). C17 6.2.4p7 is the lifetime boundary
 these changes implement.
 
 ## 10. The PRs
+
+Fixtures marked "sketch: PR N fixes the exact fixture" give a test's
+intent; the owning PR fixes its exact values (register contents, byte
+counts, which of several refusing diagnostics is reported). The rules
+they test (the `FrameLayout.WF` bounds, probe coverage, the refusal
+set) and the ownership of each piece are exact.
 
 Each is about a day's review or less. Every trusted PR and repin below
 updates, in itself, the golden files under `tests/statement-deps/` of
