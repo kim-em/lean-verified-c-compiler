@@ -13,18 +13,16 @@ holds in every environment `E'` with the same contracts of the external
 functions and `asm` blocks and the same image area, whose top-level
 caller's contract (`EnvSpec.topLevel`) permits no more than `E`'s.
 
-The semantics reads `topLevel` in one place: `ContractOK` at the empty
-stack, the environment's responses while nothing is pending. So:
+The C open semantics (`Step`, `openLTS`) reads `topLevel` in one place:
+`ContractOK` at the empty stack, the environment's responses while
+nothing is pending. So:
 
 * `step_of_tl`: a step in `E'` is a step in `E`, or a step to
-  `.envWrong` (`Step.envBad`), which has no step. At the empty stack,
-  `E'`'s `ContractOK` gives `E`'s, so every rule that asks for it
-  transfers. `Step.envBad` is the one rule that can read it negated
-  (`EnvViolation`): narrowing `topLevel` can add `envBad` steps where
-  `EnvViolation`'s other conditions hold, the response's operations
-  being admissible among them (a response whose operations disagree with
-  memory has no step in either environment), and the lemma does not ask
-  which `envBad` steps `E` has;
+  `.envWrong`, which has no step. At the empty stack, `E'`'s
+  `ContractOK` gives `E`'s, so every rule that asks for it transfers.
+  `Step.envBad` is the one rule that reads it negated (`EnvViolation`),
+  so the only steps of `E'` that `E` may lack are `envBad` steps, to
+  `.envWrong`; the lemma does not ask which `envBad` steps `E` has;
 * `step_tl_of_ne`: a step in `E` from a state that is no waiting state
   with the empty stack is a step in `E'`: there the two `ContractOK`s
   agree. A waiting state with the empty stack is final (`openLTS`), so
