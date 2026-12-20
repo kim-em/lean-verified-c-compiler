@@ -21,7 +21,9 @@ together, following the shapes `Lower.stmt` gives each statement:
 * the nodes a statement adds around its parts (the `seq`, `ite`, `loop`
   and `block` of an `if` or a loop, the `switch`) have the statement's
   position: its expression's (the condition, for a `for` its condition,
-  else its step);
+  else its step); the block the frontend wraps a `for` with a first
+  clause in (its scope, C17 6.8.5p5) and a block's statement-list spine
+  have the enclosing position;
 * a statement with no expression (`break`, `continue`, `goto`, a bare
   `return`, `;`, a block, a label) has the position of the nearest
   enclosing statement that has one, or the definition's `d` (until D1b4);

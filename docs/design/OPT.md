@@ -1737,7 +1737,7 @@ removed to pay for it without a measurement.
   terminator (`VerifiedCC/IR/Pos.lean`; no semantics reads it). A pass
   keeps the positions in step with its code, by label and index: a kept
   instruction or terminator keeps its position, an added one takes the
-  position of the instruction it replaces or derives from (or none, for
+  position of the instruction or terminator it replaces or derives from (or none, for
   code no source construct gives), a removed one takes its position with
   it, reordered instructions take theirs with them, an added block has
   its own entry or none, and a deleted block loses its entry. So a pass
@@ -1746,8 +1746,8 @@ removed to pay for it without a measurement.
   (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
   `VerifiedCC/Compile/PosTests.lean` checks it on the schedule's result
   over the intake's accepted programs that have no preprocessing
-  directive,
-  and that the output does not change with the positions erased.
+  directive, and that the printed assembly does not change with the
+  positions erased or scrambled.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.

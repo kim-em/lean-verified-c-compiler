@@ -52,7 +52,7 @@ at the bare return's position (both #896).
 **The rule for passes.** A pass that rebuilds a function keeps `pos` in
 step with its code, by label and index: a kept instruction or
 terminator keeps its position; an instruction it adds takes the
-position of the instruction it derives from, or none for code no source
+position of the instruction or terminator it derives from, or none for code no source
 construct gives (a parallel move); one it removes takes its position
 with it; instructions it reorders take theirs with them; a block it adds
 has its own entry or none, and a block it deletes loses its entry.
@@ -65,7 +65,8 @@ namespace VerifiedCC.IR
 /-- A presumed source position (C17 6.10.4: after `#line`): the file
 name, copied verbatim from the frontend's `SrcPos.file` (after the
 frontend has interpreted the directive's string literal), and the line. No column: the
-line rows D1b2 plans write none (D1b3 refuses `-gcolumn-info`), though
+line rows D1b2 plans write none (D1b3 refuses `-gcolumn-info` at a
+positive debug level), though
 DWARF's line program has a column. Neither is checked here; what the
 line table accepts is D1b2's. -/
 structure LinePos where
