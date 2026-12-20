@@ -409,8 +409,9 @@ Fib, hanoi and rgb prove it from the call inventory of their derivations.
 
 **The corollary's proof keeps today's route.** `Main.compile_safe` holds
 for every environment `E` whose image area covers the footprint, so it
-takes the world's environment unchanged. Its premise (`SafeAt`) is the
-source safe from every `ImageStart` state; it returns a source witness
+takes the world's environment unchanged. Its premise, inside `SafeAt`,
+is `∀ c₀, ImageStart … c₀ → Safe … c₀`: the source safe from every
+`ImageStart` state; it returns a source witness
 and a matching behaviour, and the tracker proof then applies the fact
 to that behaviour (`image_outcome`, `TrackerTheorems/Top/Program.lean`). A state
 reached by `ImageStart` is not an `openInit` state in general: its memory
@@ -467,21 +468,17 @@ rule 1). Two consequences the proofs keep:
 
 - An unsolicited assembly response at a pending library call (an
   `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
-  when `AsmViolation` holds, as for `.asmStep []`, which
-  `TrackerTheorems/Logic/Putchar.lean` already handles; with no block
-  pending, its operations are first judged as the environment's
-  (`Mem.EnvOps`, `Mem.EnvBadOps`), so not every such response steps.
-  Sketch: the implementing PR fixes the exact fixtures; the rules they
-  test are `AsmViolation`'s order (operations judged as the
-  environment's before the missing block is blamed) and its output
-  guard. No `AbiMatch` constructor
+  when `AsmViolation` (`VerifiedCCSpec/C/Step.lean`) decides so, as for
+  `.asmStep []`, which `TrackerTheorems/Logic/Putchar.lean` already
+  handles; not every such response steps. Sketch: the implementing PR
+  fixes the exact fixtures against that definition. No `AbiMatch`
+  constructor
   matches such a response, so it never
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
   the fault arm.
-- A response with no source step (`EnvViolation` false, for an
-  assembly event `AsmViolation` false too, no ordinary step and no
-  `Step.envPlaceUB`) is impossible rather than `envBad`, so the source cannot pick a
+- A response with no source step (as `Step` in
+  `VerifiedCCSpec/C/Step.lean` decides) is impossible rather than `envBad`, so the source cannot pick a
   response that says nothing about the machine's values. It ends no
   guarantee: the matching relation still has to cover the machine run
   there.
@@ -645,7 +642,8 @@ The negative fixtures carry one too. The new fields are:
     apart from the world, and the page compares both (below). `--check`
     compares each present input's digest or literal, and requires an
     absent stdin to be `none` in the world. An empty `stdin` file is
-    present, with the empty digest, and is `some []`. Its tests cover args
+    present, with the SHA-256 of the empty byte string as its digest,
+    and is `some []`. Its tests cover args
     only (strrev), stdin only (wc), both, neither (with `int main(int,
     char **)`, so the world is still generated), and absent against
     present-empty `args` in both directions.
@@ -877,25 +875,12 @@ The rules every contract follows:
      follows `C.EnvViolation` (and, for assembly events,
      `C.AsmViolation`) exactly, event by event ("rule 1's order"); this
      is a labelled sketch, and the exact conditions are settled by PRs 3
-     and 4 under their own review. Sketch: the implementing PRs fix the
-     exact fixtures; the rules they test are `C.EnvViolation`'s and
-     `C.AsmViolation`'s arms per event kind, the memory each condition
-     is judged in, the order of the operations and the quantifier over
-     placements; the shape guards (`RetShape` on the `.extRet` arms of
-     `EnvViolation` and `EnvRespOK`, `CallInShape` for `.callIn`, and
-     `AsmViolation`'s unread-output guard for `.asmRet`); and the
-     verdict classes:
-     - a breach (`.envWrong`), with the event's shape guard met:
-       `EnvBadOps` establishes one even with no `EnvOps` outcome;
-       otherwise the operations have an outcome and one of that arm's
-       conditions fails (the contract, a pending call for a response,
-       the result or arguments being values of their types, the call
-       in's target, and the witness intervals: `EnvMeets` for a call
-       in, `RetBreach` for a return);
-     - the resource fallback (`Step.envPlaceUB`, to `.wrong`, which
-       `Safe` excludes, section 3.5): its own premises (`ContractOK`,
-       `EnvRespOK`, `EnvPlaceFail`) as well as no `EnvOps` outcome;
-     - no source step: none of the above and no ordinary step.
+     and 4 under their own review. The verdict is decided by
+     `EnvViolation`, `EnvRespOK` and `AsmViolation` in
+     `VerifiedCCSpec/C/Step.lean` (with `Step.envBad`, `Step.envPlaceUB`
+     and the ordinary steps); this note does not restate their arms or
+     guards. Sketch: the implementing PRs fix the exact fixtures against
+     those definitions.
 
      So each
      excluded response is either impossible for glibc under the stated
@@ -1071,8 +1056,8 @@ open" is today. The C theorem quantifies over every startup memory,
 whatever `stdout` holds there, and its contracts treat that value as the
 stream. So the formal executions include ones where `stdout` holds 0, in
 which `fputs(s, 0)` is treated as a write to `stdout`. A real process
-satisfies the premise, so the corollary is about real runs. Section 13,
-Q2 asks about it.
+satisfies the premise, so the corollary is about real runs. Per Q2's
+answer (section 13), each such row states the premise on its page.
 
 ### 4.3 `printf`, with a fixed-format subset
 
@@ -1124,8 +1109,8 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   (`printf("%ld", (int)7)`, a 32-bit argument where the conversion
   needs 64 bits, C17 7.21.6.1p9) admits no
   response: `allowed` is `False`, so rules 6 and 8 and the no-write
-  guarantee hold for it too; a response's step verdict is rule 1's,
-  where a wrong-shaped return (`RetShape`) has no source step. `CallsOK`
+  guarantee hold for it too; a response's step verdict is rule 1's
+  (decided by `EnvViolation`/`EnvRespOK` in Step.lean). `CallsOK`
   excludes such a call from a proved sample. Sketch: the implementing PR
   fixes the exact fixtures; the rule they test is `allowed` on such a
   call directly. Otherwise the
@@ -1413,7 +1398,8 @@ The contracts treat failures in two ways:
   memory: `malloc(0)` returns null (C17 7.22.3p1 lets the
   implementation choose); its non-null result is excluded the same way.
 
-Section 13, Q1 asks about this split.
+Section 13's Q1 answer chose this split, with the written-bytes rule of
+section 5.
 
 ### 4.10 What the contracts cannot see: `CallsOK`
 
@@ -1438,9 +1424,13 @@ does not get:
   included.
 
 These are of three kinds. The argument types and volatile accesses are
-C17 undefined behaviour (7.21.6.1p9, 6.7.3p7, N1570's p6), which a contract that
-accepted them would make defined. The rendering bound is stricter than
-C17 (section 4.3), an obligation the sample theorems take on by rule 1.
+mostly C17 undefined behaviour (7.21.6.1p9, 6.7.3p7, N1570's p6), which a
+contract that accepted them would make defined. Stricter than C17, and
+obligations the sample theorems take on by rule 1, are the rendering
+bound (section 4.3), the refusal of a `memcpy` copying a pointer's
+representation (`memcpy(&q, &p, sizeof p)`, defined by C17 6.2.6.1p4
+and 7.24.2.1p2; section 4.8), and the refusal of a `volatile char *`
+`%s` argument that points at a nonvolatile array.
 The `stdout` and unlisted-call clauses are premises of the world: they
 keep the library's state and the program's library use inside what the
 contracts model. All are proved per program, so the C theorem has a
@@ -2079,11 +2069,10 @@ operations.
 - `StartupOK` of every startup memory, so no initial state is `.wrong`;
 - **entries enter or breach:** every entry `callTop` admits is either a
   `callIn` step of the source (its arguments have the entry's
-  `CallInShape`, from `WorldFits`), or `envBad`: by bad operations (a
-  buffer allocated in `E.imageArea`, `EnvBadOps.allocBad`, the first arm
-  of `EnvViolation.callIn`; the contract cannot see the image area), or
-  by #645 C2a's entry check, when a live announcement, a buffer of its
-  own included, meets the chosen `[lo, top)`. `Leaves` allows both (a
+  `CallInShape`, from `WorldFits`), or `envBad`, as `EnvViolation`'s
+  `.callIn` case in `VerifiedCCSpec/C/Step.lean` decides (a buffer
+  allocated in `E.imageArea` is one such entry; the contract cannot see
+  the image area). `Leaves` allows both (a
   breach before the return). The `argv` caller's entries are classified
   the same way;
 - **a witness entry:** one valid startup, with an empty image area, and
@@ -2273,14 +2262,12 @@ describe it, and that PR records the source it uses.
   is stronger: `CallsOK` requires its source bytes to be integer bytes,
   so its read obligation is discharged through that branch alone, and a
   revealed fragment whose closure would succeed still fails it; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
-  `readClosure` failure. A compliant return whose `RetBreach` is false
-  still steps to `.wrong` when a linked declaration of F is `_Noreturn`
-  (`Step.extRetNoreturnUB`, C17 6.7.4p8), which a compatible type does
-  not rule out, so each lemma takes the absence of such a declaration as
-  a per-symbol premise, as `Logic/Putchar.lean`'s `hnr` does, discharged
-  for each linked row. If a live announcement still meets `[lo, sp)`
-  after the return's operations, `RetBreach` holds and the return is
-  `envBad` instead (section 8.4).
+  `readClosure` failure. A compliant return can still step to `.wrong`
+  when a linked declaration of F is `_Noreturn`, as
+  `Step.extRetNoreturnUB` in `VerifiedCCSpec/C/Step.lean` decides (C17
+  6.7.4p8), which a compatible type does not rule out, so each lemma
+  takes the absence of such a declaration as a per-symbol premise, as
+  `Logic/Putchar.lean`'s `hnr` does, discharged for each linked row.
 - **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is). From
   a state about to call F with the precondition stated in P1–P3's memory
   predicates, it gives a `Reach` step to the continuation. The rule
@@ -2466,7 +2453,8 @@ fib's and hanoi's directories (about 3.6k and 3.1k lines, most of them
 program-specific) as the reference. P1–P3 come first (section 1); P1 and #884 have landed.
 
 1. **This note.** Docs only.
-1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
+
+PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
    8.1): `hostedTop` with the entry's address fixed, with tests that an
    entry at another exported function of the same shape is refused; and
    the call descriptor type, which `Start.call`, `WorldFits` and `Leaves`
