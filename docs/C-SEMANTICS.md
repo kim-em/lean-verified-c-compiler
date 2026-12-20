@@ -10633,15 +10633,19 @@ too (`ArgsOK`).
 of one unit into one zero-initialised definition (6.9.2p2). Two units
 that each have a tentative (or any) definition of the same symbol do not
 link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
-too), so they have no semantics, unless the definitions are common
-symbols, or all but one of them are weak ones resolution drops
-(*Linkage attributes and inline definitions*): the rule is on the
-definitions that survive resolution.
+too), so they have no semantics, with two exceptions applied in order:
+resolution first drops the weak definitions a strong (or common) one
+overrides (*Linkage attributes and inline definitions*), and then
+`Linked.WF.oneDef` counts the surviving common definitions of a name
+as one (*Common symbols*, J.5.11).
 
 **Common symbols** (C17 J.5.11, an extension; GCC's `-fcommon` and
 `common` attribute). A common symbol is a tentative definition the
-frontend marks `GlobalVar.common`: at the pinned frontend, one with the
-`common` attribute (lean-c-frontend `docs/AST.md`, *Objects*; GCC's
+frontend marks `GlobalVar.common`, by the eligibility rules of
+lean-c-frontend `docs/AST.md`, *Objects*: at the pinned frontend, an
+external tentative definition whose last tentative definition carries
+the `common` attribute (so not `int c __attribute__((common)); int
+c;`, nor a `static`, weak, sectioned or thread-local one; GCC's
 `-fcommon` marks every eligible one, which the frontend does not
 elaborate yet). The common definitions of a name in several units are
 one object, as the linker merges them: only the first in link order is
@@ -11391,10 +11395,10 @@ section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
 them, which the semantics does not model.
 
 **`common`**: a tentative definition that the frontend marks
-`GlobalVar.common`, as it does for one with the `common` attribute, is a
-common symbol, which resolution leaves common (it may erase its
-visibility, as any other's) and linking merges (*Common symbols*, under
-*Linking*). The attribute on a definition with an initialiser (`int x
+`GlobalVar.common` (by the rule in *Common symbols*, under *Linking*: the
+attribute must be on the last tentative definition) is a common symbol, which resolution leaves common (it may erase its
+visibility, as any other's) and linking merges. Separately, the
+attribute on a definition with an initialiser (`int x
 __attribute__((common)) = 1;`) makes no common symbol (GCC emits an
 ordinary definition); the frontend records `common = false`, and it is
 an ordinary definition. The AST records which tentative definitions are
