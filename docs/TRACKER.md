@@ -922,32 +922,38 @@ program has:
   stream, not what reaches the file, which a later write error may
   lose); the premises of the contracts (`VerifiedCCSpec/C/Libc.lean`)
   are: `stdout` is open and of byte or no orientation, as at startup;
-  its buffer is not memory the operations model, so not a unit's array
-  (or one the environment announced) that the library uses after
-  `setvbuf(stdout, buf, …)` or `setbuf(stdout, buf)` supplied it, which
-  `putchar` would then write (C17 7.21.5.6p2, 7.21.5.5p2: defined C17,
-  but outside the contract from the first such write; the programs call
-  no `setvbuf`); foreign code may run inside the library's startup and
+  its buffer is not memory the operations model, so not a modeled array
+  (a unit's, one of foreign code the units' memory includes, or one the
+  environment announced) that the library uses after `setvbuf(stdout,
+  buf, …)` or `setbuf(stdout, buf)` supplied it (defined C17 when made
+  first on the stream, with an array that lives long enough, 7.21.5.6p2,
+  7.21.5.5p2), which `putchar` would then write, or read to flush it:
+  outside the contract from the first such access (the programs call no
+  `setvbuf`); foreign code may run inside the library's startup and
   `exit` (a constructor or `atexit` handler, a signal handler, code the
   toolchain's ordinary C runtime hooks, such as GCC's `crtbegin.o`,
   dispatch) only if it reads no modeled memory (startup and `exit` list
   no reads), enters no unit (one call in, and no other), changes neither
-  the exit value nor how the process ends (no `_Exit(7)` or `abort()`
-  from an `atexit` handler: so `exit`, if it is called, is called with
-  `main`'s value; whether it then ends the process, or blocks in its
-  flush, the theorems do not say), and makes only operations the
-  environment may make (`Mem.EnvOps`: it starts no thread, among
-  others); foreign code that runs inside a call of `putchar` (a signal
-  handler, a stream with user callbacks) adds no operation the model
-  lists to the call's own (no access to modeled memory, no input or
-  output), enters no unit, does not end the process, and leaves the
-  call's response one the contract allows (the byte written and
-  returned, or `EOF`); the rest of the library's state that `putchar`
-  touches (the stream's control object and error indicator) is outside
-  the memory the operations model, and no unit accesses it, by a name
-  or through a pointer handed over; and no signal ends the process
-  during a call, at
-  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  the exit value nor how the process ends as the contract sees them (the
+  only response after the call in is `.exit`, once `main` has returned,
+  with `main`'s value: no `_Exit` from a constructor, no `_Exit` with
+  another value or `abort()` ending the process abnormally from an
+  `atexit` handler; so `exit`, if it is called, is called with `main`'s
+  value; whether it then ends the process, or blocks in its flush, the
+  theorems do not say), and makes only operations the environment may
+  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  that runs inside a call of `putchar` (a signal handler, a stream with
+  user callbacks) adds no operation the model lists to the call's own
+  (no access to modeled memory, no input or output), enters no unit,
+  does not end the process, and changes neither the call's return value
+  nor the byte it writes (the response stays one the contract allows:
+  the byte written and returned, or `EOF` with that byte written or
+  nothing); the rest of the library's state that `putchar` touches (the
+  pointer object `stdout`, the stream's control object and its error
+  indicator) is outside the memory the operations model, and no unit
+  accesses it, by a name or through a pointer handed over; and no
+  signal ends the process during a call, at
+  startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
   in as a function the startup can call with no arguments, which for each
