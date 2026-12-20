@@ -67,13 +67,14 @@ untitled inline Markdown link to `#c17-N` (in the same file or a
 Markdown file of the tree, a bare destination or one in angle
 brackets, possibly wrapped across lines, and also in an example in a
 code span) names no anchor; a link with a title or a query, a
-reference-style link or a prose mention is not checked. Two pull
-requests that take the next free number in parallel for different
-entries collide, so a pull request that adds anchors says which
-numbers it takes in its body when it opens, after those on main and in
-the open pull requests, and the one that merges second takes new ones
-(two pull requests making the same edit to the same entry do not
-collide).
+reference-style link or a prose mention is not checked. A new anchor
+is scoped to the pull request that adds it: `c17-<PR>-<k>`, the pull
+request's number, then 1, 2, … for its entries in turn (`c17-991-1`,
+linked as `(#c17-991-1)`), so two pull requests in flight cannot take
+the same one. The numbered anchors already on main, and the numbers
+open pull requests had already taken before this form, keep their
+numbers; no anchor is ever renumbered or its name reused for another
+entry.
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
