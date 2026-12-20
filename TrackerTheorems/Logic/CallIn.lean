@@ -49,8 +49,11 @@ that does not read the snapshot, `PostOf.of_forall` reduces it to
 
 Not covered: results that are not integers; bodies that make calls or
 let the environment call back (`Exec` is silent); volatile parameters;
-symbols with several definitions; `CImplementsFrom` with an invariant
-other than `EnvClosed`.
+symbols with several definitions. `CImplementsFrom` with an invariant
+`EnvClosed ∧ Pre` is covered by `cImplementsFrom_of_exec`, from a
+`BodyOKWith Pre Post` proof and `Post m → Pre m.recordRet`: the
+body's final memories satisfy `Post`, and the memory its return
+records then satisfies `Pre`.
 
 It is here, not in `VerifiedCCLogic`, because it uses the semantics'
 memory facts (`MInv` preservation, `snapOK_snapOf`,
