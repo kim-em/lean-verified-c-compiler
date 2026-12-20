@@ -294,6 +294,77 @@ theorem CalleeSpec.exec (hs : CalleeSpec L E log a I bg es fty vs w) {Q : State 
   exact hs.ret hok hI hb hkd hdef hbind hex hk'
 end
 
+/-! ### Callees that compare pointers -/
+
+/-- **`CalleeSpec` for a callee that may compare pointers**: as
+`CalleeSpec`, but the memory it returns in keeps the caller's only up to
+the placement constraints its comparisons record (`KeepsP`). Every
+`CalleeSpec` is one (`CalleeSpec.toP`). -/
+structure CalleeSpecP (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I : Mem → Prop) (bg : BlockId)
+    (es : Array Ast.Expr) (fty : FunType) (vs : List Val) (w : Val) : Prop where
+  internal : ∀ {m : Mem} {blk : Block}, MemOK m → I m → m.blocks bg = some blk →
+    ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+      d.type.variadic = false ∧ hasVolParam body = false
+  step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
+    {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    ∃ s, CallStep L E log r c k a stk m none s
+  ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
+    {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
+    MemOK m → I m → m.blocks bg = some blk → blk.kind = .function (some u) sym →
+    L.funDefIn u sym = some (d, body) → BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
+    (∃ fp e', PlugRet e (.hole fp) (.val w fp.settleCall) e') →
+    (∀ M fp e', KeepsP m M → MemOK M → PlugRet e (.hole fp) (.val w fp.settleCall) e' →
+      Exec L E log Q (.expr e' c k a stk M)) →
+    Exec L E log Q (.stmt body.body (.endBlock bs .stop) a' (.internal e c k a :: stk) m')
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {I : Mem → Prop} {bg : BlockId}
+  {es : Array Ast.Expr} {fty : FunType} {vs : List Val} {w : Val}
+
+/-- A callee that keeps the caller's memory keeps it up to constraints. -/
+theorem CalleeSpec.toP (hs : CalleeSpec L E log a I bg es fty vs w) : CalleeSpecP L E log a I bg es fty vs w where
+  internal := hs.internal
+  step := hs.step
+  ret hok hI hb hkd hdef hbind hex hk :=
+    hs.ret hok hI hb hkd hdef hbind hex fun M fp e' hk' hok' hpr => hk M fp e' (KeepsP.of_keeps hk') hok' hpr
+
+/-- **`CalleeSpec.exec` for a callee that may compare pointers**: the
+continuation is given a memory kept up to constraints (`KeepsP`). -/
+theorem CalleeSpecP.exec (hs : CalleeSpecP L E log a I bg es fty vs w) {Q : State → Prop} {r : RExpr}
+    {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
+    (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+    (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
+      ∀ M fp e'', KeepsP m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
+        Exec L E log Q (.expr e'' c k a stk M))
+    {l : Option Event} {s : State} (hcs : CallStep L E log r c k a stk m l s) : l = none ∧ Exec L E log Q s := by
+  have hint : CallsInternal L m r := by
+    intro fn args fty' gen ty kids x e' p vs' fps b blk hp hv hn hb
+    obtain ⟨fn', gen', ty', kas, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hp (valsOf_done hv)
+    cases he
+    obtain ⟨fps₀, hv₀, -⟩ := hav.valsOf
+    simp [C.valsOf, hv₀] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn
+    exact hs.internal hok hI hb
+  obtain ⟨rfl, fn, args, fty', gen, ty, kids, e', p, vs', fps, b, blk, u, sym, d, body, a', m', bs, hplug, hv, hn, hb,
+    hkd, hdef, hbind, rfl⟩ := callStep_internal hint hcs
+  refine ⟨rfl, ?_⟩
+  obtain ⟨fn', gen', ty', kas, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hplug (valsOf_done hv)
+  cases he
+  obtain ⟨fps₀, hv₀, hfr⟩ := hav.valsOf
+  simp [C.valsOf, hv₀] at hv
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+  simp [Mem.norm] at hn; subst hn
+  have hr : Reads ([] :: fps₀).flatten := by simpa using reads_flatten hfr
+  obtain ⟨hex, hk'⟩ := hk _ _ _ _ _ _ hav hplug hr
+  exact hs.ret hok hI hb hkd hdef hbind hex hk'
+end
+
 /-! ### `f(g(e₁, …, eₙ))` -/
 
 /-- The work left in a call whose argument is a call: its source counts
