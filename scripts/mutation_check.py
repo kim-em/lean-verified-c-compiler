@@ -2106,7 +2106,7 @@ MUTATIONS += [
     # #785 every read of the object is refused), and a replicated floating
     # operation may choose another NaN at each store (`Expr.floatValued`).
     dict(id="s1-self-read",
-         what="Slice.selfReadAt?: a value reading the object is in the slice",
+         what="Slice.selfReadAt?: a value with an impure use of the object bypasses the self-use checks (s1-self-read-any isolates reads)",
          file=SLICE,
          hunks=[("    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x [] v) then\n",
                  "    else if true then\n")],

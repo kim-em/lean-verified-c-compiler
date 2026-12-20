@@ -730,8 +730,10 @@ structural comparison of `Ast.Program`).
   `[0 ... 1] = 1 ? 7 : n, [1] = 2` gets a temporary, refused, though its
   one surviving store reads nothing, C17 6.5.15p4; lifting that is the
   frontend's, testing only evaluated operands): the first surviving store of each
-  such leaf assigns its temporary and the leaf's later stores read it, so the value is evaluated
-  at most once. It does so only for a range of more than one element
+  such leaf assigns its temporary and the leaf's later stores read it, so each such leaf is evaluated
+  at most once, while the value's other expression leaves are still
+  repeated at each element (`[0 ... 1] = {n++, (int *)16}` holds `n++`
+  and repeats the cast). It does so only for a range of more than one element
   (`[0 ... 0] = n` is one store, accepted), with one temporary for each
   such expression leaf of the range's value (`[0 ... 1] = {n, m}` gets
   two, each refused; `[0 ... 1] = s` with a structure `s` gets one of the
@@ -746,7 +748,8 @@ structural comparison of `Ast.Program`).
   refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
   replicated reads (`checkReplicated`), is refused for the temporary too
   (`tests/lean/IntakeTests.lean`, the range guards). A range with no
-  temporary repeats each leaf of its value at each element, in an
+  temporary repeats each leaf of its value at each element (and one with
+  a temporary repeats its other leaves), in an
   automatic object's steps (an expression as a store, a string as a
   string step, `{}` as a zero step; a static object's range is in its
   typed initialiser and flattened data); the intake accepts the repeated expression stores only when

@@ -5755,15 +5755,17 @@ the intake and the semantics. Strict C17 rejects it at file scope
   test below) repeats its value at each element; an expression leaf is a
   store per element, each with the same value expression
   (`frontend_lit_range_shared`: `(int[3]){[0 ... 1] = 7, [2] = ++i}`).
-  A range of more than one element whose value reads
-  an object (`[0 ... 1] = i`, since lean-c-frontend's decision 56) or
-  has side effects, by the frontend's syntactic test (an lvalue conversion, `Elab.readsObject`,
+  An expression leaf of the value of a range of more than one element
+  that reads an object (`[0 ... 1] = i`, since lean-c-frontend's
+  decision 56) or has side effects, by the frontend's syntactic test (an lvalue conversion, `Elab.readsObject`,
   or a side effect, `hasSideEffects`, among the operands its traversal
   keeps, `TypedSource.foldE`: both arms of a conditional, so `[0 ... 1] =
   1 ? 7 : n` gets one too, though evaluating it reads nothing, C17
   6.5.15p4, but not a fixed-size `sizeof` operand or an unselected
   `_Generic` association, so `sizeof(n + 1)` gets none, 6.5.3.4p2,
-  6.5.1.1p3), the frontend holds in a `__range.N` temporary, and
+  6.5.1.1p3), the frontend holds in a `__range.N` temporary (the
+  value's other expression leaves are still repeated at each element:
+  `{n++, (int *)16}` holds only `n++`), and
   such a literal, when a store that survives the overrides assigns the
   temporary, has no start step (`Red.litStart` and `Red.litStartAgg`
   require `¬ RangeTemp`, which looks at the surviving steps; below).
@@ -12231,10 +12233,11 @@ undefined). Model choices are marked *(choice)*.
   `goto`*).
 * **GNU range designators with side effects** (`[lo ... hi] = x`, with
   `lo < hi`; `[0 ... 0] = n++` is an ordinary store): the
-  frontend evaluates `x` at most once (not at all when overrides drop
-  every store of the range), into a temporary `__range.N` for each
-  qualifying expression leaf (`isRangeTempVar`) that the first surviving
-  store of that leaf assigns and its later stores read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
+  frontend evaluates each qualifying expression leaf of `x` at most once
+  (not at all when overrides drop every store of it), into a temporary
+  `__range.N` for each such leaf (`isRangeTempVar`) that the first
+  surviving store of that leaf assigns and its later stores read, while
+  every other expression leaf of `x` is repeated at each element (lean-c-frontend `docs/AST.md`, *Initialisers*). The
   evaluations of an initialiser's expressions are indeterminately
   sequenced (6.7.9p23), and the initialisation occurs in list order
   (p19). The semantics makes the frontend's writes in their order, the
@@ -15418,9 +15421,11 @@ refusal.
   temporaries, one `__range.N` for each such expression leaf of the
   range's value (a braced range value `{n, m}` gets two; a structure
   value `s` one of the structure's type): the range's first store of
-  each assigns it and the later ones read it, so the value is evaluated
-  at most once (not at all when overrides drop every store of the
-  range), as GCC's documentation promises for its side effects (when
+  each assigns it and the later ones read it, so each such leaf is
+  evaluated at most once (not at all when overrides drop every store of
+  it); the value's other expression leaves, with no object read and no
+  side effect by the frontend's test, are still repeated at each element,
+  as below (`{n++, (int *)16}` holds `n++` and repeats the cast), as GCC's documentation promises for its side effects (when
   the value is evaluated, they are not repeated for each element, and an
   overridden one's may be omitted). The intake refuses such a declaration
   (`slice.range`, `Slice.checkLocal` for each temporary, and
@@ -15434,7 +15439,7 @@ refusal.
   declare): the driver reports the frontend's well-typedness failure
   before the slice check, and `Slice.check` alone gives `slice.range`.
   Any other range of more than one element repeats each leaf of its value
-  at each element, in an automatic object's steps (a static object has a
+  at each element, as a range with a temporary repeats its other leaves, in an automatic object's steps (a static object has a
   typed initialiser and flattened data instead, checked below): an
   expression as a store with the same value
   expression, in which the frontend's syntactic test finds no object read

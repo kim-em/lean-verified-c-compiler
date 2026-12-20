@@ -150,6 +150,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- `sizeof` operand, which the frontend does not keep, does not.
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = 1 ? 7 : n, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = sizeof(n + 1)}; return a[0]; }" == some []
+-- Nor an unselected `_Generic` association (C17 6.5.1.1p3); a selected
+-- one that reads `n` does.
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = _Generic(0, int: 7, default: n)}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = _Generic(0, int: n, default: 7)}; return a[0]; }" ==
+  some ["slice.range", "slice.range"]
 -- A braced range into an array member, with an address in the object:
 -- accepted, where GCC 11.5 refuses it (docs/C-SEMANTICS.md, a program
 -- outside GCC's dialect; lvcc main refused it for naming `r`).
@@ -198,8 +203,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
 -- A value that names the object it initialises, which the frontend
 -- evaluates in place, at its own step (lean-c-frontend's decision 56,
--- lean-c-frontend#318). Beside a zero step it is refused
--- (`checkInitOrder`): the implicit zero's place among the stores is the
+-- lean-c-frontend#318). Beside a zero step, one that may read or modify
+-- an object is refused (`checkInitOrder`; `{a != 0}`, reading nothing, is
+-- accepted; the witness below, a write to an unstored element, is refused
+-- by `selfReadAt?` first, and `init_order_steps_rejected` isolates the
+-- zero-step rule): the implicit zero's place among the stores is the
 -- frontend's choice (6.7.9p19 leaves it open), which the intake does not
 -- rely on, though here it gives GCC's results (a write, 9, and a read
 -- after the implicit zero, 0). With no zero or string step a read of the
@@ -257,6 +265,9 @@ theorem self_read_rejected : True := by
       -- A read of an element an earlier step stores, which the value may
       -- be evaluated before (`Step.initEarly`), in each spelling.
       "int f(void) { int a[2] = {1, a[0]}; return a[1]; }",
+      -- A character read too, whose early evaluation picks a byte
+      -- (`Mem.LoadChar.pick`): the refusal is for any element type.
+      "int f(void) { unsigned char a[2] = {1, a[0]}; return a[1]; }",
       "int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
       "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
       "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
@@ -328,6 +339,11 @@ theorem self_use_reasons : True := by
       throwError "increment"
     unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
       throwError "compound assignment"
+    -- A write in the first value, to a member a later step stores the
+    -- nonzero 2 into: refused by the member-step check (`compSelfUseAt?`),
+    -- before the array rule could accept it.
+    unless has "int f(void) { struct S { int x, y; } s = {(s.y = 9, 1), 2}; return s.y; }" "structure or union in it names the object" do
+      throwError m!"first-value member write: {repr (msgs "int f(void) { struct S { int x, y; } s = {(s.y = 9, 1), 2}; return s.y; }")}"
     -- A stored element passed by value: a form not looked into (the
     -- argument's read may also come before the store, `Step.initEarly`).
     unless has "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }" "a form the slice does not look into" do
@@ -418,6 +434,9 @@ theorem self_write_stored_accepted : True := by
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- After a write, a value naming the object that reads nothing.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
+      -- Two writes to stored elements in one value: the second is checked
+      -- before `dirty` is set.
+      "int f(void) { int a[3] = {1, 2, (a[0] = 3, a[1] = 4, 5)}; return a[2]; }",
       -- The reversed subscript is a constant path too.
       "int f(void) { int a[2] = {1, (0[a] = 9, 2)}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
