@@ -43,6 +43,38 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `*_steps_silent` (no other step), `vol_no_caller_ok`,
   `vload_caller_retaddr_step`, `vstore_caller_retaddr_step` (a suspended
   caller's reserved bytes);
+* ordinary accesses to volatile bytes (`ordReserved`, `FlatLayout.vols`):
+  `exec`'s, a branch's memory operand and a `vstore`'s memory source may
+  not touch one; each wrong case is defined with no volatile range and
+  has the silent step to `.wrong` and no other (`OnlyWrong`):
+  `ord_load8_low_only_wrong` (a load widened into the range),
+  `ord_high_wrong` (every instruction with a memory operand),
+  `ord_load1_lo_only_wrong` (a byte at `lo`), `ord_load4_high_only_wrong`,
+  `ord_store4_high_only_wrong`, `ord_alu_mem_high_only_wrong`,
+  `ord_store_src_high_only_wrong`, `ord_movx_high_only_wrong`,
+  `ord_shift_high_only_wrong`, `ord_setcc_high_only_wrong`,
+  `ord_store4_cross_lo_wrong`, `ord_store4_cross_lo_only_wrong` (a store
+  crossing `lo`), `ord_two_ranges`, `ord_first_range_only_wrong`,
+  `ord_second_range_only_wrong` (both of two ranges),
+  `br_mem_high_only_wrong`, `vstore_src_vol_wrong`,
+  `vstore_src_vol_only_wrong`, `vstore_src_retaddr_only_wrong` (a source
+  reaching a reserved byte; `vstore_src_slot_ok`); the accesses outside
+  it are defined, each its one step with its effect (`OnlyStep`):
+  `ord_load4_low_only_step`, `ord_store4_low_ok`, `ord_hi_byte_ok` (the
+  byte at `hi`), `ord_operand_width_ok` (operands read at their own
+  width, ending at `lo`), `ord_gap_only_step` (between two ranges),
+  `lea_vol_addr_only_step` (an address computed, not accessed),
+  `br_mem_true_only_step`, `br_mem_false_only_step` (with no range); a
+  volatile access to it has its labelled step and no other:
+  `vload4_high_ok`, `vstore4_high_ok`, `vload4_high_only_step`,
+  `vstore4_high_only_step`, `vstore_dst_vol_only_step` (only the
+  destination volatile); volatility and writability are independent:
+  `vol_unmarked_only_step`, `vload_ro_marked_only_step`,
+  `vstore_ro_marked_only_wrong`; and the environment may write and read
+  it while it has control, which a resumed volatile load sees
+  (`env_write_then_vload`, `env_write_read_not_envWrong`), while a
+  response misreporting the byte it wrote has no step
+  (`env_write_misread_no_step`);
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -112,7 +144,7 @@ def deepFr : FrameLayout := { size := 0x2F8, slotOff := fun _ => none }
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x2000 else none,
     frame := fun s => if s = ⟨none, "inc"⟩ then some fr else if s = ⟨none, "deep"⟩ then some deepFr else none,
-    stackLo := 0x100, top := 0x400 }
+    stackLo := 0x100, top := 0x400, vols := [] }
 
 /-- The stack `[0x100, 0x400)` and the global `k` at `0x2000` are mapped. -/
 def mem0 : FMem := fun x =>
@@ -234,7 +266,7 @@ def UW : Unit := { target := "x86_64-linux", globals := [kG, wG, yG], decls := [
 def FLW : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "k"⟩ then some 0x2000 else if s = ⟨none, "w"⟩ then some 0x2010
       else if s = ⟨none, "y"⟩ then some 0x2020 else none,
-    frame := fun _ => none, stackLo := 0x100, top := 0x400 }
+    frame := fun _ => none, stackLo := 0x100, top := 0x400, vols := [] }
 
 def memW : FMem := fun x =>
   if (0x100 ≤ x ∧ x < 0x400) ∨ (0x2000 ≤ x ∧ x < 0x2030) ∨ (0x5000 ≤ x ∧ x < 0x5010) then some 0 else none
@@ -278,7 +310,7 @@ def memV : FMem := fun x => if x = 0x3F0 then some 0x12 else if x = 0x3F1 then s
 def memHole : FMem := fun x => if x = 0x3F1 then none else memV x
 
 def vrunM (m : FMem) (ρ : Regs) (i : Instr) : Res (C.Event × Regs × FMem) :=
-  vexec [U] FL (act0 ρ).reserved (act0 ρ) m i
+  vexec [U] FL (act0 ρ).reserved (act0 ρ).reserved (act0 ρ) m i
 
 def vrun := vrunM memV
 
@@ -357,13 +389,13 @@ theorem vstore_wide_unmapped_wrong :
 /-- A 16-bit store at `0x1FFF`: its first byte a live allocation's
 (writable), its second the read-only `k`'s (mapped). -/
 theorem vstore_wide_readonly_wrong :
-    isWrong (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
+    isWrong (vexec [UW] FLW (fun _ => false) (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
       (fun x => if 0x1FF0 ≤ x ∧ x < 0x2000 then some 0 else memW x)
       (.vstore .b16 { base := .reg (r 0) } (.imm 0))) = true := by decide
 
 /-- ... and its first byte alone is written. -/
 theorem vstore_narrow_heap_ok :
-    volOf (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
+    volOf (vexec [UW] FLW (fun _ => false) (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
       (fun x => if 0x1FF0 ≤ x ∧ x < 0x2000 then some 0 else memW x)
       (.vstore .b8 { base := .reg (r 0) } (.imm 0x5A))) (r 0) 0x1FFF =
       some ((true, 0x1FFF, 8, 0x5A), 0x1FFF, some 0x5A, some 0) := by decide
@@ -414,7 +446,7 @@ theorem eq_wrong_of_isWrong {α : Type} {x : Res α} (h : isWrong x = true) : x 
 with `vexec`'s event (`vload_event`, `vstore_event` give it), a failed
 one's is silent, to `.wrong`. -/
 def volStepOk (a : Act) (i : Instr) (m : FMem) : Prop :=
-  match vexec [U] FL (accReserved FL a []) a m i with
+  match vexec [U] FL (accReserved FL a []) (ordReserved FL a []) a m i with
   | .ok (ev, ρ, m') => L.step (.run a [i] (.ret none) [] m) (some ev) (.run { a with regs := ρ } [] (.ret none) [] m')
   | .wrong => L.step (.run a [i] (.ret none) [] m) none .wrong
   | .stuck => True
@@ -469,9 +501,11 @@ def callee (x : BitVec 64) : Act := { act0 (regs2 x 0) with base := 0x3D0, outSP
 def callerStk : List Frame := [.internal (act0 (regs2 0 0)) none [] (.ret none)]
 
 theorem vol_no_caller_ok :
-    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
+    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x)
+      (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
       (.vload .b16 (r 1) { base := .reg (r 0) })) = false ∧
-    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
+    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x)
+      (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
       (.vstore .b16 { base := .reg (r 0) } (.imm 0))) = false := by decide
 
 /-- ... and goes wrong, silently, under the suspended caller, whose
@@ -964,5 +998,371 @@ theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat)
   by_cases h : x = x₀
   · subst h; simp [hx, hw] at hr
   · simp [h]
+
+/-! ### Ordinary accesses to volatile bytes (`ordReserved`)
+
+The writable `v` (8 bytes at `0x2000`), just past it the writable `u` (4
+bytes at `0x2008`), and the read-only `ro` (4 bytes at `0x2010`), under
+the layouts: `FLV`, whose volatile ranges (`FlatLayout.vols`) make `v`'s
+upper half `[0x2004, 0x2008)` volatile; `FLV2`, which also makes `u`'s
+upper half `[0x200A, 0x200C)` volatile (a second, disjoint range, with
+the mapped gap `[0x2008, 0x200A)` between them); `FLVR`, which makes
+`ro` volatile; and `FLV0`, the same with none. An ordinary access
+(`exec` under `ordReserved`, as `Step.exec` runs it; a branch's memory
+operand, `Step.br`; a `vstore`'s memory source, `Step.vol`) may not touch
+a volatile byte; a volatile access (a `vload`'s read, a `vstore`'s write
+of its destination: `vexec`'s own access, under `accReserved`) may, and
+is checked for everything else as before. Each wrong case below is
+defined under `FLV0` and has the silent step to `.wrong` and no other
+(`OnlyWrong`); each defined one has its step and no other, with its
+effect checked (`OnlyStep`). -/
+
+def vG : Lc.Global := { name := { name := "v" }, size := 8, align := 8, readOnly := false, init := some #[] }
+def uG : Lc.Global := { name := { name := "u" }, size := 4, align := 4, readOnly := false, init := some #[] }
+def roG : Lc.Global := { name := { name := "ro" }, size := 4, align := 4, readOnly := true, init := some #[] }
+
+def UV : Unit := { target := "x86_64-linux", globals := [vG, uG, roG], decls := [], funcs := [incF] }
+
+def FLV0 : FlatLayout := { FL with symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "v"⟩ then some 0x2000 else if s = ⟨none, "u"⟩ then some 0x2008 else if s = ⟨none, "ro"⟩ then some 0x2010 else none }
+
+def FLV : FlatLayout := { FLV0 with vols := [(0x2004, 0x2008)] }
+
+def FLV2 : FlatLayout := { FLV0 with vols := [(0x2004, 0x2008), (0x200A, 0x200C)] }
+
+def FLVR : FlatLayout := { FLV0 with vols := [(0x2010, 0x2014)] }
+
+/-- `mem0` (`v`'s bytes `0x10, ..., 0x17`), with `u`'s bytes mapped,
+`0x55`, and `ro`'s, `0x66`. -/
+def memVol : FMem := fun x =>
+  if 0x2008 ≤ x ∧ x < 0x200C then some 0x55 else if 0x2010 ≤ x ∧ x < 0x2014 then some 0x66 else mem0 x
+
+def ordRunAt (L : FlatLayout) (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
+  exec [UV] L (ordReserved L (act0 ρ) []) (act0 ρ) memVol i
+
+def ordRun (L : FlatLayout) (i : Instr) : Res (Regs × FMem) := ordRunAt L (regs2 0 0) i
+
+def volRun (L : FlatLayout) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  vexec [UV] L (accReserved L (act0 (regs2 0 0)) []) (ordReserved L (act0 (regs2 0 0)) []) (act0 (regs2 0 0)) memVol i
+
+def isOk {α : Type} : Res α → Bool
+  | .ok _ => true
+  | _ => false
+
+/-- The register `x` after `ordRunAt`. -/
+def ordReg (L : FlatLayout) (ρ : Regs) (i : Instr) (x : VReg) : Option (BitVec 64) :=
+  match ordRunAt L ρ i with
+  | .ok (ρ', _) => some (ρ' x)
+  | _ => none
+
+def LV := lts [UV] FLV (.windows FLV)
+def LV0 := lts [UV] FLV0 (.windows FLV0)
+def LV2 := lts [UV] FLV2 (.windows FLV2)
+def LVR := lts [UV] FLVR (.windows FLVR)
+
+/-- `act0` about to run the one instruction `i`. -/
+def stV (i : Instr) : State := .run (act0 (regs2 0 0)) [i] (.ret none) [] memVol
+
+def vAt (d : Int) : Addr := { base := .sym { name := "v" }, disp := d }
+def uAt (d : Int) : Addr := { base := .sym { name := "u" }, disp := d }
+def roAt : Addr := { base := .sym { name := "ro" } }
+
+/-- The register `x`, the byte at `p` and the terminator of a running state. -/
+def regOf (s : State) (x : VReg) : Option (BitVec 64) :=
+  match s with | .run a _ _ _ _ => some (a.regs x) | _ => none
+def memOf (s : State) (p : Nat) : Option (BitVec 8) :=
+  match s with | .run _ _ _ _ m => m p | _ => none
+def termOf : State → Option Term
+  | .run _ _ t _ _ => some t
+  | _ => none
+
+/-- `s` steps silently to `.wrong`, and has no other step. -/
+def OnlyWrong (L : LTS State C.Event) (s : State) : Prop :=
+  L.step s none .wrong ∧ ∀ l s', L.step s l s' → l = none ∧ s' = .wrong
+
+/-- `s` has a step labelled `l`, not to `.wrong`, to a state with `Q`,
+and every step of `s` is that one. -/
+def OnlyStep (L : LTS State C.Event) (s : State) (l : Option C.Event) (Q : State → Prop) : Prop :=
+  ∃ s', L.step s l s' ∧ s' ≠ .wrong ∧ Q s' ∧ ∀ l' s'', L.step s l' s'' → l' = l ∧ s'' = s'
+
+/-- The 4-byte load of `v`'s lower half, outside the volatile range,
+is defined, reading `0x10, ..., 0x13`, and `Step.exec` is its only
+step ... -/
+theorem ord_load4_low_only_step :
+    OnlyStep LV (stV (.mov .b32 (r 1) (.mem (vAt 0)))) none (fun s => regOf s (r 1) = some 0x13121110) :=
+  ⟨_, Step.exec rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+/-- ... but the same load widened to 8 bytes reaches the volatile upper
+half; with no volatile range it is defined. -/
+theorem ord_load8_low_wrong :
+    isWrong (ordRun FLV (.mov .b64 (r 1) (.mem (vAt 0)))) = true ∧
+      isOk (ordRun FLV0 (.mov .b64 (r 1) (.mem (vAt 0)))) = true := by decide
+theorem ord_load8_low_only_wrong : OnlyWrong LV (stV (.mov .b64 (r 1) (.mem (vAt 0)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+
+/-- Every ordinary access to the upper half goes wrong, and is defined
+with no volatile range: a one-byte load at `lo` itself, a 4-byte load
+and store, and a memory operand of every instruction that takes one (an
+ALU operation's, a store's source, an extension's, a shift count's, a
+comparison's). -/
+def highInstrs : List Instr :=
+  [.mov .b8 (r 1) (.mem (vAt 4)), .mov .b32 (r 1) (.mem (vAt 4)), .store .b32 (vAt 4) (.imm 7),
+    .alu .add .b32 (r 1) (r 0) (.mem (vAt 4)), .store .b32 (uAt 0) (.mem (vAt 4)),
+    .movx .zero .b16 (r 1) (.mem (vAt 4)), .movx .sign .b8 (r 1) (.mem (vAt 4)),
+    .shift .shl .b32 (r 1) (r 0) (.mem (vAt 4)), .setcc .b32 .e (r 1) (r 0) (.mem (vAt 4))]
+
+theorem ord_high_wrong :
+    highInstrs.all (fun i => isWrong (ordRun FLV i) && isOk (ordRun FLV0 i)) = true := by decide
+
+theorem ord_load1_lo_only_wrong : OnlyWrong LV (stV (.mov .b8 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_load4_high_only_wrong : OnlyWrong LV (stV (.mov .b32 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_store4_high_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 4) (.imm 7))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_alu_mem_high_only_wrong : OnlyWrong LV (stV (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_store_src_high_only_wrong : OnlyWrong LV (stV (.store .b32 (uAt 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_movx_high_only_wrong : OnlyWrong LV (stV (.movx .zero .b16 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_shift_high_only_wrong : OnlyWrong LV (stV (.shift .shl .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_setcc_high_only_wrong : OnlyWrong LV (stV (.setcc .b32 .e (r 1) (r 0) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+
+/-- An operand is read at its own width, which can differ from the
+result's: a shift's one-byte count at `v + 3` (`0x13`, masked to 19) and
+a 16-bit extension's operand at `v + 2` (`0x12, 0x13`) end at `lo`, so
+they are defined under `FLV`, with their results. -/
+theorem ord_operand_width_ok :
+    ordReg FLV (regs2 1 0) (.shift .shl .b32 (r 1) (r 0) (.mem (vAt 3))) (r 1) = some 0x80000 ∧
+      ordReg FLV (regs2 0 0) (.movx .zero .b16 (r 1) (.mem (vAt 2))) (r 1) = some 0x1312 ∧
+      ordReg FLV (regs2 0 0) (.movx .sign .b16 (r 1) (.mem (vAt 2))) (r 1) = some 0x1312 := by decide
+
+/-- The range's boundaries: a store from below `lo` that crosses it
+(`[0x2002, 0x2006)`) goes wrong (defined with no volatile range), while
+the byte at `hi` (`u`'s first, `0x2008`) is not volatile: an ordinary
+load and store of it are defined. The ordinary store of the lower half
+is defined too. -/
+theorem ord_store4_cross_lo_wrong :
+    isWrong (ordRun FLV (.store .b32 (vAt 2) (.imm 7))) = true ∧ isOk (ordRun FLV0 (.store .b32 (vAt 2) (.imm 7))) = true := by
+  decide
+theorem ord_store4_cross_lo_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 2) (.imm 7))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_hi_byte_ok :
+    ordReg FLV (regs2 0 0) (.mov .b8 (r 1) (.mem (uAt 0))) (r 1) = some 0x55 ∧
+      isOk (ordRun FLV (.store .b8 (uAt 0) (.imm 7))) = true := by decide
+theorem ord_store4_low_ok : isOk (ordRun FLV (.store .b32 (vAt 0) (.imm 7))) = true := by decide
+
+/-- Under `FLV2` both ranges are checked: a one-byte load at the first's
+`lo` (`0x2004`) and at the second's (`0x200A`) go wrong (the latter is
+defined under `FLV`, which lacks the range), while one in the gap,
+`0x2009`, is defined, reading `0x55`. -/
+theorem ord_two_ranges :
+    isWrong (ordRun FLV2 (.mov .b8 (r 1) (.mem (vAt 4)))) = true ∧
+      isWrong (ordRun FLV2 (.mov .b8 (r 1) (.mem (uAt 2)))) = true ∧
+      isOk (ordRun FLV (.mov .b8 (r 1) (.mem (uAt 2)))) = true := by decide
+theorem ord_first_range_only_wrong : OnlyWrong LV2 (stV (.mov .b8 (r 1) (.mem (vAt 4)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_second_range_only_wrong : OnlyWrong LV2 (stV (.mov .b8 (r 1) (.mem (uAt 2)))) :=
+  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem ord_gap_only_step : OnlyStep LV2 (stV (.mov .b8 (r 1) (.mem (uAt 1)))) none (fun s => regOf s (r 1) = some 0x55) :=
+  ⟨_, Step.exec rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+/-- Computing a volatile byte's address is no access: `lea` of `v + 4`
+is defined under `FLV`, with the address. -/
+theorem lea_vol_addr_only_step : OnlyStep LV (stV (.lea (r 1) (vAt 4))) none (fun s => regOf s (r 1) = some 0x2004) :=
+  ⟨_, Step.exec rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+/-- A branch's memory operand is an ordinary read. `brF`'s block 0
+branches on `r 0 = [v + 4]`, to block 1 (a trap) if equal, else to block
+2 (a return). Comparing with `v`'s upper half goes wrong
+(`Step.brWrong`), while with no volatile range it takes either edge
+(`Step.br`, and nothing else): the true one when `r 0` holds
+`0x17161514`, the false one when it holds `0`. -/
+def brF : Func :=
+  { name := { name := "brf" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .br .b32 .e (r 0) (.mem (vAt 4)) ⟨1, []⟩ ⟨2, []⟩ }),
+      (1, { params := [], body := [], term := .trap }), (2, { params := [], body := [], term := .ret none })] }
+
+def brAct (x : BitVec 64) : Act := { act0 (regs2 x 0) with fn := brF }
+
+def brV (x : BitVec 64) : State := .run (brAct x) [] (.br .b32 .e (r 0) (.mem (vAt 4)) ⟨1, []⟩ ⟨2, []⟩) [] memVol
+
+theorem br_mem_high_only_wrong : OnlyWrong LV (brV 0) := by
+  refine ⟨Step.brWrong rfl, fun l s h => ?_⟩
+  cases h with
+  | br h _ => cases h
+  | brWrong => exact ⟨rfl, rfl⟩
+theorem br_mem_true_only_step : OnlyStep LV0 (brV 0x17161514) none (fun s => termOf s = some .trap) := by
+  refine ⟨_, Step.br rfl rfl, nofun, rfl, fun l s h => ?_⟩
+  cases h with
+  | br h1 h2 => cases h1; cases h2; exact ⟨rfl, rfl⟩
+  | brWrong h => cases h
+theorem br_mem_false_only_step : OnlyStep LV0 (brV 0) none (fun s => termOf s = some (.ret none)) := by
+  refine ⟨_, Step.br rfl rfl, nofun, rfl, fun l s h => ?_⟩
+  cases h with
+  | br h1 h2 => cases h1; cases h2; exact ⟨rfl, rfl⟩
+  | brWrong h => cases h
+
+/-- The volatile load and store of the upper half are defined, with
+their events, and their only step is `Step.vol`'s, labelled with it,
+with the value loaded or the bytes stored. -/
+theorem vload4_high_ok :
+    volOf (volRun FLV (.vload .b32 (r 1) (vAt 4))) (r 1) 0x2004 =
+      some ((false, 0x2004, 32, 0x17161514), 0x17161514, some 0x14, some 0x15) := by decide
+theorem vstore4_high_ok :
+    volOf (volRun FLV (.vstore .b32 (vAt 4) (.imm 7))) (r 1) 0x2004 = some ((true, 0x2004, 32, 7), 0, some 7, some 0) := by
+  decide
+theorem vload4_high_only_step :
+    OnlyStep LV (stV (.vload .b32 (r 1) (vAt 4))) (some (.vol false 0x2004 (.mk 32 0x17161514)))
+      (fun s => regOf s (r 1) = some 0x17161514) :=
+  ⟨_, Step.vol rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+theorem vstore4_high_only_step :
+    OnlyStep LV (stV (.vstore .b32 (vAt 4) (.imm 7))) (some (.vol true 0x2004 (.mk 32 7)))
+      (fun s => memOf s 0x2004 = some 7 ∧ memOf s 0x2005 = some 0 ∧ memOf s 0x2008 = some 0x55) :=
+  ⟨_, Step.vol rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+/-- A volatile store's memory source is an ordinary read: a store to `u`
+from `[0x2002, 0x2006)`, crossing into the volatile range, goes wrong
+(defined with no volatile range), and so does one to the lower half of
+`v` (writable, not volatile) from `[0x3F7, 0x3F9)`, whose second byte is
+`act0`'s reserved return address `0x3F8` (one from `[0x3F6, 0x3F8)`, in
+slot 0, is defined) ... -/
+theorem vstore_src_vol_wrong :
+    isWrong (volRun FLV (.vstore .b32 (uAt 0) (.mem (vAt 2)))) = true ∧
+      isOk (volRun FLV0 (.vstore .b32 (uAt 0) (.mem (vAt 2)))) = true := by
+  decide
+theorem vstore_src_vol_only_wrong : OnlyWrong LV (stV (.vstore .b32 (uAt 0) (.mem (vAt 2)))) :=
+  ⟨Step.volWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem vstore_src_retaddr_only_wrong : OnlyWrong LV (stV (.vstore .b16 (vAt 0) (.mem { base := .slot 0, disp := 7 }))) :=
+  ⟨Step.volWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+theorem vstore_src_slot_ok : isOk (volRun FLV (.vstore .b16 (vAt 0) (.mem { base := .slot 0, disp := 6 }))) = true := by
+  decide
+
+/-- ... while a store to the volatile upper half from the lower half
+steps, labelled with its write, writing the lower half's bytes, and only
+so. -/
+theorem vstore_dst_vol_only_step :
+    OnlyStep LV (stV (.vstore .b32 (vAt 4) (.mem (vAt 0)))) (some (.vol true 0x2004 (.mk 32 0x13121110)))
+      (fun s => memOf s 0x2004 = some 0x10 ∧ memOf s 0x2007 = some 0x13 ∧ memOf s 0x2000 = some 0x10) :=
+  ⟨_, Step.vol rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+/-- Volatility and writability are independent. With a range present, a
+volatile load and store of unmarked writable bytes (`v`'s lower half)
+are defined; a volatile load of marked read-only bytes (`ro` under
+`FLVR`) is defined, and a volatile store to them goes wrong (they are
+not writable). -/
+theorem vol_unmarked_only_step :
+    OnlyStep LV (stV (.vload .b32 (r 1) (vAt 0))) (some (.vol false 0x2000 (.mk 32 0x13121110)))
+        (fun s => regOf s (r 1) = some 0x13121110) ∧
+      OnlyStep LV (stV (.vstore .b32 (vAt 0) (.imm 7))) (some (.vol true 0x2000 (.mk 32 7)))
+        (fun s => memOf s 0x2000 = some 7) :=
+  ⟨⟨_, Step.vol rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩,
+    ⟨_, Step.vol rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩⟩
+theorem vload_ro_marked_only_step :
+    OnlyStep LVR (stV (.vload .b32 (r 1) roAt)) (some (.vol false 0x2010 (.mk 32 0x66666666)))
+      (fun s => regOf s (r 1) = some 0x66666666) :=
+  ⟨_, Step.vol rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+theorem vstore_ro_marked_only_wrong : OnlyWrong LVR (stV (.vstore .b32 roAt (.imm 7))) :=
+  ⟨Step.volWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+    cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
+
+/-- The environment may write and read a volatile byte while it has
+control: a return from an external call whose operations write `0xAB`
+to `0x2004` and then read `0xAB` back is accepted (the environment's
+operations are not the units' accesses, and `FlatLayout.vols` does not
+restrict them) and is no violation; the resumed volatile load of that
+byte reads `0xAB`, and has no other step. A response that writes `0xAB`
+and claims to read `0xAC` there is neither accepted nor a violation: no
+return step at all. -/
+def pendV : State := .wait [.pending (actP (regs2 0 0)) none [.vload .b8 (r 1) (vAt 4)] (.ret none)] memVol 0x368 []
+
+theorem writeBytes_one {m m' : FMem} {a : Nat} {v : BitVec 8} (h : Flat.writeBytes m a [v] = some m') : m' a = some v := by
+  unfold Flat.writeBytes at h
+  split at h
+  · cases h; simp
+  · cases h
+
+/-- Every memory the environment may scribble from `memVol` at `pendV`
+keeps `v`'s byte `0x2004` (it is a symbol's, not private). -/
+theorem pendV_keeps {m₁ : FMem}
+    (h : Flat.Scribble (FLV.Private (symsOf [UV]) []) ((EnvStack.windows FLV).free [.pending (actP (regs2 0 0)) none
+      [.vload .b8 (r 1) (vAt 4)] (.ret none)] 0x368 []) memVol m₁) : m₁ 0x2004 = some 0x14 :=
+  ((h 0x2004).2 (by simp only [EnvStack.windows_free]; decide)
+    (fun hp => hp.2.2.1 ⟨⟨none, "v"⟩, 8, 0x2000, by simp [symsOf, UV, vG, uG, roG, incF, Cfg.symOfRef], rfl, by omega,
+      by omega⟩)).trans rfl
+
+theorem env_write_then_vload :
+    ∃ s, LV.step pendV (some (.extRet none [.write 0x2004 0xAB, .read 0x2004 0xAB])) s ∧
+      OnlyStep LV s (some (.vol false 0x2004 (.mk 8 0xAB))) (fun s => regOf s (r 1) = some 0xAB) :=
+  ⟨_, Step.extRet rfl ⟨_, _, scr, .write (by decide) (by decide) rfl (.read (by decide) rfl .nil), scr⟩ rfl,
+    _, Step.vol rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
+
+theorem env_write_read_not_envWrong :
+    ¬ LV.step pendV (some (.extRet none [.write 0x2004 0xAB, .read 0x2004 0xAB])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, -, m₁, hsc, hb⟩ := hw
+    cases hstk
+    have hm := pendV_keeps hsc
+    cases hb with
+    | writeBad h =>
+      rcases h with h | h | h
+      · exact absurd h (by decide)
+      · exact absurd h (by decide)
+      · rw [hm] at h; cases h
+    | write _ _ hw hb =>
+      have h1 := writeBytes_one hw
+      cases hb with
+      | readBad h =>
+        rcases h with h | h
+        · exact absurd h (by decide)
+        · rw [h1] at h; cases h
+      | read _ _ hb => cases hb
+
+theorem env_write_misread_no_step (s : State) :
+    ¬ LV.step pendV (some (.extRet none [.write 0x2004 0xAB, .read 0x2004 0xAC])) s := by
+  intro h
+  cases h with
+  | extRet _ he _ =>
+    obtain ⟨m₁, m₂, -, ho, -⟩ := he
+    cases ho with
+    | write _ _ hw ho =>
+      cases ho with
+      | read _ hv _ => rw [writeBytes_one hw] at hv; cases hv
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, -, m₁, hsc, hb⟩ := hw
+    cases hstk
+    have hm := pendV_keeps hsc
+    cases hb with
+    | writeBad h =>
+      rcases h with h | h | h
+      · exact absurd h (by decide)
+      · exact absurd h (by decide)
+      · rw [hm] at h; cases h
+    | write _ _ hw hb =>
+      have h1 := writeBytes_one hw
+      cases hb with
+      | readBad h =>
+        rcases h with h | h
+        · exact absurd h (by decide)
+        · rw [h1] at h; cases h
+      | read _ hv _ => rw [h1] at hv; cases hv
 
 end VerifiedCC.Backend.X64.Mx.SemTests

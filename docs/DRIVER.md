@@ -1788,11 +1788,10 @@ x86-64 Linux,
 the first error (after `[attr.ignored]` warnings in `lean/mimalloc.h`) is in `<stdatomic.h>`, which `lean.h` includes, on
 `typedef _Atomic _Bool atomic_bool` (C17 7.17.6, 6.7.3); the first atomic declaration written in
 `lean.h` itself is `lean_thunk_object`'s `_Atomic(lean_object *)
-m_value` (6.7.2.4). Independently of the atomic types, the slice
-refuses a `noreturn` function (`LEAN_NORETURN`, GCC's
-`__attribute__((noreturn))`; the milestone-14 plan of #236) that the
-unit references: a call of `lean_internal_panic`, say, though its
-prototype alone is accepted. The subset
+m_value` (6.7.2.4). The slice admits `noreturn` functions
+(`LEAN_NORETURN`, GCC's `__attribute__((noreturn))`; the milestone-14
+plan of #236; docs/design/SLICES.md, *`_Noreturn` functions*), so a call
+of `lean_internal_panic` is no longer refused for that. The subset
 tested is C that takes and returns scalars across the FFI (`UInt32` is
 `uint32_t`), as the test's functions do; helpers of other C types the
 intake takes are not excluded.
@@ -2075,8 +2074,9 @@ first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, returning `int` and
 taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
-the intake refuses a definition without a prototype, so a bare `int
-main() { ... }` is refused there. One with a prototype `int main(void);`
+the intake refuses a definition without a prototype unless it is
+static (docs/design/SLICES.md, *Functions without a prototype*), so a
+bare `int main() { ... }`, which has external linkage, is refused there. One with a prototype `int main(void);`
 before it is taken (the definition's declarator then has the composite
 type, with the prototype, 6.2.7p3-4). So is one with the prototype only
 after it. There C17 does not change the definition's type: the

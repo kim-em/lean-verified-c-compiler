@@ -92,7 +92,7 @@ theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt 
     rw [rdStar, pureVal.eq_3]
     simp [volFree, namedObj, ptrObj, fd_rdP hT fdAct_p fd_declVol_p hp, access_tI hT, hx, hti]
   have hr := fd_rdV (u := u) hT hv l[4]! l[5]!
-  rw [neV, pureVal.eq_6]
+  rw [neV, pureVal.eq_7]
   simp only [Ast.Expr.ty, rdStar, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
   rw [← rdStar, hs, hr]
   by_cases h : x = v <;> simp [h, cmpNum]

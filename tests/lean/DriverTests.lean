@@ -1307,6 +1307,123 @@ theorem placement_attrs : True := by
   run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
   trivial
 
+/-- The lines of the `noreturn` refusals of `src` (`Driver.NoreturnAttr`),
+with `nr` the C names of the unit's functions with the flag. -/
+def noreturnLines (src : String) (nr : List String) : List Nat :=
+  (NoreturnAttr.noreturnAttrsIn .default "test.c" src nr).map (·.1.line)
+
+/-- A conflicting attribute is refused with a GNU `noreturn` in the same
+group, either order, or on another declaration of a function with the
+flag; a GNU `noreturn` in a parenthesised pointer declarator or a
+`typedef` is refused; a plain GNU `noreturn`, `_Noreturn`, and
+`noreturn` with `cold`, are not. -/
+theorem noreturn_attrs : True := by
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+int h(void) __attribute__((__noreturn__, __malloc__));" ["g", "h"]) [1, 2]
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((const));
+int g(void) __attribute__((noreturn));" ["g"]) [1]
+  run_tac expectEq (noreturnLines "int (__attribute__((noreturn)) *f(void));
+typedef void __attribute__((noreturn)) t(void);" []) [1, 2]
+  run_tac expectEq (noreturnLines "__attribute__((noreturn)) void f(void);
+void g(void) __attribute__((noreturn, cold));
+_Noreturn void h(void);
+int k(void) __attribute__((pure));" ["f", "g", "h"]) []
+  -- Each detection of the promise alone, without the flag's names: a GNU
+  -- `noreturn` entry, and `_Noreturn`.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+_Noreturn int h(void) __attribute__((const));" []) [1, 2]
+  -- A structure body, an initialiser's braces, or a typedef's structure
+  -- body does not end the declaration.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) struct S { int x; } *f(void);
+struct S *f(void) __attribute__((noreturn));
+__attribute__((const)) __typeof__(struct T { int y; } *) g(void);
+typedef struct U { int z; } T2 __attribute__((noreturn));" ["f", "g"]) [1, 3, 4]
+  -- A union body and an enumeration body, likewise.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) union U { int x; } *f(void);
+__attribute__((pure)) enum E { A } *g(void);" ["f", "g"]) [1, 2]
+  -- An initialiser's braces, and a compound literal in one, do not end
+  -- the declaration either.
+  run_tac expectEq (noreturnLines "void b(void) { __attribute__((pure)) int x[1] = {0}, f(void); }
+void c(void) { __attribute__((pure)) int n = (int){0}, f(void); }" ["f"]) [1, 2]
+  -- Nor do braces and semicolons inside parentheses or brackets: a
+  -- compound literal under `sizeof` in an array bound or `__typeof__`, a
+  -- statement expression.
+  run_tac expectEq (noreturnLines "int g(void) {
+  int f(int a[sizeof ((int){0})]) __attribute__((pure));
+  int h(__typeof__((int){0}) a) __attribute__((pure));
+  int k(__typeof__(({ 0; })) a) __attribute__((pure));
+  return f(0);
+}" ["f", "h", "k"]) [2, 3, 4]
+  -- A compound literal in an array bound, inside brackets only.
+  run_tac expectEq (noreturnLines "int g(void) {
+  __attribute__((pure)) int a[sizeof (int){0}], f(void);
+  return f(); }" ["f"]) [2]
+  -- `copy` (which can copy a conflicting attribute), either order.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((copy(h), noreturn));
+int k(void) __attribute__((noreturn, __copy__(h)));" []) [1, 2]
+  -- A function body still ends its declaration.
+  run_tac expectEq (noreturnLines "_Noreturn void f(void) { for (;;) {} }
+int k(void) __attribute__((pure));" ["f"]) []
+  trivial
+
+/-- A name of a function with the flag not followed by `(` is refused:
+declared through a typedef name (on the marked declaration or an earlier
+one) or `__typeof__`, under `__typeof__`, parenthesised, or used as a
+value; its declarations and calls with a `(` are not, nor is a
+function without the flag named so. -/
+theorem noreturn_bare_name : True := by
+  run_tac expectEq (noreturnLines "typedef int Fn(void) __attribute__((warn_unused_result));
+Fn f __attribute__((noreturn));
+int f(void) { return 7; }" ["f"]) [2]
+  run_tac expectEq (noreturnLines "typedef int Fn(void);
+Fn f;
+_Noreturn int f(void);
+int orig(void) __attribute__((pure));
+__typeof__(orig) g __attribute__((noreturn));
+__typeof__(g) *p;
+int (h)(void) __attribute__((noreturn));
+void (*q)(void) = k;" ["f", "g", "h", "k"]) [2, 5, 6, 7, 8]
+  run_tac expectEq (noreturnLines "_Noreturn void f(void);
+void g(int b) { if (b) f(); }
+int orig(void);
+__typeof__(orig) *p;" ["f"]) []
+  trivial
+
+/-- The queries of `noreturn_queries`. -/
+def noreturnQueries : List String :=
+  ["__has_attribute(pure)", "__has_attribute(__pure__)", "__has_c_attribute(gnu::pure)",
+    "__has_c_attribute(noreturn)", "__has_attribute(noreturn)", "__has_cpp_attribute(__gnu__::__const__)",
+    "__has_attribute( warn_unused_result )", "__has_c_attribute(_Noreturn)", "__has_attribute(gnu::copy)",
+    "__has_cpp_attribute(malloc)", "__has_c_attribute(pure)", "__has_attribute(cold)",
+    "__has_attribute(format)", "__has_c_attribute(clang::pure)", "defined(pure)"]
+
+/-- A feature query on `noreturn` is refused, in any form; one on a
+conflicting attribute is answered 1 as a plain `__has_attribute` (as
+GCC answers it), admitted as a plain `__has_c_attribute` (0 from both),
+and refused scoped or as `__has_cpp_attribute`; a query on another
+attribute, and a scope other than GNU's, are neither. -/
+theorem noreturn_queries : True := by
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryRefused) [none, none, some "pure",
+    some "noreturn", some "noreturn", some "const", none, some "_Noreturn", some "copy",
+    some "malloc", none, none, none, none, none]
+  run_tac expectEq (noreturnQueries.map NoreturnAttr.queryAnswer?) [some 1, some 1, none,
+    none, none, none, some 1, none, none, none, none, none, none, none, none]
+  trivial
+
+/-- A function with the flag whose name GCC declares as a built-in with a
+conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
+`malloc`, and `__builtin_abs`, the explicit spelling, `const`) is
+refused, wherever its promise came from, as are `realloc` and
+`__builtin_realloc` (`alloc_size`, `warn_unused_result`: GCC's plain
+conflict warning); `exit`, `__builtin_exit` and a function of the unit's
+own name are not. -/
+theorem noreturn_builtins : True := by
+  run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", { file := "t.c", line := 1, col := 1 }), ("strlen", { file := "t.c", line := 2, col := 1 }),
+    ("malloc", { file := "t.c", line := 3, col := 1 }), ("exit", { file := "t.c", line := 4, col := 1 }), ("fail", { file := "t.c", line := 5, col := 1 }),
+    ("__builtin_abs", { file := "t.c", line := 6, col := 1 }), ("__builtin_exit", { file := "t.c", line := 7, col := 1 }),
+    ("realloc", { file := "t.c", line := 8, col := 1 }), ("__builtin_realloc", { file := "t.c", line := 9, col := 1 })]).map (·.1.line)) [1, 2, 3, 6, 8, 9]
+  trivial
+
 /-- A pragma that the parser lifts out of the token stream (one GCC
 ignores wherever it appears) does not hide a group: between the opener's
 tokens, after a comma, or around C23's `::`. -/

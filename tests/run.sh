@@ -1689,6 +1689,43 @@ if "$cc" --check-image="$out/stage/wab-ld" --c-unit="$out/stage/wa.c" --c-unit="
   fail "--check-image: units that do not link as C must be refused"
 else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: units that do not link as C are refused" \
   || fail "--check-image int a[4]/int a[1]: $(head -3 "$out/stage.err")"; fi
+#     A noreturn symbol with two C names across the units
+#     (C.Linked.WF.noreturnNames): f declared noreturn in one unit, r
+#     defined with the assembler name f in the other. GCC compiles r's
+#     return, which the model would make undefined, so the link is
+#     refused, by the driver's link check and by the image replay; the
+#     pair without the attribute links.
+printf '__attribute__((noreturn)) int f(void);\nvoid use_f(int b) { if (b) f(); }\n' > "$out/stage/nra.c"
+printf 'int r(void) __asm__("f");\nint r(void) { return 4; }\nint main(void) { return r() != 4; }\n' > "$out/stage/nrb.c"
+sed 's/__attribute__((noreturn)) //' "$out/stage/nra.c" > "$out/stage/nrc.c"
+nr_msg="the symbol 'f' has two C names in the linked units, 'f', declared _Noreturn (or noreturn), and 'r' ("
+if "$cc" -fvcc-require-image-check "$out/stage/nra.c" "$out/stage/nrb.c" -o "$out/stage/nrab" 2>"$out/stage.err"; then
+  fail "delivery: a noreturn symbol with two C names across units must not pass the check"
+elif grep -qF -- "$nr_msg" "$out/stage.err" && [ ! -e "$out/stage/nrab" ]; then
+  pass "delivery: a noreturn symbol with two C names across units is refused (C.Linked.WF.noreturnNames)"
+else fail "delivery: noreturn two names: $(head -3 "$out/stage.err")"; fi
+rm -f "$out/stage/nrab-ld"
+if ! { "$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage/nrb.c" -o "$out/stage/nrb.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/stage/nra.o" "$out/stage/nrb.o" -o "$out/stage/nrab-ld"; } 2>"$out/stage.err"; then
+  fail "--check-image noreturn two names: the image's setup failed: $(head -3 "$out/stage.err")"
+elif "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
+  fail "--check-image: a noreturn symbol with two C names across units must be refused"
+else head -1 "$out/stage.err" | has -F -- "the linked image does not match the model" \
+  && sed -n 2p "$out/stage.err" | has -F -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
+  || fail "--check-image noreturn two names: $(head -3 "$out/stage.err")"; fi
+"$cc" -fvcc-require-image-check "$out/stage/nrc.c" "$out/stage/nrb.c" -o "$out/stage/nrcb" 2>"$out/stage.err" \
+  && [ ! -s "$out/stage.err" ] && "$out/stage/nrcb" \
+  && pass "delivery: the same two-name pair without noreturn links, checked, and runs" \
+  || fail "delivery: two names without noreturn: $(head -3 "$out/stage.err")"
+#     One C name across units (6.2.2p2, 6.7.4p8): a noreturn prototype of
+#     stop in one unit, an unmarked definition of stop that does not
+#     return in the other, links, checked, and runs.
+printf '__attribute__((noreturn)) void stop(int);\nint main(void) { stop(3); return 1; }\n' > "$out/stage/nrd.c"
+printf '#include <stdlib.h>\nvoid stop(int c) { exit(c - 3); }\n' > "$out/stage/nre.c"
+"$cc" -fvcc-require-image-check "$out/stage/nrd.c" "$out/stage/nre.c" -o "$out/stage/nrde" 2>"$out/stage.err" \
+  && [ ! -s "$out/stage.err" ] && "$out/stage/nrde" \
+  && pass "delivery: a noreturn prototype and another unit's unmarked definition of the same name link, checked, and run" \
+  || fail "delivery: noreturn same name across units: $(head -3 "$out/stage.err")"
 #     Opposing link flags: the last wins, so these links are checked.
 #     The ELF type is the last code-model flag's.
 for flags in "-pie -no-pie:EXEC" "-no-pie -pie:DYN" "-Wl,-z,lazy,-z,now:$host_kind"; do
@@ -4232,6 +4269,45 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# knr-later-proto.c's refusal names the merged-prototype restriction.
+e="$out/reject-knr-later-proto.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "knr-later-proto\.c:4:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*\[slice\.call\]$" < "$e" \
+   && ! has -F -- "write the K&R definition in prototype form" < "$e"; then
+  pass "intake: knr-later-proto.c's refusal names the merged prototype"
+else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(head -3 "$e" 2>/dev/null)"; fi
+# With a K&R definition and a later prototype, the advice also asks for
+# the definition in prototype form (declaring the prototype alone would
+# leave slice.function).
+printf 'static int f();\nint main(void) { return f(1) != 1; }\nstatic int f(x) int x; { return x; }\nstatic int f(int);\n' > "$out/knr-merged.c"
+"$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-merged.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
+else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
+# 'unsigned char *'): the advice says a prototype needs a cast there.
+printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"
+"$cc" -fsyntax-only "$out/knr-merged-cp.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: knr-merged-cp.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*needs a cast where that assignment is not allowed \(a 'char \*' for an 'unsigned char \*'; .*, and write the K&R definition in prototype form too, its parameters at their promoted types .*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
+else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
+# The advised rewrites: with the prototype first and the definition in
+# prototype form, the character-pointer call needs its cast (without it
+# the frontend refuses the conversion) and the signed-for-unsigned call
+# does not; both rewrites, with the cast where needed, compile and run.
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
+printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
+printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
+rm -f "$out/knr-rw"
+if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
+   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
+else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
 for f in "$root"/tests/intake/driver-reject/*.c; do
@@ -4292,6 +4368,103 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
+# the definition, from the loop's run; and with GNU's noreturn attribute,
+# which the frontend records as _Noreturn, the same way.
+f="$root/tests/intake/reject/noreturn-main.c"; e="$out/reject-noreturn-main.c.err"
+if [ -f "$e" ] && grep -F -- "$f:7:" "$e" | has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]"; then
+  pass "intake: noreturn-main.c is refused by the _Noreturn main check, at line 7"
+else fail "intake: noreturn-main.c: expected the _Noreturn main refusal at line 7; got: $(head -3 "$e" 2>/dev/null)"; fi
+printf '__attribute__((noreturn)) int main(void) { for (;;) {} }\n' > "$out/noreturn-main-gnu.c"
+if "$cc" -fsyntax-only "$out/noreturn-main-gnu.c" 2>"$out/s1.err"; then
+  fail "intake: main with GNU's noreturn attribute must be refused"
+elif has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]" < "$out/s1.err"; then
+  pass "intake: main with GNU's noreturn attribute is refused by the _Noreturn main check"
+else fail "intake: noreturn-main-gnu.c: $(head -3 "$out/s1.err")"; fi
+# A noreturn that GCC can ignore (Driver.NoreturnAttr,
+# slice.noreturn-attribute), refused conservatively: a possibly
+# conflicting attribute, in either order and on another declaration
+# (which of the two GCC ignores depends on the order), a possible type
+# position, a structure body inside the declaration, and a name GCC's
+# built-in declaration makes const. Controls: plain GNU noreturn,
+# _Noreturn, noreturn with cold, and exit (a built-in that is noreturn).
+nr_refused() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"
+  elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
+nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
+  else fail "intake: $1 must be admitted: $(head -3 "$out/s1.err")"; fi
+}
+for a in pure const returns_twice malloc warn_unused_result 'alloc_size(1)' 'alloc_align(1)'; do
+  nr_refused "noreturn after $a" "int *g(int n) __attribute__(($a, noreturn));\n"
+  nr_refused "noreturn before $a" "int *g(int n) __attribute__((__noreturn__, $a));\n"
+done
+nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
+nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
+nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
+nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
+nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
+nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
+nr_refused "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+nr_refused "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
+nr_refused "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
+nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
+nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
+nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a typedef-declared function marked _Noreturn later" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f;\n_Noreturn int f(void);\nint f(void) { return 7; }\n"
+nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __attribute__((pure));\n__typeof__(orig) f __attribute__((noreturn));\nint f(void) { return 7; }\n"
+nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
+# Feature queries on noreturn or a conflicting attribute: the frontend's
+# answer can differ from GCC's, hiding a conflict or adding a promise.
+nr_refused "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_refused "a conflict selected by __has_c_attribute(gnu::pure)" "#if __has_c_attribute(gnu::pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_refused "a promise selected by __has_c_attribute(noreturn)" "#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_refused "a promise selected by __has_attribute(noreturn) == 1" "#if __has_attribute(noreturn) == 1\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\n"
+nr_admitted "noreturn on exit" "__attribute__((noreturn)) void exit(int);\nint main(void) { exit(0); }\n"
+# GCC's side of the queries: both reference compilers answer
+# __has_attribute(pure) 1, ignore the promise and return; GCC 11.5 answers
+# __has_c_attribute(noreturn) 0 in GNU17, so its program has no promise
+# and returns.
+printf '#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-q1.c"
+printf '#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-q2.c"
+for qc in "gcc nr-q1" "gcc14-gcc nr-q1" "gcc nr-q2"; do
+  qcc=${qc% *}; qf=${qc#* }
+  command -v "$qcc" >/dev/null 2>&1 || continue
+  if LC_ALL=C "$qcc" -std=gnu17 -O0 -o "$out/nr-q" "$out/$qf.c" 2>"$out/s1.err" && "$out/nr-q"; then
+    pass "intake: $qcc compiles $qf.c (a feature query) to a returning program (the refusal's reason)"
+  else fail "intake: $qcc on $qf.c: expected a returning program; $(head -3 "$out/s1.err")"; fi
+done
+# GCC's side of the cases without a written conflict next to the
+# promise: GCC says it ignores the promise (the refusal's reason), and
+# the program, at -O0, returns 0.
+if command -v gcc >/dev/null 2>&1; then
+  for t in struct builtin explicit realloc typedef; do
+    case $t in
+      realloc) printf '__attribute__((noreturn)) void *realloc(void *, unsigned long);\nint main(void) { void *p = realloc(0, 1); (void)p; return 0; }\n' > "$out/nr-gcc.c" ;;
+      typedef) printf 'typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n' > "$out/nr-gcc.c" ;;
+      struct) printf '__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\nstruct S *f(void) { return 0; }\nint main(void) { return f() != 0; }\n' > "$out/nr-gcc.c" ;;
+      builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(int argc, char **argv) { return abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;
+      explicit) printf 'int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n' > "$out/nr-gcc.c" ;;
+    esac
+    if LC_ALL=C gcc -O0 -o "$out/nr-gcc" "$out/nr-gcc.c" 2>"$out/s1.err" && has -F -- "ignoring attribute 'noreturn'" < "$out/s1.err" \
+      && "$out/nr-gcc"; then
+      pass "intake: GCC ignores the $t case's noreturn and returns (the refusal's reason)"
+    else fail "intake: GCC on the $t case: expected the ignored-attribute warning and a returning program; $(head -3 "$out/s1.err")"; fi
+  done
+fi
+nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoid g(int b) { if (b) f(); }\n"
+nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
+nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
+nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).
@@ -4324,6 +4497,65 @@ elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" =
      && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
   pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
 else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
+# A static K&R definition and its direct call (Bounds at Slice.defType
+# and Slice.callType): 22 int parameters are within both bounds, and the
+# compiled call passes the seventh and the 22nd (on the stack) where the
+# definition reads them; 23 get bounds.params at the definition (line 1)
+# and at the call (line 2), and nothing else.
+for k in 22 23; do
+  printf 'static int f(%s) %s{ return p7 * 100 + p%d; }\nint main(void) { return f(%s) != 722; }\n' \
+    "$(seq -s, -f 'p%g' 1 $k)" "$(for i in $(seq 1 $k); do printf 'int p%d; ' "$i"; done)" "$k" "$(seq -s, 1 $k)" > "$out/knr-params$k.c"
+done
+rm -f "$out/knr-params22"
+if "$cc" "$out/knr-params22.c" -o "$out/knr-params22" 2>"$out/s1.err" && "$out/knr-params22"; then
+  pass "intake: a direct call of a static K&R definition with 22 int parameters compiles and passes its seventh and 22nd"
+else fail "intake: knr-params22.c: $(head -3 "$out/s1.err")"; fi
+"$cc" -fsyntax-only "$out/knr-params23.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -eq 0 ]; then fail "intake: knr-params23.c must be refused"
+elif [ "$rc" -ne 1 ]; then fail "intake: knr-params23.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'knr-params23\.c:1:12: error: the function .f. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'knr-params23\.c:2:[0-9]+: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
+  pass "intake: a static K&R definition with 23 int parameters gets bounds.params at the definition and at its call"
+else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
+# Two units each with a static K&R 'f' (C17 6.2.2p3: separate functions):
+# unit A calls f and unit B's exported cb, which calls B's f; distinct
+# results, so a mix-up of the two targets fails the run.
+printf 'static int f(x) int x; { return x + 1; }\nint cb(int);\nint main(void) { return !(f(1) == 2 && cb(f(2)) == 300); }\n' > "$out/knr-two-a.c"
+printf 'static int f(x) int x; { return x * 100; }\nint cb(int v) { return f(v); }\n' > "$out/knr-two-b.c"
+rm -f "$out/knr-two"
+if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err" && "$out/knr-two"; then
+  pass "intake: two units' static K&R definitions of 'f' are separate functions, each unit's call reaching its own"
+else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
+# A K&R parameter's refusal names its cause: a volatile int, passed as an
+# int, is a type outside the slice (slice.type, 'volatile int'), not a
+# parameter passed with another type; a float one, passed as a double,
+# is (slice.function), and a double one is admitted (below).
+knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
+  printf '%b' "$2" > "$out/knr-param.c"
+  "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
+  if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
+  elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+  elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
+       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
+            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
+    pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
+  else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
+}
+knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
+knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
+knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
+# A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
+# its own promoted type), so the call is defined and runs; the argument
+# 2.5 is not an integer, so an integer-register or truncating pass fails.
+# A float argument is promoted to double (6.5.2.2p6): the second call
+# passes a float local, so a pass that drops the conversion (the float's
+# bits in the low half of %xmm0) fails too.
+printf 'static int f(x) double x; { return x == 2.5 ? 7 : 1; }\nint main(void) { float y = 2.5f; return f(2.5) != 7 || f(y) != 7; }\n' > "$out/knr-dbl.c"
+rm -f "$out/knr-dbl"
+if "$cc" "$out/knr-dbl.c" -o "$out/knr-dbl" 2>"$out/s1.err" && "$out/knr-dbl"; then
+  pass "intake: a K&R double parameter is admitted, a double argument and a promoted float argument reaching it"
+else fail "intake: knr-dbl: $(head -3 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
@@ -5961,6 +6193,12 @@ else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 fi # scripts
 
 if area scripts; then
+# --- The table of built-in names on which GCC ignores noreturn
+#     (Driver/NoreturnBuiltins.lean) is the rendering of the probe's last
+#     committed output (scripts/noreturn-builtins.txt), not edited by hand.
+if "$root/scripts/probe-noreturn-builtins.sh" --check 2>"$out/nrb.err"; then
+  pass "noreturn-builtins: Driver/NoreturnBuiltins.lean is the rendering of scripts/noreturn-builtins.txt"
+else fail "noreturn-builtins: $(head -3 "$out/nrb.err")"; fi
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
 #     without a newline (PR 10's first review).
 mkdir -p "$out/mt/scripts"

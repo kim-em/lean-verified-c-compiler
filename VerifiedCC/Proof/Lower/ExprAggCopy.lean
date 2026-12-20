@@ -190,7 +190,7 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c' : Val
     (hsz : C.objSize L.target (L.comps a.unit) (.composite k) = some sz) (hsz0 : 0 < sz)
     (hpad : ∀ o, ¬ C.PadAt L.target (L.comps a.unit) lv.ty.ty o)
     (hagl : AggOK L.target (L.comps a.unit) (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty)
-    (hage : AggOK L.target (L.comps a.unit) (.conv .lvalue e cf fe) rty) :
+    (hage : AggOK L.target (L.comps a.unit) (.conv .lvalue e cf fe) rty) (hnvm : NoVolMem m) :
     (∀ ρ' m', InstrStep G ρ (.copy pa pb sz) m ρ' m' →
       CUm L a G ρ' (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty
         [.loc ql f₁, .op (.conv .lvalue e cf fe) rty [.loc qe f₃]]) m m' none) ∧
@@ -248,7 +248,8 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c' : Val
   have hRd := (resolve_commit hsz0).1 hres2
   have hbD : m.blocks bD = some blkD := by rw [← commit_blocks m qe true]; exact hblkD
   have hdisj := (not_aggSrcOverlap_read hsz0).1 hov
-  refine ⟨fun ρ' m' hi => ?_, fun hno => absurd ⟨ρ, _, .copy hsz0 hpa hpb (resolve_one hRd) (resolve_one hres) hbD hwr hblkS hdisj⟩ hno⟩
+  refine ⟨fun ρ' m' hi => ?_, fun hno => absurd ⟨ρ, _, .copy hsz0 hpa hpb (resolve_one hRd) (resolve_one hres) hbD hwr hblkS hdisj
+    (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩ hno⟩
   cases hi with
   | @copy _ _ _ _ _ bd od bs os blkd blks _ _ hd hs hRd' hRs' hbd _ hbs _ =>
     rw [hpa] at hd; cases hd
@@ -309,7 +310,7 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rty : QualTy
       (isCtx_one (.conv .lvalue e cf fe) rty)
     rcases hce with ⟨qe, f₃, hse, hqe⟩ | hwe
     · have hpre := (hsl.ctx hKl).trans (hse.ctx hKe)
-      obtain ⟨h1, h2⟩ := copy_aggLocs (f₁ := f₁) (f₃ := f₃) hql hqe hk hek hsz h0 hpad hagl hage
+      obtain ⟨h1, h2⟩ := copy_aggLocs (f₁ := f₁) (f₃ := f₃) hql hqe hk hek hsz h0 hpad hagl hage henv.novol
       exact ⟨fun ρ' m' hi => (h1 ρ' m' hi).pre hpre, fun hno => (h2 hno).pre hpre⟩
     · have hw := (hwe.ctx hKe).pre (hsl.ctx hKl)
       exact ⟨fun _ _ _ => .inr hw, fun _ => hw⟩
