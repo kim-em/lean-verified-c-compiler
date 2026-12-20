@@ -1869,4 +1869,43 @@ example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" =
 
 end Edges
 
+/-! ### Only the composites an object contains are checked for `const`
+
+`struct A { int x; } a;` in a unit that also declares
+`struct Unused { const int c; }`: `a`'s block has no `const` bit, so its
+`int` member reads (`cellVal`), whatever the unrelated composite holds. -/
+
+section ConstReach
+
+def cfA : Composite :=
+  { tag := some "A", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4, members := #[{ name := some "x", type := tInt, offset := 0, align := 4 }] }
+def cfUnused : Composite :=
+  { tag := some "Unused", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4,
+    members := #[{ name := some "c", type := .mk (.int .int) { const := true } none, offset := 0, align := 4 }] }
+
+/-- `a`, holding 7 in its member `x`, in the table `#[A, Unused]`. -/
+def cfObj : ObjType :=
+  { target := Target.x86_64_linux, unit := 0, comps := #[cfA, cfUnused], enums := #[],
+    type := .mk (.composite 0) {} none }
+
+def cfBlk : Block :=
+  { size := 4, align := 4, contents := (fun j => .int (if j = 0 then 7 else 0)), alive := true, addr := none,
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := .declared cfObj }
+
+def cfMem : Mem :=
+  { blocks := fun b => if b = 0 then some cfBlk else none, next := 1, clock := 0, ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false, retMasks := [] }
+
+theorem cellVal_a_x : cellVal cfMem 0 4 true 4 = some 7 := by decide +kernel
+
+/-- The const composite is not `const`-free, so the check does read the
+members of the composites it reaches. -/
+theorem constFreeIn_unused : constFreeIn #[cfA, cfUnused] (.mk (.composite 1) {} none) = false := by
+  decide +kernel
+
+end ConstReach
+
 end VerifiedCC.LogicTests

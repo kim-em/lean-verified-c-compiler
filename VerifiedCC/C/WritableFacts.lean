@@ -10,9 +10,9 @@ import VerifiedCCSpec.C.Mem
 A checkable sufficient condition for `Block.WritableAt` (C17 6.7.3p6),
 for the tests' hand-built blocks: a block of writable storage whose
 declared type has no `const` qualifier at any depth (`ObjType.constFree`:
-the type, its array element types, and, when a structure or union is
-reached, every member type of the composite table), or that has no
-declared type, has no `const` bit (`Block.ConstAt`), so every byte of it
+the type, its array element types, and the member types of every
+structure or union an object of it contains, by value or as array
+elements, to any depth), or that has no declared type, has no `const` bit (`Block.ConstAt`), so every byte of it
 may be written.
 -/
 
@@ -25,19 +25,33 @@ def QualType.noConstDeep : QualType → Bool
   | .mk (.array e _) q _ => !q.const && QualType.noConstDeep e
   | .mk _ q _ => !q.const
 
-/-- `t`, or an array element type of it at any depth, is a structure or
-union type. -/
-def QualType.reachesComp : QualType → Bool
-  | .mk (.composite _) _ _ => true
-  | .mk (.array e _) _ _ => QualType.reachesComp e
-  | .mk _ _ _ => false
+/-- The structure or union `t`, or an array element type of it at any
+depth, is. -/
+def QualType.compOf : QualType → Option Nat
+  | .mk (.composite c) _ _ => some c
+  | .mk (.array e _) _ _ => QualType.compOf e
+  | .mk _ _ _ => none
+
+/-- `Composite.noConstIn cs f c`: no member of composite `c` of the table
+`cs` is `const` at any array depth, and, to `f` levels of nesting, nor
+is any member of a structure or union a member contains (by value or as
+array elements). Only the composites reached from `c` are read: an
+unrelated `struct Unused { const int c; }` of the unit does not matter.
+A nesting deeper than `f` fails the check. -/
+def Composite.noConstIn (cs : Array Composite) : Nat → Option Nat → Bool
+  | _, none => true
+  | 0, some _ => false
+  | f + 1, some c =>
+    match cs[c]? with
+    | none => true
+    | some d => d.members.all fun mb => QualType.noConstDeep mb.type && Composite.noConstIn cs f (QualType.compOf mb.type)
 
 /-- The objects of `O` have no `const` subobject or member: its type has
-none (`noConstDeep`), and, if a structure or union is reached, no member
-of any composite of the table does. -/
+none (`noConstDeep`), and nor does a member of a structure or union an
+object of it contains (`Composite.noConstIn`, reading only those
+composites). -/
 def ObjType.constFree (O : ObjType) : Bool :=
-  QualType.noConstDeep O.type &&
-    (!QualType.reachesComp O.type || O.comps.all fun d => d.members.all fun mb => QualType.noConstDeep mb.type)
+  QualType.noConstDeep O.type && Composite.noConstIn O.comps (O.comps.size + 1) (QualType.compOf O.type)
 
 /-- The block has no `const` bit by a check: no declared type, or one
 that is `constFree`. -/
@@ -66,44 +80,36 @@ theorem QualType.arrayQuals_of_noConstDeep : ∀ {t : QualType}, QualType.noCons
 section
 variable {O : ObjType}
 
-/-- Every member type of the table is `noConstDeep`. -/
-private abbrev MembersOK (O : ObjType) : Prop :=
-  ∀ (c : Nat) (d : Composite) (i : Nat) (mb : Member), O.comps[c]? = some d → d.members[i]? = some mb →
-    QualType.noConstDeep mb.type = true
-
-private theorem membersOK_of (h : (O.comps.all fun d => d.members.all fun mb => QualType.noConstDeep mb.type) = true) :
-    MembersOK O := by
-  intro c d i mb hd hm
-  rw [Array.all_eq_true] at h
-  obtain ⟨hc, rfl⟩ := Array.getElem?_eq_some_iff.1 hd
-  have h1 := h c hc
-  rw [Array.all_eq_true] at h1
-  obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hm
-  exact h1 i hi
+/-- A member of a composite that passes `Composite.noConstIn` is not
+`const` at any array depth, and the composites it contains pass it. -/
+private theorem member_of_noConstIn {cs : Array Composite} {f c : Nat} {d : Composite} {i : Nat} {mb : Member}
+    (h : Composite.noConstIn cs f (some c) = true) (hd : cs[c]? = some d) (hm : d.members[i]? = some mb) :
+    QualType.noConstDeep mb.type = true ∧ ∃ f', Composite.noConstIn cs f' (QualType.compOf mb.type) = true := by
+  cases f with
+  | zero => simp [Composite.noConstIn] at h
+  | succ f =>
+    simp only [Composite.noConstIn, hd, Array.all_eq_true, Bool.and_eq_true] at h
+    obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hm
+    exact ⟨(h i hi).1, f, (h i hi).2⟩
 
 /-- Along a subobject of a `constFree` type: its type is `noConstDeep`,
-its inherited qualifiers not `const`, and the members are `noConstDeep`
-once a composite is reached. -/
+its inherited qualifiers not `const`, and the composites it contains
+pass `Composite.noConstIn`. -/
 private theorem sub_constFree (hO : O.constFree = true) {n p o t q} (h : Sub O n p o t q) :
-    QualType.noConstDeep t = true ∧ q.const = false ∧ (QualType.reachesComp t = true → MembersOK O) := by
-  simp only [ObjType.constFree, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hO
+    QualType.noConstDeep t = true ∧ q.const = false ∧ ∃ f, Composite.noConstIn O.comps f (QualType.compOf t) = true := by
+  simp only [ObjType.constFree, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO
-  have hmem : QualType.reachesComp O.type = true → MembersOK O := fun hr => by
-    rcases hc with hc | hc
-    · rw [hr] at hc; cases hc
-    · exact membersOK_of hc
   induction h with
-  | self => exact ⟨ht, QualType.quals_of_noConstDeep ht, hmem⟩
+  | self => exact ⟨ht, QualType.quals_of_noConstDeep ht, _, hc⟩
   | member _ hd hm _ ih =>
-    obtain ⟨-, hq, hr⟩ := ih
-    have hM := hr rfl
-    have hmb := hM _ _ _ _ hd hm
-    refine ⟨hmb, ?_, fun _ => hM⟩
+    obtain ⟨-, hq, f, hf⟩ := ih
+    obtain ⟨hmb, hr⟩ := member_of_noConstIn hf hd hm
+    refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, QualType.quals_of_noConstDeep hmb, hq, Bool.or_self]
   | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [QualType.noConstDeep, Bool.and_eq_true] at he
-    refine ⟨he.2, ?_, fun h => hr (by simpa [QualType.reachesComp] using h)⟩
+    refine ⟨he.2, ?_, hr⟩
     simp only [Quals.union, QualType.quals_of_noConstDeep he.2, hq, Bool.or_self]
 
 /-- No bit of an object of a `constFree` type is `const`. -/
@@ -114,8 +120,8 @@ theorem not_constAt_of_constFree (hO : O.constFree = true) (n j k : Nat) : ¬ C.
     cases hl with
     | scalar hs => exact (sub_constFree hO hs).2.1
     | bitField hs hd hm =>
-      obtain ⟨-, hq₀, hr⟩ := sub_constFree hO hs
-      have hmb := hr rfl _ _ _ _ hd hm
+      obtain ⟨-, hq₀, f, hf⟩ := sub_constFree hO hs
+      have hmb := (member_of_noConstIn hf hd hm).1
       simp only [Quals.union, QualType.quals_of_noConstDeep hmb, hq₀, Bool.or_self]
     | pad hs => exact (sub_constFree hO hs).2.1
     | unionRepr hs => exact (sub_constFree hO hs).2.1

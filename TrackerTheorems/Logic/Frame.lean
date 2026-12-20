@@ -908,7 +908,8 @@ theorem allocLocals_objs : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
 composite table is `cs`: of `n` bytes, its block aligned to `al` (its
 `localAlign`: for an array of at least 16 bytes at least 16, System V
 AMD64 ABI §3.1.2), an alignment that divides 8 or that 8 divides,
-writable with no `const` part (`constFreeIn`), with no volatile bytes (so not `volatile`),
+writable with no `const` part (`constFreeIn`: its type, and the
+members of the structures and unions it contains), with no volatile bytes (so not `volatile`),
 and fitting the address space. A scalar of `ObjVar` (`n` bytes already
 aligned to `n`: not, say, an `_Alignas(8) unsigned`) is one
 (`ObjVar.local`), and so is a fixed-size array of them meeting these
@@ -932,7 +933,7 @@ theorem ObjVar.local {T : Target} {lv : LocalVar} {n : Nat} (h : ObjVar T lv n) 
   size := h.objSize cs
   align := h.align_eq cs
   vol := h.vol cs
-  cf := by simp [constFreeIn, h.noConst, h.noComp]
+  cf := constFreeIn_of_noComp h.noConst h.noComp
   pos := h.pos
   alPos := h.pos
   dvd8 := .inl (Nat.dvd_of_mod_eq_zero h.dvd)

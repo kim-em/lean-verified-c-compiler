@@ -12,7 +12,10 @@ beside those of `SemTestsWritable.lean`, each able to fail:
 
 * `no_store_s1_across`, `no_store_s1_8`, `no_store_s1_off1`: a store that
   starts in the non-`const` member of `struct S1 { int a; const int b; }`
-  and reaches the first byte of `b` is refused (`Mem.Store`).
+  and reaches the first byte of `b` is refused (`Mem.Store`);
+  `store_s1_8_cf`: the 8-byte store of `no_store_s1_8`, with the same
+  alignment, steps on a copy of the block with no `const` part, and
+  `store_s1_a'`: one of `a`'s bytes alone steps.
 * `storeAgg_mut`, `no_storeAgg_const`: in `struct O { struct I m; const
   struct I c; }`, a whole-structure store into `m` steps and one into `c`
   has no `Mem.StoreAgg`.
@@ -41,10 +44,22 @@ theorem no_store_s1_across (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' 
     exact Block.not_writableBytes_of_constAt (blk := s1Blk) (j := 4) (k := 0) hj hc (by decide)
       ⟨by decide, s1_b_const (by decide) (by decide) (by decide)⟩ hw
 
-/-- An 8-byte store at offset 0, over both members. -/
+/-- An 8-byte store at offset 0, over both members, with the block's
+alignment 4 (so it resolves: `store_s1_8_cf`). -/
 theorem no_store_s1_8 (v : Val) (b off : Nat) (m' : Mem) :
-    ¬ (mem1 s1Blk).Store (.int 8 true) 8 (.blk 0 0) v b off m' :=
+    ¬ (mem1 s1Blk).Store (.int 8 true) 4 (.blk 0 0) v b off m' :=
   no_store_s1_across _ _ _ 0 _ _ _ (by decide) (by decide)
+
+/-- `s1Blk` with a declared type of the same size and no `const` part,
+`int[2]`. -/
+def s1CfBlk : Block := wblk { wobj 0 with type := .mk (.array intTy (.fixed 2)) {} none } 8
+
+/-- **The companion: the same 8-byte store, on the block with no `const`
+part, resolves, encodes and steps**, so `no_store_s1_8` is refused for
+the `const` byte alone. -/
+theorem store_s1_8_cf (v : Int) : ∃ m', (mem1 s1CfBlk).Store (.int 8 true) 4 (.blk 0 0) (.int v) 0 0 m' :=
+  ⟨_, .mk (.blk rfl rfl rfl (by decide)
+    (SemTestsR1.aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl⟩
 
 /-- A 4-byte store at offset 1, unaligned, reaching byte 4. -/
 theorem no_store_s1_off1 (v : Val) (b off : Nat) (m' : Mem) :
