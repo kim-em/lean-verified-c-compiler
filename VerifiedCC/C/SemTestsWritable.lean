@@ -3,7 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsTyped
-import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsR1Base
+import VerifiedCC.C.SemTestsCompLitBase
 import VerifiedCC.C.WritableTactics
 
 /-!
@@ -29,12 +30,16 @@ write, while `Mem.Initialise`, `Mem.InitAgg` and `BFInit` ask nothing of
   object.
 * `const_param_binds`: a `const` parameter is bound (`BindParams`,
   `Mem.Initialise`).
+* `const_lit_inits`: a `const` compound literal is initialised
+  (`Red.litStore`, `Mem.Initialise`).
 
 `VerifiedCC/C/SemTestsWritableSteps.lean` holds the tests that need the
 larger fixtures of other test files (`va_arg`, and the initialisations of
-a `const` local, member and compound literal); these here import none of
-them, so that a mutant of a rule those fixtures also use reaches them
-(docs/design/MUTATIONS.md).
+a `const` local and member). These here import only fixtures that prove
+no call entry (`BindParams`) and no compound literal step
+(`SemTestsR1Base`, `SemTestsCompLitBase`), so that a mutant of either rule
+reaches `const_param_binds` or `const_lit_inits` before any other test
+that uses the rule (docs/design/MUTATIONS.md).
 -/
 
 namespace VerifiedCC.C.SemTestsWritable
@@ -405,5 +410,35 @@ theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
       (Block.constAt_scalar rfl (by intro c h; cases h) (by intro e l h; cases h) (s := 4) rfl rfl (by decide)
         (by decide) (by decide)) hw
 
+/-- The memory once `(const int){7}` is initialised: its block of kind
+`object true`, as `AllocLocals` gives it. -/
+def litInit : Mem :=
+  ((SemTestsCompLit.litMem SemTestsCompLit.constIntTy 4).commit (.blk 0 0) true).update 0
+    (Mem.setBytes (SemTestsCompLit.litBlk SemTestsCompLit.constIntTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 7).map .int))
+
+/-- **11. `(const int){7}` initialises its object** (`Step.exprStep` of
+`Red.litStore`, `Mem.Initialise`), and no store may write it after. -/
+theorem const_lit_inits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step SemTestsCompLit.LS E log
+        (.expr (.op (SemTestsCompLit.litN #[SemTestsCompLit.st7]) SemTestsCompLit.constIntTy
+          [.val .void [], .val (.int 7) []]) c k (SemTestsCompLit.actOf SemTestsCompLit.constIntTy) stk
+          (SemTestsCompLit.litMem SemTestsCompLit.constIntTy 4)) none
+        (.expr (.op (SemTestsCompLit.litN ⟨[]⟩) SemTestsCompLit.constIntTy
+          [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) c k
+          (SemTestsCompLit.actOf SemTestsCompLit.constIntTy) stk litInit) ∧
+      ∀ ch al v b off m₃, 0 < ch.size → ¬ litInit.Store ch al (.blk 0 0) v b off m₃ := by
+  refine ⟨.exprStep (SemTestsR1.noExprConflict_vals _ _ _ (by simp))
+    (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
+    (.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsCompLit.al4 _ _ true)) rfl rfl) SemTestsCompLit.slots_nil), ?_⟩
+  rintro ch al v b off m₃ hc ⟨hr, hb, hw, -⟩
+  cases hr with
+  | blk hb₁ _ _ hle =>
+    rw [hb₁] at hb; cases hb
+    simp [litInit, Mem.update, Mem.commit, SemTestsCompLit.litMem, SemTestsCompLit.memOf] at hb₁
+    subst hb₁
+    exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by omega) (by decide)
+      (Block.constAt_scalar rfl (by intro c h; cases h) (by intro e l h; cases h) (s := 4) rfl rfl (by decide)
+        (by decide) (by decide)) hw
 
 end VerifiedCC.C.SemTestsWritable

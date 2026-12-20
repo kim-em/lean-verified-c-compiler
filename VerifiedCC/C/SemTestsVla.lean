@@ -542,12 +542,30 @@ theorem vla_alloc_volatile_ranges (E : EnvSpec) (fp : Footprint) (k : Cont) (stk
       ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvV) [(0, 12)] (.object true) .unit false).1.blocks 1 = some blk ∧ blk.volatile = [(0, 12)] :=
   ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
 
-/-- `const int a[2][n]`: the frontend puts `const` on the innermost
-element type, two dimensions down; the array is `const` all the same
-(C17 6.7.3p9, `constObj`). -/
-theorem vla_alloc_const_2d :
-    constObj (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
-      (.fixed 2)) {} none) = true := rfl
+/-- `const int c2[2][n]`: the frontend puts `const` on the innermost
+element type, two dimensions down (C17 6.7.3p9). -/
+def cvla2Ty : QualType :=
+  .mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none) (.fixed 2)) {} none
+def lvC2 : LocalVar := { name := "c2", type := cvla2Ty, align := 4, loc := default }
+def vbC2 : FunctionBody := { vb with locals := vb.locals.push lvC2 }
+def actC2 : Act := { actV with fn := mainFd vbC2, body := vbC2 }
+
+/-- **`const int c2[2][n]` is allocated `const` at every bit**, with the
+bound holding 3: writable storage of 24 bytes, every bit of both rows
+`const` by the declared type the allocation gives it (`vlaTy`, which
+keeps the element's qualifiers when it fixes the inner length), the
+second row (bytes 12 to 23) included. -/
+theorem vla_alloc_const_2d (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.val (.int 24) fp) (.vlaAlloc "c2" 4) k actC2 stk m0) none
+      (.stmt .null k (actC2.bind "c2" 1) stk (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) [] (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 24 16 (vTy LV actC2 m0 lvC2) [] (.object true) .unit false).1.blocks 1 = some blk ∧
+        ∀ j k, j < 24 → k < 8 → blk.ConstAt j k :=
+  ⟨.vlaAllocV (lv := lvC2) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 24 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+    _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array2 (m := 2) (m' := 3)
+      (r := .mk (.array (.mk (.int .int) { const := true } none) (.fixed 3)) {} none)
+      (e := .mk (.int .int) { const := true } none) (qa := {}) (w := none) (qr := {}) (w' := none)
+      (by decide +kernel) rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
+      (by decide +kernel) (by decide +kernel) rfl (by omega) hk⟩⟩
 
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see

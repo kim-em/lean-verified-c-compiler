@@ -251,6 +251,81 @@ theorem constAt_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ 
     rw [hO]; simp only [arrayQuals]; rw [arrayQuals_of_not_array ha]; exact hu
 end
 
+section
+variable {O : ObjType} {r e : QualType} {m m' : Nat} {qa qr : Quals} {w w' : Option String}
+
+/-- The subobjects of an array of `m` rows of `m'` scalars: itself, its
+rows, and their elements. -/
+theorem sub_of_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = .mk (.array e (.fixed m')) qr w')
+    (hc : ∀ c, e.ty ≠ .composite c) (ha : ∀ e' l, e.ty ≠ .array e' l) {n p o t q} (h : Sub O n p o t q) :
+    (t = O.type ∧ q = O.type.quals) ∨ (t = r ∧ q = r.quals.union qa) ∨ (t = e ∧ q = e.quals.union (r.quals.union qa)) := by
+  induction h with
+  | self => exact .inl ⟨rfl, rfl⟩
+  | member _ _ _ _ ih =>
+    rcases ih with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨ht, -⟩
+    · rw [hO] at ht; cases ht
+    · rw [hr] at ht; cases ht
+    · exact absurd (congrArg QualType.ty ht).symm (hc _)
+  | elem _ _ _ ih =>
+    rcases ih with ⟨ht, hq⟩ | ⟨ht, hq⟩ | ⟨ht, -⟩
+    · rw [hO] at ht hq; cases ht; exact .inr (.inl ⟨rfl, by rw [hq]; rfl⟩)
+    · rw [hr] at ht; cases ht; exact .inr (.inr ⟨rfl, by rw [hq]⟩)
+    · exact absurd (congrArg QualType.ty ht).symm (ha _ _)
+  | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+    rcases ih with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨ht, -⟩
+    · rw [hO] at ht; cases ht
+    · rw [hr] at ht; cases ht
+    · exact absurd (congrArg QualType.ty ht).symm (ha _ _)
+
+/-- **Every bit of an array of rows of `const` scalars is `const`**, each
+byte of its `m` rows of `m'` elements of `sz` bytes (the frontend's
+`const int a[2][n]`, whose `const` is on the innermost `int`). -/
+theorem constAt_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = .mk (.array e (.fixed m')) qr w')
+    (hc : ∀ c, e.ty ≠ .composite c) (ha : ∀ e' l, e.ty ≠ .array e' l) {sz : Nat} (hs : O.size e.ty = some sz)
+    (hrs : O.size r.ty = some (m' * sz)) (hq : e.quals.const = true) {n j k : Nat} (hj : j < m * (m' * sz))
+    (hk : k < 8) : C.ConstAt O n j k := by
+  have hrs0 : 0 < m' * sz := Nat.pos_of_ne_zero fun h => by simp [h] at hj
+  have hsz : 0 < sz := Nat.pos_of_ne_zero fun h => by simp [h] at hrs0
+  have h0 : Sub O n [] 0 (.mk (.array r (.fixed m)) qa w) qa := by
+    have := @Sub.self O n; rw [hO] at this; exact this
+  have hi1 : j / (m' * sz) < m := (Nat.div_lt_iff_lt_mul hrs0).2 hj
+  have h1 := Sub.elem h0 hi1 hrs
+  rw [hr] at h1
+  have hmod := Nat.mod_lt j hrs0
+  have hi2 : j % (m' * sz) / sz < m' := (Nat.div_lt_iff_lt_mul hsz).2 hmod
+  have h2 := Sub.elem h1 hi2 hs
+  have hdm := Nat.div_add_mod j (m' * sz)
+  have e1 := Nat.div_mul_le_self (j % (m' * sz)) sz
+  have e2 := Nat.lt_div_mul_add (a := j % (m' * sz)) hsz
+  refine ⟨⟨_, _, _, _, Leaf.scalar h2 hc ha hs ?_ ?_ hk⟩, ?_⟩
+  · rw [Nat.mul_comm (j / (m' * sz))] at *; omega
+  · rw [Nat.mul_comm (j / (m' * sz))] at *; omega
+  have hu : (e.quals.union (r.quals.union qa)).const = true := by simp [Quals.union, hq]
+  have hna : ∀ {p o} {t : QualType} {q : Quals}, Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
+      q.const = true := by
+    intro p o t q h hct hat
+    rcases sub_of_array2 hO hr hc ha h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨-, rfl⟩
+    · rw [ht, hO] at hat; exact absurd rfl (hat _ _)
+    · rw [ht, hr] at hat; exact absurd rfl (hat _ _)
+    · exact hu
+  have hcomp : ∀ {p o c qc w q}, Sub O n p o (.mk (.composite c) qc w) q → False := by
+    intro p o c qc w q h
+    rcases sub_of_array2 hO hr hc ha h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨ht, -⟩
+    · rw [hO] at ht; cases ht
+    · rw [hr] at ht; cases ht
+    · exact absurd (congrArg QualType.ty ht).symm (hc _)
+  intro p o t q h
+  cases h with
+  | scalar h hct hat => exact hna h hct hat
+  | bitField h => exact (hcomp h).elim
+  | pad h => exact (hcomp h).elim
+  | unionRepr h => exact (hcomp h).elim
+  | tail =>
+    show (arrayQuals O.type).const = true
+    rw [hO]; simp only [arrayQuals]; rw [hr]; simp only [arrayQuals]; rw [arrayQuals_of_not_array ha]
+    simp [Quals.union, hq]
+end
+
 /-- Every bit of the bytes of a block of a `const` scalar declared type
 is `const`. -/
 theorem Block.constAt_scalar {blk : Block} {O : ObjType} (hty : blk.ty = .declared O)
