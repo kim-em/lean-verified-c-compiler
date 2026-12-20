@@ -1236,6 +1236,33 @@ theorem lower_readonly_nonconst :
       (some false, some true) := by
   decide
 
+/-- `struct { enum E e; }`, whose member's size `objSize` does not give,
+so that `Compile.constCovered` cannot find a leaf for its bits, and
+`struct { int i; }`, which it covers. -/
+def enumStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def intStruct : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- A `const` definition the frontend places read-only keeps the flag
+only when `Compile.constCovered` finds every bit of it `const`: `const
+struct { enum E e; }` is lowered writable, `const struct { int i; }`
+read-only. -/
+theorem lower_readonly_covered :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux #[intStruct]
+        { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide +kernel
+
 /-! ### Globals of positive size
 
 `Typed` asks every global object to have a positive size (C17
