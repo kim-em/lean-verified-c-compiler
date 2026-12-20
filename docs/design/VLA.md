@@ -1725,12 +1725,9 @@ regression at the raw boundary). The admission PR it names is
   check: that PR gives the checker the counter bound (or changes the
   exit test's shape) and pins a fitting allocation whose result is used
   and which then makes a call; under IBT the probe loop's branch targets need
-  landing pads if they are indirect. S2b's protected reservation, release
-  and epilogue loops use direct conditional branches only (no indirect
-  destination). The combined proof and fixture for them go to the later
-  of S2b and the applicable CET work (C1a's `emit_ibtOk`, C2a's SHSTK
-  proof), exercising the protected release and epilogue as well as the
-  reservation loop. Whichever of 7b and that C-series
+  landing pads if they are indirect. S2b's protected loops' branch form is
+  #941's choice; their combined CET proof and fixture go to the later of
+  S2b and the applicable CET work. Whichever of 7b and that C-series
   PR lands second pins a release with a register mark, one with a large
   spilled mark, and the loop's destinations, at the first affected
   theorem or check, not the driver mode: C1a's `emit_ibtOk`, C1b's
@@ -1759,14 +1756,12 @@ leaves it unchanged, never downward, with no source qualifier. A restore from a 
 anchor (this note's releases and dynamic epilogues) cannot be proved
 upward once memory may be corrupted, so 7a's refusal stays for every
 unit with a dynamic allocation compiled with `-fstack-clash-protection`
-until S2b's page-step sequences (HARDENING.md §5, S2b; coordinator
-ruling, 20 Dec) make every protected dynamic reservation and release a
-state-local `StackProbed` form (the gate lifting once S2b is proved;
-clause 3 is "never downward", an upward overshoot from a corrupted
-mark being outside the claim, HARDENING.md §5, S2b; the scope is every step of a covered section, a
-unit compiled with the flag or without a dynamic allocation, from a
-state whose `%rsp` is below `2 ^ 62`; an unprotected dynamic unit's
-steps in a link are outside it): under the flag each reservation is rounded up to
+until S2b is proved (HARDENING.md §5, S2b, a sketch; the exact
+protected sequences are #941's). Clause 3 is "never downward", an
+upward overshoot from a corrupted mark being outside the claim; the
+scope is every step of a covered section (a unit compiled with the
+flag or without a dynamic allocation) from a state whose `%rsp` is
+below `2 ^ 62`: under the flag each reservation is rounded up to
 whole pages and made by `sub $4096` steps, each followed by a probe,
 and each release by `add $4096` steps; the cost, page-granular
 reservations under the flag only, is measured on the VLA corpus once
