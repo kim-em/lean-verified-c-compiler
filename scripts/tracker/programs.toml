@@ -652,6 +652,16 @@ root = "scripts/tracker/classics"
 srcs = ["gcdkr.c"]
 link = true
 run = true
+
+[[program]]
+name = "powkr"
+title = "Powers modulo a prime (external K&R definitions)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["powkr.c"]
+link = true
+run = true
 witness = "functions"
 
 [[program]]

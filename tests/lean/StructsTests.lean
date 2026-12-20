@@ -322,16 +322,16 @@ def volComp : Composite :=
 (`Slice.compInitStep`: the subobject's type is not of the slice), of
 the other member accepted. -/
 theorem init_dest :
-    (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
-      (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
+    (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false ∧
+      (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 1] default)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- The initialisers of an object whose type is outside the slice
 (`__int128`) are not refused: the object is, for its type
 (`Slice.checkObjTy`), and only for it. -/
 theorem init_dest_bad_object :
-    (Slice.compInitStep #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
-      (Slice.compInitStep #[volComp] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
+    (Slice.compInitStep #[] #[] pos0 (.mk (.int .int128) {} none) (.store #[] default)).rejections.isEmpty = true ∧
+      (Slice.compInitStep #[volComp] #[] pos0 (compTy 0) (.store #[.member 0 0] default)).rejections.isEmpty = false := by
   decide +kernel
 
 def sArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
@@ -424,10 +424,10 @@ def volInit : Stmt := .init "s" #[.store #[.member 0 0] default]
 reach the bodies of `do` and `for` loops (PR #56's loops), as they do a
 `while` loop's. -/
 theorem comp_stmt_loops :
-    (Slice.compStmt #[volComp] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none volInit .none)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.for none none .null .none)).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] #[] [volLv] pos0 (.while default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.doWhile volInit default)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.for none none volInit .none)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.for none none .null .none)).rejections.isEmpty = true := by
   decide +kernel
 
 /-- They reach a `switch`'s body and its labelled statements (PR #69's
@@ -435,11 +435,11 @@ theorem comp_stmt_loops :
 in a function body, here built directly; PR #76's `goto` brings labels
 into the slice). -/
 theorem comp_stmt_switch :
-    (Slice.compStmt #[volComp] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
-      (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+    (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
+      (Slice.compStmt #[volComp] #[] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
   decide +kernel
 
 /-- A structure whose member `m` is an `int [2][2]`, and one whose `m` is an
@@ -456,12 +456,12 @@ paths through a member `int m[2][2]`, but the intake refuses an
 initialiser step on them (`Slice.rowsOnPath`), a store into `m[1][1]`, a
 zero step of `m`, or a store into `a[1].m[1][1]` of an array of them; a zero step of a one-dimensional member is in. -/
 theorem comp_init_rows :
-    (Slice.compStmt rowsCs [rowsLv 0] pos0
+    (Slice.compStmt rowsCs #[] [rowsLv 0] pos0
       (.init "s" #[.store #[.member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs [rowsArrLv] pos0
+    (Slice.compStmt rowsCs #[] [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs #[] [rowsArrLv] pos0
       (.init "a" #[.store #[.element 1, .member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
-    (Slice.compStmt rowsCs [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
+    (Slice.compStmt rowsCs #[] [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
   decide +kernel
 
 open Lean Elab Tactic in
@@ -528,6 +528,26 @@ theorem enum_reach_unit :
       (Slice.checkLinkReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
         (fun _ => false)).rejections.isEmpty = false := by
   decide +kernel
+
+/-- `static int f(p) struct S *p; ...` with `struct S` holding a member
+of type `M`, called with a null pointer; with `proto`, the prototype form
+`static int f(struct S *p)`. -/
+def knrRootSrc (m : String) (proto : Bool := false) : String :=
+  s!"enum E {"{"} E0 {"}"}; struct S {"{"} {m} e; {"}"}; " ++
+    (if proto then "static int f(struct S *p) " else "static int f(p) struct S *p; ") ++
+    "{ return p == 0; } int main(void) { return !f((struct S *)0); }"
+
+/-- **A definition's parameters are roots of the walk** at the type it
+is entered at (`Slice.funRoots`, `Slice.defType`), from source (Codex on
+PR #907): a K&R definition whose only mention of a structure with an
+enumerated member is its parameter's type is refused, as the prototype
+form is; with an `int` member, both are accepted. -/
+theorem enum_reach_knr : True := by
+  run_tac expectEq (ids? (knrRootSrc "enum E")) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "int")) (some [])
+  run_tac expectEq (ids? (knrRootSrc "int" (proto := true))) (some [])
+  trivial
 
 /-- `struct Inner { _Atomic int a; }` (0, outside the slice) and
 `struct Outer { int v; struct Inner *p; }` (1, of `compOk`: its pointer
@@ -1443,7 +1463,7 @@ theorem agg_copy_ok : True := by
   run_tac expectEq (rejIds (Slice.checkAggAssign #[sAB] pos0 (cLv "x" 0))) ([])
   run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 (cLv "x" 0))) (["slice.type"])
   run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 iL)) ([])
-  run_tac expectEq (rejIds (Slice.compExpr #[sPad] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.compExpr #[sPad] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
   trivial
 
 /-- `Slice.aggAssignShape`: the assignment, both designators and the
