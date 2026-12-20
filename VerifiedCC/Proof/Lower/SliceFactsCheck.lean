@@ -142,7 +142,7 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
   intro e he hc
   simp only [checkIncomplete] at hi
   split at hi
-  · simp [reject_ne] at hi
+  · simp at hi
   · rename_i hn
     have := List.find?_eq_none.1 hn e he
     simp only [hc, Bool.not_false, Bool.true_and, Bool.not_eq_true'] at this
