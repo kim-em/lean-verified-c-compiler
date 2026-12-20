@@ -1314,7 +1314,8 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   ABI boundary marked (`Sig.fnParams`, `Sig.fnRet`); a variadic
   argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
   structure or union member holding one (`Slice.fnPtrMemberOk`: an
-  object type of the slice, so a table of callbacks is a structure; it
+  object type of the slice, so a structure or union can contain a
+  callback or an array of them, subject to the other member checks; it
   lifts the function-pointer restriction only, so the member must also
   meet the other member rules, `Slice.memberOk`: not `const`, say, so
   `struct S { const F cb; }` stays refused); a conversion between two

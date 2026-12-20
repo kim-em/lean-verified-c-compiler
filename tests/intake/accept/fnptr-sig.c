@@ -68,7 +68,7 @@ int main(void) {
   put(twice(inc, 0) + twice(&*dbl, 1));
   put(sel(1, inc, dbl)(7) + sel(0, inc, dbl)(70));
   put(hof(twice, 3) + hof(apply, 4));
-  put(o.f(1) + o.g(1) + o.tab[0](1) + o.tab[1](1) + l.f(2) + l.tab[1](3));
+  put(o.f(1) + o.g(1) + o.tab[0](1) + 10 * o.tab[1](1) + l.f(2) + l.tab[1](3));
   w.in.f = o.f; w.in.g = o.g; w.h = l.g;
   put(w.in.g(10) + w.h(10) + w.in.f(10));
   o.f = neg;

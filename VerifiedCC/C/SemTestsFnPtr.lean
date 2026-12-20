@@ -439,8 +439,9 @@ object-pointer flavour and refuses the function-pointer one (`Slice`'s
 `.addrOf` arm, `Expr.callValued`); `Red.deref` is the same for both. -/
 
 /-- **`*` of a call's missing value has no step** (c17-162): the
-dereference needs a pointer (`Red.deref`). #908's cancellation of `&*`
-before the dereference flips it for `&*make()`. -/
+dereference needs a pointer (`Red.deref`). A redex fact: #908's
+cancellation of `&*` bypasses this redex rather than falsifying it, so
+its regression is the whole discarded `(void)&*make()`. -/
 theorem void_deref_no_step {X : Ctx} {e : Ast.Expr} {sb : Bool} {ty : QualType} {f : Footprint} {m : Mem} :
     ¬ ∃ r m', Red X (.op (.deref e sb) ty [.val .void f]) m r m' := by
   rintro ⟨r, m', h⟩
@@ -456,7 +457,8 @@ callback, or shared storage) gives the body address, where no function
 block is (#859's GOT model resolves it). -/
 
 /-- **An address with no exposed function block decodes with empty
-provenance** (`Mem.IntToFunPtr`, which `OfAbi.funPtr` uses for a value
+provenance** (a conditional lemma: the referenced import's body address
+is such an address today; #859's regression builds the import itself) (`Mem.IntToFunPtr`, which `OfAbi.funPtr` uses for a value
 from the environment): so a call through it goes `wrong`
 (`anon_call_wrong`). -/
 theorem no_block_addr {m : Mem} {v : BitVec 64} {p : Ptr} (h : ∀ b, ¬ Mem.FunCand m v.toNat b)

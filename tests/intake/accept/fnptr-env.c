@@ -40,7 +40,7 @@ static int (*upick(int k))(int) { return k ? sq : inc; }
 int main(void) {
   int (*k)(int) = fkeep(sq);
   int (*d)(int) = fgetdec();
-  int r = fapply(inc, 1) + fapply(d, 10) + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(d)(3);
+  int r = fapply(inc, 1) * 10 + fapply(d, 10) - 18 + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(d)(3);
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, inc, 3, cube, 4) - 74;
   r += fdec(1);

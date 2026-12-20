@@ -610,9 +610,11 @@ def check(text, allow=()):
                 # (a function-pointer declarator), nor, with ints, after
                 # sizeof (whose operand may be a type name). Without ints
                 # every cast is outside; with ints a cast to an integer type
-                # is in, and a cast to a pointer or to void is still out
-                # (the real intake rejects pointer conversions, so a
-                # candidate with `*(int *)&u` must not pass as in-slice).
+                # is in, and a cast to a pointer or to void is still out:
+                # a feature-specific approximation, since the real intake
+                # admits many pointer conversions but refuses an identity
+                # pointer cast, and `*(int *)&u` of an `int u` is one, so a
+                # candidate with it must not pass as in-slice.
                 prev = toks[i - 1] if i else None
                 names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
                 # A ")" before "(" ends a function-pointer declarator (its

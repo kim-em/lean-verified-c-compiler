@@ -3576,14 +3576,18 @@ int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_p
    record has the element count and size and, after it returns, the
    number of comparisons (C17 7.22.5.2 fixes no count, but the same
    libc, in both runs, sorting this fixture's small input makes the same
-   comparisons). */
+   comparisons). A comparison may call qsort again (7.22.5p2 lets it sort
+   another array): each call keeps its own comparison and count, restoring
+   the caller's, and the records nest. */
 void __real_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *));
 static int (*qsort_cmp)(const void *, const void *);
 static unsigned long qsort_ncmp;
 static int qsort_count(const void *a, const void *b) { qsort_ncmp++; return qsort_cmp(a, b); }
 void __wrap_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *)) {
+  int (*oc)(const void *, const void *) = qsort_cmp; unsigned long on = qsort_ncmp;
   trace("qsort %zu %zu\n", n, sz); qsort_cmp = c; qsort_ncmp = 0;
-  __real_qsort(b, n, sz, qsort_count); trace("qsort-compared %lu\n", qsort_ncmp); }
+  __real_qsort(b, n, sz, qsort_count); trace("qsort-compared %lu\n", qsort_ncmp);
+  qsort_cmp = oc; qsort_ncmp = on; }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3648,14 +3652,16 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
       [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
-    # Each qsort call records its comparisons, a positive count (the
-    # fixture sorts more than one element), in both traces: exactly one
-    # such record after each qsort record, before the next or the end.
+    # Each qsort call records its comparisons, in both traces: exactly
+    # one record closing each qsort record, nested records allowed (a
+    # comparison sorting another array); a count of 0 only for fewer than
+    # two elements (7.22.5p1 asks no comparison of an empty array), else
+    # positive.
     for w in gcc lean; do
-      awk '/^qsort-compared /{ if (!open || $2 !~ /^[1-9][0-9]*$/) bad=1; open=0; next }
-           /^qsort /{ if (open) bad=1; open=1 }
-           END { exit (bad || open) }' "$o/$w-trace.txt" \
-        || why="$why; $w's trace lacks one positive qsort-compared record after each qsort call"
+      awk '/^qsort-compared /{ if (d == 0 || $2 !~ /^[0-9]+$/ || (st[d] >= 2 && $2 == 0)) bad=1; if (d > 0) d--; next }
+           /^qsort /{ st[++d] = $2 }
+           END { exit (bad || d) }' "$o/$w-trace.txt" \
+        || why="$why; $w's trace lacks one qsort-compared record closing each qsort call, positive for two or more elements"
     done
     cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
       || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
