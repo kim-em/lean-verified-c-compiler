@@ -1175,11 +1175,11 @@ def idsF? (src : String) : Option (List String) :=
 
 /-- From source: a structure assignment is admitted where its value is
 discarded, of a structure of no padding byte whose members are integers,
-pointers, arrays and such structures (here nested two deep); it is
+pointers, `float`, `double`, arrays and such structures (here nested two deep); it is
 refused for a padding byte (inside, at the end, or in a member structure
 or a member array's elements), a union, a bit-field, a volatile
 designator, a packed structure (`compOk`), more than 4096 bytes, a used
-value (also in the floats slice), and a right operand that is no
+value (also in the floats slice), a `long double` member, and a right operand that is no
 designator. -/
 theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct s { int a; } x, y; void f(void) { x = y; }") true
@@ -1203,6 +1203,10 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
   run_tac expectEq (ids? "struct s { char c[4097]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (accepted "struct s { char c[4096]; } x, y; void f(void) { x = y; }") true
+  -- float and double members, at any depth and in arrays (a Quake vertex)
+  run_tac expectEq (accepted "typedef float vec3_t[3]; struct v { vec3_t p; }; struct w { int f[6]; int k; float r; }; struct d { double a; struct v v[2]; long n; } x, y; struct v a[4]; struct w b[2]; void f(int i) { a[i] = a[0]; b[1] = b[0]; x = y; }") true
+  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; void f(void) { x = y; }") (some [])
@@ -1279,9 +1283,10 @@ def sTail : Composite := comp #[memN "a" 0, { name := some "c", type := chTy, of
 def sOf (t : QualType) (size : Nat) : Composite := comp #[{ name := some "m", type := t, offset := 0, align := 4 }] size 4
 
 /-- `Slice.copyTyOk`: a structure of integers, pointers, arrays of them
-and such structures, every byte a member's, is admitted; a union, an
+and such structures, with `float` and `double` members and elements,
+every byte a member's, is admitted; a union, an
 incomplete structure, one with a flexible array member, a volatile
-member or element, a bit-field, a floating member, a padding byte
+member or element, a bit-field, a `long double` member, a padding byte
 (inside, at the end, in a member structure or in a member array's
 elements), an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
 met with no fuel left is refused, so running out admits nothing; a
@@ -1296,7 +1301,11 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sOf vintArr 8] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array intTy (.fixed 2)) {} none) 8] 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[comp #[{ memN "a" 0 with bitField := some default }, memN "b" 4] 8 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) {} none) 4] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) false
