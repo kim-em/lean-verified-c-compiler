@@ -14,7 +14,10 @@ initialiser that resets one (`Pushed.resetOf`). A body that calls the
 environment also binds the definitions of the functions it calls
 (`Mem.bindExt`): `PushedE m M k` is `Pushed` with the definitions bound
 set aside, as `KeepsE` is `Keeps` (`PushedE.bindExt`). At the return the
-frame's blocks die and the caller's memory is kept (`KeepsE.frame`).
+frame's blocks die and the caller's memory is kept (`KeepsE.frame`), and
+so it is if the body made calls since its last store to the frame,
+those calls together keeping its memory (`KeepsE M M₂`,
+`KeepsE.frame_keeps`: a recursive body's frame, say).
 -/
 
 namespace VerifiedCC.Logic
@@ -111,4 +114,18 @@ theorem KeepsE.frame {m E M : Mem} {k j : Nat} (hf : Mem.Fresh m) (hfE : Mem.Fre
   have hk := Keeps.frame hf hfE hp hl' (Keeps.refl (m := { M with extDefs := m.extDefs }) hfM)
   unfold KeepsE
   rwa [freeAll_setExt m.extDefs M, freeAll_setExt m.extDefs (M.freeAll _)] at hk
+
+/-- **A call's frame dies at its return**, its body having made calls
+since its last store to the frame: the caller's memory `m` with the
+parameters' `k` blocks pushed (`M`, up to the definitions bound), then
+calls that kept `M` (`KeepsE M M₂`: a recursive call of the function
+itself, say); the parameters die, and the caller's memory is kept but
+for the definitions bound. -/
+theorem KeepsE.frame_keeps {m M M₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : PushedE m M k) (hk : KeepsE M M₂) :
+    KeepsE m (M₂.freeAll (List.range' m.next k)) := by
+  have h := Keeps.frame (k := 0) hf hf (Pushed.refl m) hp (Keeps.setExt hk m.extDefs)
+  unfold KeepsE
+  rw [← freeAll_setExt]
+  exact h
+
 end VerifiedCC.Logic

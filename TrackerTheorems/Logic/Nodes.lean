@@ -119,9 +119,6 @@ theorem Plug.any {r r₀ x r' : RExpr} (h : Plug r r₀ x r') (y : RExpr) : ∃ 
   | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
   | pend _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .pend h⟩
 
-theorem reads_settle {fp : Footprint} (h : Reads fp) : Reads fp.settle := by
-  intro t ht; simp only [Footprint.settle, List.mem_map] at ht; obtain ⟨t', ht', rfl⟩ := ht; exact h t' ht'
-
 theorem reads_settleCall {fp : Footprint} (h : Reads fp) : Reads fp.settleCall := by
   intro t ht; simp only [Footprint.settleCall, List.mem_map] at ht; obtain ⟨t', ht', rfl⟩ := ht; exact h t' ht'
 
