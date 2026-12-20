@@ -606,8 +606,10 @@ theorem link_sizes_agree :
 /-- The link check on common symbols (`C.Linked.WF.commons`): it accepts
 two common `int c;`, and refuses common definitions of different
 alignments (the larger first, so `alignDef` alone would pass them) and
-of different volatile bytes (a flexible array member against `data[1]`;
-VerifiedCC/C/SemTestsCommon.lean). -/
+the volatile pair `LFam` (a flexible array member against `data[1]`),
+an overall refusal that the volatile-part guard gives and the range
+comparison would give without it (the guard: `link_commons_vol`; the
+trusted rule: `common_vol_refused`, VerifiedCC/C/SemTestsCommon.lean). -/
 theorem link_commons :
     Driver.CLinkCheck.wfCheck C.SemTestsCommon.LC2 = true ∧
       Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc16] #[],

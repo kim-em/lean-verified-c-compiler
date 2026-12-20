@@ -60,7 +60,8 @@ would be the entry).
   reference to their linker-made bounds (`__start_S`, `__stop_S`), and
   a visibility other than the default only on a symbol a unit defines.
 * A common symbol (`GlobalVar.common`: GCC's `common` attribute, or
-  `-fcommon`): no rewriting here, but a link with one is resolved (not
+  `-fcommon`): resolution keeps the `common` flag (it clears the
+  attributes, as of any entry), but a link with one is resolved (not
   `Linked.plain`), so that resolution's checks apply to it: a non-empty
   assembler template, which may enlarge or define it, is refused
   (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
@@ -103,9 +104,12 @@ the environment) does with the units' external symbols, as far as
 symbol resolution sees it:
 
 * `undefined s`: no component the link selects defines `s` (an archive
-  member is selected only for a strong reference, so a weak reference
-  alone leaves `s` undefined). Only a weak reference may stay undefined;
-  it is then null.
+  member is selected for a strong undefined reference, and GNU ld also
+  selects one defining a name that a selected object has as a common
+  symbol, referred to or not, whose definition then supplies the
+  common's storage, `overrides s`, observed with GNU ld 2.41; a weak
+  reference alone selects none, so it leaves `s` undefined). Only a weak
+  reference may stay undefined; it is then null.
 * `overrides s`: the definition the link selects for `s` is a foreign
   one, an object file of the environment linked into the executable
   having a strong definition of `s`, or a common one (GCC's `-fcommon`)
