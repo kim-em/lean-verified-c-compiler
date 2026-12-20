@@ -331,8 +331,9 @@ if [ "$real_slice" -eq 1 ]; then
   # dt_apply, a function-pointer parameter, and a function-pointer local
   # called indirectly, in large seed 0 (of the real slice check's batch
   # above) and in medium seed 5 (of the differential run's, the cut-fnptr
-  # comparison below, whose default seeds 0:60 include it and which must
-  # agree on every seed, and which must agree on seed 5 itself): seed 5
+  # comparison below, whose default seeds 0:60 include it, which passes
+  # with no disagreement and at least one agreement, and a separate run of
+  # which must agree on seed 5 itself): seed 5
   # must execute a dt_apply call and its local indirect call, so that
   # moving them into an untaken branch fails here, not only the spelling.
   py "$here/gen_slice.py" --seed 0 --size large --features +fnptr,+loops,+switch > "$out/fnptr-l0.c"
@@ -344,7 +345,9 @@ if [ "$real_slice" -eq 1 ]; then
   done
   # Each call form gets an execution marker (`(dt_mark_a(), dt_apply)(...)`,
   # `= (dt_mark_f(), fpN)(...)`), counted at exit, so a call in an untaken
-  # branch on an executed line does not count.
+  # branch on an executed line does not count; the run is bounded, as the
+  # harness's are (10 s): killed, it reports no counts (the destructor
+  # runs only at a normal exit), so a timeout or a signal fails the pin.
   cov="$out/fnptr-m5-marks"; mkdir -p "$cov"
   cat > "$cov/mark.c" <<'MARKS'
 #include <stdio.h>
@@ -356,7 +359,7 @@ MARKS
   { echo 'void dt_mark_a(void); void dt_mark_f(void);'
     sed -E '/^int dt_apply\(/!s/\bdt_apply\(/(dt_mark_a(), dt_apply)(/g; s/= (fp[0-9]+)\(/= (dt_mark_f(), \1)(/g' "$out/fnptr-m5.c"; } > "$cov/m5.c"
   if [ "$pin_ok" -eq 1 ] && gcc -O0 -w "$cov/m5.c" "$here/rt.c" "$cov/mark.c" -o "$cov/m5" \
-     && { "$cov/m5" > /dev/null 2> "$cov/m5.err"; true; } \
+     && { timeout 10 "$cov/m5" > /dev/null 2> "$cov/m5.err"; true; } \
      && grep -qE '^dt_marks [1-9][0-9]* [1-9][0-9]*$' "$cov/m5.err"; then :; else pin_ok=0; fi
   if [ "$pin_ok" -eq 1 ] \
      && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1
@@ -814,7 +817,9 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   # dt_apply and a local indirect call) must itself agree, whatever
   # $SEEDS holds: an inconclusive verdict on it does not pass.
   d="$out/cut-fnptr-m5"
-  if dtc run --seeds 5:6 --features +fnptr,+loops,+switch --cc "$cut" --out "$d" $SL > "$d.log" 2>&1 \
+  # By `dt`, which clears INTERP_UNDER_TEST, so the verdict is the
+  # compiled program's against gcc's, not a configured interpreter's.
+  if dt run --seeds 5:6 --features +fnptr,+loops,+switch --cc "$cut" --out "$d" $SL > "$d.log" 2>&1 \
      && py -c 'import json, sys
 sys.exit(0 if json.load(open(sys.argv[1]))["counts"].get("agree", 0) == 1 else 1)' "$d/summary.json"
   then pass "$cut vs gcc -O0 agrees on the pinned function-pointer seed (medium 5, +fnptr,+loops,+switch)"

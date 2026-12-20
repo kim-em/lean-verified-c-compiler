@@ -1595,6 +1595,19 @@ def run(d):
     sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
     t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
       bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
+    # fnptr and strinit together (Codex round 15 on #782): the generated
+    # +fnptr,+strinit programs, with dt_apply's prototype and function-
+    # pointer locals, keep the strinit forms; a block-scope function
+    # declaration, or a function-pointer declarator of another shape, is
+    # still refused under both allowances.
+    fs = [gen_slice.generate(s_, gen_slice.parse_features("+fnptr,+strinit,+loops,+switch"), "medium") for s_ in range(30)]
+    fsd = "char a[] = \"ok\"; int f(void) { "
+    t("lexical slice check: --allow fnptr,strinit admits the +fnptr,+strinit programs, function-pointer locals among them",
+      all(not check_slice.check(x, ("fnptr", "strinit")) for x in fs) and any("int (*fp" in x for x in fs)
+      and all(bool(check_slice.check(fsd + x, ("fnptr", "strinit"))) for x in (
+          "int g(int a); return sizeof \"ab\"; }\n",
+          "int (*fp)(int) = 0; return sizeof \"ab\"; }\n",
+          "int (*fp)(int, int, int) = 0; return sizeof \"ab\"; }\n")))
     # Headers beyond the generator's give no function body (valid C, so
     # counted: the sizeof form there is refused).
     g2 = "int g(int a, int b); "

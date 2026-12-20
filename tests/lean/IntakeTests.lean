@@ -3224,6 +3224,16 @@ theorem fnptr_member_ok :
       (true, false, true) := by
   decide +kernel
 
+-- The object shape alone (Codex round 15 on #782): a pointer to an
+-- array of unknown length of a function pointer of the slice is refused
+-- as a member (`QualType.object?`), and so is a structure holding one, at
+-- its member access.
+theorem fnptr_member_shape :
+    (fnPtrMemberOk (.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) .incomplete) {} none)) {} none),
+     fnPtrMemberOk (.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 2)) {} none)) {} none)) =
+      (false, true) := by
+  decide +kernel
+
 /-- Whether some message of `check` contains `pat`, or `none` if
 elaboration failed. -/
 private def anyMsg? (src pat : String) : Option Bool :=
@@ -3239,6 +3249,8 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
   "a second blocker" == some false
 #guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct S { int (*(*row)[])(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct S { int (*(*row)[2])(int); int n; }; int h(struct S *s) { return s->n; }" == some []
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "'volatile pointer to a function type'" == some true
 #guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]

@@ -325,8 +325,9 @@ inductive Ty where
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
   (`void` for none) and taking `params`, each, as the result, an integer
   type or a pointer, at any depth through pointers and arrays of fixed
-  lengths (`int (*)[3]`), to an integer type, `void` or a function type of
-  the slice (`Ty.fnSigOk`: no structure or union at any
+  lengths (`int (*)[3]`), to an integer type, unqualified `float` or
+  `double` (`Ty.flt`, #869: `double *(*)(double *)`), `void` or a function
+  type of the slice (`Ty.fnSigOk`: no structure or union at any
   depth, fn-ptr F3b-i). The slice has no objects, values or lvalues of a
   function type: `ptr (fn ..)` is a pointer to a function (a null one,
   6.3.2.3p3, one received as a parameter or a result, or one read from an
@@ -694,7 +695,10 @@ message names the leaf reason and its quoted type. Each parameter or
 result outside names its reason, so that independent blockers are all
 named. -/
 def fnSigWhy : Nat → FunType → String
-  | 0, _ => "outside the slice"
+  -- Past the depth the message follows, the generic reason (which the
+  -- tracker credits to fn-ptr, as every nested signature's leaf reason
+  -- but the functions entry's unprototyped one is).
+  | 0, _ => "its signature nests function types deeper than this message follows, and the function's signature holds a type outside the slice"
   | n + 1, .mk ret ps variadic prototyped =>
     -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
     let why (what : String) (param : Bool) (q : QualType) : Option String :=
@@ -3499,7 +3503,7 @@ def memberAlign (cs : Array Composite) : CType → Option Nat
 is an object type of the slice (`QualType.object?`: a pointer of the
 slice, to a function of the slice, to such a pointer or to an array of
 them of fixed, positive lengths, at any depth, or an array of one of
-fixed, positive lengths in every dimension, C17 6.7.6.2p3; fn-ptr F3b-i),
+fixed, positive lengths in every dimension, C17 6.7.6.2p1; fn-ptr F3b-i),
 so that its accesses are the slice's. One holding a pointer to a
 function type outside the slice (such as a variadic one, or one taking a
 pointer to a structure, fn-ptr F3b-ii's) is not, nor a pointer to an

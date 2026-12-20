@@ -56,6 +56,15 @@ static unop none(void) { return 0; }
 static int (*grid[2][2])(int) = {{inc, dbl}, {dbl, inc}};
 static int rowcall(int (*(*row)[2])(int), int i, int x) { return (*row)[i](x); }
 
+/* A structure whose only member is a function pointer (no padding,
+   6.2.6.1p6), assigned whole (6.5.16.1p2: the copy carries the pointer),
+   and a static object initialised from a conversion to another function
+   pointer type, converted back before the call (6.3.2.3p8), on the
+   static-data path. */
+struct one { unop f; };
+typedef long (*lop)(long);
+static lop saved = (lop)&inc;
+
 int main(void) {
   struct ops l = { dbl, inc, { inc, dbl }, 1 };
   struct ops2 w = { { inc, inc, { inc, inc }, 0 }, inc };
@@ -92,5 +101,10 @@ int main(void) {
   put((r == dbl) + 10 * npick);
   put((none() == 0) + ((long (*)(long))none() == 0) + 10 * ((long (*)(long))z == 0) + 100 * ((unop)(long (*)(long))z == r));
   put(grid[0][1](3) + grid[1][1](3) + rowcall(grid + 1, 0, 4) + rowcall(&grid[0], 0, 9));
+  {
+    struct one src = { inc }, dst = { dbl };
+    dst = src;
+    put(dst.f(41) + 100 * ((unop)saved)(41) + 10000 * ((unop)saved == inc));
+  }
   return 0;
 }

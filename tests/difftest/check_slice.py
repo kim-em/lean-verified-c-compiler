@@ -354,16 +354,39 @@ def header_sig(toks, o, c, defn):
     return bool(params) and sig_ok(static, tuple(r), params, defn)
 
 
-def headers_ok(toks, depth):
+# The generator's prototype of the runtime's function-pointer helper
+# (gen_slice.py's EXTERNALS_FNPTR), token by token: under the fnptr
+# allowance `headers_ok` takes it whole.
+DT_APPLY_DECL = ["int", "dt_apply", "(", "int", "(", "*", "f", ")", "(", "int", ",", "int", ")", ",",
+                 "int", "a", ",", "int", "b", ")", ";"]
+
+
+def fnptr_declarator(toks, j):
+    """Whether toks[j:] starts `( * NAME ) ( int , int )`, the declarator
+    of the generator's function-pointer locals (`int (*fp3)(int, int) =
+    f0;`): the index of its last token, or None."""
+    v = [t[2] for t in toks[j:j + 9]]
+    if len(v) == 9 and v[:2] == ["(", "*"] and is_name(toks[j + 2]) and v[3:] == [")", "(", "int", ",", "int", ")"]:
+        return j + 8
+    return None
+
+
+def headers_ok(toks, depth, fnptr=False):
     """Whether every function declarator at file scope (outside an
     initialiser) is one the generator writes, `RET NAME ( PARAMS )`
-    followed by `;` or `{` (see `header_sig` and `sig_ok`), and every file-scope
-    `{` outside an initialiser opens such a definition's body."""
+    followed by `;` or `{` (see `header_sig` and `sig_ok`), or, under the
+    fnptr allowance, `DT_APPLY_DECL`, and every file-scope `{` outside an
+    initialiser opens such a definition's body."""
     in_init = False
+    skip = -1
     for k, t in enumerate(toks):
-        if depth[k]:
+        if depth[k] or k < skip:
             continue
         v = t[2]
+        if fnptr and v == "int" and (k == 0 or toks[k - 1][2] in (";", "}")) \
+                and [x[2] for x in toks[k:k + len(DT_APPLY_DECL)]] == DT_APPLY_DECL:
+            skip = k + len(DT_APPLY_DECL)
+            continue
         if v == "=":
             in_init = True
         elif v == ";":
@@ -390,13 +413,14 @@ def headers_ok(toks, depth):
     return True
 
 
-def block_fn_decl(toks, depth):
+def block_fn_decl(toks, depth, fnptr=False):
     """Whether a function body may declare a function (the generator
     writes its prototypes at file scope only): a GNU statement expression
     (`({`) anywhere, or, in a block item that starts with a specifier
     (after `;`, `{`, `}` or a label's `:`), a `(` at the item's own level
     outside an initialiser, the item read to its `;` across any braces
-    of its initialisers."""
+    of its initialisers. Under the fnptr allowance a function-pointer
+    local's declarator (`fnptr_declarator`) is not a function's."""
     n = len(toks)
     for k in range(n - 1):
         if toks[k][2] == "(" and toks[k + 1][2] == "{":
@@ -411,7 +435,11 @@ def block_fn_decl(toks, depth):
             if depth[j] == d:
                 if v in ("(", "["):
                     if v == "(" and pl == 0 and not init:
-                        return True
+                        e = fnptr_declarator(toks, j) if fnptr else None
+                        if e is None:
+                            return True
+                        j = e + 1
+                        continue
                     pl += 1
                 elif v in (")", "]"):
                     pl -= 1
@@ -584,7 +612,8 @@ def check(text, allow=()):
                 d -= 1
         # Every header the generator's (file scope), and none nested (GNU
         # C, which would take its enclosing function's header).
-        if headers_ok(toks, depth) and not nested_def(toks, depth) and not block_fn_decl(toks, depth):
+        fp = "fnptr" in allow
+        if headers_ok(toks, depth, fp) and not nested_def(toks, depth) and not block_fn_decl(toks, depth, fp):
             strinit = strinit_ok(toks, depth, body)
     for i, (ln, kind, val) in enumerate(toks):
         if i in strinit:
