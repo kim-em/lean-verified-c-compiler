@@ -156,6 +156,20 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | ptrDiff hp hq he h1 h2 h3 =>
       exact ⟨_, .ptrDiff (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hq) he h1 h2 h3, _, rfl, rfl⟩
+  | ptrAddDyn x p k sub st =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | ptrAddDyn hp hk hs ha =>
+      exact ⟨_, .ptrAddDyn (by rw [← eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hk)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) ha, _, rfl, rfl⟩
+  | ptrDiffDyn x p q st =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | ptrDiffDyn hp hq hs he h1 h2 h3 =>
+      exact ⟨_, .ptrDiffDyn (by rw [← eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hq)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) he h1 h2 h3, _, rfl, rfl⟩
   | ptrToInt x p =>
     cases h with
     | ptrToInt hp h1 h2 h3 => exact ⟨_, .ptrToInt (by rw [← eval_ren hu]; exact hp) h1 h2 h3, _, rfl, rfl⟩
@@ -217,6 +231,16 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .ptrDiff (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hq) he h1 h2 h3, _, rfl, rfl⟩
+  | ptrAddDyn hp hk hs ha =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .ptrAddDyn (by rw [eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hk)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) ha, _, rfl, rfl⟩
+  | ptrDiffDyn hp hq hs he h1 h2 h3 =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .ptrDiffDyn (by rw [eval_ren fun x hx => hu x (.inl (.inl hx))]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inl (.inr hx))]; exact hq)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) he h1 h2 h3, _, rfl, rfl⟩
   | ptrToInt hp h1 h2 h3 => exact ⟨_, .ptrToInt (by rw [eval_ren hu]; exact hp) h1 h2 h3, _, rfl, rfl⟩
   | intToPtr he h1 => exact ⟨_, .intToPtr (by rw [eval_ren hu]; exact he) h1, _, rfl, rfl⟩
   | ptrTruth hp h1 => exact ⟨_, .ptrTruth (by rw [eval_ren hu]; exact hp) h1, _, rfl, rfl⟩

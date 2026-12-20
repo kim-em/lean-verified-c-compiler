@@ -68,24 +68,30 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .fconv _ a => exprRefs fn a
   | .vload _ p _ _ => exprRefs fn p
   | .vstore p v _ => exprRefs fn p ++ exprRefs fn v
+  | .ptrAddDyn _ p k _ st => exprRefs fn p ++ exprRefs fn k ++ exprRefs fn st
+  | .ptrDiffDyn _ p q st => exprRefs fn p ++ exprRefs fn q ++ exprRefs fn st
 
-/-- The references of a block instruction: `alloc` and `free` name
-slots. -/
+/-- The references of a block instruction: `alloc`, `free` and
+`dynAlloc` name slots; `dynAlloc` and `alloca` their size's
+references. -/
 def instRefs (fn : SymRef) : Inst → List RefKey
   | .op i => instrRefs fn i
   | .alloc ss => ss.map (.slot fn)
   | .free ss => ss.map (.slot fn)
+  | .dynAlloc s n => .slot fn s :: exprRefs fn n
+  | .alloca _ n => exprRefs fn n
 
 /-- The references of an edge's arguments. -/
 def edgeRefs (fn : SymRef) (e : Edge) : List RefKey := e.args.flatMap fun a => exprRefs fn a.2
 
 /-- The references of a terminator: return values, branch conditions,
-edge arguments. -/
+edge arguments, and the slots a return frees first (milestone 9's
+`first`, which orders the deaths). -/
 def termRefs (fn : SymRef) : Term → List RefKey
   | .jump e => edgeRefs fn e
   | .branch c t f => exprRefs fn c ++ edgeRefs fn t ++ edgeRefs fn f
-  | .ret (some v) _ => exprRefs fn v.2
-  | .ret none _ => []
+  | .ret (some v) first => exprRefs fn v.2 ++ first.map (.slot fn)
+  | .ret none first => first.map (.slot fn)
   | .trap => []
 
 /-- The references of a function's blocks. -/

@@ -166,8 +166,22 @@ def switchFallback (body : Lc.Stmt) (after : Label) : Tail :=
   | some (fs, t) => enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)
   | none => ([], goto after)
 
+/-- The code of a jump `t` out of the scope of the dynamic slots `ss`
+(`Lc.Stmt.dynExit`, milestone 9, docs/design/VLA.md section 4.2): for a
+return, `ss` in front of its `first`; otherwise one `free` of `ss`
+followed by the jump's own frees, in one list, then the rest of the
+jump's code. -/
+def dynExitTail (ss : List SlotId) : Tail → Tail
+  | ([], .ret v first) => ([], .ret v (ss ++ first))
+  | (.free xs :: rest, t) => (.free (ss ++ xs) :: rest, t)
+  | (is, t) => (.free ss :: is, t)
+
 /-- Compile `s`, in the enclosing constructs `env`, in front of the code
-`k` that follows it, from the blocks built so far. -/
+`k` that follows it, from the blocks built so far. The dynamic
+statements (milestone 9) are compiled as docs/design/VLA.md section 4.2
+says: `dynAlloc` and `alloca` to their instructions, `dynFree` to a
+`free`, `dynExit` by `dynExitTail`; `Linearise.correct` does not cover
+them yet (`Lc.Ok` excludes them until milestone 9's PR 1d). -/
 def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
   | .skip, _, k, s => (k, s)
   | .instr i, _, k, s => ((.op i :: k.1, k.2), s)
@@ -211,6 +225,12 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     let l := mat k s
     let tb := go body (.target l.1 :: env) ([], goto l.1) l.2
     chain (switchTests e body (switchFallback body l.1)) (switchFallback body l.1) tb.2
+  | .dynAlloc sl n, _, k, s => ((.dynAlloc sl n :: k.1, k.2), s)
+  | .dynFree ss, _, k, s => ((.free ss :: k.1, k.2), s)
+  | .alloca x n, _, k, s => ((.alloca x n :: k.1, k.2), s)
+  | .dynExit ss j, env, k, s =>
+    let r := go j env k s
+    (dynExitTail ss r.1, r.2)
 
 /-- The first label after those of the statement's labels (which are
 `Cfg` labels of the blocks of their statements; `Lc.Ok` asks them to be
@@ -289,6 +309,22 @@ def chainP (p : Option LinePos) : List (Expr .cint × TailP) → TailP → StP �
     let lt := matP tt lr.2
     (([], (.branch c ⟨lt.1, []⟩ ⟨lr.1, []⟩, p)), lt.2)
 
+/-- `dynExitTail` with positions: a merged `free` keeps the jump's
+position, a new `free` has `p`, the `dynExit`'s. -/
+def dynExitTailP (ss : List SlotId) (p : Option LinePos) : TailP → TailP
+  | ([], (.ret v first, q)) => ([], (.ret v (ss ++ first), q))
+  | ((.free xs, q) :: rest, t) => ((.free (ss ++ xs), q) :: rest, t)
+  | (is, t) => ((.free ss, p) :: is, t)
+
+theorem dynExitTailP_erase (ss : List SlotId) (p : Option LinePos) (t : TailP) :
+    (dynExitTailP ss p t).erase = dynExitTail ss t.erase := by
+  match t with
+  | ([], (.ret v first, q)) => rfl
+  | ([], (.jump _, q)) | ([], (.branch .., q)) | ([], (.trap, q)) => rfl
+  | ((.free xs, q) :: rest, t) => rfl
+  | ((.op _, q) :: rest, t) | ((.alloc _, q) :: rest, t) | ((.dynAlloc .., q) :: rest, t)
+  | ((.alloca .., q) :: rest, t) => rfl
+
 /-- The positions of a statement's first child `a` and of the rest, from
 the positions `ps` of the node's children. -/
 def splitPos (a : Lc.Stmt) (ps : List LinePos) : List LinePos × List LinePos :=
@@ -342,6 +378,12 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
     let tb := goP body ps.tail (.target l.1 :: env) ([], (goto l.1, none)) l.2
     chainP p ((switchTests e body (switchFallback body l.1)).map fun ct => (ct.1, TailP.at p ct.2))
       (TailP.at p (switchFallback body l.1)) tb.2
+  | .dynAlloc sl n, ps, _, k, s => (k.cons (.dynAlloc sl n) ps.head?, s)
+  | .dynFree ss, ps, _, k, s => (k.cons (.free ss) ps.head?, s)
+  | .alloca x n, ps, _, k, s => (k.cons (.alloca x n) ps.head?, s)
+  | .dynExit ss j, ps, env, k, s =>
+    let r := goP j ps.tail env k s
+    (dynExitTailP ss ps.head? r.1, r.2)
 
 @[simp] theorem freshP_fst (s : StP) : (freshP s).1 = (fresh s.st).1 := rfl
 @[simp] theorem freshP_st (s : StP) : (freshP s).2.st = (fresh s.st).2 := rfl
@@ -416,6 +458,10 @@ theorem goP_erase : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : 
     simp only [List.map_map, Function.comp_def, TailP.erase_at, List.map_id', (goP_erase _ _ _ _ _).2,
       TailP.erase_mk, List.map_nil, matP_fst, matP_st]
     all_goals constructor <;> first | rfl | trivial
+  | .dynAlloc .., _, _, _, _ | .dynFree _, _, _, _, _ | .alloca .., _, _, _, _ => by simp [goP, go]
+  | .dynExit ss j, ps, env, k, s => by
+    simp only [goP, go, dynExitTailP_erase, (goP_erase _ _ _ _ _).1, (goP_erase _ _ _ _ _).2]
+    all_goals constructor <;> first | rfl | trivial
 
 /-- The function body's blocks with their positions (`body`, with
 `goP`): the positions of the blocks `body` builds, by label. -/
@@ -462,6 +508,8 @@ theorem goP_shaped : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k :
   | .dflt _ b, _, _, _, _, h => emitP_shaped (goP_shaped b _ _ _ h) _ _
   | .goto _ _, _, _, _, _, h => h
   | .switch _ body, _, _, _, _, h => chainP_shaped _ _ _ (goP_shaped body _ _ _ (matP_shaped h _))
+  | .dynAlloc .., _, _, _, _, h | .dynFree _, _, _, _, _, h | .alloca .., _, _, _, _, h => h
+  | .dynExit _ j, _, _, _, _, h => goP_shaped j _ _ _ h
 
 /-- **`bodyPos` has the shape of `body`'s blocks.** -/
 theorem bodyPos_shape (b : Lc.Stmt) (ps : List LinePos) :
@@ -482,7 +530,7 @@ open Linearise in
 /-- Linearise one function. -/
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
   let r := body f.body
-  { name := f.name, sig := f.sig, slots := f.slots, params := f.params, entry := r.1, blocks := r.2.blocks,
+  { name := f.name, sig := f.sig, slots := f.slots, dyns := f.dyns, params := f.params, entry := r.1, blocks := r.2.blocks,
     pos := bodyPos f.body f.pos, declPos := f.declPos }
 
 /-- Linearise one unit. -/

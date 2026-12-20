@@ -239,7 +239,7 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
     simp only [Cfg.FAct.instr, eval_congr hA (e := d) (fun r hr => hS r (by simp [Instr.temps, hr])),
       eval_congr hA (e := s) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw,
       Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call | vload | vstore => simp [Cfg.FAct.instr] at h
+  | call | vload | vstore | ptrAddDyn | ptrDiffDyn => simp [Cfg.FAct.instr] at h
   | farith x op p q =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

@@ -48,8 +48,10 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   (`Backend.ready`; for x86-64, lane D's `ShapeExtra`, decided by
   `ShapeExtra.check`, `Proof/Select/Ok.lean`, the premise of
   `Select.correct` beyond `Cfg.Ok`); and the facts the memory bridge
-  takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` gives lane C's
-  `Bridge.ProgOk`, `Main.progOk_of_pipeline`, and also the slot
+  takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` and the
+  absence of milestone 9's dynamic forms, `Bridge.StaticProg`, which the
+  pipeline has from `ShapeExtra`, gives lane C's `Bridge.ProgOk`,
+  `Main.progOk_of_pipeline`; `progExtra` also gives the slot
   alignment `FrameLayout.WF` needs, which `ProgOk` does not ask): every
   slot of positive size and of an alignment dividing 16 (the frame base
   is 16-byte aligned, so emission can align no slot more:

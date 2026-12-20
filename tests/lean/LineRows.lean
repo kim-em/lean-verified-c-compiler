@@ -12,9 +12,11 @@ import VerifiedCC.Compile.Pipeline
 # `vcc-line-rows`: one C unit's assembly with its line rows
 
 Milestone 11, D1b2 (docs/design/HARDENING.md, *D: debug information*).
-Until D1b3 accepts `-g`, nothing in `lean-cc` asks emission for line
-rows (`Mx.Unit.lines`); this test tool does, so that the rows can be
-assembled and their decoded line table compared with GCC's
+`lean-cc -S -g` prints the same assembly before the unit note, which
+the driver appends (D1b3a); this test tool
+compiles with line rows (`Compile.Opts.debugLines`) and also without, so
+that it can check that the rows change nothing else, and the rows can
+be assembled and their decoded line table compared with GCC's
 (tests/lines/run.sh, the `lines` area of tests/run.sh).
 
 `lake exe vcc-line-rows [OPTION...] FILE.c OUT.s` takes some of
@@ -22,7 +24,7 @@ assembled and their decoded line table compared with GCC's
 `-w`, and joined `-D`, `-U` and `-I`), resolves them as `lean-cc -S`
 does (the host's PIE default when no code-model flag is given), elaborates
 `FILE.c` (`Driver.frontendSliceFull`) and runs the compiler's pipeline
-(`Compile.compileWith`'s stages) with the selected unit's `lines` set,
+(`Compile.compileWith`'s stages) with line rows,
 then writes the printed assembly to `OUT.s` (which must not be
 `FILE.c`). It also checks, and fails otherwise:
 
@@ -48,13 +50,13 @@ open VerifiedCC VerifiedCC.Compile VerifiedCC.Backend
 namespace LineRows
 
 /-- The prepared unit of `compileWith x64`'s stages that produce the
-assembly (not its pass report), with its line rows asked for. -/
+assembly (not its pass report). -/
 def prepLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Mx.Unit := do
   let lc ← lower p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
   checkLinearised x64 r.1
-  return X64.prepare { X64.selectFor o r.1 with lines := true }
+  return X64.prepare (X64.selectFor o r.1)
 
 /-- What the model of a section is made of: its kind, start label,
 alignment, and its directives' sizes (the directives themselves are the
@@ -131,14 +133,14 @@ def main (args : List String) : IO UInt32 := do
   let opts : Opts := { unitTag := Driver.CUnit.uniqueTag [] (← Driver.CUnit.canonical i.path),
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
-                       hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel }
+                       hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel, debugLines := true }
   let u ← match prepLines opts ik.unit with
     | .ok u => pure u
     | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
   let obj ← match X64.emit opts u X64.place with
     | .ok obj => pure obj
     | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
-  let plain ← match compileUnit opts ik.unit with
+  let plain ← match compileUnit { opts with debugLines := false } ik.unit with
     | .ok obj => pure obj
     | .error e => throw (IO.userError s!"vcc-line-rows: compileUnit: {reprStr e}")
   let asm := obj.asm.print

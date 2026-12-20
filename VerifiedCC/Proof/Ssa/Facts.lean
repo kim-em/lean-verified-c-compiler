@@ -32,6 +32,10 @@ theorem updEnv_getElem (σ : Env) (n : Nat) (i : Inst) (x : ATemp) :
     · simp
   | alloc _ => simp [updEnv]
   | free _ => simp [updEnv]
+  | dynAlloc => simp [updEnv]
+  | alloca x e =>
+    simp only [updEnv, Std.HashMap.getElem?_insert, Std.HashMap.getElem?_empty]
+    split <;> simp
 
 theorem envAfter_getElem : ∀ (σ : Env) (n : Nat) (is : List Inst) (x : ATemp),
     (envAfter σ n is)[x]? = ((envAfter {} n is)[x]?).or σ[x]?
@@ -63,6 +67,12 @@ theorem updEnv_even {n : Nat} {i : Inst} {x : ATemp} {k : Nat} (h : (updEnv {} n
     · simp at h
   | alloc _ => simp [updEnv] at h
   | free _ => simp [updEnv] at h
+  | dynAlloc => simp [updEnv] at h
+  | alloca x e =>
+    simp only [updEnv, Std.HashMap.getElem?_insert, Std.HashMap.getElem?_empty] at h
+    split at h
+    · cases h; simp only [defK]; omega
+    · cases h
 
 /-- Definitions have even versions. -/
 theorem envAfter_even : ∀ {n : Nat} {is : List Inst} {x : ATemp} {k : Nat},
