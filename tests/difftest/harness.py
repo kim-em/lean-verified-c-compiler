@@ -164,7 +164,7 @@ def probe_cut(cut, scratch):
 # and the first-slice check (VerifiedCCSpec/Frontend/Slice.lean) and nothing
 # else. It is the authority on slice membership; check_slice.py is only a
 # lexical approximation, used when the real check is unavailable.
-OUT_OF_SLICE_SRC = "double probe(double x) { return x + 1; }\n"
+OUT_OF_SLICE_SRC = "long double probe(long double x) { return x + 1; }\n"
 
 
 def slice_argv(arg=None):
@@ -312,17 +312,20 @@ FN_ADDR_PIC_AFTER = (
     "-Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could "
     "compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md \u00a710). Direct "
     "calls are not affected, nor is a static function's address; to compile it, give the function "
-    "internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's "
-    "default where that is PIE) or without -fpic")
+    "internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile "
+    "as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared "
+    "library's function's address needs the GOT, which lean-cc does not emit yet (#859)")
 FN_ADDR_NOPIE_MID = (
     "', a function with external linkage this unit only declares, taken in a non-PIE compile "
     "(-fno-pie, or the host compiler's default where that is not PIE), is ")
 FN_ADDR_NOPIE_AFTER = (
-    " (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the "
-    "executable's, which is the function's address only if the link makes it the canonical one; a "
-    "shared library that binds its own references locally, or whose function the link does not give a "
-    "canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 "
-    "excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, "
+    " (a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is "
+    "the function's address only if the link makes it the canonical one; a shared library that binds "
+    "its own references locally, or whose function the link does not give a canonical entry, takes it "
+    "at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in "
+    "our data, with no canonical entry, the loader may resolve to the library's own address instead, "
+    "which the model, with the function's block at the PLT entry, does not give it; "
+    "docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, "
     "call it directly, or define it in this unit, or compile this unit with -fPIE and link it -no-pie "
     "with a lean-cc C unit that defines it with external linkage, or, if a unit of the executable "
     "defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is "

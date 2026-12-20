@@ -41,7 +41,7 @@ attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL Profiles bind_ok
+open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf FuncsOfAt lower_ok unit_decls unit_funcs srcL Profiles bind_ok
   liftOpt_ok func_inv)
 
 /-! ### Lists -/
@@ -98,7 +98,7 @@ theorem lower_get_right {ps : List Ast.Program} {lcs : List Lc.Unit} (h : ps.map
 declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
-theorem unit_globals {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
+theorem unit_globals {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) :
     ∃ gs, Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
       U.globals = gs ++ P.strings.toList.map (Lower.strGlobal T) := by
   unfold Lower.unit at h
@@ -131,7 +131,7 @@ theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc
 
 /-- A global of a lowered unit is the lowering of a kept object, or a
 string literal's read-only global (`Lower.strGlobal`). -/
-theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {y : Lc.Global}
+theorem global_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {y : Lc.Global}
     (hy : y ∈ U.globals) : (∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y) ∨
       ∃ d ∈ P.strings.toList, y = Lower.strGlobal T d := by
   obtain ⟨gs, hpw, he⟩ := unit_globals h
@@ -144,7 +144,7 @@ theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.un
     exact .inr ⟨d, hd, rfl⟩
 
 /-- A kept object of a unit is lowered to one of its globals. -/
-theorem mem_of_global {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {g : GlobalVar}
+theorem mem_of_global {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {g : GlobalVar}
     (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y := by
   obtain ⟨gs, hpw, he⟩ := unit_globals h
   obtain ⟨y, hy, hgy⟩ := pw_mem_left hpw g (List.mem_filter.2 ⟨hg, hk⟩)
@@ -152,9 +152,9 @@ theorem mem_of_global {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.un
 
 /-! ### The lowering's functions -/
 
-theorem funcsOf_mem_left {T : Target} {P : Ast.Program} :
-    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T P l fs → ∀ f ∈ l, ∀ b, f.body = some b →
-      ∃ fn ∈ fs, Lower.func T P f b = .ok fn
+theorem funcsOf_mem_left {T : Target} {P : Ast.Program} {fl : Bool} :
+    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ f ∈ l, ∀ b, f.body = some b →
+      ∃ fn ∈ fs, Lower.func T P f b fl = .ok fn
   | _, _, .nil, _, h, _, _ => nomatch h
   | _, _, .body hb hf hr, f, h, b, hfb => by
     rcases List.mem_cons.1 h with rfl | h
@@ -166,9 +166,9 @@ theorem funcsOf_mem_left {T : Target} {P : Ast.Program} :
     · rw [hb] at hfb; cases hfb
     · exact funcsOf_mem_left hr f h b hfb
 
-theorem funcsOf_mem_right {T : Target} {P : Ast.Program} :
-    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T P l fs → ∀ fn ∈ fs,
-      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P f b = .ok fn
+theorem funcsOf_mem_right {T : Target} {P : Ast.Program} {fl : Bool} :
+    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ fn ∈ fs,
+      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P f b fl = .ok fn
   | _, _, .nil, _, h => nomatch h
   | _, _, .body hb hf hr, fn, h => by
     rcases List.mem_cons.1 h with rfl | h
@@ -181,9 +181,9 @@ theorem funcsOf_mem_right {T : Target} {P : Ast.Program} :
 
 /-- A declaration of a lowered unit is a used declaration of the source,
 with `sigOf?` of its type. -/
-theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {d : Lc.FuncDecl}
+theorem decl_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {d : Lc.FuncDecl}
     (hd : d ∈ U.decls) : ∃ f ∈ P.functions.toList, f.body = none ∧ (C.usedSyms P).contains f.symbol = true ∧
-      sigOf? T f.type = some d.sig ∧ d.name = refOf f.symbol f.linkage := by
+      sigOf? T f.type fl = some d.sig ∧ d.name = refOf f.symbol f.linkage := by
   rw [unit_decls h] at hd
   simp only [List.mem_filterMap] at hd
   obtain ⟨f, hf, hfd⟩ := hd

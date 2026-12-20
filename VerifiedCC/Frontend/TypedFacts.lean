@@ -56,10 +56,10 @@ theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array Subobj
 theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
-    | some b => Typed.func Target.x86_64_linux p f b
+    | some b => Typed.func Target.x86_64_linux p f b true
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
-theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
+theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2
 
 /-- A function `Typed.func` accepts is not variadic (`Typed.funTypeOk`). -/

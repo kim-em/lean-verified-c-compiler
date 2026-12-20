@@ -1226,7 +1226,7 @@ theorem lower_readonly_nonconst :
 `Typed` asks every global object to have a positive size (C17
 6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
 constraint violation): the startup memory's blocks of the units' objects
-then have positive sizes (`SliceFacts.init`). -/
+then have positive sizes (`objPos_init`). -/
 
 def arrTy (n : Nat) : Ast.QualType := .mk (.array intTy (.fixed n)) {} none
 
@@ -1799,20 +1799,20 @@ a `switch`'s `case`. -/
 /- A call converts a `float` argument to the parameter's `double`. -/
 #guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]
-/- Without the flag the lowering refuses floating types, and `lower`
-rejects them. -/
+/- Without the flag the lowering refuses floating types; `lower`, at the
+compiler's pin (`true`, #692), accepts them. -/
 #guard bodyTagsAny "double f(double x) { return x; }" "f" =
   ["VerifiedCC.Compile.CompileError.internal \"lower\" \"the parameter 'x' has a type outside the lowering's\""]
-#guard rejections "double f(double x) { return x; }" != []
+#guard rejections "double f(double x) { return x; }" = []
 
-/-- `Typed.check` and `Typed.checkAt true` of a source. -/
+/-- `Typed.checkAt false` and `Typed.checkAt true` of a source. -/
 def typedAt (src : String) : Option (Bool × Bool) :=
   match parse src with
-  | .ok p => some (Frontend.Typed.check p, Frontend.Typed.checkAt true p)
+  | .ok p => some (Frontend.Typed.checkAt false p, Frontend.Typed.checkAt true p)
   | .error _ => none
 
-/- The typing facts: pinned off the floats slice (`Typed.check`), and
-with it (`Typed.checkAt true`). -/
+/- The typing facts: off the floats slice (`Typed.checkAt false`), and
+with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 #guard typedAt "double f(double x, double y) { return x * y + 1.0; }" = some (false, true)
 #guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
   some (false, true)
@@ -1837,10 +1837,10 @@ def dblFn : Ast.FunctionDecl :=
 
 def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn] }
 
-/-- **The typing facts' pin** (`Typed.check` is `checkAt false`): a
-floating result is refused by the typing facts of the language the
-compiler accepts, and accepted by the floats slice's. -/
-theorem typed_check_pin : (Frontend.Typed.check dblUnit, Frontend.Typed.checkAt true dblUnit) = (false, true) := by
+/-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
+floating result is refused off the floats slice, and accepted by the
+typing facts of the language the compiler accepts. -/
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
   decide
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating

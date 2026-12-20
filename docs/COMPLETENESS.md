@@ -318,11 +318,15 @@ one function, and two pointers to it compare equal (6.5.9p6).
 **Refused: the address of a declared function in a non-PIE build**
 (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
 docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
-resolves our PC-relative reference or address word to a PLT stub of the
+resolves our PC-relative reference in a body to a PLT stub of the
 executable's, and a PLT stub is not the function's canonical address
 unless `ld` made it so: a shared library's own GOT can give it another,
 and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
-`grab()` storing its `inc`'s address). So under `-fno-pie` (or a
+`grab()` storing its `inc`'s address). An address word in our data
+(`static F p = f;` alone), with no canonical PLT entry, the link can
+instead leave to the loader, which resolves it to the library's own
+address, where the model, whose block for the function is at the PLT
+entry, has none. Both are refused. So under `-fno-pie` (or a
 non-PIE host default), a unit that forms the address of a function with
 external linkage it only declares is refused, in a body or an address
 word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
@@ -652,10 +656,11 @@ fnptr-null-cast.c).
 refused with every other use of a function pointer type (`slice.type`);
 F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
 function pointer converted to `void *` or `const void *` as an operand
-(`Slice.checkMemcpyPtr`, `slice.conv`). C17 defines that conversion
-for a null pointer alone (6.3.2.3p4); of any other value it is no C17
-conversion (6.3.2.3p1, p8; J.5.7 lists it as a common extension, routed
-to gnu-ext), so it stays refused whatever the value, as every
+(`Slice.checkMemcpyPtr`, `slice.conv`). C17 converts a
+function pointer to `void *` only by a cast of a null one (6.3.2.3p1,
+p4, p8, 6.5.4; the argument's implicit conversion violates 6.5.2.2p2 and
+6.5.16.1p1 whatever the value); any other is no C17 conversion (J.5.7
+lists it as a common extension, routed to gnu-ext), so it stays refused whatever the value, as every
 conversion between a function pointer and an object pointer is; its
 message suggests `&fp` when the operand's outermost conversion,
 implicit or explicit, is from the function pointer

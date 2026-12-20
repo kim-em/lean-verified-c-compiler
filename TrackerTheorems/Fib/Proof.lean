@@ -63,7 +63,7 @@ theorem Inv.pre {pl' : BlockId → Nat} (hp : Pre u bf N m pl X) (hk : Keeps (en
 /-- The variables of the activation read alike after a call. -/
 theorem readsAlike_call (hL : Link L u bf N) {b : BlockId} {m₁ m₂ : Mem} (hk : Keeps m₁ m₂) (hb : b < m₁.next)
     (hN : N ≤ m₁.next) : ReadsAlike (ctx L u b) m₂ m₁ := by
-  refine readsAlike_of_cells fun r b' hr n s al => hk.cellVal ?_ n s al
+  refine readsAlike_of_blocks fun r b' hr => hk.old b' ?_
   cases r with
   | «local» x =>
     simp only [refBlock, actOf, Act.bind, Act.start] at hr

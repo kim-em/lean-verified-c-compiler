@@ -37,11 +37,13 @@ static long nine(long a, long b, long c, long d, long e, long f, long g, long h,
 static long (*ninep)(long, long, long, long, long, long, long, long, long) = nine;
 
 /* The most INTEGER arguments an indirect call may pass (22: Typed's
-   maxCallArgs), 16 on the stack; the last three are weighted apart, so a
-   lost, swapped or corrupted last stack slot shows. */
+   maxCallArgs), 16 on the stack, each position weighted apart, so a
+   lost, swapped or corrupted argument, the last stack slot's included,
+   shows (with argument k equal to k: the sum of k * k, 3795). */
 static long many(long a1, long a2, long a3, long a4, long a5, long a6, long a7, long a8, long a9, long a10, long a11, long a12, long a13, long a14, long a15, long a16, long a17, long a18, long a19, long a20, long a21, long a22) {
-  return a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17
-         + a18 + a19 + 10 * a20 + 100 * a21 + 1000 * a22;
+  return a1 + 2 * a2 + 3 * a3 + 4 * a4 + 5 * a5 + 6 * a6 + 7 * a7 + 8 * a8 + 9 * a9 + 10 * a10
+         + 11 * a11 + 12 * a12 + 13 * a13 + 14 * a14 + 15 * a15 + 16 * a16 + 17 * a17 + 18 * a18
+         + 19 * a19 + 20 * a20 + 21 * a21 + 22 * a22;
 }
 static long (*manyp)(long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long, long) = many;
 
@@ -89,7 +91,7 @@ int main(void) {
   if (local[1] || local[0](6, 7) != 42 || local[0] != ops[2]) return 7;
   if (sixp(1, 2, 3, 4, 5, 6) != 654321) return 8;
   if (ninep(1, 10, 100, 1000, 10000, 100000, 7, 30, 500) != 774110) return 14;
-  if (manyp(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22) != 24490) return 15;
+  if (manyp(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22) != 3795) return 15;
   putchar('q');
   putchar('\n');
   return 0;

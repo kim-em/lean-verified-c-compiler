@@ -30,13 +30,17 @@ compiler Theorem 1 covers (its totality gives `Accepted` the program for
 every `Opts`): lean-cc's driver makes it before that compiler runs, and
 docs/COMPLETENESS.md lists it as a driver refusal.
 
-**In a non-PIE build** the address of a function a shared library
-defines is the canonical PLT entry the link makes for it, and that is its
-address in the library too only when the link makes it canonical: a
-library that binds its references locally, or a library function a
-`-no-pie` link resolves our reference to without one, gives the library
-another address (fn-ptr F3a's sixth review: a GCC library's `grab()`
-storing `inc`'s address, compared with our `-fno-pie` unit's, unequal).
+**In a non-PIE build** our body reference (PC-relative) to a function a
+shared library defines resolves to a PLT entry of the executable's, and
+that is its address in the library too only when the link makes it
+canonical: a library that binds its references locally, or a library
+function a `-no-pie` link resolves our reference to without one, gives
+the library another address (fn-ptr F3a's sixth review: a GCC library's
+`grab()` storing `inc`'s address, compared with our `-fno-pie` unit's,
+unequal). An address word in our data (`static F p = f;` alone), with no
+canonical entry, can instead be left to the loader, which resolves it to
+the library's own address, where the model, whose block for the
+function is at the PLT entry, has none.
 The model has no GOT to take the library's own address through (section
 2 of docs/design/CODE-MODELS.md), so the driver refuses the address of a
 function with external linkage that the unit only declares, in a non-PIE
@@ -184,7 +188,7 @@ def firstDeclaredAddr (P : Program) : Option (String × SrcPos) :=
 
 /-- The refusal's text after the position. -/
 def refusalText (s : String) (how : String := "taken in a PIC compile (-fpic or -fPIC)")
-    (remedy : String := "to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's default where that is PIE) or without -fpic") :
+    (remedy : String := "to compile it, give the function internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs the GOT, which lean-cc does not emit yet (#859)") :
     String × String :=
   (s!"the address of '{s}', a function with external linkage, {how} is ",
    s!" (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; {remedy}")
@@ -201,7 +205,7 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
 `s`, taken `how`. -/
 def noPieText (s how remedy : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage {how}, is ",
-   s!" (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or, if a unit of the executable defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT, which lean-cc does not emit yet (#859)")
+   s!" (a non-PIE link resolves our PC-relative reference to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; an address word in our data, with no canonical entry, the loader may resolve to the library's own address instead, which the model, with the function's block at the PLT entry, does not give it; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or, if a unit of the executable defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE); a PIE takes a shared library's function's address through the GOT, which lean-cc does not emit yet (#859)")
 
 /-- The refusal, in a non-PIE compile (`nonPie`), of the first address of
 a function `P` only declares (`firstDeclaredAddr`), if any: the compile
@@ -236,7 +240,7 @@ from units compiled as PIEs. -/
 def sharedRefusal (ps : List Program) : Option String :=
   ps.findSome? fun P => (firstExternalAddr P).map fun (f, pos) =>
     let (before, after) := refusalText f "taken by a unit of a shared object"
-      "to link it, give the function internal linkage (static), or call it directly, or link the units into an executable rather than a shared object (the unit's code model does not matter here)"
+      "to link it, give the function internal linkage (static), or call it directly, or, if one of these units defines it, link them into a PIE executable rather than a shared object (the unit's code model does not matter here); a shared library's function's address needs the GOT, which lean-cc does not emit yet (#859)"
     subsetRefusal .fnAddrPic (toString pos) before after
 
 /-- The driver's refusals of a function's address by code model: in a PIC

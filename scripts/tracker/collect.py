@@ -289,8 +289,7 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 # whole refusal.
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
                               r"|no typedef name of _Bool\) \[driver\.bool-init\]"
-                              r"|or without -fpic \[driver\.fn-addr-pic\]"
-                              r"|which lean-cc does not emit yet \(#859\) \[driver\.fn-addr-nopie\])$")
+                              r"|which lean-cc does not emit yet \(#859\) \[driver\.fn-addr-(?:pic|nopie)\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after

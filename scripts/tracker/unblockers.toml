@@ -83,12 +83,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types (float, double) through the compiler"
+title = "Floating types beyond scalars: arrays of float and double, pointers to them, qualified ones, floating variadic arguments"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692]
+issues = [692, 868, 869, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -402,6 +402,16 @@ issues = []
 no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct; or an intake limit (bounds.*, slice.call, the pointer-subtraction bound) mapped here once no collected program reached it"
 
 # --- Rules ------------------------------------------------------------------
+
+# An identity cast of a function pointer to its own type (`(F)f`, after
+# the decay) is refused as every identity pointer cast is (#808, which
+# fn-ptr F3b-i leaves refused): the pointer fallback's void-ptr alone, as
+# an object pointer's identity cast, not also fn-ptr's quoted type.
+[[rule]]
+code = "slice.conv"
+match = "an identity cast of a pointer to a function"
+unblocker = "void-ptr"
+alone = true
 
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and

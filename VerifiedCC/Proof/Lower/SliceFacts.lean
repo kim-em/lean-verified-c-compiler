@@ -8,8 +8,8 @@ import VerifiedCC.Proof.Lower.SliceFactsCheck
 /-!
 # The facts of the first slice
 
-`SliceFacts.setting` (`Assemble.lean`): units that lower have the facts
-of the first slice the step lemmas take:
+`sliceFacts_setting`: units that lower at the flag `fl` (`lowerAt fl`)
+have the facts of the first slice the step lemmas take:
 
 * `DefsOK`: every definition is not variadic (`Slice.checkFunction`,
   and `Typed.func` through `Typed.funTypeOk`),
@@ -24,13 +24,12 @@ of the first slice the step lemmas take:
 * `RetsOK`: a lowered function's C result type lowers to its own;
 * `ObjsPos`: every definition's parameters and locals are objects of
   the slice (`Slice.checkLocal`), of positive sizes (`object_size`);
-* `SliceFacts.init` (`objPos_init`): the startup memory's objects have
-  positive sizes: the units' (`Typed`), the environment's (`InitMem`).
+* `objPos_init`: the startup memory's objects have positive sizes: the
+  units' (`TypedAt fl`), the environment's (`InitMem`).
 
-`sliceFacts` is the full `SliceFacts`.
-
-The facts of a definition come from `Slice.check` (which `lower`
-decides, `SliceFactsCheck.lean`), `Typed` (which `lower` checks), and
+The facts of a definition come from `Slice.checkAt fl` (which
+`lowerAt fl` decides, `SliceFactsCheck.lean`), `TypedAt fl` (which
+`lowerAt fl` checks), and
 the lowered function's shape (`func_slot`, `func_param`).
 
 Owner: lane A (`Lower.correct`).
@@ -590,9 +589,5 @@ theorem objPos_init {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.
       rw [hb] at hb'; cases hb'
       exact hst.2.2.2.2.2.1
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
-
-/-- **The facts of the first slice.** -/
-theorem sliceFacts : SliceFacts :=
-  ⟨fun hl _ => sliceFacts_setting hl, fun hl ht hm => objPos_init hl ht hm⟩
 
 end VerifiedCC.Proof.Lower

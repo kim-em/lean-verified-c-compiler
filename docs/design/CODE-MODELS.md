@@ -1583,17 +1583,13 @@ exception or keeps the old interception rule alive.
   theorem-covered compiler accepts does not depend on the code model.
   The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
   build (#187). Those builds use no `-Bsymbolic-functions`, and taking
-  the address of an external function there (`= f`, `&f`, and a
-  callback argument, which fn-ptr F3b-i admits) stays accepted by the
-  driver's refusal. That is admission; whether the link passes is §2's
-  matter: the tested `apply(&inc)` links because `inc` is defined in the
-  executable, while the address of a function imported from a shared
-  library (`&putchar`) taken in a function body is a PC-relative
-  reference a PIE link refuses, and one in a static initialiser
-  (`static int (*p)(int) = &putchar;`, an address constant, C17 6.6p9)
-  is an address word instead, which `ld` links into a PIE as a dynamic
-  relocation; what the link makes of that word decides the outcome (§2's
-  address words). The refusal and
+  the address of an external function there (`= f`, and `&f` and a callback
+  argument, which fn-ptr F3b-i admits) stays accepted at the compile:
+  of a function a unit of the executable defines, the link is checked;
+  of a shared library's function, the PIE link or its image check
+  refuses it (section 2), until the GOT model (#859). The refusal's
+  remedy says so, and in a non-PIE build the address of a function the
+  unit only declares meets the non-PIE refusal (section 2). The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`
@@ -1826,18 +1822,16 @@ exception or keeps the old interception rule alive.
   return address: the tail-jump case, outside the guarantee by its
   premise. Since fn-ptr F3b-i the slice has function-pointer parameters,
   so the case arises through one, as it already did through a function
-  pointer the consumer stores in an object the library shares. The
-  library defines `f`, but the pointer is the stub's address, not `f`'s
-  block's: the call has no block (`callUB`), where C17 defines it (by
-  external linkage the consumer's `f` and the library's denote one
-  function, 6.2.2p2, and the call is at a compatible type, 6.5.2.2p9; the
-  stub is how the ELF link realises that identity).
-  The plan (#712) files it under decision-72 case 1, `c17-151` in
-  docs/C-SEMANTICS.md, not yet kept out, though the function is a known
-  one and the missing piece is resolving a canonical address to its
-  function's block, not a callback contract. Milestone 14 (#236), or the
-  GOT slice, must account for incoming canonical addresses, not only
-  addresses formed in the library.
+  pointer the consumer stores in an object the library shares: that call
+  has no block at the supplied address and is `c17-151` in
+  docs/C-SEMANTICS.md, not yet kept out, even when the library refers to
+  `f` and so has a block for it, at another address (by external linkage
+  the consumer's `f` and the library's denote one function, 6.2.2p2, and
+  the call is at a compatible type, 6.5.2.2p9). Resolving such an incoming
+  canonical PLT address, owned by the executable, to the block of the
+  library's own `f`, at the library's body address, is the GOT model's
+  (#859), not callback registration's: #236 is for functions the units
+  neither refer to nor were given, and this `f` is the library's own.
 
 ### The PR series
 
