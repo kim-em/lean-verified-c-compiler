@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the vacuous gate) in progress (#879) |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose restrictions it lifts; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the vacuous gate) in progress (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -942,7 +942,13 @@ design note before its first PR*.
   needs the actual anchor in `%rbp`, which `RegsOk` alone does not
   give (it allows a body destination in `%rbp`), so `emitDyn` checks
   that no home of a dynamic function is `%rbp` (refusing otherwise),
-  pinned by a hand-built function with a `%rbp` home, and, separately,
+  pinned at the raw emitter boundary by a hand-built function with a
+  `%rbp` home; since `Emit.total'` quantifies over every assignment and
+  `unitChecks` has no home check, the dynamic-home condition becomes an
+  explicit premise of the dynamic totality statement (no home of a
+  dynamic function is `%rbp`), discharged for `compileObj` by
+  `place_valid` (`allocatableFor f` excludes `%rbp` in a dynamic
+  function, VLA.md section 5.2); and, separately,
   by a theorem-boundary negative fixture: a hand-built `Mx` function
   with a valid placement and anchor that allocates a VLA and then
   releases an ordinary value (zero), naming no live mark, where the
@@ -1547,7 +1553,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. Milestone 9's 7a (docs/design/VLA.md) records the setting in both unit notes and the AST record's configuration, reconstructs it on replay and installs the refusal as a driver gate, vacuous until an admission, so every path re-checks it and totality is unchanged; from milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. Milestone 9's 7a (docs/design/VLA.md) records the setting in both unit notes and the AST record's configuration, reconstructs it on replay and installs the refusal as a driver gate, vacuous until an admission, so every record-driven path re-checks it (the explicit-source `--check-image --c-unit=` path refuses the flag at option parsing and otherwise compiles under the default setting, section 5, S2a) and totality is unchanged; from milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
