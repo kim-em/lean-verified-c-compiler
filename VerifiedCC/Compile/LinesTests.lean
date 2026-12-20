@@ -323,6 +323,33 @@ def checkNames : IO Unit := do
   check (X64.rowOf idx 2 { file := "a.c", line := 0 } == (3, X64.placeholderLine)) "rowOf: line 0"
   check (X64.rowOf idx 2 { file := "a.c", line := 2 ^ 31 } == (3, X64.placeholderLine)) "rowOf: line 2 ^ 31"
   check (X64.rowOf idx 1 { file := "b.h", line := 4 } == (2, X64.placeholderLine)) "rowOf: past the table's length"
+  -- The debug prefix maps (D1b3b), as GCC 11.5 applies them (checked on
+  -- the build host): the last matching map wins, it is applied once (so
+  -- a chain does not chain), the match is a string prefix, not a path
+  -- component's, an empty old prefix matches every name, and a name no
+  -- map matches is kept.
+  check (Target.mapName [("/r", "/A"), ("/r/sub", "/B")] "/r/sub/a.c" == "/B/a.c") "mapName: the last match wins"
+  check (Target.mapName [("/r/sub", "/B"), ("/r", "/A")] "/r/sub/a.c" == "/A/sub/a.c") "mapName: the last match wins, reversed"
+  check (Target.mapName [("/old", "/middle"), ("/middle", "/final")] "/old/a.c" == "/middle/a.c") "mapName: applied once"
+  check (Target.mapName [("/ol", "/C")] "/old/a.c" == "/Cd/a.c") "mapName: a string prefix"
+  check (Target.mapName [("", "/E")] "a.c" == "/Ea.c") "mapName: an empty old prefix"
+  check (Target.mapName [("/x", "/y")] "/r/a.c" == "/r/a.c" && Target.mapName [] "/r/a.c" == "/r/a.c") "mapName: no match"
+
+/-! ### The debug prefix maps on emission -/
+
+/-- Each position's name is mapped before the file table is made: the
+table holds the mapped names, each once (two names mapped to one share
+an entry), and a mapped name the table cannot hold (ending in `/`) takes
+the placeholder row, as an unmappable presumed name does; without maps
+the names are as presumed. -/
+def checkMaps : IO Unit := do
+  let p ← get "maps" (parse "#line 1 \"/r/a.c\"\nint f(void) { return 1; }\n#line 1 \"/q/b.h\"\nint g(void) { return 2; }\n#line 1 \"/s/a.c\"\nint h(void) { return 3; }\n")
+  let plain ← getObj "maps" (compileLines (optsAt .O0) p)
+  check (plain.asm.files == ["/r/a.c", "/q/b.h", "/s/a.c"]) s!"maps: unmapped files {plain.asm.files}"
+  let obj ← getObj "maps" (compileLines { optsAt .O0 with debugPrefixMap := [("/r", "/m"), ("/s", "/m"), ("/q/b.h", "/z/")] } p)
+  check (obj.asm.files == ["/m/a.c", X64.placeholderFile]) s!"maps: mapped files {obj.asm.files}"
+  let rows := rowsOf obj.asm.print ["f", "g", "h"]
+  check ((rows.map (·.2.head?.map (·.1.1))) == [some 1, some 2, some 1]) s!"maps: the rows' files {rows}"
 
 /-! ### A hand-built function: an unlisted block, a trampoline -/
 
@@ -413,6 +440,7 @@ def main : IO Unit := do
   checkFixture3
   checkFixture4
   checkNames
+  checkMaps
   checkHand
   checkHandVol
 
