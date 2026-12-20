@@ -553,7 +553,7 @@ the target of its simulation).
   a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
-  terminators, calls and `alloc`/`free` are instead fixed lowerings
+  terminators, calls, `alloc`/`free` and the volatile accesses are instead fixed lowerings
   (`FixedRule`: a lowering, no pattern and no `RuleSound`), proved in
   the selection simulation itself. Tiling terminates by a
   separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
@@ -584,7 +584,8 @@ the target of its simulation).
   slots and symbols it names, non-empty code for an instruction). The
   baseline is one rule per typed signature of the table
   (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
-  call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
+  call, lifetime, terminator and volatile access signature
+  (`Rules.fixedFor`). The tiler
   (`Select.selExpr`) is maximal munch over a list of optional rules,
   then the baseline; `select` runs the optional rules `Rules.opt`
   (`Rules/Opt.lean`: a constant or scaled `ptrAdd` offset, a constant

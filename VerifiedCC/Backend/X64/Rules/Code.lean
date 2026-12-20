@@ -16,8 +16,10 @@ themselves, with their proofs, are in `Backend/X64/Rules/Baseline.lean`.
 The only change of code is the copy's numbering: a fresh scratch
 register per chunk (`copyPieces`), which `Rule.ScratchSsa` requires.
 
-The fixed lowerings (calls, terminators) are parametric in the expression
-tiler (`ETiler`): `selArgs`, `selDst`, `selEdge`.
+The fixed lowerings (calls, terminators, volatile accesses) are
+parametric in the expression tiler (`ETiler`): `selArgs`, `selDst`,
+`selEdge`, `selAddr` (a volatile access's address: a symbol or slot
+directly, any other pointer in a register).
 
 Owner: lane D.
 -/

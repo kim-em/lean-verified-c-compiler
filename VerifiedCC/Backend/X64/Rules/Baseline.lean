@@ -17,8 +17,8 @@ its code (`Backend/X64/Rules/Code.lean`); their proofs are in
 
 `baselineFor s` is the rule of signature `s`, by exhaustive matching on
 `s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
-rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions and the
-terminators.
+rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions, the
+terminators and the volatile accesses.
 
 Owner: lane D.
 -/

@@ -1550,7 +1550,8 @@ tests include a load and a store at a symbol and at a slot, whose
 selected code must have no `lea`, as today's does not.
 
 Each of today's expression tiles (`Select.selExpr`) and straight-line
-instruction tiles (the cases of `selInstr` other than calls) becomes a
+instruction tiles (the cases of `selInstr` other than calls and, since
+volatile part (c)'s c-1b-ii, the volatile accesses) becomes a
 **baseline rule**: one constructor at one typed signature, no side
 condition, with the proof that `Select.correct`'s per-tile lemmas
 already contain, under `Legal` (`ShapeExtra`, as today: the pipeline
@@ -1604,9 +1605,11 @@ side condition. Calls, the volatile accesses (`vload`, `vstore`),
 terminators and the lifetime erasures, outside the table of tiles, are **fixed baseline rules**: a second kind of rule,
 `FixedRule`, whose lowering is a function of the operation and whose
 soundness is a simulation-step lemma (a call suspends the frame, a
-terminator transfers control: neither is a straight-line `Mx.exec`
-run, so `RuleSound` cannot state them), proved for every argument list
-(stated over `List`, as `Select.correct`'s are today). The baseline is
+terminator transfers control, a volatile access is a step labelled with
+its event, run by `Mx.vexec`: none is a straight-line `Mx.exec`
+run, so `RuleSound` cannot state them): `item_call`, proved for every
+argument list (stated over `List`, as `Select.correct`'s are today), the
+terminators' `item_*`, and `item_vol`, for any address and stored value. The baseline is
 `Rules.baseline` together with `Rules.fixed : List FixedRule`, and
 `fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
 checks the second kind as `coverage` checks the first. The selector
@@ -1763,7 +1766,8 @@ settled details:
   (`StkRel`) carries its own saved witness, which the return uses.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
-  than tile by tile; a straight-line instruction's symbols are
+  than tile by tile (a volatile access's direct symbol or slot address
+  from `selAddr_in`); a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
 * Scratch numbering (PR 7a). `Select.selInstr`, `selTermK` and the
@@ -1888,8 +1892,10 @@ expression it tiles (`Select.pick`), the operands of calls and
 terminators included, except a temporary (a leaf), a constant a
 `?c` hole binds, and a symbol or slot an `?a` hole binds (`tileHoleR`
 makes it the memory operand's base directly, so a load's or store's
-direct address costs no scan). A call's or terminator's own root takes its fixed
-lowering and tries none.
+direct address costs no scan). A call's, terminator's or volatile
+access's own root takes its fixed lowering and tries none; a volatile
+store's value expression, and a volatile access's address other than
+a symbol or slot, are tiled as any operand, optional rules included.
 
 ## 7. Liveness: one solver, two languages
 

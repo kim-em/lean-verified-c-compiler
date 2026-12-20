@@ -14,7 +14,8 @@ docs/design/COMPILER-ARCH.md, *Instruction selection*; docs/design/SSA.md,
 section 6. A total function with no error type: every operation of
 `Cfg` at every type is lowered by a rule (`Backend/X64/Rules.lean`), a
 baseline rule of the table (`Rules.baselineFor`, by its signature) or a
-fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators), so
+fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators,
+volatile accesses), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):

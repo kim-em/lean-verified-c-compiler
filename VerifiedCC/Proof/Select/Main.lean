@@ -67,7 +67,7 @@ Proved:
   permissive environment allocation needs). The pieces: instructions
   (`Sim.lean`), calls and entering a function (`Calls.lean`, with the
   entry block's zeroing and parameter stores against `Cfg.bindParams` in
-  `Entry.lean`), terminators (`Terms.lean`), the environment
+  `Entry.lean`), volatile accesses (`Vol.lean`), terminators (`Terms.lean`), the environment
   (`Correct.lean`, `Env.lean`), symbols (`Syms.lean`: `readOnly`, `writable`, `findByAddr`,
   `findDef`, `symAt` of the selected units).
 

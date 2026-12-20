@@ -76,7 +76,7 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
       · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
-      · exact item_vol hgs hB hv
+      · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/
 theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}

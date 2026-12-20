@@ -32,11 +32,15 @@ function.
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
 * volatile accesses (c-1b-ii): `vload_select`, `vstore_select`,
-  `vol_widths` (one access of the type's width), `vol_no_fusion` (with
+  `vol_sym` (a symbol's address used directly), `vstore_scratch` (the
+  address's and value's scratch registers threaded, from a nonzero
+  index), `vol_widths` (one access of the type's width, every width), `vol_no_fusion` (with
   or without the optional rules, the only instructions touching memory
   are the volatile accesses: none is fused into an ALU operand),
   `vol_not_merged`, `vol_not_merged_block` (two stores to one address
-  and two loads of it all stay, in order, in the body and in the block);
+  and two loads of it all stay, in order, in the body and in the block),
+  `vol_ordered` (an ordinary store between two volatile ones keeps its
+  place);
 * the optional rules' choices (`Rules.opt`): `ptrAdd_imm`, `ptrAdd_imm_neg`,
   `ptrAdd_imm_scale12`, `ptrAdd_imm_wrap` (one `add` of the immediate, at any scale), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
   `ptrAdd_scale_other` (a scale `lea` lacks: the baseline),
@@ -361,18 +365,54 @@ theorem vload_select : (selInstr Rules.opt (.vload (ti 0) (.slot 3) 4 .plain) 0)
 theorem vstore_select : (selInstr Rules.opt (.vstore (.temp pt) (.const (s := true) (w := .b32) 7) 4) 0).1 =
     [.vstore .b32 { base := .reg (tempReg pt) } (.imm 7)] := by decide +kernel
 
-/-- A `char` access is one byte wide, a pointer's eight. -/
+/-- A symbol's address is used directly, with no `lea`: one access
+with the symbol as its base. -/
+theorem vol_sym :
+    (selInstr Rules.opt (.vload (ti 0) (.sym { name := "g" }) 4 .plain) 0).1 =
+      [.vload .b32 (tempReg (ti 0)) { base := .sym { name := "g" } }] ∧
+    (selInstr Rules.opt (.vstore (.sym { name := "g" }) (.temp (ti 1)) 4) 0).1 =
+      [.vstore .b32 { base := .sym { name := "g" } } (.reg (tempReg (ti 1)))] := by
+  decide +kernel
+
+/-- Scratch threading, from index 5: the address (`null`, materialised)
+takes scratch register 5, the value (`t1 + t2`) scratch register 6, and
+the next free index is 7; the value's code does not overwrite the
+address's register. -/
+theorem vstore_scratch :
+    selInstr Rules.opt (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+      ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
+        .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) ∧
+    selInstr [] (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+      ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
+        .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) := by
+  decide +kernel
+
+/-- Every width, for loads and stores: one access of the type's width
+(`char` 1, `short` 2, `int` 4, `long` and pointers 8 bytes). -/
 theorem vol_widths :
     (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .plain) 0).1 =
       [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (t := .int .b16 true) ⟨0⟩ (.slot 3) 2 .plain) 0).1 =
+      [.vload .b16 (tempReg (t := .int .b16 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload (t := .int .b64 true) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
+      [.vload .b64 (tempReg (t := .int .b64 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vload pq (.slot 3) 8 .plain) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b8 true) ⟨0⟩) 1) 0).1 =
+      [.vstore .b8 { base := .slot 3 } (.reg (tempReg (t := .int .b8 true) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b16 true) ⟨0⟩) 2) 0).1 =
+      [.vstore .b16 { base := .slot 3 } (.reg (tempReg (t := .int .b16 true) ⟨0⟩))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (ti 0)) 4) 0).1 =
+      [.vstore .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b64 true) ⟨0⟩) 8) 0).1 =
+      [.vstore .b64 { base := .slot 3 } (.reg (tempReg (t := .int .b64 true) ⟨0⟩))] ∧
     (selInstr Rules.opt (.vstore (.slot 3) (.temp pq) 8) 0).1 = [.vstore .b64 { base := .slot 3 } (.reg (tempReg pq))] := by
   decide +kernel
 
-/-- Does an instruction have a memory operand (other than a volatile
-access's own address)? -/
+/-- Does an instruction access data memory: an operand or source in
+memory, an ordinary store, or a volatile access (by its address)? -/
 def memOperand : Mx.Instr → Bool
   | .mov _ _ (.mem _) | .movx _ _ _ (.mem _) | .alu _ _ _ _ (.mem _) | .shift _ _ _ _ (.mem _)
-  | .setcc _ _ _ _ (.mem _) | .vstore _ _ (.mem _) => true
+  | .setcc _ _ _ _ (.mem _) => true
   | .store .. | .vload .. | .vstore .. => true
   | _ => false
 
@@ -405,11 +445,23 @@ theorem vol_not_merged : (selBody Rules.opt vol2Body 0).1 =
   decide +kernel
 
 /-- The same at block level: `selBlock` adds only the terminator's code
-after the body's, so both stores and both loads reach the block. -/
+(none for `ret`) after the body's, so the block's body is exactly the
+four accesses. -/
 theorem vol_not_merged_block :
-    ((selBlock Rules.opt { params := [], body := vol2Body, term := .ret none } 0).1.body.filter memOperand) =
+    (selBlock Rules.opt { params := [], body := vol2Body, term := .ret none } 0).1.body =
     [.vstore .b32 { base := .slot 3 } (.imm 1), .vstore .b32 { base := .slot 3 } (.imm 2),
      .vload .b32 (tempReg (ti 0)) { base := .slot 3 }, .vload .b32 (tempReg (ti 1)) { base := .slot 3 }] := by
+  decide +kernel
+
+/-- An ordinary store between two volatile stores to one address: all
+three stay, in order (no volatile store moves across the ordinary one,
+and neither is merged). -/
+theorem vol_ordered :
+    (selBody Rules.opt [.op (.vstore (.slot 3) (.const (s := true) (w := .b32) 1) 4),
+      .op (.store (.slot 4) (.const (s := true) (w := .b32) 5) 4),
+      .op (.vstore (.slot 3) (.const (s := true) (w := .b32) 2) 4)] 0).1 =
+    [.vstore .b32 { base := .slot 3 } (.imm 1), .store .b32 { base := .slot 4 } (.imm 5),
+     .vstore .b32 { base := .slot 3 } (.imm 2)] := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/

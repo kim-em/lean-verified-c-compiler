@@ -182,7 +182,7 @@ variable {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {opt : List Rules.Ru
 /-- **A volatile access** at a tile boundary: its operands' code runs
 silently, then the access's step is labelled with the flat step's
 event; an undefined flat access goes wrong silently. -/
-theorem item_vol (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
+theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)
     (hv : Cfg.isVol i = true) :

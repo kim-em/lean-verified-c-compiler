@@ -21,7 +21,7 @@ straight-line (`Mx.Straight`: no call, no volatile access).
 
 The baseline rules (`Backend/X64/Rules/Baseline.lean`) are today's tiles,
 one per typed signature of the IR (`TSig`); calls, the lifetime
-instructions and the terminators are lowered by **fixed rules**
+instructions, the terminators and the volatile accesses are lowered by **fixed rules**
 (`FixedRule`), outside the table. `Sigs.all` lists every signature,
 `sigs_complete` (`Backend/X64/RulesTests.lean`) checks that every IR node
 has one, and `coverage` and `fixed_coverage` check that each has a
@@ -1047,7 +1047,8 @@ def Sigs.table : List TSig :=
     FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
     FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
 
-/-- The fixed rules' signatures, at every scalar result type. -/
+/-- The fixed rules' signatures, at every scalar type (a call's or
+return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
@@ -1074,7 +1075,8 @@ abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
 
 /-- What a fixed rule lowers, by its signature: a call's destination,
 callee and arguments; the slots of a lifetime instruction; a
-terminator's operands. -/
+terminator's operands; a volatile load's destination and address, a
+volatile store's address and stored value. -/
 def FSig.Node : FSig → Type
   | .callDirect _ => Option ATemp × SymRef × List AExpr
   | .callInd _ => Option ATemp × Expr .ptr × List AExpr
