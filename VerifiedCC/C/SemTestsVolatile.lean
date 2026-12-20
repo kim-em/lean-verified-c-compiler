@@ -1345,9 +1345,10 @@ access is through a lvalue of type `int`. -/
 def nload : RExpr := .op (.conv .lvalue (lv intTy) false false) intTy [.loc (.blk 0 4) []]
 def nstore : RExpr := .op (.assign (lv intTy) (rv intTy)) intTy [.loc (.blk 0 4) [], .val (.int 1) []]
 
-/-- The same memory, with `v`'s block not volatile (a plain `int`). -/
+/-- The same memory, with `v`'s block not volatile (plain `int`s, an
+`int[2]`). -/
 def memN : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [] } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [], ty := SemTests.fxInts 2 } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The read has a `Red` step (the bytes hold 7, an ordinary load would
 read it) ... -/
@@ -1392,7 +1393,7 @@ def castReadR (t : QualType) : RExpr :=
 def sevenAt0 : Nat → AByte := fun i => if i = 0 then .int 7 else .int 0
 
 /-- `v`'s block, its volatile bytes those of an object of type `t`. -/
-def vBlk (t : QualType) : Block := { blk 4 sevenAt0 with volatile := volRanges T #[] 4 t }
+def vBlk (t : QualType) : Block := { blk 4 sevenAt0 with volatile := volRanges T #[] 4 t, ty := SemTests.fixTy t }
 
 def vMem (t : QualType) : Mem := { blocks := fun b => if b = 0 then some (vBlk t) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1556,8 +1557,12 @@ theorem volRanges_vol_struct : volRanges T #[svComp] 8 (.mk (.composite 0) { vol
 
 /-- An `x` of type `struct sv` at block 0: `v`'s bytes, 4 to 8, are
 volatile. -/
+def svBlk : Block :=
+  { blk 8 seven with volatile := [(4, 8)],
+                     ty := .declared { target := .x86_64_linux, unit := 0, comps := #[svComp], enums := #[], type := svTy } }
+
 def memS : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [(4, 8)] } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some svBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`*(int *)&x.v` is undefined** (`RedUB.volObj`): the access touches
 `v`'s bytes. -/
@@ -2095,7 +2100,8 @@ def mcUR : RExpr :=
     [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
 
 def mcUMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk 4) else if b = 1 then some { blk 4 with volatile := [] } else none,
+  { blocks := fun b => if b = 0 then some { blk 4 with ty := LU.declTy 0 uTy }
+      else if b = 1 then some { blk 4 with volatile := [], ty := SemTests.fxBytes 4 } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **The copy from `&u.i` is not `RedUB.volCopy`**, though the bytes it
@@ -2359,8 +2365,8 @@ def derefLv (t : QualType) : Ast.Expr := .mk (.deref (rv ptrTy) false) t .lvalue
 
 def memU : Mem :=
   { blocks := fun b =>
-      if b = 0 then some { blk 4 with volatile := [(0, 4)] }
-      else if b = 1 then some { blk 8 with volatile := [(4, 8)], addr := some 32 } else none,
+      if b = 0 then some { blk 4 with volatile := [(0, 4)], ty := LU.declTy 0 uTy }
+      else if b = 1 then some { blk 8 with volatile := [(4, 8)], addr := some 32, ty := LU.declTy 0 nTy } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def pStore (p : Ptr) : RExpr := .op (.assign (derefLv intTy) (rv intTy)) intTy [.loc p [], .val (.int 1) []]

@@ -792,8 +792,8 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
 
 /-- `SemTestsDeep.mFullR` with a 4-byte, 1-aligned object, not revealed,
-as block 1. -/
-def dupBlk : Block := { SemTestsDeep.oneBlk with size := 4 }
+as block 1, a `char[4]`. -/
+def dupBlk : Block := { SemTestsDeep.oneBlk with size := 4, ty := SemTestsDeep.LDeep.declTy 0 (SemTestsDeep.dBytes 4) }
 def dupMem : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.fullBlk else if b = 1 then some dupBlk else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1508,7 +1508,7 @@ def avCas : RExpr :=
 /-- Block 0, volatile, as `mem 8 seven`, and block 1, `a`, not. -/
 def avMem (vol : List (Nat × Nat)) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := vol }
-      else if b = 1 then some { blk 4 with volatile := [] } else none,
+      else if b = 1 then some { blk 4 with volatile := [], ty := SemTests.fixTy aIntTy } else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem avMem_resolve (vol : List (Nat × Nat)) : (avMem vol).Resolve (.blk 0 4) 4 4 0 4 :=

@@ -419,6 +419,89 @@ theorem extern_array_size_four :
   · rw [hd]; rfl
   · intro d' hd'; rw [hd, List.mem_singleton] at hd'; subst hd'; rfl
 
+/-! ### Two declarations of an environment object: `a` declared (not
+defined) as `int a[]` in one unit and as `int a[2]` in another
+
+Startup gives the environment's `a` the type of a declaration with a
+size, whichever unit's it is (`InitBlock.objEnv`: an incomplete
+declaration's type only when no declaration has one). Both orders of
+the units, so that taking the first declaration fails one of them. -/
+
+def gAC : GlobalVar := { gv "a" .external .declaration with type := .mk (.array intTy (.fixed 2)) {} none }
+
+def unitAC : Program := { unitAI with globals := #[gAC] }
+
+/-- The incomplete declaration's unit first, and the complete one's. -/
+def LIC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI, unitAC] }
+def LCI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAC, unitAI] }
+
+/-- The environment's eight-byte `a`, of declared type `ty`. -/
+def envA (ty : DeclTy) : Block := blk0 ty 8 gAC.align (objKind gAC.type) .env none true
+
+theorem objEnv_two {L : Linked} {u u' : Nat} (hd : L.objDecls ⟨none, "a"⟩ = [(u, gAI), (u', gAC)] ∨
+      L.objDecls ⟨none, "a"⟩ = [(u', gAC), (u, gAI)]) (hdef : L.objDefs ⟨none, "a"⟩ = [])
+    (ht : L.target = T) (hcu : L.comps u = #[]) (hcu' : L.comps u' = #[]) (heu' : L.enums u' = #[]) :
+    InitBlock L ⟨none, "a"⟩ (envA (L.declTy u' gAC.type)) := by
+  have hmem : ∀ d, d ∈ L.objDecls ⟨none, "a"⟩ ↔ d = (u, gAI) ∨ d = (u', gAC) := by
+    intro d; rcases hd with hd | hd <;> rw [hd] <;> simp [or_comm]
+  refine .objEnv (u := u') (g := gAC) ((hmem _).2 (.inr rfl)) hdef ?_ ?_ rfl ?_ rfl rfl (Nat.succ_pos 7) ?_
+    ⟨(u', gAC), (hmem _).2 (.inr rfl), rfl, .inl ?_⟩
+  · intro d hd' n hn
+    rcases (hmem d).1 hd' with rfl | rfl
+    · cases hn
+    · rw [ht, hcu'] at hn; cases hn; rfl
+  · intro d hd' e n hty hn
+    rcases (hmem d).1 hd' with rfl | rfl
+    · cases hty; rw [ht] at hn; cases hn; exact ⟨Nat.succ_pos 7, show 8 % 4 = 0 from rfl⟩
+    · cases hty
+  · intro d hd'; rcases (hmem d).1 hd' with rfl | rfl <;> exact Nat.dvd_refl _
+  · rcases hd with hd | hd <;> rw [hd] <;> simp [envA, blk0, List.flatMap, ht, hcu, hcu'] <;> decide
+  · rw [ht, hcu', heu']; rfl
+
+/-- **The complete declaration's type, in either order**: in `LIC` it is
+the second declaration's (unit 1), in `LCI` the first's (unit 0). -/
+theorem objEnv_complete_either_order :
+    InitBlock LIC ⟨none, "a"⟩ (envA (LIC.declTy 1 gAC.type)) ∧
+      InitBlock LCI ⟨none, "a"⟩ (envA (LCI.declTy 0 gAC.type)) :=
+  ⟨objEnv_two (u := 0) (u' := 1) (.inl rfl) rfl rfl rfl rfl rfl,
+    objEnv_two (u := 1) (u' := 0) (.inr rfl) rfl rfl rfl rfl rfl⟩
+
+/-- **And not the incomplete declaration's type, in either order**. -/
+theorem objEnv_incomplete_neither_order :
+    ¬ InitBlock LIC ⟨none, "a"⟩ (envA (LIC.declTy 0 gAI.type)) ∧
+      ¬ InitBlock LCI ⟨none, "a"⟩ (envA (LCI.declTy 1 gAI.type)) := by
+  constructor
+  · intro h
+    cases h with
+    | fnUnit hd' => cases hd'
+    | fnEnv hd' => exact hd' rfl
+    | objUnit hd' => cases hd'
+    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+      obtain ⟨d, hd, hty, hs⟩ := hsel
+      have hds : LIC.objDecls ⟨none, "a"⟩ = [(0, gAI), (1, gAC)] := rfl
+      rw [hds] at hd hs
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · rcases hs with hs | hs
+        · exact absurd hs (by decide)
+        · exact absurd (hs (1, gAC) (by simp)) (by decide)
+      · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
+  · intro h
+    cases h with
+    | fnUnit hd' => cases hd'
+    | fnEnv hd' => exact hd' rfl
+    | objUnit hd' => cases hd'
+    | objEnv _ _ _ _ _ _ _ _ _ _ hsel =>
+      obtain ⟨d, hd, hty, hs⟩ := hsel
+      have hds : LCI.objDecls ⟨none, "a"⟩ = [(0, gAC), (1, gAI)] := rfl
+      rw [hds] at hd hs
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · simp [envA, blk0, Linked.declTy, gAI, gAC] at hty
+      · rcases hs with hs | hs
+        · exact absurd hs (by decide)
+        · exact absurd (hs (0, gAC) (by simp)) (by decide)
+
 /-! ### Internal-linkage references: `static int f(void); int main(void) { return f(); }` -/
 
 def sF : FunctionDecl := { fd "f" .internal .none none with type := .mk intTy [] false true }

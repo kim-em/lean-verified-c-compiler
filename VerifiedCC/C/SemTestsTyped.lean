@@ -18,6 +18,8 @@ struct P { int a; const int b[2]; };   /* size 12 */
 union V { const int c; char d; };      /* size 4 */
 struct F { int n; int a[]; };          /* size 4, a flexible array member */
 struct Q { int x; unsigned b:3; };     /* size 8 */
+struct R { unsigned a:3; unsigned b:4; unsigned :0; unsigned c:2; };  /* size 8 */
+union U { unsigned x:3; unsigned y:5; };  /* size 4 */
 const int x;  volatile int y;  _Atomic int z;  int w;
 double _Complex cd[2];
 ```
@@ -64,13 +66,54 @@ def qComp : Composite :=
   { tag := some "Q", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
     size := 8, align := 4, members := #[qX, qB] }
 
-def cs : Array Composite := #[pComp, vComp, fComp, qComp]
+def bfL (off pos w : Nat) : BitFieldLayout := { unitOffset := off, unitSize := 4, bitPos := pos, width := w, «signed» := false }
+def rA : Member := { name := some "a", type := uintTy, offset := 0, bitField := some (bfL 0 0 3), align := 4 }
+def rB : Member := { name := some "b", type := uintTy, offset := 0, bitField := some (bfL 0 3 4), align := 4 }
+def rZ : Member := { name := none, type := uintTy, offset := 4, bitField := some (bfL 4 0 0), align := 4 }
+def rC : Member := { name := some "c", type := uintTy, offset := 4, bitField := some (bfL 4 0 2), align := 4 }
+
+/-- `struct R { unsigned a:3; unsigned b:4; unsigned :0; unsigned c:2; }`,
+size 8: `a` and `b` in the unit at 0, `c` in the next one, after the
+zero-width bit-field. -/
+def rComp : Composite :=
+  { tag := some "R", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 8, align := 4, members := #[rA, rB, rZ, rC] }
+
+def uX : Member := { name := some "x", type := uintTy, offset := 0, bitField := some (bfL 0 0 3), align := 4 }
+def uY : Member := { name := some "y", type := uintTy, offset := 0, bitField := some (bfL 0 0 5), align := 4 }
+
+/-- `union U { unsigned x:3; unsigned y:5; }`, size 4: two bit-fields over
+the same low bits. -/
+def ubComp : Composite :=
+  { tag := some "U", isUnion := true, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4, members := #[uX, uY] }
+
+def cs : Array Composite := #[pComp, vComp, fComp, qComp, rComp, ubComp]
 
 def obj (t : QualType) : ObjType := { target := T, unit := 0, comps := cs, enums := #[], type := t }
 
 def OP : ObjType := obj (.mk (.composite 0) {} none)
 def OV : ObjType := obj (.mk (.composite 1) {} none)
 def OF : ObjType := obj (.mk (.composite 2) {} none)
+
+/-! ### Enumerated types -/
+
+/-- `enum E { A, B }`, complete (`unsigned int` compatible), and an
+`enum G` only declared (a GNU forward reference), entries 0 and 1. -/
+def enumE : EnumInfo :=
+  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
+    complete := true }
+def enumG : EnumInfo :=
+  { tag := some "G", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }
+
+/-- **A complete enum has its compatible type's size, through an array**:
+`enum E e[3]` is 12 bytes (C17 6.7.2.2p4); an incomplete `enum G` has no
+size (6.7.2.3p4), alone or as an array's element. -/
+theorem typedSize_enum :
+    typedSize T cs #[enumE, enumG] (.array (.mk (.enum 0) {} none) (.fixed 3)) = some 12 ∧
+      typedSize T cs #[enumE, enumG] (.enum 1) = none ∧
+      typedSize T cs #[enumE, enumG] (.array (.mk (.enum 1) {} none) (.fixed 3)) = none := by
+  decide +kernel
 
 /-! ### Subobjects -/
 
@@ -287,6 +330,185 @@ theorem p_a_not_const : ¬ ConstAt OP 12 0 0 := by
   have := h _ _ _ _ (Leaf.scalar (O := OP) (n := 12) (j := 0) (k := 0) (s := 4) ha
     (by intro c h; cases h) (by intro e l h; cases h) (by decide +kernel) (by decide) (by decide) (by decide))
   cases this
+
+/-! ### Memory locations (C17 3.14) -/
+
+def OR : ObjType := obj (.mk (.composite 4) {} none)
+def OU : ObjType := obj (.mk (.composite 5) {} none)
+
+theorem nz_r (l : Nat) (_ : 0 ≤ l) (hl : l ≤ 1) : NzBitField rComp l := by
+  rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hl with rfl | rfl
+  · exact ⟨rA, _, rfl, rfl, by decide⟩
+  · exact ⟨rB, _, rfl, rfl, by decide⟩
+
+/-- The zero-width bit-field is no bit-field of nonzero width, and there
+is no member after `c`. -/
+theorem not_nz_r2 : ¬ NzBitField rComp 2 := by
+  rintro ⟨mb, bf, h1, h2, h3⟩
+  simp [rComp] at h1; subst h1; simp [rZ, bfL] at h2; subst h2; simp at h3
+
+theorem not_nz_r4 : ¬ NzBitField rComp 4 := by
+  rintro ⟨mb, bf, h1, -⟩; simp [rComp] at h1
+
+/-- **Two adjacent nonzero bit-fields are one memory location** (C17
+3.14): bit 0 of byte 0 (`a`) and bit 4 of byte 0 (`b`) both lie in the
+location of the run `a`, `b`, designated by its first member. -/
+theorem memLoc_run : MemLoc OR 8 [.member 4 0] 0 0 ∧ MemLoc OR 8 [.member 4 0] 0 4 :=
+  ⟨MemLoc.bfRun (O := OR) (n := 8) (p := []) (o := 0) (c := 4) (qc := {}) (w := none) (q := {}) (d := rComp)
+      (i := 0) (i' := 1) (l := 0) (mb := rA) Sub.self rfl rfl (by decide) (by decide) nz_r (.inl rfl) not_nz_r2
+      rfl (by decide) (by decide) ⟨_, rfl, by decide, by decide⟩,
+    MemLoc.bfRun (O := OR) (n := 8) (p := []) (o := 0) (c := 4) (qc := {}) (w := none) (q := {}) (d := rComp)
+      (i := 0) (i' := 1) (l := 1) (mb := rB) Sub.self rfl rfl (by decide) (by decide) nz_r (.inl rfl) not_nz_r2
+      rfl (by decide) (by decide) ⟨_, rfl, by decide, by decide⟩⟩
+
+/-- **A zero-width bit-field ends the run** (C17 3.14 NOTE 2): `c`'s bit
+0 of byte 4 lies in the location of `c` alone. -/
+theorem memLoc_c : MemLoc OR 8 [.member 4 3] 4 0 :=
+  MemLoc.bfRun (O := OR) (n := 8) (p := []) (o := 0) (c := 4) (qc := {}) (w := none) (q := {}) (d := rComp)
+    (i := 3) (i' := 3) (l := 3) (mb := rC) Sub.self rfl rfl (by decide) (by decide)
+    (fun l' h1 h2 => by
+      obtain rfl : l' = 3 := by omega
+      exact ⟨rC, _, rfl, rfl, by decide⟩)
+    (.inr not_nz_r2) not_nz_r4 rfl (by decide) (by decide) ⟨_, rfl, by decide, by decide⟩
+
+/-- The only subobject at the root path is the object itself. -/
+theorem sub_nil {O : ObjType} {n o t q} (h : Sub O n [] o t q) : o = 0 ∧ t = O.type := by
+  generalize hp : ([] : List SubobjectStep) = p at h
+  cases h with
+  | self => exact ⟨rfl, rfl⟩
+  | member => simp at hp
+  | elem => simp at hp
+  | famElem => simp at hp
+
+/-- A subobject one member below the root is a member that is no
+bit-field (`Sub.member`). -/
+theorem sub_member1 {O : ObjType} {n c i o t q} (h : Sub O n [.member c i] o t q) :
+    ∃ d mb, O.comps[c]? = some d ∧ d.members[i]? = some mb ∧ mb.bitField = none := by
+  generalize hp : [SubobjectStep.member c i] = p at h
+  cases h with
+  | self => cases hp
+  | member _ hd hm hb =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h; exact ⟨_, _, hd, hm, hb⟩
+  | elem => have := congrArg List.getLast? hp; simp at this
+  | famElem => have := congrArg List.getLast? hp; simp at this
+
+/-- **The run does not reach past the zero-width bit-field**: `c`'s bit
+is not in the location of the run `a`, `b`. -/
+theorem memLoc_c_not_run : ¬ MemLoc OR 8 [.member 4 0] 4 0 := by
+  intro h
+  generalize hp : [SubobjectStep.member 4 0] = p at h
+  cases h with
+  | scalar hs =>
+    subst hp
+    obtain ⟨d, mb, hd, hm, hb⟩ := sub_member1 hs
+    cases hd; cases hm; cases hb
+  | @bfRun p o c qc w q d i i' l mb j k hs hd hu hil hli hall hi hnext hm hk hoj hbit =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h
+    obtain ⟨rfl, -⟩ := sub_nil hs
+    have hd' : d = rComp := by simpa [OR, obj, cs] using hd.symm
+    subst hd'
+    rcases (by omega : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 ∨ 4 ≤ l) with rfl | rfl | rfl | rfl | h4
+    · simp [rComp] at hm; subst hm; obtain ⟨_, h1, h2, h3⟩ := hbit; simp [rA, bfL] at h1; subst h1; simp at h2 h3
+    · simp [rComp] at hm; subst hm; obtain ⟨_, h1, h2, h3⟩ := hbit; simp [rB, bfL] at h1; subst h1; simp at h2 h3
+    · simp [rComp] at hm; subst hm; obtain ⟨_, h1, h2, h3⟩ := hbit; simp [rZ, bfL] at h1; subst h1; simp at h2 h3
+    · exact not_nz_r2 (hall 2 (by omega) (by omega))
+    · have : rComp.members.size ≤ l := by simp [rComp]; omega
+      simp [Array.getElem?_eq_none this] at hm
+  | @unionBf p o c qc w q d i mb j k hs hd hu =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h
+    have hd' : d = rComp := by simpa [OR, obj, cs] using hd.symm
+    subst hd'; simp [rComp] at hu
+
+/-- **Two union bit-fields over the same bits are two locations** (C17
+3.14): bit 0 of `union U` lies in the location of `x` and in that of
+`y`. -/
+theorem memLoc_union : MemLoc OU 4 [.member 5 0] 0 0 ∧ MemLoc OU 4 [.member 5 1] 0 0 :=
+  ⟨MemLoc.unionBf (O := OU) (n := 4) (p := []) (o := 0) (c := 5) (qc := {}) (w := none) (q := {}) (d := ubComp)
+      (i := 0) (mb := uX) Sub.self rfl rfl ⟨uX, _, rfl, rfl, by decide⟩ rfl (by decide) (by decide)
+      ⟨_, rfl, by decide, by decide⟩,
+    MemLoc.unionBf (O := OU) (n := 4) (p := []) (o := 0) (c := 5) (qc := {}) (w := none) (q := {}) (d := ubComp)
+      (i := 1) (mb := uY) Sub.self rfl rfl ⟨uY, _, rfl, rfl, by decide⟩ rfl (by decide) (by decide)
+      ⟨_, rfl, by decide, by decide⟩⟩
+
+/-! ### A bit with no leaf -/
+
+/-- Every leaf of a scalar object of a positive size carries the
+object's qualifiers, in a block of any size. -/
+theorem leaf_scalar_pos {O : ObjType} {n j k p o t q s} (hc : ∀ c, O.type.ty ≠ .composite c)
+    (ha : ∀ e l, O.type.ty ≠ .array e l) (hs : O.size O.type.ty = some s) (h0 : 0 < s)
+    (h : Leaf O n j k p o t q) : t = O.type ∧ q = O.type.quals ∧ j < s := by
+  cases h with
+  | scalar hsub _ _ hs' _ hj =>
+    obtain ⟨-, rfl, rfl, rfl⟩ := sub_scalar hc ha hsub
+    rw [hs] at hs'; cases hs'; exact ⟨rfl, rfl, by omega⟩
+  | bitField hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
+  | pad hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
+  | unionRepr hsub => exact absurd (congrArg QualType.ty (sub_scalar hc ha hsub).2.2.1).symm (hc _)
+  | tail hs' => rw [hs] at hs'; cases hs'; omega
+
+/-- `const volatile _Atomic int`. -/
+def OCVA : ObjType := obj (.mk (.atomic (.int .int) 4 4) { const := true, volatile := true } none)
+
+/-- **No attribute holds where no leaf does**: in an 8-byte block of
+`const volatile _Atomic int`, every bit of bytes 0 to 3 is `const` and
+volatile, and those bytes are atomic, while byte 4, past the type, has
+no leaf, so none of them holds there, though every leaf of the type
+would give each (`HasLeaf`). -/
+theorem no_leaf_no_attr :
+    (ConstAt OCVA 8 0 0 ∧ VolatileAt OCVA 8 0 0 ∧ AtomicAt OCVA 8 0) ∧
+      ¬ HasLeaf OCVA 8 4 0 ∧ ¬ ConstAt OCVA 8 4 0 ∧ ¬ VolatileAt OCVA 8 4 0 ∧ ¬ AtomicAt OCVA 8 4 := by
+  have hc : ∀ c, OCVA.type.ty ≠ .composite c := by intro c h; cases h
+  have ha : ∀ e l, OCVA.type.ty ≠ .array e l := by intro e l h; cases h
+  have hs : OCVA.size OCVA.type.ty = some 4 := by decide +kernel
+  have hq : ∀ {j k p o t q}, Leaf OCVA 8 j k p o t q → t = OCVA.type ∧ q = OCVA.type.quals ∧ j < 4 :=
+    fun h => leaf_scalar_pos hc ha hs (by decide) h
+  have hl0 : HasLeaf OCVA 8 0 0 := leaf_self hc ha hs (by decide) (by decide)
+  have hno : ∀ k, ¬ HasLeaf OCVA 8 4 k := fun k ⟨_, _, _, _, h⟩ => absurd (hq h).2.2 (by decide)
+  refine ⟨⟨⟨hl0, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩, ⟨hl0, fun _ _ _ _ h => by rw [(hq h).2.1]; rfl⟩,
+    ⟨⟨0, hl0⟩, fun _ _ _ _ _ h => by rw [(hq h).1]; exact ⟨_, _, _, rfl⟩⟩⟩, hno 0, fun h => hno 0 h.1,
+    fun h => hno 0 h.1, fun ⟨⟨k, h⟩, _⟩ => hno k h⟩
+
+/-! ### Block-level attributes -/
+
+/-- A live block of `size` bytes of declared type `ty`. -/
+def blkT (ty : DeclTy) (size : Nat) : Block :=
+  { size, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
+    died := none, volatile := [], kind := .object true, owner := .unit, ty }
+
+/-- **A declared type gives the block its attributes**: `const int x`'s
+block is `const`, and `struct R`'s has the run's memory location. -/
+theorem blk_declared : (blkT (.declared OX) 4).ConstAt 0 0 ∧ (blkT (.declared OR) 8).MemLoc [.member 4 0] 0 4 :=
+  ⟨⟨by decide, (constAt_x 0 0 (by decide) (by decide)).1⟩, ⟨by decide, memLoc_run.2⟩⟩
+
+/-- **Storage with no declared type, or of an unknown one, has none**
+(`Block.ConstAt` and the others are `False` there). -/
+theorem blk_untyped_unknown (ty : DeclTy) (hty : ty = .untyped ∨ ty = .unknown) (n j k : Nat)
+    (path : List SubobjectStep) :
+    ¬ (blkT ty n).ConstAt j k ∧ ¬ (blkT ty n).VolatileAt j k ∧ ¬ (blkT ty n).AtomicAt j ∧
+      ¬ (blkT ty n).MemLoc path j k := by
+  rcases hty with rfl | rfl <;>
+    exact ⟨nofun, nofun, nofun, nofun⟩
+
+/-- `const long`. -/
+def OCL : ObjType := obj (.mk (.int .long) { const := true } none)
+
+/-- **A declared type says nothing past its block** (`j < blk.size`): in
+a 4-byte block of `const long`, byte 5 is `const`, and lies in the
+`long`'s memory location, by the type, but not by the block. -/
+theorem blk_guard :
+    ConstAt OCL 4 5 0 ∧ ¬ (blkT (.declared OCL) 4).ConstAt 5 0 ∧
+      MemLoc OCL 4 [] 5 0 ∧ ¬ (blkT (.declared OCL) 4).MemLoc [] 5 0 := by
+  have hc : ∀ c, OCL.type.ty ≠ .composite c := by intro c h; cases h
+  have ha : ∀ e l, OCL.type.ty ≠ .array e l := by intro e l h; cases h
+  have hs : OCL.size OCL.type.ty = some 8 := by decide +kernel
+  refine ⟨⟨leaf_self hc ha hs (by decide) (by decide), fun _ _ _ _ h => by
+      rw [(leaf_scalar_pos hc ha hs (by decide) h).2.1]; rfl⟩,
+    fun h => absurd h.1 (by decide),
+    MemLoc.scalar Sub.self hc ha hs (by decide) (by decide) (by decide),
+    fun h => absurd h.1 (by decide)⟩
 
 /-! ### An `asm` block's view
 

@@ -272,19 +272,12 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
 
-/-- The `struct S { long tag; int data[]; }` of c17-153, entry 0 of
-the foreign unit's table, and its declared type. -/
-def flexComp : Composite :=
-  { tag := some "S", isUnion := false,
-    members := #[{ name := some "tag", type := .mk (.int .long) {} none, offset := 0, align := 8 },
-      { name := some "data", type := .mk (.array intTy .incomplete) {} none, offset := 8, align := 4 }],
-    size := 8, align := 8, complete := true, hasFlexibleArray := true, packed := false }
-def flexTy : DeclTy :=
-  .declared { target := .x86_64_linux, unit := 0, comps := #[flexComp], enums := #[], type := .mk (.composite 0) {} none }
 /-- The block of the foreign `static struct S { long tag; int data[]; } s;`
 of c17-153: 8 bytes, 8-aligned, its flexible member `data` empty, at
-offset 8. -/
-def flexObj : Mem := mem1 (blk0 flexTy 8 8 (.object true) .unit none false)
+offset 8. The private static of a unit outside the link has no symbol
+in it, so the block is the environment's (`.env`), of a type the link
+cannot name (`.unknown`). -/
+def flexObj : Mem := mem1 (blk0 .unknown 8 8 (.object true) .env none false)
 /-- `int [1]` and `int (*)[1]`. -/
 def row1 : QualType := .mk (.array intTy (.fixed 1)) {} none
 def row1PtrTy : QualType := .mk (.pointer row1) {} none

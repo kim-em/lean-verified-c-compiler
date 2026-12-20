@@ -1064,7 +1064,7 @@ environment's, holding the `int` 5 at 8 and no slot record: a `va_list`
 that an external variadic function started and passed to a function of
 the units (C11 7.16p3). -/
 def mEnvArea : Mem :=
-  ((apAt 8 0 base).update 1 { blkOf .untyped 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
+  ((apAt 8 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
 
 /-- **`va_arg` reads an area of the environment's** without the record's
 checks (`VaEnvArea`, a refinement): the `int` 5. -/
@@ -1095,7 +1095,7 @@ environment's holding the `int` 11 at its start, with `reg_save_area`
 never written: the psABI lets an external variadic function whose named
 parameters take all the registers omit the register save area. -/
 def mEnvStk : Mem :=
-  ((base.update 2 { blkOf .untyped 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
+  ((base.update 2 { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.blk 2 0))
 
 /-- **A read from the overflow area of an environment's list does not
@@ -1119,7 +1119,7 @@ theorem va_arg_env_no_reg : Red X (argR intTy ap) mEnvStk (.val (.int 11) []) (a
 environment allocated (`EnvOp.alloc`: alignment 1) at address 1032,
 holding the `__int128` 2^70 at offset 8, address 1040. -/
 def mEnvOvf : Mem :=
-  apAt 48 0 ((base.update 2 { blkOf .untyped 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
+  apAt 48 0 ((base.update 2 { blkOf .unknown 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
 
 /-- **A 16-byte `va_arg` from an overflow area the environment allocated
 rounds the address** (`vaOvfOff`, psABI §3.5.7): 1032 to 1040, offset 8,
@@ -1434,7 +1434,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
 function with no variadic argument started, which the psABI lets leave
 both areas out. -/
 def mEnvEmpty : Mem :=
-  (mVa.update 0 { blkOf vaListTy 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of an environment's empty `va_list` steps**, though
@@ -1487,7 +1487,7 @@ theorem va_copy_null_copies : ∃ m', Red X (copyR (.blk 3 0) ap) apNull (.val .
 /-- A `va_list` of the environment's (block 0) with both pointers null:
 one never started, or one it started and then zeroed. -/
 def mEnvZero : Mem :=
-  (mVa.update 0 { blkOf vaListTy 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.addr 0) ++ ptrFrags (.addr 0))
 
 /-- `mEnvZero` once `va_copy(ap2, ap)` copied it into the units' second

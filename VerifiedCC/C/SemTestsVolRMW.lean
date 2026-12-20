@@ -1397,11 +1397,14 @@ block 1, `x`, two rows of 12 bytes (revealed at 32). -/
 
 def szE : Ast.Expr := .mk (.intConst 12) (.mk (.int .ulong) {} none) .rvalue default
 
+/-- `p`: `int (*volatile p)[n]`, its saved length 3. -/
+def blkPR : Block := { blkP with ty := SemTests.fixTy (.mk (.pointer (SemTests.fxArr intTy 3)) { volatile := true } none) }
+
 /-- `x`: `int x[2][3]`, 24 bytes. -/
-def blkX2 : Block := { blkX with size := 24 }
+def blkX2 : Block := { blkX with size := 24, ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxArr intTy 3) 2) }
 
 def memR : Mem :=
-  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX2 else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some blkPR else if b = 1 then some blkX2 else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem memR_load : memR.Load .ptr 8 (.blk 0 0) 0 0 memR (.ptr (.blk 1 0)) :=
@@ -1475,7 +1478,7 @@ theorem vm_ptr_add (a : Act) :
    _, rfl, by decide⟩
 
 /-- `p`'s bytes, as `memR` has them, are the pointer to `x`. -/
-theorem memR_whole : Mem.wholePtr (Mem.getBytes blkP 0 Chunk.ptr.size) = some (.blk 1 0) := by decide
+theorem memR_whole : Mem.wholePtr (Mem.getBytes blkPR 0 Chunk.ptr.size) = some (.blk 1 0) := by decide
 
 /-- **`p += 3` steps out of `x`** (three rows of 12 bytes past a 24-byte
 array, C17 6.5.6p8): no step (`Mem.PtrAdd`), so undefined
@@ -1560,7 +1563,7 @@ theorem vol_vm_ptr_add_oob_no_step :
         | ptrWhole hw =>
           rw [memR_whole] at hw; cases hw
           cases hrv with
-          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkP] at ha
+          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkPR, blkP] at ha
           | known =>
             cases hva with
             | ptr _ hrp =>
@@ -1637,7 +1640,7 @@ theorem vol_vm_ptr_inc_oob_no_step :
         | ptrWhole hw =>
           rw [memR_whole] at hw; cases hw
           cases hrv with
-          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkP] at ha
+          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkPR, blkP] at ha
           | known =>
             cases hva with
             | ptr _ hrp =>
@@ -1682,8 +1685,8 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 (`Red.compoundRead`), holding its bytes. -/
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
-      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
-  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkPR 0 8)) []]) memR :=
+  .compoundRead (blk := blkPR) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/

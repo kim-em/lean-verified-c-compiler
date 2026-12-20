@@ -63,9 +63,11 @@ variable (log : List Event)
 /-! ### Fixtures -/
 
 /-- An object holding the bytes `bs` at `addr`, owned by `owner`, shared
-or not. -/
-def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner := .unit) : Block :=
-  { blk0 (fxBytes bs.length) bs.length 1 (.object true) owner (some addr) shared with contents := fun i => .int (bs.getD i 0) }
+or not, of the declared type `ty`: by default a unit's `char` array, and
+`.unknown` for storage the environment allocated. -/
+def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner := .unit)
+    (ty : DeclTy := fxBytes bs.length) : Block :=
+  { blk0 ty bs.length 1 (.object true) owner (some addr) shared with contents := fun i => .int (bs.getD i 0) }
 
 
 /-- A two-block memory. -/
@@ -501,7 +503,7 @@ theorem agg_pre_needs_frags (L : Linked) (u₀ : Nat) :
 
 /-- A reference count of one byte at `0x3000`, in storage the environment
 allocated. -/
-def cntBlk (c : BitVec 8) : Block := bytesBlk [c] 0x3000 true .envHeap
+def cntBlk (c : BitVec 8) : Block := bytesBlk [c] 0x3000 true .envHeap .unknown
 
 abbrev memC (c : BitVec 8) : Mem := mem1 (cntBlk c)
 
@@ -626,7 +628,7 @@ def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def gBlk : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true
 
 /-- An `int` object at `0x3000` the environment allocated. -/
-def objBlk : Block := bytesBlk [7, 0, 0, 0] 0x3000 true .envHeap
+def objBlk : Block := bytesBlk [7, 0, 0, 0] 0x3000 true .envHeap .unknown
 
 /-- `g`'s block, shared at 64, and the object. -/
 abbrev memG : Mem := mem2 gBlk objBlk

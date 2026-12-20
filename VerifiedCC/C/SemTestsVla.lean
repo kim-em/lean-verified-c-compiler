@@ -578,6 +578,53 @@ theorem vla_alloc_empty_volatile_none (E : EnvSpec) (fp : Footprint) (k : Cont) 
       (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 (vTy LV actV m0 lvY) [] (.object true) .unit false).1) :=
   .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
 
+/-! ### Lengths behind a pointer: `int (*p[m])[n]`
+
+`m` is 3 (the bound in block 0) and `n` is 5 (a second bound, in block
+1). The block of `p` is 24 bytes, three pointers, and its declared type
+has both lengths fixed: `int (*[3])[5]` (`vlaTy`, `snapLens`), not the
+row's variable length behind the pointer. -/
+
+def bnd2 : String := "__vla_bound.1"
+def lvBnd2 : LocalVar := { name := bnd2, type := ulongTy, align := 8, loc := default }
+/-- `int (*p[m])[n]`. -/
+def pvTy : QualType :=
+  .mk (.array (.mk (.pointer (.mk (.array intTy (.variable bnd2)) {} none)) {} none) (.variable bnd)) {} none
+def lvP : LocalVar := { name := "p", type := pvTy, align := 8, loc := default }
+
+def vbP : FunctionBody := { params := #[], locals := #[lvBnd, lvBnd2, lvP], body := .block #[bnd, bnd2] #[] }
+
+/-- The activation: `m` in block 0, `n` in block 1. -/
+def actP : Act :=
+  { unit := 0, fn := mainFd vbP, body := vbP, va := none,
+    locals := fun v => if v = bnd then some 0 else if v = bnd2 then some 1 else none }
+
+/-- `m0` with the second bound's block, 8 bytes, holding 5. -/
+def mP00 : Mem := (m0.alloc 8 8 (LV.declTy 0 lvBnd2.type) [] (.object true) .unit false).1
+def mP : Mem :=
+  match mP00.blocks 1 with
+  | some blk => (mP00.commit (.blk 1 0) true).update 1 (Mem.setBytes blk 0 ((bytesOfInt 8 5).map .int))
+  | none => mP00
+
+/-- The type the allocation gives `p`'s block: both lengths fixed. -/
+theorem pv_ty : vTy LV actP mP lvP =
+    LV.declTy 0 (.mk (.array (.mk (.pointer (.mk (.array intTy (.fixed 5)) {} none)) {} none) (.fixed 3)) {} none) := by
+  rfl
+
+theorem spread_mP : Spread mP :=
+  spread_set mP00 1 _ _ (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
+
+/-- **The allocation of `p`**: 24 bytes (the outer length 3 of 8-byte
+pointers), of the declared type `int (*[3])[5]` (`pv_ty`). -/
+theorem vla_alloc_ptr_rows (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.val (.int 24) fp) (.vlaAlloc "p" 8) k actP stk mP) none
+      (.stmt .null k (actP.bind "p" 2) stk (mP.alloc 24 16 (vTy LV actP mP lvP) [] (.object true) .unit false).1) ∧
+      ∃ blk, (mP.alloc 24 16 (vTy LV actP mP lvP) [] (.object true) .unit false).1.blocks 2 = some blk ∧
+        blk.size = 24 ∧
+        blk.ty = LV.declTy 0 (.mk (.array (.mk (.pointer (.mk (.array intTy (.fixed 5)) {} none)) {} none) (.fixed 3)) {} none) :=
+  ⟨.vlaAllocV (lv := lvP) rfl (sizeOk_of rfl rfl rfl (by decide))
+    (placeable mP 24 16 _ _ rfl spread_mP (by decide) (by decide) (by decide)), _, rfl, rfl, pv_ty⟩
+
 /-! ### Deallocation -/
 
 /-- The end of the block frees `a` (C17 6.2.4p7). -/

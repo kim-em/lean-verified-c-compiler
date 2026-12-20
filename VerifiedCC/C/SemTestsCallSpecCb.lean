@@ -1232,8 +1232,8 @@ def epObj : Block :=
     exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fxChar }
 
 /-- Shared objects filling `[1, 64)` and `[65, 2 ^ 47 - 8)`. -/
-def epLo : Block := { epObj with size := 63, addr := some 1, exposed := true, shared := true }
-def epHi : Block := { epObj with size := Mem.addrBound - 73, addr := some 65, exposed := true, shared := true }
+def epLo : Block := { epObj with size := 63, ty := fxBytes 63, addr := some 1, exposed := true, shared := true }
+def epHi : Block := { epObj with size := Mem.addrBound - 73, ty := fxBytes (Mem.addrBound - 73), addr := some 65, exposed := true, shared := true }
 
 /-- `p`'s block at 64, `epFrag`, `epObj`, `epLo` and `epHi`. -/
 def epMem : Mem :=

@@ -1885,7 +1885,7 @@ def pTy : QualType := .mk (.composite 0) {} none
 
 /-- `s` (block 0, at 16), a `struct P`. -/
 def smem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8 }
+  { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8, ty := LP.declTy 0 pTy }
       else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
