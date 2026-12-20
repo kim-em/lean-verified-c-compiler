@@ -1010,10 +1010,9 @@ where `so` is `syms "stdout"`. It is `putchar`'s contract with reads of
 the 8 bytes at `so` admitted, before or after the output. Worlds without
 `fputs` keep `Libc.putchar` unchanged, so fib's, hanoi's and rgb's `putchar`
 call lemmas and internal derivations carry over (their top-level wait
-and new obligations are reproved, section 3.1). Both forms are tested: a success with a read, and an `EOF`
-with a read, each accepted in a world with `fputs` and refused in fib's
-`putchar`-only world, so a world that installs the variant wrongly is
-caught.
+and new obligations are reproved, section 3.1). Sketch: PR 3 fixes the
+exact contract and its fixtures; the rule is that the reads are admitted
+exactly in worlds with `fputs`.
 
 The premise of the variant reads as follows:
 
@@ -1028,8 +1027,7 @@ Nobody writes `stdout`, and that is enforced:
   `Libc.hostedTopS fm so`, which is `hostedTopAt fm` with no `EnvOp.write` to
   `[so, so + 8)` in its operations (and so is the `argv` caller's, section
   6); fizzbuzz exposes, so its caller also admits no entry allocation
-  (section 3.5). Its tests include an entry at another exported function of
-  `main`'s shape, refused with `fputs` installed as without. No stdio contract admits a write there, and `memcpy` and `memset`
+  (section 3.5). No stdio contract admits a write there, and `memcpy` and `memset`
   refuse a destination range that meets it (section 4.8). So no
   installed contract can write `stdout`;
 - the units' side is proved, as `CallsOK`'s clause over every step of
@@ -1077,50 +1075,30 @@ That covers hello, sieve (`%d`), times (`%2d`, `%3d`), wc (`%ld`) and
 collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
 `fputs` and `putchar` but not `printf` (section 4.5).
 
-**The contract.**
+**The contract.** Sketch: PR 3 fixes the exact contract and its
+fixtures; the rules are:
 
-- **`pre`** sees `ArgView`s, which give values and provenance but not
-  widths:
-  - the first argument satisfies `StrAt` for a format, and `Fmt.parse`
-    of it succeeds;
-  - each conversion has an argument: an integer value (`.int v`) for
-    `%d`, `%ld`, `%u`, `%lu` and `%c`, and a pointer satisfying `StrAt`
-    for `%s`.
-
-  A format outside the subset is a `pre` failure, which is stricter than
-  C17 and sound by rule 1. Each conversion's argument type is checked by
-  `CallsOK` (section 4.10).
-- **`allowed`** sees the ABI values. Each conversion's value is read at
-  its width (`AbiVal.mk 32` for `%d`, `%u` and `%c`; `AbiVal.mk 64` for
-  `%ld`, `%lu` and `%s`). A call whose widths do not fit
-  (`printf("%ld", (int)7)`, a 32-bit argument where the conversion
-  needs 64 bits, C17 7.21.6.1p9) admits no
-  response: `allowed` is `False`, so rules 6 and 8 and the no-write
-  guarantee hold for it too; a response's step verdict is rule 1's
-  (decided by `C.Step` in Step.lean). `CallsOK`
-  excludes such a call from a proved sample. Sketch: the implementing PR
-  fixes the exact fixtures; the rule they test is `allowed` on such a
-  call directly. Otherwise the
-  responses are:
-  - while the call is pending, `envStep`s, each with at least one output
-    and any reads (a `printf` may write part of its output and block,
-    7.21.3p3; rule 8);
-  - an `extRet`, with reads and outputs.
-
-  Over all of them, the outputs in order are either exactly
-  `Fmt.render`'s bytes, with the result their count as an `int`, or a
-  prefix of them, with a negative result (an output error, 7.21.6.3p3).
-  Both are bounded by the rendering, whose length is at most `INT_MAX` by
-  `CallsOK`. C17 J.2 makes undefined only a call that transmits more
-  than `INT_MAX` bytes; a call whose full rendering is longer may still
-  fail early. So the bound on the rendering is stricter than C17, which
-  is sound by rule 1. Reads may come between outputs, as for
-  `printf("%s%s", a, b)`.
-- **`type`:** `int printf(const char *restrict, ...)`, variadic. The
-  variadic arguments reach the contract after the default argument
-  promotions. A `%s` argument's string is read through the view: the
-  call shares the blocks its arguments reach (`ExposeClosure`),
-  collatz's local format arrays included.
+- `pre`: the first argument is a string (`StrAt`) that `Fmt.parse`
+  accepts, and each conversion has an argument, an integer value for
+  `%d %ld %u %lu %c` and a string for `%s`. A format outside the subset
+  fails `pre`, stricter than C17 and sound by rule 1; argument types are
+  `CallsOK`'s (section 4.10).
+- `allowed`: each conversion's value is read at its width (32 bits for
+  `%d %u %c`, 64 for `%ld %lu %s`); a call whose widths do not fit
+  (`printf("%ld", (int)7)`, C17 7.21.6.1p9) admits no response, and a
+  response's step verdict is rule 1's (decided by `C.Step` in
+  Step.lean). The responses are `envStep`s while pending, each with at
+  least one output (rule 8; a `printf` may write part of its output and
+  block, 7.21.3p3), and an `extRet`, all with any reads. Over all of
+  them the outputs in order are exactly `Fmt.render`'s bytes with the
+  result their count as an `int`, or a prefix of them with a negative
+  result (an output error, 7.21.6.3p3). The rendering is at most
+  `INT_MAX` bytes by `CallsOK`, stricter than C17 (J.2 makes undefined
+  only a call that transmits more), and sound by rule 1.
+- `type`: `int printf(const char *restrict, ...)`, variadic; the
+  variadic arguments arrive after the default argument promotions, and
+  a `%s` string is read through the view, the call sharing the blocks
+  its arguments reach (`ExposeClosure`).
 
 **The renderer.** `Fmt.render` is computable, over extracted byte lists
 (`Fmt.Arg.str`). The contract relates the view to them through
@@ -1135,58 +1113,29 @@ trusted as part of the contract. Its specification is:
 - `%s`'s bytes up to the terminator;
 - padding to the width.
 
-`tests/lean` checks it against the output of a compiled C reference
-(gcc and glibc) byte for byte on accepted, defined cases:
-
-- the formats the programs use;
-- `%s` with a width, and `%u` and `%lu` near their maxima;
-- negative `%d` and `%ld`, including `INT_MIN` and `LONG_MIN`, with and
-  without a width;
-- a width narrower than the number;
-- `%%` between conversions;
-- `%c` of 0 and of a value above 255;
-- extra arguments.
-
-The rejections are tested on `Fmt.parse` and `pre` directly, with no
-reference: `%05d` and `%2%` (no parse), a format outside the subset, and
-a missing argument (`pre` fails). The length bound is tested
-symbolically at `INT_MAX` (accepted) and `INT_MAX + 1`, which
-`CallsOK` refuses (section 4.10), with and without an early output
-error; the early negative return at `INT_MAX + 1` is still accepted by
-`allowed`, so the test asserts the two verdicts separately.
+`tests/lean` checks it byte for byte against a compiled C reference
+(gcc and glibc) on accepted, defined cases, and checks the rejections on
+`Fmt.parse` and `pre` directly. Sketch: PR 3 fixes the exact cases.
 
 ### 4.4 `puts`
 
-`puts(s)` (C17 7.21.7.9):
-
-- `pre`: `StrAt` of `s`;
-- `allowed`, with reads of the string, in `envStep`s and an `extRet` as
-  for `printf`: either the string's bytes and then `'\n'` as
-  `EnvOp.output 1`, with a non-negative result, or `EOF` after a prefix
-  of them.
-- tests: `puts("")` succeeds with exactly one output, `'\n'` (accepted),
-  and is refused with none; `puts("x")` returning `EOF` after `x` alone
-  is accepted (the newline not yet written).
+`puts(s)` (C17 7.21.7.9). Sketch: PR 3 fixes the exact contract and its
+fixtures; the rules are `StrAt` of `s` in `pre`, and responses as for
+`printf` whose outputs are the string's bytes and then `'\n'` with a
+non-negative result, or a prefix of them with `EOF` (7.21.7.9p3).
 
 ### 4.5 `fputs` to `stdout`
 
-`fputs(s, f)` (7.21.7.4):
+`fputs(s, f)` (7.21.7.4). Sketch: PR 3 fixes the exact contract and its
+fixtures; the rules are:
 
-- `pre` asks for `StrAt` of `s`, and asks that `f` equal the value of the
-  object `stdout`. That value is the 8 little-endian bytes of the view at
-  `syms "stdout"`. A call with any other stream is a `pre` failure,
-  which is sound by rule 1. The stream's validity is section 4.2's
-  premise;
-- `allowed`, with reads of the string and of `stdout`, in `envStep`s and
-  an `extRet` as for `printf`: the string's bytes as `EnvOp.output 1`
-  with a non-negative result, or `EOF` after a prefix. No newline is
-  added (C17 7.21.7.4p2), so `fputs("", stdout)` succeeds with no output
-  operation;
-- tests: `fputs("", stdout)` with no operations and a non-negative
-  result (accepted), and with an extra `'\n'` (refused), beside the
-  same pair for `puts` (section 4.4), so a shared rule that always adds
-  or never adds the newline fails one of them; and a call varying only
-  the stream argument, refused by `pre` with the string valid.
+- `pre`: `StrAt` of `s`, and `f` equal to the value of the object
+  `stdout` (the 8 little-endian bytes of the view at `syms "stdout"`); a
+  call with any other stream fails `pre`, sound by rule 1. The stream's
+  validity is section 4.2's premise;
+- responses as for `printf`, with reads of the string and of `stdout`:
+  the string's bytes with a non-negative result, or a prefix of them
+  with `EOF` (7.21.7.4p3). No newline is added (p2).
 
 ### 4.6 `getchar` with a fixed stdin
 
@@ -1205,10 +1154,9 @@ those with a matching `extRet`.
   calls from it.
 - Otherwise it returns `EOF`, with no ops, as many times as it is called.
 
-The implementing PR tests the empty input, a one-byte input of `0xff`
-(which must return 255, not the sign-extended -1, with one input
-operation, then `EOF` with none; C17 7.21.7.1p2), the last byte, and
-repeated `EOF`.
+The byte is returned as `unsigned char` converted to `int` (C17
+7.21.7.1p2), so `0xff` returns 255. Sketch: PR 6 fixes the exact
+contract and its fixtures.
 
 The statement is "on this input". A response that differs from this
 contract is outside it, and is a breach or impossible by rule 1's verdict
@@ -1224,55 +1172,30 @@ digest-checked (section 3.6), so wc's fact is about
 
 ### 4.7 `malloc` and `free`
 
-**`malloc(n)`** (7.22.3.4):
+Sketch: PR 8 fixes the exact contracts and their fixtures; the rules
+are:
 
-- `pre` is `True`;
-- `allowed`, for `n > 0`: the result is a pointer `p` with `p % 16 = 0`
-  (glibc's `MALLOC_ALIGNMENT` on x86-64, which covers every fundamental
-  alignment, 7.22.3p1), and ops `[.alloc p n]`. `EnvOps.alloc` gives it
-  fresh, indeterminate, shared and exposed storage outside the image
-  area;
-- for `n = 0`, the result is the null pointer with no ops.
-  `EnvOps.alloc` refuses a block of size 0, so `malloc(0)`'s unique
-  non-null result cannot be announced directly. A contract could model it
-  as a token with positive backing storage and no permitted access (C17
-  7.22.3p1), but this one does not: it excludes the non-null response, a
-  named premise (section 4.9). No tracker program calls `malloc(0)`.
-
-The semantics checks an access's alignment against the address
-(`Mem.Aligned`, across placements), not against the block's recorded
-alignment, and an announced block's base fixes its address. So the
-address fact above is what listsort's `struct node` accesses need, as
-are `p % 8 = 0` for argv's pointer array and the call buffers'
-alignments (sections 6 and 8.1). A check on the recorded alignment would
-fail for `m.alloc n 1` whatever `p % 16` is.
-
-**`free(p)`** (7.22.3.3):
-
-- `pre`: `p` is null, or some block among its `PtrView.blocks` is at
-  offset 0 (`addr` is the block's base) and is a live `malloc` block. It
-  is live when the last `.alloc base n` operation in `log`, over every
-  response of every function and caller, is in a `malloc` response, and
-  no `.free base` operation of any response follows it. So a block freed
-  and reallocated at the same base by another function is not live for
-  `free`. An ambiguous pointer at the base of a fresh allocation whose
-  neighbour ends there is accepted through that candidate (rule 4). A
-  pointer whose only provenance is the neighbour, one past its end, is
-  refused.
-  - The tests: `malloc` at `p`, a release, then another function's
-    allocation at `p` (`free(p)` refused); a fresh `malloc` at the same
-    base (accepted); and `free(NULL)` with no operation (accepted).
-    Also, after `malloc(8)` returns `p`, `free(p + 1)` refused and
-    `free(p)` accepted, and `free(p)` after a release with no
-    reallocation refused.
-  - Owner `.envHeap` is not enough, because every block the environment
-    announces has that owner (the argv strings, a library call's
-    buffers).
-  - C17 also accepts the results of `calloc`, `realloc` and
-    `aligned_alloc`. This contract accepts only `malloc`'s, a restriction
-    sound by rule 1, since no tracker program calls the others;
-- `allowed`: no ops for null, otherwise `[.free base]`, and the result is
-  `void`.
+- **`malloc(n)`** (7.22.3.4): `pre` is `True`. For `n > 0` the result is
+  a pointer `p` with `p % 16 = 0` (glibc's `MALLOC_ALIGNMENT` on x86-64,
+  covering every fundamental alignment, 7.22.3p1) announced by
+  `[.alloc p n]`, which `EnvOps.alloc` gives fresh, indeterminate, shared
+  and exposed storage outside the image area; a null result for
+  `n > 0` is excluded by the memory-enough premise (section 4.9). For
+  `n = 0` the result is null with no ops: `EnvOps.alloc` refuses size 0,
+  and the non-null response C17 7.22.3p1 permits is excluded, a named
+  premise (section 4.9). The semantics checks an access's alignment
+  against the address (`Mem.Aligned`), not the block's recorded
+  alignment, so the address fact is what listsort's `struct node`
+  accesses need.
+- **`free(p)`** (7.22.3.3): `p` is null (no ops), or some block among its
+  `PtrView.blocks` is at offset 0 and is a live `malloc` block, and the
+  response is `[.free base]` with a `void` result. A block is a live
+  `malloc` block when the last `.alloc base n` in `log`, over every
+  response, is a `malloc` response's, and no `.free base` follows it;
+  provenance decides, so a pointer whose only candidate is a neighbour
+  one past its end is refused, and owner `.envHeap` is not enough (every
+  announced block has it). Accepting only `malloc`'s results, not
+  `calloc`'s, `realloc`'s or `aligned_alloc`'s, is sound by rule 1.
 
 ### 4.8 `memcpy`, `memset` and `strlen`
 
@@ -1290,41 +1213,37 @@ object's writability is the repository's reading of those clauses
 writable object even then, as the repository's builtin `memcpy`
 requires. So `memcpy((void *)const_array, src, 0)` fails `pre`.
 
-**`memcpy(d, s, n)`** (7.24.2.1):
+Sketch: PR 8 fixes the exact contracts and their fixtures; the rules
+are:
 
-- `pre`:
-  - validity as above, with `d`'s object writable, and, in a world with
-    `fputs`, the destination range disjoint from `stdout`'s 8 bytes;
-  - the two ranges disjoint (overlap is undefined, p2), as ranges, not
-    as blocks: in four initialised bytes, `memcpy(p + 2, p, 2)` is
-    accepted and `memcpy(p + 1, p, 2)` refused (tested);
-  - every source byte has an integer value in the view
-    (`SharedView.byte`). That is stricter than C17 for a copy of
-    indeterminate bytes or of pointer fragments without a revealed
-    address, and it is sound by rule 1. A fragment of a revealed pointer
-    also has an integer value in the view, so the contract alone would
-    accept copying it, and a later load of the copy would rebuild
-    provenance that can gain a candidate the source pointer never had.
-    PLAN.md requires the shared `memcpy` contract's own `pre` to reject
-    every pointer fragment, through a per-byte fragment tag in the
-    contract view, until a preserving copy exists. This note does not
-    implement that tag. So the contract proposed here is a separate,
-    tracker-only one (`Libc.memcpyT`, its docstring saying it is sound
-    only with `CallsOK`'s clause), installed only by tracker worlds,
-    whose statements all carry `CallsOK`, which adds that the source
-    range holds integer bytes in the units' memory, no pointer fragment
-    (section 4.10). PLAN.md's shared contract stays outstanding. The
-    copy-of-a-pointer fixture is refused by `CallsOK`, and accepted by
-    `Libc.memcpyT.pre`, so the test says which of the two refuses it;
-- `allowed`: the operations are reads within the source range and writes
-  within the destination range, in any order and number. Each write of
-  destination byte `i` writes source byte `i`, and every destination byte
-  is written at least once. The result is `d`'s address (`AbiVal.mk 64`
-equality). The caller decodes it again (`OfAbi.ptr`), so where another
-exposed block ends at `d`, the returned pointer can be ambiguous though
-`d` was not; the builtin returns `d` itself. No tracker row uses the
-result. C17 fixes the copy, not
-  the stores' order (p2–3).
+- **`memcpy(d, s, n)`** (7.24.2.1): validity as above, `d`'s object
+  writable, and in a world with `fputs` the destination range disjoint
+  from `stdout`'s 8 bytes; the two ranges disjoint as ranges, not blocks
+  (overlap is undefined, p2); every source byte has an integer value in
+  the view, stricter than C17 and sound by rule 1. The responses read
+  within the source and write within the destination, in any order and
+  number, each write of destination byte `i` writing source byte `i` and
+  every destination byte written at least once; the result is `d`'s
+  address (`AbiVal.mk 64` equality), which the caller decodes again
+  (`OfAbi.ptr`), so it can be ambiguous where the builtin returns `d`
+  itself (p2–3).
+- The contract is tracker-only, `Libc.memcpyT`. A fragment of a revealed
+  pointer has an integer value in the view, so the contract alone would
+  accept copying it, and a later load of the copy could gain a
+  provenance candidate the source never had. PLAN.md requires the shared
+  `memcpy` contract's own `pre` to reject every pointer fragment, through
+  a per-byte fragment tag this note does not implement; so `memcpyT`'s
+  docstring says it is sound only with `CallsOK`'s clause, it is
+  installed only by tracker worlds, whose statements all carry `CallsOK`
+  (which requires integer bytes in the units' memory, section 4.10), and
+  PLAN.md's shared contract stays outstanding.
+- **`memset(d, c, n)`** (7.24.6.1): validity as above, `d`'s object
+  writable, and in a world with `fputs` the range disjoint from
+  `stdout`'s 8 bytes; writes within the range of `c` converted to
+  `unsigned char`, every byte at least once, and the result `d`'s
+  address, decoded again by the caller (p2–3).
+- **`strlen(s)`** (7.24.6.3): `StrAt` of `s`; reads of the string, and
+  the result its length as `size_t` (`AbiVal.mk 64`).
 
 A copied pointer becomes integer bytes. A later load of them through an
 object-pointer type (a function-pointer load goes through
@@ -1334,20 +1253,6 @@ starts, the load gives an ambiguous pointer (`.amb`). An access,
 arithmetic or comparison then resolves it under the semantics' rules,
 committing a choice where they say so; `Mem.norm` alone does not, while
 both blocks live. No tracker program copies pointers.
-
-**`memset(d, c, n)`** (7.24.6.1):
-
-- `pre`: validity as above, with `d`'s object writable and, in a world
-  with `fputs`, the range disjoint from `stdout`'s 8 bytes;
-- `allowed`: writes within the range, each of `c` converted to `unsigned
-  char`, every byte at least once, and the result `d`'s address, as for
-  `memcpy`: the caller decodes it again (`OfAbi.ptr`, C17 7.24.6.1p3).
-
-**`strlen(s)`** (7.24.6.3):
-
-- `pre`: `StrAt` of `s`;
-- `allowed`: reads of the string, and the result is its length as
-  `size_t` (`AbiVal.mk 64`).
 
 **Volatile and const objects.** The builtin `memcpy` is undefined when a
 non-zero-length copy's bytes include a volatile object (`volCopy`, C17
@@ -2255,47 +2160,34 @@ describe it, and that PR records the source it uses.
 
 ### 10.2 The reusable pieces
 
-**Per libc function**, beside the contract:
+**Per libc function**, beside the contract, each in the PR that adds the
+contract (PR 3 for stdio, PR 6 for `getchar`, PR 8 for the memory
+functions). Sketch: those PRs fix the exact lemma statements; the
+pieces and the obligations they carry are:
 
-- **The model.** `Fmt.render` (section 4.3), with lemmas that tie it to
-  Lean's `toString`. Examples are `render_d : render [conv none .d]
-  [.int (.mk 32 n)] = some (toString n.toInt).bytes`, width padding, and
-  `%s` from `StrAt`.
+- **The model.** `Fmt.render` (section 4.3), with lemmas tying it to
+  Lean's `toString` (decimal conversions, width padding, `%s` from
+  `StrAt`).
 - **A waiting lemma** (`Logic/<F>.lean`, as `Logic/Putchar.lean` is): the
-  steps of the environment at a pending call, under the contract. It
-  idles, breaks the contract, makes an `envStep`, or returns as allowed.
-  The lemma takes a read-specific placement premise, proved at the row:
-  `EnvClosed` at the yield is not enough, since a byte a contract lets
-  the environment read can be an integer-valued fragment of a revealed
-  pointer, whose `ExposeFrags` exposes a private block `x`, after which
-  `ExposeClosure []` (from that later memory, `Mem.ReadOK`) can fail on
-  a pointer inside `x`. So the row proves that every byte its contracts
-  permit the environment to read (the format, `%s`'s, `puts`'s,
-  `fputs`'s and `strlen`'s strings, and `stdout`'s 8 bytes at `so` in a
-  world with `fputs`, which even `putcharS` may read) is no such fragment, or that the
-  closure holds after its exposure; a read the lemma constructs needs an
-  `ExposeFrags` outcome as well as the closure from its result. `memcpy`
-  is stronger: `CallsOK` requires its source bytes to be integer bytes,
-  so its read obligation is discharged through that branch alone, and a
-  revealed fragment whose closure would succeed still fails it; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
-  `readClosure` failure. A compliant return can still step to `.wrong`
-  when a linked declaration of F is `_Noreturn`, as
-  `Step.extRetNoreturnUB` in `VerifiedCCSpec/C/Step.lean` decides (C17
-  6.7.4p8), which a compatible type does not rule out, so each lemma
-  takes the absence of such a declaration as a per-symbol premise, as
-  `Logic/Putchar.lean`'s `hnr` does, discharged for each linked row.
-- **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is). From
+  environment's steps at a pending call under the contract. Its
+  obligations are a read-specific placement premise proved at the row
+  (`EnvClosed` at the yield is not enough: a byte a contract lets the
+  environment read can be an integer-valued fragment of a revealed
+  pointer, whose exposure can make a later `ExposeClosure` fail; the
+  bytes covered include `stdout`'s 8 bytes at `so` in a world with
+  `fputs`, which even `putcharS` may read; for `memcpy`, `CallsOK`
+  requires integer source bytes, so that branch alone discharges it), and
+  the absence of a linked `_Noreturn` declaration of F as a per-symbol
+  premise, as `Logic/Putchar.lean`'s `hnr` is, discharged for each
+  linked row (`Step.extRetNoreturnUB` in Step.lean, C17 6.7.4p8).
+- **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is): from
   a state about to call F with the precondition stated in P1–P3's memory
-  predicates, it gives a `Reach` step to the continuation. The rule
-  carries:
-  - the contract's precondition at this call, the obligation that
-    replaces `PreTrue` (section 3.1), and the call's part of `CallsOK`
-    (section 4.10);
-  - the effect on memory (`memcpy` sets the destination's bytes,
-    `malloc` gives a fresh block of the size);
-  - the result;
-  - the trace's new events, as a one-call `Seg` (section 5): for an
-    output call, its piece written whole, or a prefix with an error.
+  predicates, a `Reach` step to the continuation, carrying the
+  contract's precondition at this call (the obligation replacing
+  `PreTrue`, section 3.1), the call's part of `CallsOK` (section 4.10),
+  the effect on memory, the result, and the call's events as a one-call
+  `Seg` (section 5): for an output call, its piece written whole, or a
+  prefix with an error.
 - **Output composition.** `Seg`s compose by appending, and
   `says_of_outcome` derives `Says` from `Outcome` (section 5).
 
