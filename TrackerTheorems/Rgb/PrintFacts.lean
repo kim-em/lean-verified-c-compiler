@@ -187,4 +187,5 @@ theorem pureVal_digitR {L : Linked} {u : Nat} {b bh : BlockId} {M : Mem} (hT : L
       (by omega)]
   · intro _ _ _ h; cases h
   · intro _ _ _ _ h; cases h
+  · intro _ _ _ _ _ h; cases h
 end TrackerTheorems.Rgb
