@@ -86,6 +86,8 @@ int main(void) {
   int (*n2)(int) = fp == neg ? fp : (void *)0;
   int (*n3)(int) = fp == neg ? (void *)0 : fp;
   if (!n1 || n1(4) != 8 || n2 || n2 != 0 || n3(1) != 2) return 16;
+  int (*n4)(int) = fp == twice ? (void *)0 : fp;
+  if (n4 || n4 != 0) return 18;
   void (*vf)(int) = bump;
   vf(3);
   vf(4);

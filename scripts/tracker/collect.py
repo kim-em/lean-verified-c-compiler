@@ -1176,7 +1176,11 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         written = rc == 0 and os.path.isfile(exe)
         if rc == 0 and not written:
             err += "the link exited 0 but wrote no executable\n"
-        if lean and failure_in(lines_of(err)):
+        # lean-cc's records as join_refusals reads them: a fragment of a
+        # refusal a `#line` name split (`generated\nPANIC: worker.c`) is no
+        # failure, a separate crash line still is.
+        recs = join_refusals(lines_of(err)) if lean else lines_of(err)
+        if lean and failure_in(recs):
             written = False
         res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
@@ -1188,8 +1192,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).
             # It is a refusal, as a unit's is, credited by its code.
             refusal = None
-            if lean and rc == 1 and not failure_in(lines_of(err)):
-                last = [x for x in join_refusals(lines_of(err)) if x.strip()][-1:]
+            if lean and rc == 1 and not failure_in(recs):
+                last = [x for x in recs if x.strip()][-1:]
                 if last and DRIVER_CODED_LINE.match(last[0]) and not SUMMARY.match(last[0]):
                     refusal = last[0]
                     res["status"] = "refused"
@@ -1204,8 +1208,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 # From the records join_refusals made, as the refusal was
                 # read, so no line of one a `#line` name split is kept twice.
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
-                          for line in (join_refusals(lines_of(err)) if lean else lines_of(err))
-                          if line.strip() and line != refusal]
+                          for line in recs if line.strip() and line != refusal]
     return res, exe, diags, other
 
 

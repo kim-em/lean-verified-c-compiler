@@ -831,8 +831,10 @@ which changes which unsequenced accesses are undefined.
   the top-level `restrict` of their parameters). A pointer to `volatile
   void` is not (the qualifiers slice refuses `volatile`).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
-  object or `void` pointer types of the slice (a conversion to or from a
-  pointer to a function is refused, *Function pointers* below), implicit (assignment, initialisation,
+  object or `void` pointer types of the slice (a `pointerToPointer`
+  conversion to or from a pointer to a function is refused, *Function
+  pointers* below; a null pointer constant converted to a function pointer
+  by `nullToPointer`, `F p = (void *)0;`, is in, C17 6.3.2.3p3), implicit (assignment, initialisation,
   argument passing, return, the result type of `?:` (C17 6.5.15p6), and
   the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
@@ -1366,9 +1368,11 @@ The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
 prototyped, non-variadic function type with plain qualifiers. Its
 result is `void` or a signature type, and its parameters are signature
-types: integer types or pointer chains ending in an integer type or
-`void`, through arrays too (`int`,
-`long *`, `char **`, `const void *`, `int (*)[3]`; `Slice.Ty.fnSigOk`: no structure,
+types: integer types or pointer chains ending in an integer type,
+unqualified `float` or `double`, or `void`, through arrays too (`int`,
+`long *`, `char **`, `const void *`, `int (*)[3]`, `double *`, `float
+(*)[4]`: a pointer to a floating type is a pointer value, and a floating
+scalar parameter or result is still refused; `Slice.Ty.fnSigOk`: no structure,
 union or function pointer at any depth, so `int (*)(struct S *)` is
 refused). A call through one passes at most `Slice.maxCallArgs` (22)
 arguments, and `Bounds` caps every call's type at the same 22 INTEGER
@@ -1389,13 +1393,21 @@ parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
   through `WellTyped`, gives the exact type);
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
-  pointer as a condition (`toBool`) and as an operand of `?:`.
+  pointer as a condition (`toBool`) and as an operand of `?:`;
+* a function-pointer member reached through a pointer to the structure
+  or union converted to a pointer to the member's type (C17 6.7.2.1p15,
+  p16: `F *p = (F *)s; (*p)(41)`, for `struct S { F cb; }` or a union
+  holding an `F`): no `.member` node, so the load is an ordinary F3a
+  object load at `C.Chunk.fnPtr`, which the proofs cover
+  (tests/intake/accept/fnptr-member-cast.c).
 
 Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
 `slice.expr`, each message naming F3b): a function-pointer parameter or
 result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
-union member holding one (`Slice.memberOk`), a pointer conversion
+union member holding one (`Slice.memberOk`: a defined object of such a
+type, `.member` access to the member and assignment of the structure;
+the first-member cast above is F3a's), a pointer conversion
 between distinct function pointer types (`Slice.ptrToPtrConv`, C17
 6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
 pointer cast is, #808's, and F3b leaves it so), and `&f` (a

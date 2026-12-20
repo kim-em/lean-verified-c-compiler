@@ -5082,6 +5082,17 @@ try:
     check("collect: a link refusal a #line name split over lines is one refusal, and no piece of it is another message",
           p42["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d42) == 1 and d42[0].get("line") == 5
           and not any("generated" in x or "part.c:5:3" in x for x in p42.get("other_errors", [])))
+    # ... and one whose second piece looks like a panic (`#line 5
+    # "generated\nPANIC: worker.c"`): the record is read first, so it is
+    # still the refusal, not a failure of the link.
+    _, c43 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "PANIC: worker.c:5:3: {nopie2_}" >&2; exit 1\n',
+                         "c43.json")
+    p43 = c43["programs"][0]
+    d43 = [d for d in p43.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a split link refusal whose second piece looks like a panic is still the refusal",
+          p43["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d43) == 1
+          and not any("worker.c" in x for x in p43.get("other_errors", [])))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'

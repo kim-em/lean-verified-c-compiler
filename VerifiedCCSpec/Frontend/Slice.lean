@@ -69,7 +69,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   structure or union parameters or results, no enums, floating values
   or scalar objects (without the flag), no function pointers but those of
   `Ty.fn` (fn-ptr F3a: prototyped, non-variadic, with integer and pointer
-  signatures, not as parameters, results or members until F3b), no
+  signatures, not as parameters, results or members until F3b, though a
+  member reached by a first-member cast, C17 6.7.2.1p15, is an F3a
+  object load), no
   complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
@@ -322,8 +324,10 @@ inductive Ty where
   (`Ty.void` for a `void` result) and taking `params` (`.nil` for
   `(void)`), each, as a non-`void` result, a type `Ty.fnSigOk` admits:
   an integer type, or a pointer, through pointers and arrays of fixed
-  lengths, to an integer type or `void` (`int (*)[3]`), with no
-  structure, union or function at any depth. The slice has no objects,
+  lengths, to an integer type, unqualified `float` or `double` (`Ty.flt`:
+  a pointer value, `double *`; a floating scalar parameter or result is
+  not one) or `void` (`int (*)[3]`), with no structure, union or
+  function at any depth. The slice has no objects,
   values or lvalues of a function type: `ptr (fn ..)` is a pointer to a
   function, whose value comes from the decay of a function designator
   (6.3.2.1p4), a null pointer constant, or a load of such a value; a
@@ -356,8 +360,8 @@ def Ty.isFnPtr : Ty → Bool
   | _ => false
 
 /-- A parameter or result type of a function type of fn-ptr F3a
-(`Ty.fn`): an integer type, or a pointer to one, to `void` or to such a
-pointer; not a pointer to a function, nor to a structure or union, at any
+(`Ty.fn`): an integer type, or a pointer to one, to `void`, to `float` or
+`double`, or to such a pointer; not a pointer to a function, nor to a structure or union, at any
 depth. Those are fn-ptr F3b's: a pointer to a function as a parameter or
 result, and the structure and union types whose entries of the unit's
 table a call through a converted pointer could confuse (decision-72 case

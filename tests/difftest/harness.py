@@ -332,7 +332,8 @@ FN_ADDR_NOPIE_AFTER = (
     "call it directly, or define it in this unit, or compile this unit with -fPIE and link it -no-pie "
     "with a lean-cc C unit that defines it with external linkage, or, if a unit of the executable "
     "defines it, compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is "
-    "PIE); a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
+    "PIE); a PIE takes a shared library's function's address through the GOT (and an address word in "
+    "our data naming one, by a loader write the model does not check yet), which lean-cc does not "
     "emit yet (#859)")
 FN_ADDR = [re.compile(re.escape(FN_ADDR_BEFORE) + r"[A-Za-z_$][A-Za-z0-9_$]*" + re.escape(
     mid + "outside the verified subset" + after + f" [driver.{code}]"))
