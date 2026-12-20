@@ -149,8 +149,8 @@ end Compat
 /-- **`L'` extends `L`** for the call-in bridge (#913, the premises
 agreed there): `L`'s units are a prefix of `L'`'s, with the same target
 and the same profile at every index; `L`'s units resolve their names and
-string literals in `L'` as in `L` (c); and an externally linked function (a
-symbol with no unit, `Sym.unit = none`) that `L` defines has a `_Noreturn` declaration in `L'`
+string literals in `L'` as in `L` (c); and a program-wide function (its
+symbol has no unit, `Sym.unit = none`) that `L` defines has a `_Noreturn` declaration in `L'`
 only if it has one in `L` (b-nr). -/
 structure Extends (E : EnvSpec) (L L' : Linked) : Prop where
   target : L'.target = L.target
