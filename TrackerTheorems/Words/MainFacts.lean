@@ -192,6 +192,31 @@ theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
   have ha : ptrAlign L.target (L.prog u) tcU = 4 := by rw [hT]; rfl
   exact castPtr_aligned hb hal (Nat.dvd_zero _) (show ptrAlign L.target (L.prog u) tcU ∣ blk.align by
     rw [ha]; exact Nat.dvd_trans (by decide) hdv)
+
+/-- **The arguments of `checksum(data, 8)`**: the start of `data`'s block
+and `8`. -/
+theorem argVals_ckArgs (hD : CellAt M b 32 16) (l : List SrcPos) :
+    argVals ⟨L, mA u b⟩ M [dataArg l, cI 8 l[5]!] = some [.ptr (.blk b 0), .int 8] := by
+  have hpv : pureVal ⟨L, mA u b⟩ M (dataArg l) = none := by simp [pureVal, intConvKind]
+  have h8 : pureVal ⟨L, mA u b⟩ M (cI 8 l[5]!) = some 8 := by simp [pureVal]
+  simp only [argVals, argVal, hpv, ptrVal_dataArg hT hD l, h8, Option.map_some]
 end
+
+/-- The blocks `main`'s variables name: its locals' and the globals'. -/
+theorem refBlock_mA {L : Linked} {u : Nat} {b : BlockId} {x : VarRef} {b' : BlockId}
+    (h : refBlock ⟨L, mA u b⟩ x = some b') : b' = b ∨ b' = b + 1 ∨ b' = b + 2 ∨ ∃ s, L.resolve u s = some b' := by
+  match x with
+  | .local y =>
+    simp only [refBlock] at h
+    by_cases hd : y = "data"
+    · subst hd; rw [mA_data] at h; cases h; exact .inl rfl
+    by_cases hs : y = "s"
+    · subst hs; rw [mA_s] at h; cases h; exact .inr (.inl rfl)
+    by_cases hi : y = "i"
+    · subst hi; rw [mA_i] at h; cases h; exact .inr (.inr (.inl rfl))
+    rw [bindFrom_locals_not _ (by simp [hd, hs, hi])] at h
+    simp [Act.start] at h
+  | .global s none => exact .inr (.inr (.inr ⟨s, h⟩))
+  | .global _ (some _) => simp [refBlock] at h
 
 end TrackerTheorems.Words
