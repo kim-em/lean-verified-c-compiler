@@ -7863,4 +7863,7 @@ of the object any more (`int a[2] = {1, a[0]};` is refused).
 the lvalue arm, `s1-self-read-leak` is retired, `s1-self-read-whole`
 names `self_write_stored_accepted`, and `s1-self-read-pure` has a write
 after a stored address as its witness (`void *a[2] = {a, (a[0] = 0,
-(void *)0)};`).
+(void *)0)};`). Run once on 61f13ae6 with `s1-self-write-dirty`,
+`s1-self-write-any` and the two `checkCompInit` hunks the merge moved
+(`m4s-r1-union-init`, `m4s-r3-comp-init-struct`): 8/8 killed by their
+named tests.
