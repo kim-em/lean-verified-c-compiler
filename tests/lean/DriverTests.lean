@@ -1405,6 +1405,7 @@ theorem defect_mode_type : True := by
   run_tac expectEq (defectOf "int f(void) { return sizeof(int __attribute__((mode(QI)))); }") (some (.modeType, 1, 48))
   run_tac expectEq ((defectOf "int f(int x) { return (int __attribute__((__mode__(__QI__))))x; }").map (·.1)) (some .modeType)
   run_tac expectEq ((defectOf "int f(void) { return sizeof(int [[gnu::mode(QI)]]); }").map (·.1)) (some .modeType)
+  run_tac expectEq ((defectOf "int x __attribute__((aligned(sizeof(int __attribute__((mode(DI)))))));").map (·.1)) (some .modeType)
   run_tac expectEq (nearMiss "typedef int Q __attribute__((__mode__(__QI__)));\nint f(void) { Q q = 3; return q + (int)sizeof(Q); }") true
   trivial
 

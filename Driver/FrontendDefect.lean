@@ -80,7 +80,8 @@ before the slice check. The scan needs no elaborated program:
   (`typeNamesOf`).
 
 * `driver.mode-type` (`modeTypeAt`; issue #844's v11): a GNU `mode`
-  attribute inside parentheses or brackets, as on a type name, which the
+  attribute inside parentheses or brackets, or nested in another
+  attribute's argument, as on a type name, which the
   pinned frontend ignores there.
 
 These are refusals of defined programs, each lifted when its own fix is
@@ -502,8 +503,11 @@ def modeStep (a : ModeSt) (t : Token) : ModeSt :=
   -- A `mode` attribute's name, in an attribute opened inside parentheses
   -- or brackets: a type name's (`sizeof`, a cast, a compound literal,
   -- `typeof`, a generic association; a prototype's parameter too, more).
+  -- Also any `mode` deeper than an attribute's names, as in an attribute
+  -- nested in another's argument (`aligned(sizeof(int
+  -- __attribute__((mode(DI)))))`), whose depth `attr` does not record.
   let hit := match a.attr, k with
-    | some ad, .ident n => if ad > 0 && a.d == ad + 2 && (n == "mode" || n == "__mode__") then some t.pos else none
+    | some ad, .ident n => if (ad > 0 || a.d > ad + 2) && (n == "mode" || n == "__mode__") then some t.pos else none
     | _, _ => none
   let attr := match a.attr with
     | some ad => if pc && d' ≤ ad then none else some ad
@@ -519,7 +523,7 @@ def modeStep (a : ModeSt) (t : Token) : ModeSt :=
 
 /-- The first GNU `mode` attribute (`mode`, `__mode__`, also as
 `[[gnu::mode(...)]]`) of `toks` inside parentheses or brackets, counted
-from the innermost brace (`driver.mode-type`, issue #844's v11): the
+from the innermost brace, or nested in another attribute's argument (`driver.mode-type`, issue #844's v11): the
 pinned frontend ignores `mode` on a type name (`sizeof(int
 __attribute__((mode(QI))))` is 4, GCC 1). On a declaration outside
 parentheses (glibc's `typedef int register_t __attribute__ ((__mode__
