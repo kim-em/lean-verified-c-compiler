@@ -934,12 +934,25 @@ design note before its first PR*.
   (`StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`) receives
   an opaque `Compiler`, its output and a target state, and the trusted
   specification cannot name `Mx` activations, marks or emission's
-  simulation relation; so S2b states the covered executions in source
-  and target vocabulary: the target executions of the compiled image
-  that the public refinement relates to a C execution of the source
-  unit, up to the first undefined source step, where coverage ends
-  (the zero-mark fixture below shows that reachability and a valid
-  placement alone do not give the restore invariant). The mark, anchor
+  simulation relation, and `RefinesAt` (`RefinesBy`) matches event
+  traces with distinct `.ub`, `.envBad` and fault branches, attaching
+  no machine instruction boundary to a source step (a foreign return
+  with a listed write to an unshared stack object ends the source
+  behaviour as `.envBad` while the target continues, with no undefined
+  source step). So S2b states an explicit execution-prefix criterion in
+  `VerifiedCCSpec/Hardening.lean`, in source and target vocabulary: a
+  target state is covered when it is reached by a target execution
+  prefix whose event trace is the trace of a source execution prefix
+  of the unit that has not ended in `.ub` or `.envBad`; coverage ends
+  at the target event at which the matched source prefix reaches
+  either (for `.envBad`, at the environment event the source rejects),
+  and the silent machine steps between two events are covered when
+  the prefix up to the later event is; the static-code guarantee stays
+  state-local, as today, and is stated as such beside it. `RefinesAt`
+  is not changed (any change to its fault disjunct goes to the
+  coordinator first). The zero-mark fixture below shows that
+  reachability and a valid placement alone do not give the restore
+  invariant. The mark, anchor
   and counter invariants are derived inside the proof, from the
   simulation, and the conditional single-step lemma, stated separately
   from the guarantee that discharges its premises (over related
@@ -1095,9 +1108,11 @@ and mixed units (section 2).
   emits `call alloca` and the strong protector's check; the builtin
   node's coverage is in the staged dynamic tests: the source `alloca`
   acceptance and replay case under a protector option goes to the
-  later of P4 and 7c, and, if P4 is still pending when 7c lands, 7c
-  adds the diagnostic-specific interim refusal under the retargeted
-  predicate), or a call of a function returning a structure or union in
+  later of P4 and 7c, and the diagnostic-specific interim refusal of
+  an `alloca` under the retargeted predicate, with its unprotected
+  control, goes to the later of P3 and 7c, provided P4 is still
+  pending then (before P3 the option parser refuses the option, so the
+  gate cannot run)), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
@@ -1530,7 +1545,7 @@ sketched:
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing); the later of P3 and 7b adds the diagnostic-specific end-to-end interim refusal and its unprotected control, and P4 pins the protected acceptance and replay |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first: before 7b by isolated predicate and replay tests (the intake still refuses every VLA end to end, so an end-to-end refusal shows nothing); the later of P3 and 7b adds the diagnostic-specific end-to-end interim refusal and its unprotected control, and P4 pins the protected acceptance and replay; for `alloca`, the later of P3 and 7c adds its interim refusal and control if P4 is pending then, and the later of P4 and 7c its protected acceptance and replay |
 | P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
@@ -1785,7 +1800,11 @@ scheduled; the repin is that PR's predecessor (section 5,
   predecessor of the `alloca` admission PR (7c in docs/design/VLA.md)
   only, not of the VLA admission (7b), S2b or P4; if the same repin is
   the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
-  depends on that repin through #219.
+  depends on that repin through #219; and since #386 (the erased-bound
+  marker, below) descends from 0a61b58d, if its repin is the first to
+  include #365 it carries 7c-0's `Builtin.alloca` compatibility and
+  interim refusals (VLA admission and S2b can still precede the
+  `alloca` admission).
 - **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
@@ -1805,8 +1824,12 @@ scheduled; the repin is that PR's predecessor (section 5,
   modified bound was erased (the frontend is also auditing `typeof`,
   `_Generic`, `__builtin_types_compatible_p`, `offsetof` and compound
   literals for the same erasure; it reports that GCC 11 and 14 never
-  evaluate the erased bound, which C17 6.7.6.2p5 permits, so the
-  slice's refusal is conservative).
+  evaluate the erased bound). For `sizeof`, C17 6.7.6.2p5 makes the
+  erased bound's evaluation optional, so the refusal is conservative;
+  for `_Alignof`, 6.5.3.4p3 leaves the operand unevaluated, and
+  `_Generic` (6.5.1.1p3) and the GNU operators have their own rules, so
+  for them the refusal is conservative on its own terms, not by
+  6.7.6.2p5.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
