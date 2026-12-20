@@ -33,9 +33,11 @@ representation:
   initialises as any other object of static storage duration
   (`frontend_lit_file_scope`, 6.5.2.5p5), and whose symbol the intake
   refuses (`names.symbol`: it has a dot);
-* a GNU range designator with side effects in a literal uses the
-  temporary the intake refuses (`frontend_lit_range_temp`), and one with
-  none repeats the value expression in each store
+* a GNU range designator of more than one element with side effects in
+  a literal uses a temporary for each such expression leaf, assigned at
+  its first surviving store, which the intake refuses
+  (`frontend_lit_range_temp`), as does one that reads an object, and one with neither repeats the value expression
+  in each store
   (`frontend_lit_range_shared`);
 * in GNU C a literal of the declared object's own type as its
   initialiser is the braced list itself, with no literal object
@@ -405,22 +407,43 @@ theorem frontend_stmt_expr_jump_into : True := by
       | .ok _ => throwError m!"{src}: the jump into is accepted"
   trivial
 
-/-- A GNU range designator whose value has no side effects,
-`(int[3]){[0 ... 1] = i, [2] = ++i}`, is a store per element of the
-range, each with the same value expression (here `i`): the semantics
+/-- A GNU range designator whose value has no side effects and reads no
+object, `(int[3]){[0 ... 1] = 7, [2] = ++i}`, is a store per element of
+the range, each with the same value expression (here `7`): the semantics
 evaluates it once and holds the value for both stores (`litHold`,
-`SemTestsCompLit.lit_range_once`), as GCC does, so a sibling's `++i`
-cannot fall between two reads. -/
+`SemTestsCompLit.lit_range_once`), the shared value GCC's range gives. A value that reads an
+object, `[0 ... 1] = i`, the frontend holds in a `__range.N` temporary
+since lean-c-frontend's decision 56 (lean-c-frontend#318), assigned by
+the first store, as for a value with side effects (below). -/
 theorem frontend_lit_range_shared : True := by
   run_tac do
-    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
+    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = 7, [2] = ++i}; return p[0]; }" with
     | .error e => throwError m!"{e}"
     | .ok b => match stmtLitSteps b with
       | [steps] => match steps.toList with
         | [.store _ e₀, .store _ e₁, .store _ e₂] =>
           unless e₀ == e₁ && !(e₁ == e₂) do
             throwError m!"the range's stores do not share their value: {repr e₀} / {repr e₁}"
+          unless e₀ matches .mk (.intConst 7) .. do throwError m!"the range's value is {repr e₀}"
+          unless e₂ matches .mk (.incDec true true (.mk (.var (.local "i")) ..) ..) .. do
+            throwError m!"the third store's value is {repr e₂}, not ++i"
         | _ => throwError m!"{steps.size} steps, not three stores"
+      | ls => throwError m!"{ls.length} literals"
+    match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
+    | .error e => throwError m!"{e}"
+    | .ok b => match stmtLitSteps b with
+      | [steps] => match steps.toList with
+        | [.store _ (.mk (.assign (.mk (.var (.local t)) _ _ _) rhs) _ _ _), .store _ e₁, .store _ e₂] =>
+          unless t.startsWith "__range." do throwError m!"the first store assigns {t}"
+          unless rhs matches .mk (.conv .lvalue (.mk (.var (.local "i")) ..) ..) .. do
+            throwError m!"the temporary is assigned {repr rhs}, not a read of i"
+          match e₁ with
+          | .mk (.conv .lvalue (.mk (.var (.local t')) ..) ..) .. =>
+            unless t' == t do throwError m!"the second store reads {t'}, not {t}"
+          | _ => throwError m!"the second store's value is {repr e₁}, not a read of {t}"
+          unless e₂ matches .mk (.incDec true true (.mk (.var (.local "i")) ..) ..) .. do
+            throwError m!"the third store's value is {repr e₂}, not ++i"
+        | _ => throwError m!"{steps.size} steps, not a store assigning the temporary and two more"
       | ls => throwError m!"{ls.length} literals"
   trivial
 
