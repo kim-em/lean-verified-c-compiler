@@ -4295,18 +4295,23 @@ elif has -E -- "knr-merged-cp\.c:2:[0-9]+: error: a call without a prototype of 
   pass "intake: the merged-prototype advice for a call by 6.5.2.2p6's exception names the cast"
 else fail "intake: knr-merged-cp.c: $(head -3 "$out/s1.err")"; fi
 # The advised rewrites: with the prototype first and the definition in
-# prototype form, the character-pointer call needs its cast (without it
-# the frontend refuses the conversion) and the signed-for-unsigned call
-# does not; both rewrites, with the cast where needed, compile and run.
+# prototype form, the character-pointer call needs its cast in C17 (the
+# conversion without it violates 6.5.16.1p1) and the signed-for-unsigned
+# call does not; both rewrites, with the cast where needed, compile and
+# run. Note (2026-12-21 AEDT, PR #978): since the frontend pin a467f1b8
+# (lean-c-frontend#418, the character-pointer rule of ledger 176 (a)) the
+# call without the cast is accepted with the warning
+# conv.char-pointer-sign, as GCC accepts it, and elaborated as the explicit
+# cast, so it compiles and runs like the cast rewrite.
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f((unsigned char *)&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-cast.c"
 printf 'static int f(unsigned char *p);\nint main(void) { char c = 0; return f(&c); }\nstatic int f(unsigned char *p) { return *p; }\n' > "$out/knr-rw-nocast.c"
 printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\nstatic unsigned f(unsigned x) { return x; }\n' > "$out/knr-rw-uns.c"
 rm -f "$out/knr-rw"
 if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
    && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
-   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
-   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
-  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
+   && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-nocast.c" -o "$out/knr-rw" 2>"$out/s2.err" && "$out/knr-rw" \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: warning: .*\[conv\.char-pointer-sign\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile and run; the character-pointer call without its cast too, with the warning conv.char-pointer-sign, as GCC"
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
