@@ -84,7 +84,10 @@ def theorem_ast():
     spec = importlib.util.spec_from_file_location(
         "theorem_ast", os.path.join(REPO, "scripts", "tracker", "theorem-ast.py"))
     m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
+    try:
+        spec.loader.exec_module(m)
+    except (ImportError, SyntaxError) as e:
+        raise Failure(f"cannot load scripts/tracker/theorem-ast.py: {e}")
     return m
 
 
@@ -325,7 +328,9 @@ def committed_header(text, ast):
 
 def snapshot():
     """The module and the repository's inputs as they are now."""
-    with open(OUT) as f:
+    # Exactly its bytes: no newline translation (a CRLF copy is not the
+    # generated module).
+    with open(OUT, encoding="utf-8", newline="") as f:
         committed = f.read()
     man_sha, rev, toolchain = repo_inputs()
     return committed, {"Source": sha256(os.path.join(PKG, "src", SRC)), "Manifest": man_sha, "Frontend": rev,
@@ -400,7 +405,7 @@ def main():
         # it: an interrupted or concurrent run leaves a whole module.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".IntakeLeanHUnit.", suffix=".tmp")
         try:
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             os.chmod(tmp, 0o644)
             os.replace(tmp, OUT)
