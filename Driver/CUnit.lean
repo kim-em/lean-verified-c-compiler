@@ -286,35 +286,42 @@ directory? -/
 def relativeSearchPath (v : String) : Bool :=
   (LeanCFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
-/-- The `.file 0` line the driver appends to a C unit's assembly after
-its unit record's note (`UnitRecord.noteAsm`), under DWARF version
-`dwarf` 5, for a unit whose file table `files` (already mapped,
-`Compile.Opts.debugPrefixMap`) is not empty: the compilation directory
-`compDir` (`debugCompDir`) as the line table's directory 0, and the
-table's first name as the compilation unit's name (`DW_AT_name`, which
-GNU `as` 2.41 takes from `.file 0`): the placeholder when the unit's
-only rows are its (`Backend.X64.placeholderFile`). None under DWARF 4 and
-older (with `as` 2.41 a `.file 0` makes the line table and the
-compilation unit version 5 even under `--gdwarf-4`) or for a unit
-without a file table (no code, or level 0). Outside the printed program,
-and so outside the unit record's hash: a function of the recorded
-settings (the record's DWARF version and compilation directory) and of
-the compiled object, which the replay compiles again, so it regenerates
-this line (docs/DRIVER.md, *Line tables*). -/
-def file0Asm (dwarf : Nat) (compDir : String) (files : List String) : String :=
-  match files with
-  | f :: _ =>
-    if dwarf == 5 then
-      s!"\t.file 0 {VerifiedAsm.Print.stringLit compDir.toUTF8.toList} {VerifiedAsm.Print.stringLit f.toUTF8.toList}\n"
-    else ""
-  | [] => ""
+/-- The name of a C unit's compilation unit (`DW_AT_name`) for the
+source `path` as given, as GCC 11.5 names it: the path itself (`<stdin>`
+for `-`), whatever `#line` makes the presumed names, under the debug
+prefix maps `maps` (`Target.mapName`); the placeholder
+(`Target.placeholderFile`) when the mapped name is one the file table
+cannot hold (`Target.fileNameOk`). -/
+def debugUnitName (maps : List (String × String)) (path : String) : String :=
+  let n := VerifiedCC.Target.mapName maps (if path == "-" then "<stdin>" else path)
+  if VerifiedCC.Target.fileNameOk n then n else VerifiedCC.Target.placeholderFile
+
+/-- The `.file 0` line the driver appends to a C unit's assembly, after
+its unit record's note (`UnitRecord.noteAsm`), when the record `r` names
+DWARF version 5 and the unit has a file table (`files` not empty, so it
+has code and line rows): the compilation directory `r.compDir`
+(`debugCompDir`) as the line table's directory 0, and the unit's name
+(`debugUnitName` of `r.path` under `r.debugMaps`) as the compilation
+unit's name (`DW_AT_name`, which GNU `as` 2.41 takes from `.file 0`;
+without it `as` would name the unit after the table's first file, which
+can be a header's). None under DWARF 4 and older (with `as` 2.41 a
+`.file 0` makes the line table and the compilation unit version 5 even
+under `--gdwarf-4`; there `as` names the unit after the table's first
+file) or for a unit without a file table (no code, or level 0). Outside
+the printed program, and so outside the unit record's hash: a function
+of the record and of the compiled object, which the replay compiles
+again, so it regenerates this line (docs/DRIVER.md, *Line tables*). -/
+def file0Asm (r : UnitRecord.Record) (files : List String) : String :=
+  if r.dwarfVersion == 5 && !files.isEmpty then
+    s!"\t.file 0 {VerifiedAsm.Print.stringLit r.compDir.toUTF8.toList} {VerifiedAsm.Print.stringLit (debugUnitName r.debugMaps r.path).toUTF8.toList}\n"
+  else ""
 
 /-- The compilation directory a C unit's debug information names: the
 physical working directory (`Options.cwd`) under the unit's debug prefix
-maps (`Codegen.debugPrefixMap`, `Backend.X64.mapName`), as GCC 11.5 maps
+maps (`Codegen.debugPrefixMap`, `Target.mapName`), as GCC 11.5 maps
 it. -/
 def debugCompDir (o : Options) : String :=
-  VerifiedCC.Backend.X64.mapName o.codegen.debugPrefixMap o.cwd
+  VerifiedCC.Target.mapName o.codegen.debugPrefixMap o.cwd
 
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
@@ -335,7 +342,7 @@ otherwise it is `/`, so that the record does not depend on the
 directory it is compiled in. At a debug level above 0 the record also
 keeps the debug prefix maps (`debugMaps`) and the compilation directory
 the debug sections name (`compDir`, `debugCompDir`: the physical working
-directory under the maps, so the object depends on the directory only
+directory under the maps, so that value depends on the directory only
 as the maps leave it); at level 0 both are empty. -/
 def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""

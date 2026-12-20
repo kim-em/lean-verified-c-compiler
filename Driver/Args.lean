@@ -77,9 +77,9 @@ inductive Query where
 structure Options where
   mode : Mode := .link
   /-- The physical working directory of the invocation (`IO.currentDir`,
-  set by `main` after parsing; `/` until then): the compilation directory
-  a C unit's debug information names, under the debug prefix maps
-  (`Build.debugCompDir`). -/
+  set by `main` after parsing at a debug level above 0; `/` otherwise):
+  the compilation directory a C unit's debug information names, under
+  the debug prefix maps (`CUnit.debugCompDir`). -/
   cwd : String := "/"
   output : Option String := none
   /-- Inputs and link arguments, in command-line order. -/

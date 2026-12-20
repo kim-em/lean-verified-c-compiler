@@ -87,8 +87,8 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl lines p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines maps p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines, debugPrefixMap := maps } p)`:
   the profile, the code model, the effective visibility (`hidden`:
   `-fvisibility=hidden`, #245), the optimisation level and the line
   rows (`lines`, *The line rows* below) it is given reach the `Opts` of
@@ -306,9 +306,12 @@ assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
 compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
 `PWD`), outside the printed assembly and so outside the record's hash,
 and so is the `.file 0` line the driver appends after the note under
-DWARF 5 (`CUnit.file0Asm`), a function of the recorded version and
-directory and of the compiled unit; they are recorded but not yet read
-back from the object (docs/design/HARDENING.md, D1b3b-ii).
+DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+directory, the source path and the maps) and of the compiled unit, which
+the replay regenerates. The DWARF version and the debug sections'
+presence are recorded but not yet read back from the object; D1b3b-ii
+adds both checks, at the checked link and at `--check-image`
+(docs/design/HARDENING.md, D1b3b-ii).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.

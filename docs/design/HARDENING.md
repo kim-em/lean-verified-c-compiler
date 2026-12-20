@@ -154,12 +154,13 @@ whose effective level is 0; and, when the driver compiles or checks C
 (`-fsyntax-only`, `-c`, `-S`, linking), `-ffile-prefix-map=` and
 `-fmacro-prefix-map=` (issue #19: the frontend's preprocessor does not
 apply them), which `-E`, `-M` and `-MM` keep through the host
-preprocessor. It accepts `-fno-stack-protector`, `-fcf-protection=none`
-and `-fdebug-prefix-map=`, none of which changes verified C emission
-(no protection is ever on, and no debug paths were emitted; since
-D1b3a, `-fdebug-prefix-map=` was accepted for C code generation only at
-level 0, and since D1b3b it maps the names C code generation writes,
-D1b3b); for
+preprocessor. It accepts `-fno-stack-protector` and
+`-fcf-protection=none`, neither of which changes verified C emission
+(no protection is ever on), and `-fdebug-prefix-map=`, which before
+D1b3a changed nothing (no debug paths were emitted) and which D1b3a
+accepted for C code generation only at level 0; since D1b3b, at a debug
+level above 0, it maps the names C code generation writes (D1b3b,
+below). For
 user assembly (`.S`, `.s`) the driver forwards these flags and the debug
 modifiers to GCC, where they act (`-c -g -fdebug-prefix-map=OLD=NEW
 main.S` can change the emitted paths).
@@ -1608,9 +1609,11 @@ sketched:
   path. The rows do not determine the unit's name: GNU `as` 2.41 takes
   `DW_AT_name` from `.file 0` (with `.file 0 "/mapped" "original.c"` and
   rows only in a placeholder `.file 1`, the CU is named `original.c`),
-  so when the primary file's presumed name is itself refused (`#line 1
-  ""` before any code) D1b3b writes the placeholder as `.file 0`'s name
-  too. The checks assert `DW_AT_name` separately from the decoded rows
+  so D1b3b writes the unit's name as `.file 0`'s: as implemented, GCC
+  11.5's name for the unit, the source path as given (checked on the
+  host: GCC names the unit `a.c` after `#line 1 "other.c"` and after
+  `#line 1 ""`), under the maps, with the placeholder only when the
+  mapped path is refused (the status below). The checks assert `DW_AT_name` separately from the decoded rows
   (the debug sections of two independent invocations compared, and the
   `-S` round trip), with the raw-assembler controls kept as their own fixtures. Tested with a
   destination absent from the host, in the two-root and the `-S`
@@ -1649,7 +1652,8 @@ sketched:
   with absolute include paths, then linked and checked (separate link
   and standalone `--check-image`) from directory B, where the
   preprocessing record's sentinel is `/` but the debug compilation
-  directory is A; the complete debug sections of one source compiled under
+  directory is A; the complete debug sections of one source (with no
+  internal-linkage function) compiled under
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
@@ -1672,11 +1676,22 @@ sketched:
   maps (`/old=/middle`, `/middle=/final`) GCC's line-table directory 0 is
   `/final`, because GCC also passes its maps to `as`, which maps the
   directory GCC gave it again; lean-cc's is `/middle`, the compilation
-  directory, mapped once.
-  *Status:* D1b3b-i implemented (`Backend/X64/Lines.lean`, `mapName`;
+  directory, mapped once. The compilation unit's name (`.file 0`'s) is
+  GCC's: the source path as given, under the maps, or the placeholder
+  when the mapped name is refused (`CUnit.debugUnitName`), not a
+  presumed name, so `#line 1 ""` before any code leaves it the path (the
+  placeholder rule above applies to the rows); under DWARF 4 and older
+  there is no `.file 0`, and `as` names the unit after the file table's
+  first name (a header's, when the first function comes from one). The
+  maps cover the debug sections' paths only: a `static` function's
+  symbol is named after the unit's tag, which is derived from the
+  physical source path, and `as` copies the symbol's name into the debug
+  information, so the sections of such a unit still differ by root until
+  R2b's logical tags.
+  *Status:* D1b3b-i implemented (`Target/PrefixMap.lean`, `mapName`; `Backend/X64/Lines.lean`, `mapPos`;
   `Driver/Flags.lean`, `Codegen.debugPrefixMap`; `Driver/Build.lean`,
   `debugAsmArgs`, `assembleEnv`, `compDirRefusal?`,
-  `compDirFileRefusal?`; `Driver/CUnit.lean`, `debugCompDir`, `file0Asm`;
+  `compDirFileRefusal?`; `Driver/CUnit.lean`, `debugCompDir`, `debugUnitName`, `file0Asm`;
   tests/debug/run.sh's maps cases, tests/driver/ast-record.sh). D1b3b-ii,
   the read-back, is not started.
 - **D1b4. Statement positions.** Needs D1b3a and the frontend's statement

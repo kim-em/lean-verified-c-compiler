@@ -328,12 +328,12 @@ def checkNames : IO Unit := do
   -- a chain does not chain), the match is a string prefix, not a path
   -- component's, an empty old prefix matches every name, and a name no
   -- map matches is kept.
-  check (X64.mapName [("/r", "/A"), ("/r/sub", "/B")] "/r/sub/a.c" == "/B/a.c") "mapName: the last match wins"
-  check (X64.mapName [("/r/sub", "/B"), ("/r", "/A")] "/r/sub/a.c" == "/A/sub/a.c") "mapName: the last match wins, reversed"
-  check (X64.mapName [("/old", "/middle"), ("/middle", "/final")] "/old/a.c" == "/middle/a.c") "mapName: applied once"
-  check (X64.mapName [("/ol", "/C")] "/old/a.c" == "/Cd/a.c") "mapName: a string prefix"
-  check (X64.mapName [("", "/E")] "a.c" == "/Ea.c") "mapName: an empty old prefix"
-  check (X64.mapName [("/x", "/y")] "/r/a.c" == "/r/a.c" && X64.mapName [] "/r/a.c" == "/r/a.c") "mapName: no match"
+  check (Target.mapName [("/r", "/A"), ("/r/sub", "/B")] "/r/sub/a.c" == "/B/a.c") "mapName: the last match wins"
+  check (Target.mapName [("/r/sub", "/B"), ("/r", "/A")] "/r/sub/a.c" == "/A/sub/a.c") "mapName: the last match wins, reversed"
+  check (Target.mapName [("/old", "/middle"), ("/middle", "/final")] "/old/a.c" == "/middle/a.c") "mapName: applied once"
+  check (Target.mapName [("/ol", "/C")] "/old/a.c" == "/Cd/a.c") "mapName: a string prefix"
+  check (Target.mapName [("", "/E")] "a.c" == "/Ea.c") "mapName: an empty old prefix"
+  check (Target.mapName [("/x", "/y")] "/r/a.c" == "/r/a.c" && Target.mapName [] "/r/a.c" == "/r/a.c") "mapName: no match"
 
 /-! ### The debug prefix maps on emission -/
 

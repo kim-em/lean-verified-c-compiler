@@ -1475,34 +1475,50 @@ applies, so `/old=/middle` then `/middle=/final` maps `/old/a.c` to
 file table cannot hold (empty, or ending in `/`) takes the placeholder
 row. The user's maps are never passed to `as`. The compilation
 directory is the physical working directory under the same maps
-(`CUnit.debugCompDir`): the assemble step runs with `PWD` set to the
-physical directory (GNU `as` 2.41 writes `PWD` as given, so `$cwd/.`, a
-symbolic link or `/proc/self/cwd` would escape a rule) and, when the
-directory maps to another name, with the single rule
-`-Wa,--debug-prefix-map=<working directory>=<mapped directory>`
-(`Build.debugAsmArgs`); under DWARF 5 the driver also appends, after the
-unit note, `.file 0 "<mapped directory>" "<first name of the file
-table>"`, which sets the line table's directory 0 and the compilation
-unit's name (`CUnit.file0Asm`; none under DWARF 4 and older, where
-`as` 2.41 would make the tables version 5, nor for a unit without a file
-table). That line is outside the note's assembly hash: it is a function
-of the recorded DWARF version and compilation directory and of the
-compiled unit, which the replay compiles again, so the replay gives the
-same line (tests/debug/run.sh, through `vcc-line-rows
---replay-file0`). The compile is refused, with its reason, when the
-rule is needed and the working directory contains `=` (at which `as`
-splits it), when the directory's mapped name still starts with it (`as`
-would map that name again), and when a mapped file name still starts
-with the working directory (`Build.compDirRefusal?`,
+(`CUnit.debugCompDir`; a map can make it empty, which `as` writes as it
+is): the assemble step runs with `PWD` set to the physical directory
+(GNU `as` 2.41 writes `PWD` as given, so `$cwd/.`, a symbolic link or
+`/proc/self/cwd` would escape a rule) and, when the directory maps to
+another name, with the single rule `--debug-prefix-map=<working
+directory>=<mapped directory>`, passed as one `-Xassembler` operand
+(`-Wa,` would split it at a comma; `Build.debugAsmArgs`). Under DWARF 5
+the driver also appends, after the unit note, `.file 0 "<mapped
+directory>" "<unit name>"`, which sets the line table's directory 0 and
+the compilation unit's name (`CUnit.file0Asm`). The unit name is GCC's:
+the source path as given (`<stdin>` for `-`), whatever `#line` makes the
+presumed names, under the maps, or the placeholder when the mapped name
+is one the file table cannot hold (`CUnit.debugUnitName`). There is no
+`.file 0` under DWARF 4 and older, where `as` 2.41 would make the tables
+version 5, nor for a unit without a file table; under DWARF 4 and older
+`as` names the compilation unit after the file table's first name, which
+for a unit whose first function comes from a header is the header's.
+That line is outside the note's assembly hash: it is a function of the
+record (the DWARF version, the compilation directory, the source path
+and the maps) and of the compiled unit, which the replay compiles again,
+so the replay gives the same line (tests/debug/run.sh, through
+`vcc-line-rows --replay-file0`). The compile is refused, with its
+reason, when the rule is needed and the working directory contains `=`
+(at which `as` splits it), when the directory's mapped name still starts
+with it (`as` would map that name again), and when a mapped file name
+still starts with the working directory (`Build.compDirRefusal?`,
 `Build.compDirFileRefusal?`). The maps and the compilation directory are
-recorded in the unit note and the maps in the AST record, and the replay
-compiles with the maps. One source compiled under a map of its root
-from two roots gets byte-identical debug sections naming neither root
-(the note and the AST record keep the build paths: *Paths in
-executables*). `-S` output carries the mapped names, the `.file 0` line
-and the note; `-c`'s object is reproduced from it by `PWD=<working
-directory> gcc -c -Wa,--gdwarf-N [-Wa,--debug-prefix-map=<working
-directory>=<mapped directory>] -x assembler FILE.s`.
+recorded in the unit note and in the AST record, and the replay compiles
+with the maps. The maps cover the debug sections' paths only: one source
+compiled under a map of its root from two roots gets debug sections
+whose paths name neither root, and, for a unit without internal-linkage
+functions, byte-identical sections; a `static` function's symbol is
+named after the unit's tag, which is derived from the physical source
+path (`CUnit.tagOf`), and GNU `as` copies the symbol's name into the
+debug information, so those sections still differ by root (logical tags
+are R2b's, HARDENING). The note and the AST record keep the build paths
+(*Paths in executables*). `-S` output carries the mapped names, the
+`.file 0` line and the note; `-c`'s object is reproduced from it, in the
+physical working directory of the compile (`as` takes the compilation
+directory from `PWD` only when it names the process's directory), by
+`(cd <working directory> && PWD=<working directory> gcc -c
+-Wa,--gdwarf-N [-Xassembler --debug-prefix-map=<working
+directory>=<mapped directory>] -x assembler FILE.s -o FILE.o)`, with
+`FILE.s` and `FILE.o` as paths that resolve there.
 The test tool `vcc-line-rows` (tests/lean/LineRows.lean,
 tests/lines/run.sh) writes the rows of one unit without the driver. The
 rules (`VerifiedCC/Backend/X64/Lines.lean`):
@@ -1753,7 +1769,8 @@ tag's logical inputs and no source fields: *Frozen units*):
   replay recompiles the unit, with line rows above level 0 (the printed
   assembly, whose hash the record keeps, has them; D1b3a);
 * the compilation directory (`CUnit.debugCompDir`, the mapped physical
-  working directory) at a debug level above 0, empty at level 0, from
+  working directory) at a debug level above 0 (empty when a map gives it
+  that spelling), empty at level 0, from
   which the replay gives the `.file 0` line (*Line tables*; D1b3b);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
@@ -1767,8 +1784,7 @@ tag's logical inputs and no source fields: *Frozen units*):
   always at level 0), then each map's old and new prefixes, in
   command-line order, under which the replay compiles the unit (the file
   table's names are the printed assembly's; D1b3b). A record with a
-  compilation directory or maps at level 0, or without a directory above
-  it, is refused.
+  compilation directory or maps at level 0 is refused.
 
 The check never trusts a record for soundness: it recompiles the unit
 (a source unit from its source; a frozen unit from its AST record,
@@ -2444,7 +2460,7 @@ then runs it (`execute`), or prints it for `-###`.
 |---|---|
 | compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file | the driver, for compiled C, and for every unit when several share the file (`shareDepFiles`, assembly with preprocessing among them, each writing a scratch file); shown by `-###` as `"lean-cc" "-copy" SCRATCH... FILE` |
-| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot`, and, for C compiled at a debug level above 0, `-Wa,--gdwarf-N` (`Build.debugAsmArgs`, *Line tables*) |
+| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot`, and, for C compiled at a debug level above 0, `-Wa,--gdwarf-N`, the compilation directory's rule (`-Xassembler --debug-prefix-map=...`, when a map renames it) and `PWD` set to the physical working directory (`Build.debugAsmArgs`, `Build.assembleEnv`, *Line tables*, *Prefix maps and the compilation directory*) |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |

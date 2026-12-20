@@ -502,7 +502,7 @@ units are invalid the stored unit's diagnostic is the one reported; a
 recomputed unit that differs from the stored one is checked itself
 (`FrozenIntake.checkPruned`) before the mismatch is refused.
 
-**Accepted configurations.** `compileProgram path tag prof cm hidden lvl lines p`
+**Accepted configurations.** `compileProgram path tag prof cm hidden lvl lines maps p`
 takes the tag, the semantic profile, the code model `cm`, the third
 field of `Compile.Opts`, which the driver derives from the recorded PIE
 and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
@@ -512,7 +512,9 @@ after the reviewed baseline) the optimisation level `lvl`, its fifth
 field `optLevel` (the fourth, `hiddenDefault`, is `hidden`, `false` for a
 frozen compile and its replay; the sixth, `debugLines`, is `lines`, set
 from the debug level since D1b3a, `false` for a frozen compile and its
-replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+replay; the seventh, `debugPrefixMap`, is `maps`, the
+`-fdebug-prefix-map=` maps at a debug level above 0 since D1b3b, `[]`
+for a frozen compile and its replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,

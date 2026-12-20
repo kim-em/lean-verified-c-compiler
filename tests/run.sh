@@ -2286,7 +2286,9 @@ d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].sp
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
 assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:]
+# vcc-unit-3: the fixed fields to the code model, then CPATH,
+# C_INCLUDE_PATH, the count and the counted arguments (no maps).
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:17 + int(fs[16])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
@@ -5272,7 +5274,7 @@ fs = fs[:-1]
 # (vcc-unit-8: the PIE level is field 8, the optimisation level field 9,
 # the visibility field 10, the stack-clash setting field 11, the debug
 # setting field 12, the compilation directory field 13, the count field
-# 16, then the arguments and the debug prefix maps' count; Codex round 25
+# 16, then the arguments and the count of the debug prefix maps; Codex round 25
 # on PR #206, #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b.)
 assert fs[0] == b"vcc-unit-8", fs[:1]
 import os

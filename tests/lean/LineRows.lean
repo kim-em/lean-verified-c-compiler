@@ -45,9 +45,9 @@ as on its fixtures.
 record of `lean-cc -S`'s output `FILE.s` (`UnitRecord.notesOfAsm`),
 replays it as a checked link does (`CUnit.compileRecorded`: the source
 recompiled under the recorded settings) and prints the `.file 0` line
-the driver appends after the note (`CUnit.file0Asm`, of the record's
-DWARF version and compilation directory and the replayed object's file
-table), with nothing after it but a newline, or nothing when it appends
+the driver appends after the note (`CUnit.file0Asm`, of the record: its
+DWARF version, compilation directory, source path and maps, and of the
+replayed object's file table), with nothing after it but a newline, or nothing when it appends
 none. It fails if the record cannot be read or the replay does not give
 the record's assembly. tests/debug/run.sh compares its output with
 `FILE.s`'s own `.file 0` line: the line, outside the record's hash, is
@@ -188,7 +188,7 @@ def replayFile0 (s : String) : IO UInt32 := do
   | .error e => throw (IO.userError s!"vcc-line-rows: {s}: the replay: {e}")
   | .ok (_, ob, same) =>
     unless same do throw (IO.userError s!"vcc-line-rows: {s}: the replay gives other assembly than the record's")
-    IO.print (Driver.CUnit.file0Asm r.dwarfVersion r.compDir ob.asm.files)
+    IO.print (Driver.CUnit.file0Asm r ob.asm.files)
     return 0
 
 def main (args : List String) : IO UInt32 := do

@@ -271,9 +271,9 @@ else fail "check: -g record ($(tail -2 r.log k.log))"; fi
 # its absolute path under -fdebug-prefix-map=$PWD=/m names the maps in
 # config.codegen.debugPrefixMap and the mapped compilation directory in
 # source.compDir, and checks; its maps edited away are refused by the
-# replayed assembly (the line table's file name), its compilation
-# directory edited by the object's note, and maps at level 0 as naming
-# no name.
+# replayed assembly (the line table's file name), a map added that
+# matches no name (the same assembly) and its compilation directory
+# edited by the object's note, and maps at level 0 as naming no name.
 here=$(pwd -P)
 if "$cc" -g -fdebug-prefix-map="$here=/m" -c "$here/lvs.c" -o lvm.o -fvcc-ast-record=lvm.rec > r.log 2>&1 \
    && py 'import json, sys; r = json.load(open("lvm.rec")); assert r["config"]["codegen"]["debugPrefixMap"] == [[sys.argv[1], "/m"]], r["config"]["codegen"]; assert r["source"]["compDir"] == "/m", r["source"]' "$here" \
@@ -281,6 +281,8 @@ if "$cc" -g -fdebug-prefix-map="$here=/m" -c "$here/lvs.c" -o lvm.o -fvcc-ast-re
    && "$cc" --check-ast-record=lvm.rec lvm.o > k.log 2>&1 && has "matches lvm.o" < k.log \
    && dbgrec lvm.rec lvmx.rec 'c["debugPrefixMap"] = []' \
    && ! "$cc" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && dbgrec lvm.rec lvmu.rec 'c["debugPrefixMap"] = c["debugPrefixMap"] + [["/vcc-no-such-prefix", "/x"]]' \
+   && ! "$cc" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
    && dbgrec lvm.rec lvmd.rec 'r["source"]["compDir"] = "/elsewhere"' \
    && ! "$cc" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
    && dbgrec lvs.rec lvs0m.rec 'c["debugPrefixMap"] = [["/a", "/b"]]' \

@@ -186,7 +186,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       -- The files the frontend's preprocessor read, for the dependency
       -- file (`Step.compile`; issue #540).
       let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
-      return { asm := asm ++ UnitRecord.noteAsm r ++ CUnit.file0Asm rd.dwarfVersion rd.compDir obj.asm.files, reads }
+      return { asm := asm ++ UnitRecord.noteAsm r ++ CUnit.file0Asm rd obj.asm.files, reads }
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
@@ -1225,7 +1225,9 @@ def main (args : List String) : IO UInt32 := do
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
-      let o := { o with cwd := (← IO.currentDir).toString }
+      -- The physical directory, read only where debug information names
+      -- it (so `--version` works in a removed directory).
+      let o ← if o.codegen.debugLines then pure { o with cwd := (← IO.currentDir).toString } else pure o
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
       if let some e := frozenRecordRefusal? o then IO.eprintln e; return 1
       if let some f := o.astRecord then

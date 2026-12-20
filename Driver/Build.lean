@@ -456,7 +456,8 @@ it write rows naming the `.s` file). The user's maps are never passed to
 which `as` takes from `PWD` (the assemble step sets it to the physical
 working directory, `assembleEnv`), gets the single rule
 `--debug-prefix-map=<working directory>=<CUnit.debugCompDir>` when it maps to
-another name (`compDirRule`): with `as` 2.41 neither `.file 0` alone
+another name (`compDirRule`), as the single operand of `-Xassembler`
+(`-Wa,` would split it at a comma of either directory): with `as` 2.41 neither `.file 0` alone
 (which sets `.debug_line`'s directory 0, not the compilation unit's
 `DW_AT_comp_dir`) nor a rule alone suffices without touching other names
 (docs/design/HARDENING.md, D1b3b). The rule's refusals are
@@ -464,7 +465,7 @@ another name (`compDirRule`): with `as` 2.41 neither `.file 0` alone
 def debugAsmArgs (o : Options) : Array String :=
   if o.codegen.debugLines then
     #[s!"-Wa,--gdwarf-{o.codegen.dwarfVersionOf}"] ++
-      (if compDirRule o then #[s!"-Wa,--debug-prefix-map={o.cwd}={CUnit.debugCompDir o}"] else #[])
+      (if compDirRule o then #["-Xassembler", s!"--debug-prefix-map={o.cwd}={CUnit.debugCompDir o}"] else #[])
   else #[]
 
 /-- The environment of a C unit's assemble step: at a debug level above
@@ -941,10 +942,13 @@ def depWords : Option DepSpec → List String
     (DepFile.orderTargets d.targets).toList.flatMap fun (t, q) => [if q then "-MQ" else "-MT", t]
 
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
-as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
+as the pseudo-command `lean-cc -cc1`; it is not a separate program. A
+host step's environment settings (`PWD` for a C unit's assembly at a
+debug level above 0, `assembleEnv`) come first, as shell assignments. -/
 def showStep : Step → String
   | .compile i out d => " " ++ " ".intercalate ((["lean-cc", "-cc1", i.path, "-o", out] ++ depWords d).map quoteWord)
-  | .host _ cmd args _ _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
+  | .host _ cmd args _ env => " " ++ " ".intercalate (env.toList.map (fun (k, v) => k ++ "=" ++ quoteWord v) ++
+      (cmd :: args.toList).map quoteWord)
   | .copy srcs dst _ => " " ++ " ".intercalate ((["lean-cc", "-copy"] ++ srcs.toList ++ [dst]).map quoteWord)
 
 /-- The environment of the code-model probe (`hostPieLevel`): the dependency-output

@@ -46,7 +46,7 @@ optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
 empty for the default) and the stack-clash setting (`stack-clash` under
 `-fstack-clash-protection`, or empty), the debug setting (`debugWord`:
 `g1:4`, say, or empty at level 0), the compilation directory (empty at
-level 0), then `CPATH` and `C_INCLUDE_PATH`, then the count
+level 0; above it, empty only when a map gives it that spelling), then `CPATH` and `C_INCLUDE_PATH`, then the count
 of the preprocessor arguments (a decimal) and the arguments, then the
 count of the debug prefix maps (a decimal) and each map's old and new
 prefixes, each field NUL-terminated. The hash is a mandatory
@@ -134,15 +134,17 @@ structure Record where
   /-- The debug prefix maps the unit was compiled with
   (`Codegen.debugPrefixMap`, `Compile.Opts.debugPrefixMap`), in
   command-line order: none at level 0. They decide the file names of the
-  line rows, so the replay compiles with them again (a unit replayed
-  under other maps, with code, prints another file table). -/
+  line rows, so the replay compiles with them again (a unit with code
+  replayed under maps that rewrite one of its names otherwise prints
+  another file table; maps that match none of them change no byte, which
+  is why the AST record's check also compares the maps themselves). -/
   debugMaps : List (String × String) := []
   /-- The compilation directory the unit's debug information names
-  (`Build.debugCompDir`: the physical working directory under the maps),
-  at a debug level above 0; empty at level 0. Outside the printed
-  assembly: the assembler's rule (`Build.debugAsmArgs`) and, under DWARF
-  5, the `.file 0` line after the note (`Build.file0Asm`), which the
-  replay regenerates from it. -/
+  (`CUnit.debugCompDir`: the physical working directory under the maps),
+  at a debug level above 0, where a map can make it empty; empty at
+  level 0. Outside the printed assembly: the assembler's rule
+  (`Build.debugAsmArgs`) and, under DWARF 5, the `.file 0` line after the
+  note (`CUnit.file0Asm`), which the replay regenerates from it. -/
   compDir : String := ""
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
@@ -281,6 +283,12 @@ def decodeFrozen (s : String) : Except String FrozenNote := do
     pure { tag, hash, pie, level, stackClash := scp == stackClashWord, ns, root, path }
   | _ => throw "a frozen unit record without exactly its nine NUL-terminated fields"
 
+/-- Adjacent fields as pairs: `[a, b, c, d]` is `[(a, b), (c, d)]` (a
+trailing odd field dropped; `decode` checks the count first). -/
+def pairsOf : List String → List (String × String)
+  | a :: b :: rest => (a, b) :: pairsOf rest
+  | _ => []
+
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
   let fs := s.splitOn "\x00"
@@ -317,7 +325,12 @@ def decode (s : String) : Except String Record := do
     let some m := mn.toNat?
       | throw "a unit record whose debug prefix map count is not a number"
     if ms.length != 2 * m then throw "a unit record whose debug prefix map count does not match"
-    let debugMaps := (List.range m).map fun i => (ms[2 * i]!, ms[2 * i + 1]!)
+    let debugMaps := pairsOf ms
+    -- A map's new prefix has no `=`: the flag is split at its last `=`
+    -- (`Flags.debugMapOf?`), so only such a pair is one the replay's
+    -- flags give again (`CUnit.replayDriverOptions`).
+    if debugMaps.any (·.2.contains '=') then
+      throw "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
     if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     if scp != "" && scp != stackClashWord then throw "a unit record with an unknown stack-clash field"
@@ -328,10 +341,11 @@ def decode (s : String) : Except String Record := do
     let some (debugLevel, dwarfVersion) := debugOfWord dbg
       | throw "a unit record whose debug field is not empty or g1 or g2 with a DWARF version from 2 to 5"
     -- The compilation directory and the maps exist only above level 0.
+    -- There the directory can be empty: a map can give it the empty
+    -- spelling (`-fdebug-prefix-map=/build=` compiled in `/build`), which
+    -- `as` writes as it is.
     if debugLevel == 0 && (!compDir.isEmpty || m != 0) then
       throw "a unit record with a compilation directory or debug prefix maps at debug level 0"
-    if debugLevel != 0 && compDir.isEmpty then
-      throw "a unit record without a compilation directory at a debug level above 0"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or

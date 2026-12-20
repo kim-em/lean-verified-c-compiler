@@ -3158,6 +3158,10 @@ theorem unit_records : True := by
   run_tac (expectEq ((UnitRecord.decode dbgRecord.encode).toOption.map fun r => (r.compDir, r.debugMaps, r.cppArgs))
     (some ("/src", [("/w", "/src"), ("/d/e=q", "/Z"), ("", "")], sampleRecord.cppArgs)))
   run_tac (expectEq ((CUnit.replayDriverOptions dbgRecord).codegen.debugPrefixMap) [("/w", "/src"), ("/d/e=q", "/Z"), ("", "")])
+  -- A new prefix with `=`, which no flag gives (it is split at its last
+  -- `=`), is refused.
+  run_tac (expectEq (match UnitRecord.decode { dbgRecord with debugMaps := [("/a", "b=c")] }.encode with
+    | .error e => e | .ok _ => "") "a unit record with a debug prefix map whose new prefix contains '=', which no -fdebug-prefix-map= gives")
   run_tac (expectEq (match UnitRecord.decode (dbgRecord.encode.replace "\x003\x00/w\x00" "\x002\x00/w\x00") with
     | .error e => e | .ok _ => "") "a unit record whose debug prefix map count does not match")
   -- Its last field (an empty new prefix) dropped: the count does not match.
@@ -3167,8 +3171,10 @@ theorem unit_records : True := by
     | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
   run_tac (expectEq (match UnitRecord.decode { sampleRecord with debugMaps := [("/a", "/b")] }.encode with
     | .error e => e | .ok _ => "") "a unit record with a compilation directory or debug prefix maps at debug level 0")
-  run_tac (expectEq (match UnitRecord.decode { sampleRecord with debugLevel := 1, dwarfVersion := 5 }.encode with
-    | .error e => e | .ok _ => "") "a unit record without a compilation directory at a debug level above 0")
+  -- Above level 0 the directory can be empty (a map to the empty
+  -- spelling): it round-trips.
+  run_tac (expectEq (UnitRecord.decode { dbgRecord with compDir := "" }.encode).toOption
+    (some { dbgRecord with compDir := "" }))
   -- The previous format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-8".length).toString) with
@@ -4389,6 +4395,10 @@ def withMaps (s : Driver.AstRecord.Source) (note settings opts : List (String ×
 #guard [([], [("/w", "/src")], [("/w", "/src")]), ([("/w", "/src")], [("/w", "/src")], []), ([("/w", "/src")], [("/w", "/x")], [("/w", "/src")])].all
   fun (n, c, o) => match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode (withMaps s n c o)) with
     | some (.error e) => e == "the unit's debug prefix maps are not the ones of its code-generation settings" | _ => false
+-- At level 0 the note has no compilation directory (`UnitRecord.decode`
+-- requires it), so the writer refuses one.
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with compDir := "/src" } }) with
+  | some (.error e) => e == "the unit record has a compilation directory or debug prefix maps at debug level 0" | _ => false)
 -- `.pie` at level 0 is refused too.
 #guard (match (recSource .pie 0).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
@@ -4507,8 +4517,8 @@ def identityAt (l : String) : Option String :=
 -- leaves no identity.
 def identityDbg (l v : String) : Option String :=
   (do
-    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{" ++
-      (if l.isEmpty then "" else "\"debugPrefixMap\":[],\"debugLevel\":" ++ l ++ ",") ++ (if v.isEmpty then "" else "\"dwarfVersion\":" ++ v ++ ",") ++
+    let a ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":6,\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugPrefixMap\":[]," ++
+      (if l.isEmpty then "" else "\"debugLevel\":" ++ l ++ ",") ++ (if v.isEmpty then "" else "\"dwarfVersion\":" ++ v ++ ",") ++
       "\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}")
     Driver.AstRecord.identity a : Except String String).toOption
 #guard identityDbg "1" "4" == identityDbg "2" "5" && identityDbg "2" "2" == identityDbg "2" "5" && identityDbg "0" "0" != identityDbg "2" "5"

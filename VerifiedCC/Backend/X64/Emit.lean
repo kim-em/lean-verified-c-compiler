@@ -299,7 +299,7 @@ def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignm
   else []
 
 /-- The presumed file names of a unit's positions under the debug prefix
-maps `maps` (`mapName`) that the file table can hold (`fileNameOk`, of
+maps `maps` (`Target.mapName`) that the file table can hold (`fileNameOk`, of
 the mapped name), each once, in order of first appearance in the
 functions in unit order: each function's definition's, then those of its
 position table in table order, not code order (for a function whose
@@ -308,7 +308,7 @@ def lineFiles (maps : List (String × String)) (u : Mx.Unit) : List String :=
   (dedupNames (u.funcs.flatMap fun f =>
     (f.declPos.toList.map (·.file) ++
       if f.posAligned then f.pos.flatMap fun (_, bp) => (bp.body.filterMap id ++ bp.term.toList).map (·.file)
-      else []).map (mapName maps))).filter fileNameOk
+      else []).map (Target.mapName maps))).filter fileNameOk
 
 /-- Function `fi`'s items `its` with their rows (`locate`), in a file
 table of `n` entries indexed by `idx`, each position's name under the
