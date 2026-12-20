@@ -13,13 +13,11 @@ ends (docs/C-SEMANTICS.md, *Pointers through bytes*, `c17-143`,
 `c17-144`, `c17-145`; issues #514, #633). `__builtin_memcpy` copies
 abstract bytes (`Red.memcpy`), so one byte of a pointer object holding a
 pointer's fragments, copied into an `unsigned char`, is that pointer's
-fragment, not an integer byte. A read of the fragment as an integer byte
-gives the byte of the pointer's address (its block's address plus its
-offset), while the pointee lives and after (`Mem.intByte`, `Mem.fragAddr`; C2 of #267's indeterminate-read
-fix, docs/design/CHOICE-ORACLE.md, section 9). A dead pointee with no
-address yet is given one by the read (`Mem.RevealDead`), at an address
-some placement of the memory gives it (`Mem.DeadAddr`), which it then
-keeps. In C17 the copied character keeps its value (6.2.6.1p4, 7.24.1p3,
+fragment, not an integer byte. The tests pin its integer value, while
+the pointee lives and after, to `Mem.intByte` through `Mem.fragAddr`,
+with `Mem.RevealDead` and `Mem.DeadAddr` for a dead pointee that has no
+address (C2 of #267's indeterminate-read fix,
+docs/design/CHOICE-ORACLE.md, section 9). In C17 the copied character keeps its value (6.2.6.1p4, 7.24.1p3,
 7.24.2.1p2), and on the pinned target, where a pointer value has one
 representation, an earlier read of the same byte saw the same value, so
 the comparison of the two is defined and gives 1.
@@ -55,15 +53,14 @@ times are not those of an execution).
 * `bnd_read_copied`, `bnd_read_only`, `bnd_read_other`: with `saved`
   shared after the scope exit, an environment read of it (`Mem.ReadOK`)
   gives the copied `0x34` and rejects `0x35`;
-* `snap_unplaced_any`: the known gap until C2's second PR (C2b): a
-  return's snapshot (`Mem.SnapOK`), which reveals nothing, may give a
-  shared byte holding the fragment of a pointer to an object that died
-  with no address any value;
+* `snap_unplaced_any`: the known gap until C2's second PR (C2b):
+  `Mem.SnapOK` may give a shared byte holding the fragment of a pointer
+  to an object that died with no address any value;
 * `own_bytes_dead` (`c17-144`): a character read of `p`'s own byte once
   `local` is dead gives `0x34`, and nothing else;
 * `own_unplaced_reads`, `own_unplaced_every`, `own_unplaced_stable`
   (`c17-144`, `c17-145`): the same read when the dead pointee never had
-  an address places it, at an address some placement gives it, and
+  an address records one (`Mem.RevealDead.fresh`, `Mem.DeadAddr`) and
   gives that address's byte; a later read gives the same byte;
 * `own_copy_dead` (`c17-144`, `c17-145`): a copy of `p`'s byte into
   `saved` made once `local` is dead keeps the dead fragment, and the
@@ -131,9 +128,8 @@ def lfDead : Mem := lfCopied.freeAll innerBlocks
 `local` at `0x1234`. -/
 def lfPl (b : BlockId) : Nat := if b = 0 then 0x1000 else if b = 1 then 0x1010 else if b = 3 then 0x1018 else 0x1234
 
-/-- `lfPl` is a consistent placement of the memory before the read
-(alignment, the recorded address, `Block.Fits`, disjointness), and a
-bounded one (`Mem.Bounded`: every block below `Mem.addrBound`). -/
+/-- `lfPl` is a consistent (`Mem.Consistent`) and bounded
+(`Mem.Bounded`) placement of the memory before the read. -/
 theorem lf_consistent : Mem.Consistent lfMem0 lfPl ∧ Mem.Bounded lfMem0 lfPl := by
   refine ⟨⟨?_, ?_, by simp [lfMem0]⟩, ?_⟩
   · intro b blk h
@@ -470,9 +466,8 @@ theorem lost_frag_use (fe : Bool) (a b : Ast.Expr) :
 
 After the scope exit, the program passes `&saved` to a foreign function
 (so `saved` is shared, here placed at `0x1010`). The environment's read
-of `saved` (`Mem.ReadOK`) gives the copied `0x34` and no other byte: its
-exposure of the byte's fragment reveals nothing new, and `Mem.intByte`
-gives the dead pointee's address byte. -/
+of `saved` (`Mem.ReadOK`) gives the copied `0x34` and no other byte
+(`Mem.ExposeFrags` takes `Mem.RevealDead.known`, then `Mem.intByte`). -/
 
 /-- `saved` after the copy, placed, exposed and shared, as `Mem.Share`
 leaves it when `&saved` is passed out. -/
@@ -640,9 +635,8 @@ theorem ownU_deadAddr : Mem.DeadAddr ownDeadU 2 deadU 0x1234 :=
 def ownDeadUS : Mem := ownDeadU.update 1 { savedBlk with addr := some 0x1010 }
 
 /-- **A dead block's address avoids the objects alive with it**: `x`,
-dead, was alive at the same time as `saved`, so no placement of the
-memory puts it over `saved`'s address (`Mem.DeadAddr`, through
-`Mem.Consistent`'s disjointness of blocks whose lifetimes overlap). -/
+dead, was alive at the same time as `saved`, so `Mem.DeadAddr` (through
+`Mem.Consistent`) gives it no address over `saved`'s. -/
 theorem deadAddr_avoids_live : ¬ Mem.DeadAddr ownDeadUS 2 deadU 0x1010 := by
   rintro ⟨-, -, -, pl, ⟨⟨hc1, hc2, -⟩, -⟩, hpl⟩
   have h1 := (hc1 1 _ rfl).2.2.2 0x1010 rfl
@@ -661,8 +655,8 @@ theorem ownPlaced_intBytes (a : Nat) :
     (ownPlaced a).intBytes [.frag (.blk 2 0) 0] = some [(bytesOfInt 8 a).getD 0 0] := by
   simp [Mem.intBytes, Mem.intByte, Mem.norm, Mem.fragAddr, ownPlaced_blocks2]
 
-/-- The exposures of `x`'s fragment in `ownDeadU`: each places `x`, at an
-address some placement of the memory gives it. -/
+/-- The exposures of `x`'s fragment in `ownDeadU`: each records an
+address for `x` (`Mem.RevealDead.fresh`, `Mem.DeadAddr`). -/
 theorem ownU_expose (m₁ : Mem) (he : Mem.ExposeFrags ownDeadU [.frag (.blk 2 0) 0] m₁) :
     ∃ a, Mem.DeadAddr ownDeadU 2 deadU a ∧ m₁ = ownPlaced a := by
   cases he with
@@ -677,9 +671,9 @@ theorem ownU_expose (m₁ : Mem) (he : Mem.ExposeFrags ownDeadU [.frag (.blk 2 0
     | fresh hb _ _ hv => rw [ownDeadU_blocks2] at hb; cases hb; cases he; exact ⟨_, hv, rfl⟩
 
 /-- **A pointee that had no address when it died** (`c17-144`): once `x`,
-never placed, is dead, the read of `q[0]` places it (`Mem.RevealDead.fresh`,
-at an address some placement of the memory gives it, `Mem.DeadAddr`) and
-gives the low byte of that address: at `0x1234`, `0x34`
+never placed, is dead, the read of `q[0]` records an address for it
+(`Mem.RevealDead.fresh`, `Mem.DeadAddr`) and gives the low byte of that
+address: at `0x1234`, `0x34`
 (`own_unplaced_reads`). Every result is of this form
 (`own_unplaced_every`), and, `x` now placed, a later read gives the
 same byte and changes nothing (`own_unplaced_stable`). -/

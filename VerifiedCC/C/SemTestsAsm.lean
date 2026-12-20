@@ -1512,11 +1512,8 @@ theorem revealMore_alive {m m₀ : Mem} (h : Mem.RevealMore m m₀) :
     | _ => exact ih hb
 
 /-- **An operand-free `asm` entry fixes a dead block's address too**
-(Codex rounds 3 and 4 of C2a): an entry needs every block placed (`Mem.AllPlaced`), a
-dead one included, so a contract that sees the whole memory sees one
-memory per placement, and an operand's read of a dead fragment reads the
-address that placement gives. Here `z` died with no address, and the
-precondition asks that it have none: no entry satisfies it. Were
+(`Step.asmS0`, `Mem.AllPlaced`): `z` died with no address, and the
+precondition asks that it have none, so no entry satisfies it. Were
 `AllPlaced` to ask only the live blocks, `dmem` itself would be placed
 and the block would start. -/
 theorem asm_entry_places_dead (log : List Event) (k : Cont) (a : Act) (s' : State) :

@@ -451,10 +451,9 @@ theorem ptrToInt_exists (hI : MemInv ta m f) {p : Ptr} {t : Nat} (hp : PtrTgt ta
     rw [hta] at hta'; cases hta'
     exact ⟨m', .amb hE, hI', hg, by simp [Mem.ptrAddr, hb', hal', hadd]⟩
 
-/-- The source has a `Mem.RevealDead` step for a pointer that is not
-live: for an existing dead block that died with no address, the fresh
-case, recording its target address; otherwise the known, none or other
-case, recording nothing. -/
+/-- The source has a `Mem.RevealDead` step for a pointer that fails
+`Mem.LivePtr`, keeping `MemInv` and growing the memory (`Grow`); in the
+`fresh` case the address recorded is the target's. -/
 theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m p) :
     ∃ m', Mem.RevealDead m p m' ∧ MemInv ta m' f ∧ Grow m m' := by
   cases p with

@@ -561,10 +561,8 @@ whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
 read as a pointer are an integer's (`Mem.Decode.ptrInts`,
 `Mem.Decode.fnInts`), whose decoding depends on the memory when it is
 made: on the bytes' own fragments, whose referents, for a fragment
-whose normalised pointer designates a block, must be placed (a live one
-placed, not exposed; a dead one given an address if it has none recorded)
-for the bytes to have an integer value (`RevealFrags`, `intBytes`; a
-fragment of a bare address gives its byte directly), and on the candidates for the resulting pointer (the
+whose normalised pointer designates a block, must be placed for the
+bytes to have an integer value (`RevealFrags`, `intBytes`), and on the candidates for the resulting pointer (the
 objects, or for a function pointer the functions, exposed and alive, and
 for an object pointer the ambiguity identifier it takes), or
 indeterminate: none, conservatively, so that read is made when the
@@ -3575,9 +3573,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   would pick) leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
   made only when the compound steps) and its bytes can be held
-  (`heldBytes`: an indeterminate pointer's bytes, `Mem.Decode.ptrIndet`,
-  are not, even where the load leaves the memory unchanged, so that
-  read too is made only when the compound steps). The load is `Mem.Load`,
+  (`heldBytes` rejects an indeterminate pointer's bytes,
+  `Mem.Decode.ptrIndet`, so that read too is made only when the compound steps). The load is `Mem.Load`,
   which commits no pick: a character read of an indeterminate byte
   (`Mem.LoadChar.pick`), which `Red.compoundRead` makes only when the
   compound steps, is judged here too, as the access is undefined

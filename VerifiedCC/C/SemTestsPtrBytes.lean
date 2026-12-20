@@ -216,9 +216,8 @@ theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c
   | indet _ _ hE hi => exact ⟨rfl, rfl, hE, fun ints h => by rw [hi] at h; cases h⟩
 
 /-- Reading the fragment of `&x`, for `x` live and revealed, exposes it,
-and changes nothing else, in every execution (`Mem.ExposeFrags`; a dead
-block's fragment would expose nothing, and reveal the block only if it
-has no recorded address, `fragDead`, `Mem.RevealDead`). -/
+and changes nothing else, in every execution (`Mem.ExposeFrags.fragLive`;
+a dead block's fragment takes `Mem.ExposeFrags.fragDead` instead). -/
 theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some X) (hl : X.alive = true)
     {o : Nat} (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 o) 7] m') :
     m' = M.update 0 { X with exposed := true } := by

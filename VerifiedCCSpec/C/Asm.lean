@@ -105,15 +105,11 @@ inductive AsmShare : Bool → List Val → Mem → Mem → Prop
 
 namespace Mem
 
-/-- Every block of `m`, live or dead, has an address: the placement of
-an execution, fixed (by `RevealMore`) as far as the semantics needs it
-(`Step.asmEnter`, `Step.asmUB`, `Step.asmS0`, `Step.asmS0UB`). An `asm`
-block's contract sees every block, private and dead ones included,
-through `Mem.envView`, and its
-operands' reads may resolve dead blocks' fragments, so the entry fixes
-every address, a dead block's included (`Mem.RevealDead`): one
-placement then gives one memory, and every operand read and the
-precondition see the addresses that placement gives. -/
+/-- The placement of an execution, fixed by `RevealMore` for the `asm`
+entry rules (`Step.asmEnter`, `Step.asmUB` and the others that ask
+`AllPlaced`), dead blocks included: the contract sees every block
+through `Mem.envView`, and operand reads may resolve dead blocks'
+fragments (`Mem.RevealDead`), so one placement gives one memory. -/
 def AllPlaced (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true
 

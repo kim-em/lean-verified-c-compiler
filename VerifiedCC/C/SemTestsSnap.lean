@@ -33,8 +33,8 @@ relates to the memory after the return's sharing closure
   (`snapOK_elsewhere_any`), and the snapshot is taken after the
   activation's objects die, a local shared earlier included
   (`return_after_free`), and a shared fragment of a pointer to that
-  local keeps the byte of its address (`snapOK_mL_freed_other`, the
-  indeterminate-read fix's C2);
+  local, which has a recorded address, keeps the byte of it
+  (`snapOK_mL_freed_other`, `Mem.intByte`, the indeterminate-read fix's C2);
 * the return of `&x` itself (`return_addr_step`), and that returning an
   integer changes no block, so taking the snapshot reveals no pointer's
   object (`int_return_reveals_nothing`);
@@ -463,8 +463,8 @@ def mL : Mem :=
     next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; for the fragment of the
-now dangling `&x`, the byte of `x`'s address, `0x20`, which `x` keeps
-after it dies (`Mem.intByte`, the indeterminate-read fix's C2). -/
+now dangling `&x`, the byte of `x`'s recorded address, `0x20`
+(`Mem.intByte`, `Mem.fragAddr`, the indeterminate-read fix's C2). -/
 def snapL : Snapshot := fun y => if y = 16 then some 3 else if y = 48 then some 0x20 else none
 
 /-- As `snapL`, with `0xAB`, not `x`'s address's `0x20`, for the fragment. -/
@@ -515,7 +515,7 @@ theorem mL_free_shared {b blk} (hb : (mL.free 1 xLBlk).blocks b = some blk) : bl
 return of `f` (a `void`-typed result here, the point being the scope)
 frees `x`, then takes the snapshot, which need not hold `x`'s byte,
 while it holds `g`'s, and gives the dangling fragment the byte of `x`'s
-address, which `x` keeps after it dies (`snapOK_mL_freed_other`). -/
+recorded address (`snapOK_mL_freed_other`). -/
 theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
     (ha : a.fn.type.ret.ty.nonAtomic = .void) :
     Step L E log (.ret .void (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))

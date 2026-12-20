@@ -874,9 +874,9 @@ it should meet:
   exceeds C17 too (the indeterminate-read fix's C1 removes it for a
   character read of a byte stored as `.undef` in a block whose `regLike`
   is false; it stays for a `register`-like block's byte that is still
-  `.undef`, through any member's lvalue, `c17-146`; a byte holding a dead pointer's
-  fragment reads as its address byte since C2a, and C2b covers the
-  snapshot and shared-view observations of it).
+  `.undef`, through any member's lvalue, `c17-146`; a dead pointer's
+  fragment is C2a's, `Mem.intByte`, and its snapshot and view
+  observations C2b's).
 
 The C99-only departure (`c17-127`: in C99 units, the uses that need a
 determinate value of an uninitialised `unsigned char` object in the
@@ -944,15 +944,8 @@ completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths that complete exposure
-  (`EnvPlaceFail.readExpose`, the resource failure that fires when
-  exposure has no witness, checks the response separately, before
-  exposure, with `Mem.ByteMayRead`, whose placement omits the
-  lifetime-overlap disjointness `DeadAddr` asks): `Mem.ReadOK`'s
-  agreement check after `ExposeFrags` (VerifiedCCSpec/C/Mem.lean; its
-  callers in Env.lean), whose `intByte = some` disjunct constrains a
-  resolved dead fragment's byte (`bnd_read_only`) and whose
-  `intByte = none` disjunct admits any byte for one that stays
-  unresolved, such as `.undef`,
+  (`EnvPlaceFail.readExpose` has its own check, `Mem.ByteMayRead`):
+  `Mem.ReadOK` (VerifiedCCSpec/C/Mem.lean; its callers in Env.lean),
   `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (VerifiedCCSpec/C/Asm.lean;
   the latter before `Step.asmBad` classifies a response),
   `EnvPlaceFail.readClosure` (Env.lean), and `Mem.SnapOK` at a return
@@ -971,8 +964,7 @@ completion condition of #514. C2 must
   bit-field write fills its untouched bits (unreachable today: the
   intake refuses bit-field accesses);
   C2 makes a post-death copy's byte stable, which is more defined than
-  DR 451; C2a extends `c17-145` and its row with it (a byte fixed by
-  the placement, not chosen at the first C read); C2 also covers the direct `Mem.intBytes` consumers outside
+  DR 451; C2a extends `c17-145` and its row with it; C2 also covers the direct `Mem.intBytes` consumers outside
   `Mem.Decode`'s integer cases (`Mem.BFRead`, and the non-whole pointer
   decodes `Decode.ptrInts` and `ptrIndet`; `wholePtr` takes no byte
   values), and a partly indeterminate result (`mixed`, through
@@ -998,27 +990,16 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 > σ_gcc's "unchanged" outcome lies within `C17.padding.member` and
 > `C17.padding.memberEnclosing` by definition: the sound half follows
 > from the definitions. What stays less defined than C17 is not the
-> choice but the scalar reads. A non-volatile non-character scalar
-> lvalue conversion of bytes that include such a `.undef` byte (a
-> member read through another type, or a union member that overlaps
-> the padding) steps, but gives an indeterminate
-> result (for a multi-byte integer `Mem.Decode.indet`'s `mixed`; for a
-> pointer `Decode.ptrIndet` or `Decode.fnIndet`; for a one-byte `_Bool`,
-> `.undef`), which can be copied (an assignment stores it, `encode`)
-> or discarded (6.3.2.2, `Conv.toVoid`) but not used
-> where an operation needs its value (arithmetic, a comparison, a
-> conversion, a truth test), where the model goes `wrong`; a volatile
-> load, whose event needs a determinate value (`VolAbi`), is undefined
-> (`Step.volUB`; for a complex object, `RedUB.volCplxLoad`). C17 makes the padding bytes
-> unspecified (6.2.6.1p6, p7), so it defines the value whenever the
-> representation read is a value of the load's type (one that is not,
-> such as a `_Bool` byte other than 0 or 1, is undefined in C17 too,
-> 6.2.6.1p5): those uses of the result, and the volatile load, are the
-> known less-defined case tracked by #574 and fixed by C3 (section
-> 10's note). A whole structure or union load is not among them: it
-> gives `Val.agg` with the original bytes, `.undef` padding included,
-> and a later aggregate store or ABI conversion handles the padding
-> through `PadStore` (6.2.6.1p6).
+> choice but the scalar reads: a non-volatile non-character scalar
+> lvalue conversion of bytes that include such a `.undef` byte gives an
+> indeterminate result whose value-needing uses go `wrong`, and a
+> volatile such load is undefined (sketch; the definitions are
+> normative: `Mem.Decode.indet`, `Decode.ptrIndet`, `Decode.fnIndet`,
+> `Step.volUB`, `RedUB.volCplxLoad`). C17 makes the padding bytes
+> unspecified (6.2.6.1p6, p7; 6.2.6.1p5 for a non-value
+> representation), so those are the known less-defined case tracked by
+> #574 and fixed by C3 (section 10's note). A whole structure or union
+> load is not among them (`Val.agg`, `PadStore`, 6.2.6.1p6).
 
 The direction principle makes each of these a bug to fix, not a choice
 to keep.
@@ -1112,28 +1093,18 @@ and each PR chooses its fixtures, reviewed there.
    > `indet.charRead` and padding fields are laid out so that C3's picks
    > extend them without a change of format.
 
-   > Note (2026-12-20, C2's split; sketch, the definitions it names are normative): C2 lands in two PRs. **C2a** gives a
-   > dead block's fragment the byte of its address (`Mem.fragAddr`,
-   > `Mem.intByte`) and, at every access that exposes a byte's fragments
-   > (`ExposeFrags.fragDead`) or only reveals them (`RevealFrags.fragDead`,
-   > for the non-whole pointer decodes), reveals an address for a dead
-   > block that died with none (`Mem.RevealDead`, at an address some
-   > placement of the memory gives it, `Mem.DeadAddr`;
-   > `Mem.RevealMore.dead` counts it among the refinements of the
-   > placement, and an `asm` block's entry fixes every block's,
-   > `Mem.AllPlaced`): the loads at every width, `Mem.BFRead`, a partial
-   > bit-field store's kept bits (`Mem.BFWrite`), the non-whole pointer
-   > decodes (revealing without exposing), and the boundary reads `Mem.ReadOK`,
+   > Note (2026-12-20, C2's split; sketch, the definitions it names are normative): C2 lands in two PRs. **C2a** reads a
+   > dead block's fragment through `Mem.fragAddr` (`Mem.intByte`) and
+   > reveals its address with `Mem.RevealDead` (`Mem.DeadAddr`,
+   > `Mem.RevealMore.dead`, `Mem.AllPlaced`) through
+   > `ExposeFrags.fragDead` and `RevealFrags.fragDead`, on the loads,
+   > `Mem.BFRead`, `Mem.BFWrite` and the boundary reads `Mem.ReadOK`,
    > `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`
-   > and `ToAbi.agg`'s `AbiBytes` (#555). **C2b** covers the readers
-   > that reveal nothing: `Mem.SnapOK` and the shared view
-   > (`SharedView.byte`), whose byte for a fragment of a dead block that
-   > still has no recorded address when they look stays unconstrained
-   > (the snapshot maps it to any value) or masked until then, and the
-   > aggregate argument's view (`ArgView.agg`, `byteView`, through
-   > `ptrView`), which gives a dead block's fragment no address even when
-   > one is recorded (docs/C-SEMANTICS.md, `c17-143`, `c17-144`).
-   > PR 3 merges after C2b.
+   > and `ToAbi.agg` (#555). **C2b** covers the readers that reveal
+   > nothing: `Mem.SnapOK`, `SharedView.byte`, and the aggregate
+   > argument's view (`ArgView.agg`, `byteView`) for the bytes the
+   > argument must preserve, not padding (docs/C-SEMANTICS.md,
+   > `c17-143`, `c17-144`). PR 3 merges after C2b.
 6. **The planned milestone** (section 9): placement pinning (#29, a
    statement change, done by ledger decision 49:d: `ImageStart`'s
    `Main.pins`), then the widening.

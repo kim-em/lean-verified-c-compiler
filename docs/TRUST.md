@@ -1953,8 +1953,8 @@ assumes of the other code in the process:
   #818): once the block the pointer normalises to at the use
   (`C.Mem.norm`) has died, an equality comparison, a test against null
   or for truth, a conversion to an integer, and passing or returning it
-  (a read of a byte copied from it gives the byte of its address,
-  `C.Mem.intByte`, as C17 does). A foreign object that the linked units declare and one of
+  (a read of a byte copied from it is `C.Mem.intByte`'s, docs/C-SEMANTICS.md
+  `c17-143`). A foreign object that the linked units declare and one of
   them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
   `C.InitBlock.objEnv`, under the conditions given there), so it is
   among the candidates for an address inside or one past that modelled

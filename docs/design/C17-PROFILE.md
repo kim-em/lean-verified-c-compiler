@@ -711,10 +711,9 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    holds as determinate); untouched `.fill` bits keep their identity. A
    partial write into a pointer fragment keeps the fragment's bits under
    its block's placement for a live block (and exposes it, as
-   `Mem.BFWrite` does today), and for a dead block's fragment keeps its
-   bits under the block's address, recorded or first revealed
-   (`Mem.RevealDead`, as `Mem.BFWrite` does since C2a of the
-   indeterminate-read fix): the address is resolved before deciding
+   `Mem.BFWrite` does today), and for a dead block's fragment as
+   `Mem.BFWrite` does since C2a of the indeterminate-read fix
+   (`Mem.ExposeFrags.fragDead`): the address is resolved before deciding
    which untouched bits need a fill.
 3. *Loads keep determinacy.* `Decode.indet` and `intAByte` return the
    bytes as they are, except a pointer fragment in a scalar read that is
@@ -762,10 +761,9 @@ it.
   as 0 in one place and 1 in another. A fragment `frag p i` has the bits
   of byte `i` of `p`'s address (a live block not yet placed is placed
   by the comparison, revealed without exposure; a dead block uses its
-  kept `blk.addr`, or, if it was never placed, the address the
-  comparison reveals for it, `Mem.RevealDead`, which agrees with the
-  run's placement and is recorded, so later observations reuse it, each
-  fragment's pointer offset applied), so fragments and
+  kept `blk.addr`, or, if it was never placed, the address
+  `Mem.RevealDead` records at the comparison; each fragment's pointer
+  offset applied, `Mem.fragAddr`), so fragments and
   integer bytes compare by bits; the comparison makes no scalar use of a
   dangling pointer valid. A strong compare-exchange over never-written
   padding may then fail once, a representation mismatch (not a weak
@@ -1154,32 +1152,25 @@ each:
   (oracle-readable `.indet` bits), the lift's committed valuation and a
   contract `pre` committing `.fill` bits;
 - scalar CAS operands read through #267's indeterminate-read fix first;
-- the identities of the bits of a fragment that stays unresolved (a
-  pointer into a missing block; a dead fragment resolves to its address
-  byte since C2a, rule 3 of section 5.1);
+- the identities of the bits of a fragment that stays unresolved
+  (`Mem.intByte` gives `none`; rule 3 of section 5.1);
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
   fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
   directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
   ends. C2 of #267's indeterminate-read fix gives it that value
-  (docs/design/CHOICE-ORACLE.md, section 9) before PR 4: its first PR
-  (C2a) on the character, `_Bool`, wider integer and floating loads
-  (every decode through `Mem.intBytes`, `SemTestsLostFrag.lost_frag_dead`,
-  `wide_dead`, `float_dead`, `double_dead`; a resolved `_Bool` byte of
-  0 or 1 decodes, any other fails `Decode.bool`'s check,
-  `bool_dead_invalid`) and on the boundary reads that expose a byte's
-  fragments first (`Mem.ReadOK`, which `bnd_read_only` pins,
+  (docs/design/CHOICE-ORACLE.md, section 9, lists the paths) before
+  PR 4: C2a on the loads that decode through `Mem.intBytes` and on the
+  boundary reads that run `ExposeFrags` (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `ToAbi.agg`, which runs `ExposeFrags` before `AbiBytes`), its second (C2b) on `Mem.SnapOK` and the shared
-  view (`SharedView.byte`) for a dead pointee that still has no
-  recorded address when they look, and on the aggregate argument's view
-  (`byteView`), which gives a dead block's fragment no address
+  `ToAbi.agg`; pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
+  `float_dead`, `double_dead`, `bool_dead_invalid`, `bnd_read_only`),
+  C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
   (`snap_unplaced_any` pins the snapshot gap until then; for
-  `byteView`, C2b must give the view the resolved byte for the bytes
-  the argument must preserve, not for padding that `PadStore` may
-  replace (C17 6.2.6.1p6), and keep the dead block out of its pointer
-  provenance, a projection requirement of its own). PR 4 carries C2's fixed byte forward on all of them:
+  `byteView`, only the bytes the argument must preserve, not padding
+  `PadStore` may replace, C17 6.2.6.1p6, with the dead block kept out of
+  its pointer provenance). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load (its dead fragment
   "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
@@ -1289,9 +1280,9 @@ or may not meet), blocked on the choice-oracle work and #925;
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
 `float` copied into directly), whose value a return's snapshot and the
-shared view still lose when the dead pointee has no recorded address
-when they look, and an aggregate argument's view loses for any dead
-pointee in a byte the argument must preserve, not in its padding), blocked on C2b of #267's indeterminate-read fix, whose result
+shared view still lose when the dead pointee has no recorded address,
+and an aggregate argument's view loses in a byte the argument must
+preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose result
 PR 4 keeps; within the same entry, the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
 represent a determinate pointer can lose or change that pointer's provenance,

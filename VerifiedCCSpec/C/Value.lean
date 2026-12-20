@@ -1050,10 +1050,8 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   padding byte written through a character type need not reach the
   environment. An indeterminate byte (an uninitialised member) is any
   byte: passing the value is defined (6.2.6.1p6), and what the
-  environment sees there is unspecified. The fragment of a pointer to a
-  dead object, in a member byte, is the byte of the pointer's address
-  (`ExposeFrags.fragDead` reveals the block if needed, `Mem.intByte`,
-  #555). Where C17 keeps the byte's value, that is the value it keeps: a
+  environment sees there is unspecified. A pointer fragment's byte is
+  `Mem.intByte`'s after `Mem.ExposeFrags` (#555). Where C17 keeps the byte's value, that is the value it keeps: a
   byte copied from a pointer while its pointee lived, outside any pointer
   subobject, or a byte of a pointer subobject that in C17 still
   represents a live pointer (one of its bytes overwritten by an equal

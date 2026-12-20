@@ -158,9 +158,8 @@ theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
 /-- **A fragment of a pointer into a missing block is no never-written
 byte**: its character read is `Load`'s (`.undef`), not a pick. The
 fixture's block 5 does not exist (a fragment of `.addr 0`, by contrast,
-reads as a zero byte); a pointer whose object has died reads
-as the byte of its address (`SemTestsLostFrag`, the indeterminate-read
-fix's C2). -/
+reads as a zero byte); a fragment of a pointer into a dead block is
+`SemTestsLostFrag`'s (`Mem.intByte`, the indeterminate-read fix's C2). -/
 theorem frag_read (s : Bool) : fMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 fMem .undef :=
   .char (.undef (.mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (.fragDead fNotLive (.none rfl) .nil)

@@ -7179,9 +7179,8 @@ declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
-and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below,
-which gives it its address byte), a dead pointer's fragment still read
-as `.undef`. `RedUB.picked`
+and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below),
+a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
@@ -8016,16 +8015,9 @@ on the PR.
 
 ## A dead pointer's fragment reads as its address byte (C2a of #267's indeterminate-read fix)
 
-`Mem.intByte` reads a fragment through `Mem.fragAddr`, the pointer's
-address (the recorded address of its block, alive or dead, plus its
-offset), and a read that exposes a
-byte's fragments reveals an address for a dead block that died with none
-(`Mem.RevealDead.fresh`), one some placement of the memory gives it
-(`Mem.DeadAddr`). The mutations drop the dead case of `fragAddr`, let
-`DeadAddr` take an address over an object alive with the dead block,
-drop the revealed address from the memory, and skip the reveal; a
-fifth lets `Mem.AllPlaced` ask only the live blocks, so an operand-free
-`asm` block can start with a dead block unplaced.
+The rules are `Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`,
+`Mem.DeadAddr`, `Mem.ExposeFrags` and `Mem.AllPlaced`; each mutation in
+the table weakens one of them, as its Change column says.
 Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |

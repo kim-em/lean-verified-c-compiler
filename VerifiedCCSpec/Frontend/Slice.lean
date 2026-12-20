@@ -3503,8 +3503,8 @@ Stores to ordinary scalar members write only their member's bytes
 (`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
 is determinate after that zeroing. A byte copy of a pointer's fragment
-into it keeps reading as the byte of the pointer's address once the
-pointee dies (`C.Mem.intByte`, docs/C-SEMANTICS.md, `c17-143`). A
+into it reads as `C.Mem.intByte` gives it, also after the pointee dies
+(docs/C-SEMANTICS.md, `c17-143`). A
 store of `.undef`
 bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
 from one of the list's own expressions, or a scalar store of an
