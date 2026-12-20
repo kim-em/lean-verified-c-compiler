@@ -2712,6 +2712,13 @@ theorem fnptr_slice_types :
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) 3)) .nil))) := by
   decide +kernel
 
+-- The signature's reason names what `sliceParams?` and `fnRet?` refuse:
+-- a qualified parameter, a qualified `void` result (`fnSigWhy`).
+#guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "which is qualified").length > 1
+#guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "though its function type").length == 1
+#guard ((fnSigWhy 4 (.mk (.mk .void { const := true } none) [] false true)).splitOn "a qualified 'void'").length > 1
+#guard ((fnSigWhy 4 (.mk (.mk .void {} none) [] false true)).splitOn "though its function type").length > 1
+
 /-- A conversion between two pointers to functions of the slice is
 admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a
 function pointer and `void *` is not, a refusal by type, whatever the
@@ -2778,8 +2785,11 @@ theorem fnptr_call_bounds :
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some []
 #guard ids? "int f(int); int (*g(void))(int) { return (int (*)(int))(long (*)(long))f; }" == some []
 
-/-- `&f` is checked at the pointer to the function's type (C17 6.5.3.2p3):
-at another, it is refused (`Slice.checkNode`, fn-ptr F3b-i). -/
+/-- `&f` is checked at the slice type of the pointer to the function's
+type (C17 6.5.3.2p3): at another slice type, it is refused
+(`Slice.checkNode`, fn-ptr F3b-i). `Slice.Ty` forgets pointee
+qualifiers, so a C type differing only in them passes this check; the
+frontend's typing (`WellTyped`) checks the elaborated C type. -/
 theorem fnptr_addr_type :
     (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
@@ -2811,7 +2821,7 @@ private def anyMsg? (src pat : String) : Option Bool :=
   "a second blocker" == some false
 #guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type:" == some false
-#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "volatile" == some true
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "'volatile pointer to a function type'" == some true
 #guard ids? "int (*volatile p)(int); int h(void) { return 0; }" == some ["slice.type"]
 #guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
 #guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"

@@ -657,8 +657,8 @@ check("classify (round 5): a by-value nested unprototyped member is functions at
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)), is outside the slice") == ['fn-ptr'] and
       ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to void', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ['gnu-ext'] and
       ca_('slice.conv', "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until lean-c-frontend#327") == ['fn-ptr'] and
-      ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
-      ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
+      ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
+      ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
 check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "
       "the slice's is aggregates, not fn-ptr; an unprototyped one keeps its other blockers",
       ca_("slice.type", "the global 'a' has type 'array of array of pointer to a function type', which holds a "
@@ -684,9 +684,23 @@ check("classify: a conversion between two function pointer types, one outside th
       ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
           "to a function type', between two pointers to function types, one of them a function type outside the "
           "slice, is outside the slice") == ["fn-ptr"])
-check("classify: an identity cast of a function pointer is void-ptr's, as every identity pointer cast (#808), not fn-ptr's",
-      ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer to a "
-          "function, refused as every identity pointer cast is, #808) is outside the slice") == ["void-ptr"])
+# Codex round 11 on #782, from the checker's own diagnostics: a signature
+# whose only reason is an array's shape (an unknown length) is the
+# aggregates entry's, not fn-ptr's, in a type and at a cast endpoint; with
+# an F3b-ii reason besides, fn-ptr is credited too.
+_shape_ = ("its parameter 1 has type 'pointer to array of {}', an array, or a pointer to one, of a shape outside "
+           "the slice (only arrays of slice types, of fixed, positive lengths in every dimension)")
+check("classify: a function-pointer signature refused only for an array's shape is aggregates' alone",
+      ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+          + _shape_.format("pointer to a function type")) == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int")) == ["aggregates"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to "
+              "'pointer to a function type', between two pointers to function types, one of them a function type "
+              "outside the slice (the target type: " + _shape_.format("int") + "), is outside the slice") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int") + "; and its parameter 2 has type 'pointer to struct S', which holds a pointer "
+              "to a structure or union: outside the slice until fn-ptr F3b-ii") == ["fn-ptr", "aggregates"])
 # Codex round 4 on #782, from the checker's own diagnostics: a pointer to
 # a function of the slice refused for a qualifier or an array of arrays is
 # not fn-ptr's; independent signature blockers are all credited; an

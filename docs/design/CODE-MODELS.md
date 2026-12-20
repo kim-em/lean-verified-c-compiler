@@ -1554,7 +1554,10 @@ exception or keeps the old interception rule alive.
   the library. A non-PIE consumer can take `&f` as its canonical PLT
   entry. GCC 11's `-fno-pie -no-pie` build does, while a `-fPIC
   -no-pie` consumer goes through the GOT and gets the address that
-  `dlsym` returns for `f` on the library's handle, unless the
+  `dlsym` returns for `f` on the library's handle, when the global
+  lookup and the handle lookup resolve `f` to the same definition and
+  version (a single provider of `f`; with two, the global lookup can
+  find an earlier provider's, by the lookup rules above), unless the
   executable's final link gives `f` a canonical PLT entry (another
   unit's non-PIC body reference), when its GOT slot holds that entry
   too. In the canonical case the two compare unequal
@@ -1810,7 +1813,11 @@ exception or keeps the old interception rule alive.
   link's binding of `f`, not the consumer's code model: when no unit of
   the executable gives `f` a canonical PLT entry, a `-fPIC -no-pie`
   consumer goes through the GOT and passes the address `dlsym` returns
-  for `f` on the library's handle, as in D1, and a consumer naming `f`
+  for `f` on the library's handle, as in D1, when the library is `f`'s
+  only provider (with another provider earlier in the global lookup
+  scope, the GOT holds that one's body address, a different function's,
+  and recovery must follow the symbol and version the lookup resolved,
+  not map the address to the library's own `f`), and a consumer naming `f`
   only in a static initialiser gets a loader-resolved word
   (`fa-dso-data`, §2), neither of them this case; when one does (another
   unit's non-PIC body reference to `f`), the GOT slot and the word hold
@@ -1830,7 +1837,8 @@ exception or keeps the old interception rule alive.
   the call is at a compatible type, 6.5.2.2p9). Resolving such an incoming
   canonical PLT address, owned by the executable, to the block of the
   library's own `f`, at the library's body address, is the GOT model's
-  (#859), not callback registration's: #236 is for functions the units
+  (#859), when the lookup that gave the entry resolved `f` to the
+  library's definition and version, not callback registration's: #236 is for functions the units
   neither refer to nor were given, and this `f` is the library's own.
 
 ### The PR series

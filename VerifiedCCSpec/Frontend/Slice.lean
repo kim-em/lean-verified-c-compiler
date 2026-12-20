@@ -625,17 +625,27 @@ named. -/
 def fnSigWhy : Nat → FunType → String
   | 0, _ => "outside the slice"
   | n + 1, .mk ret ps variadic prototyped =>
-    let why (what : String) (q : QualType) : Option String :=
+    -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
+    let why (what : String) (param : Bool) (q : QualType) : Option String :=
       match QualType.slice? q with
-      | some t => if t.fnSigOk then none else
+      | some t => if !t.fnSigOk then
           some s!"its {what} has type '{QualType.show q}', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii"
+        else if param && !plainQuals q.quals then
+          some s!"its {what} has type '{QualType.show q}', which is qualified: a parameter of a function type of the slice is unqualified"
+        else none
       | none =>
-        if q.ty matches .void then none
+        if q.ty matches .void then
+          if param then some s!"its {what} has type '{QualType.show q}', outside the slice"
+          else if plainQuals q.quals then none
+          else some s!"its {what} has type '{QualType.show q}', a qualified 'void', outside the slice"
         else match CType.fnTyOut q.ty, CType.heldFun? q.ty with
           | true, some g =>
             some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy n g)}"
-          | _, _ => some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
-    let ws := (why "result" ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" p)
+          | _, _ =>
+            if q.ty matches .array .. || q.ty matches .pointer ⟨.array .., _, _⟩ then
+              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of slice types, of fixed, positive lengths in every dimension)"
+            else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+    let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)
     let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
     if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ rest
     else if variadic then "it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)" ++ rest
@@ -996,7 +1006,10 @@ def checkCmpR (loc : SrcPos) (a b : Expr) (r : Result) : Result :=
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): as
 every identity pointer cast is, a pointer to a function's included
 (#808, which fn-ptr F3b-i, lifting the other conversions between
-function pointer types, leaves refused). -/
+function pointer types, leaves refused). A cast between pointers to
+functions differing only in their results' qualifiers is one: C17
+6.7.6.3p5 gives a function type the unqualified version of its declared
+result. -/
 def identityMsg (src : QualType) : String :=
   if CType.isFnPtr src.ty then
     s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice, as every identity pointer cast is (#808)"
@@ -3443,7 +3456,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice"
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice"
 
 /-- `t` with each pointer to a function type outside the slice it holds,
 through pointers and arrays (`CType.fnTyOut`), made a pointer to
@@ -3544,7 +3557,7 @@ is outside the slice (`compOk`). -/
 def compObjMsg (cs : Array Composite) (c : Nat) (what : String) (q : QualType) : String :=
   compWhy cs c
     s!"{what} has the type '{QualType.show q}' of a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c}"
-    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)"
+    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)"
 
 /-- An object of type `q`, of alignment `align`: if it is a structure or
 union, or an array of them, the structure or union is of the slice
@@ -3576,7 +3589,7 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
     if compOk cs c then ok else
       reject "slice.type" loc (compWhy cs c
         s!"pointer arithmetic on a pointer to a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c} is outside the slice"
-        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function of a type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)")
+        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)")
   | _ => ok
 
 /- A conversion to a pointer to a structure or union of a stricter

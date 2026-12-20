@@ -3,8 +3,9 @@
    (accept-env/fnptr-env.c, compiled by gcc). A pointer to a function of
    the unit passed as a parameter and as a variadic argument (6.5.2.2p7:
    no promotion changes it; also past the sixth argument, on the stack;
-   and as a seventh fixed parameter, on the stack, passed by the foreign
-   side to a function of the unit, and by the unit itself: a foreign
+   and a function pointer as a seventh fixed parameter of the unit's
+   `useven`, on the stack, passed by the foreign side's `fcall7` (its own
+   `fdec`) and by the unit itself (its own `tri`): a foreign
    function with more than six fixed INTEGER parameters is refused at the
    link, Link.LinkError.arity, until abi-match C3, when the unit's call of
    a foreign seven-parameter function with a function pointer last can be

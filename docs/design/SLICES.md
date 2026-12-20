@@ -1360,11 +1360,21 @@ and aggregate trailing arguments, and variadic definitions
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
 prototyped, non-variadic function type with plain qualifiers whose
-result is `void` or a slice type and whose parameters are unqualified
-slice types, pointers to arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a parameter's
+result is `void` or a type of `Slice.Ty`'s integer-and-pointer family
+and whose parameters are unqualified types of that family: the integer
+types other than `__int128`, and pointers of the slice, pointers to
+arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), none of them holding a pointer to
 a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's).
+`float` and `double` are not of that family, even with the floats
+slice: a function-pointer type with a floating parameter or result, at
+any nesting level, is refused (`slice.type`; `double (*p)(double) = f;`),
+though a named function may have one. A function type's result is the
+unqualified version of the declared one (C17 6.7.6.3p5), so `const int
+(*)(void)` and `int (*)(void)` are one type: assigning, passing or
+comparing one as the other needs no conversion, and a cast from one to
+the other is an identity cast.
 A call through one passes at most `Slice.maxCallArgs` (22) arguments,
 and `Bounds` caps every call's type at the same 22 INTEGER parameters
 (`Bounds.maxParams`, stack arguments since #776). Admitted:
@@ -1398,7 +1408,8 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   call through the result at a type incompatible with the function's is
   undefined, 6.5.2.2p9, as `C.CallStep` has it; an identity cast,
   `(F)p` of an `F p`, is refused as every identity pointer cast is,
-  #808);
+  #808, `(G)p` with `G` a pointer to a function returning `const int`
+  among them, the same type by 6.7.6.3p5);
   and `&f`, a pointer to the function `f` designates, the value its
   decay has (6.5.3.2p3, 6.3.2.1p4), and `&*fp`, which is `fp` (6.5.3.2p3:
   `&` and `*` cancel, so `&*z` of a null `z` is `z`; the model evaluates

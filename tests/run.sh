@@ -3590,7 +3590,7 @@ int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_p
    record has the element count and size and, after it returns, the
    number of comparisons (C17 7.22.5.2 fixes no count, but the same
    libc, in both runs, sorting this fixture's small input makes the same
-   comparisons). A comparison may call qsort again (7.22.5p2 lets it sort
+   comparisons). A comparison may call qsort again (7.22.5p3 forbids altering only the array being sorted, so it may sort
    another array): each call keeps its own comparison and count, restoring
    the caller's, and the records nest. */
 void __real_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *));

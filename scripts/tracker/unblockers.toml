@@ -492,21 +492,12 @@ alone = true
 # A conversion between two pointers to function types, defined by C17
 # (6.3.2.3p8), one of whose function types is outside the slice: that
 # type's (fn-ptr's: F3b-ii, a variadic one; the type rules add another
-# owner the quoted types name), not void-ptr's.
+# owner the quoted types name), not void-ptr's; not where the only reason
+# is an array's shape in the signature (aggregates').
 [[rule]]
 code = "slice.conv"
-match = "between two pointers to function types, one of them a function type outside the slice"
+match = "^(?!(?=.*of a shape outside the slice)(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice|which holds a pointer to a function type outside the slice))).*between two pointers to function types, one of them a function type outside the slice"
 unblocker = "fn-ptr"
-
-# An identity cast of a pointer to a function: refused as every identity
-# pointer cast is (C.Conv.castPtr defines it; the intake, Typed and the
-# lowering do not take it yet, #808), with the other pointer
-# conversions, not for its function type.
-[[rule]]
-code = "slice.conv"
-match = "refused as every identity pointer cast is, #808"
-unblocker = "void-ptr"
-alone = true
 
 # A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
 # signature): a variadic one, and one whose signature holds a type
@@ -599,12 +590,13 @@ also = true
 # Not where the function type is the slice's and something else about
 # the pointer (a qualifier, an alignment, an array of arrays) is refused
 # (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
-# unprototyped, the functions entry's (the other `also` rules still
+# unprototyped, the functions entry's, or its signature's only reason is
+# an array's shape, the aggregates entry's (the other `also` rules still
 # add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))(?!(?=.*of a shape outside the slice)(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice|which holds a pointer to a function type outside the slice)))"
 unblocker = "fn-ptr"
 also = true
 
@@ -677,11 +669,13 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
 # Not where the function type is the slice's (Slice.fnPtrTyMsg): the
-# rules below find what else is refused (an array of arrays, say).
+# rules below find what else is refused (an array of arrays, say); nor
+# where its signature's only reason is an array's shape (Slice.fnSigWhy:
+# "of a shape outside the slice"), the aggregates entry's.
 [[rule]]
 code = "slice.type"
 type = "function type"
-match = "^(?!.*though its function type is the slice's)"
+match = "^(?!.*though its function type is the slice's)(?!(?=.*of a shape outside the slice)(?!.*(until fn-ptr F3b-ii|points to a variadic function type|the function's signature holds a type outside the slice|which holds a pointer to a function type outside the slice)))"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the

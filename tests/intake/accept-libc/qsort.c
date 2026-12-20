@@ -4,10 +4,10 @@
    function, called with static comparison functions of the unit, which
    qsort calls back; once through a pointer parameter of the unit's own;
    once with a comparison that, on its first call, sorts another array
-   (C17 7.22.5p2 forbids altering the array being sorted only), so the
+   (C17 7.22.5p3 forbids altering the array being sorted only), so the
    qsort calls nest; and once with no elements, which makes no comparison
-   (7.22.5p1).
-   calls (one name per call site): qsort qsort qsort qsort qsort printf printf printf printf printf printf */
+   and leaves the array as it was (7.22.5p1), printed after it.
+   calls (one name per call site): qsort qsort qsort qsort qsort printf printf printf printf printf printf printf */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -43,6 +43,7 @@ int main(void) {
   for (i = 0; i < 8; i++) printf(" %d", v[i]);
   printf(" %d %d %d", w[0], w[1], w[2]);
   qsort(v, 0, sizeof v[0], down);
+  for (i = 0; i < 8; i++) printf(" %d", v[i]);
   printf("\n");
   return 0;
 }
