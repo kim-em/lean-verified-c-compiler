@@ -183,7 +183,9 @@ def replayFile0 (s : String) : IO UInt32 := do
   let r ← match Driver.UnitRecord.decode n with
     | .ok r => pure r
     | .error e => throw (IO.userError s!"vcc-line-rows: {s}: {e}")
-  let scratch : IO String := do return (← IO.FS.createTempDir).toString
+  -- The driver's allocator, which resolves the temporary root first: the
+  -- replay enters the recorded directory, so a relative one would be lost.
+  let scratch : IO String := Driver.mkTempDir
   match ← Driver.CUnit.compileRecorded scratch r with
   | .error e => throw (IO.userError s!"vcc-line-rows: {s}: the replay: {e}")
   | .ok (_, ob, same) =>

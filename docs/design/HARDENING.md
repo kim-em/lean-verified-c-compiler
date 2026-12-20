@@ -1681,7 +1681,11 @@ sketched:
   maps (`/old=/middle`, `/middle=/final`) GCC's line-table directory 0 is
   `/final`, because GCC also passes its maps to `as`, which maps the
   directory GCC gave it again; lean-cc's is `/middle`, the compilation
-  directory, mapped once. The compilation unit's name (`.file 0`'s) is
+  directory, mapped once. For the same reason GCC's file entry 0 (the
+  `.file 0` name) can be mapped twice where its `DW_AT_name` and file 1
+  are mapped once (`/old/a.c` gives `.file 0 "/final" "/final/a.c"` and
+  `.file 1 "/middle/a.c"`), so a consumer that attributes rows to entry 0
+  sees another name than for lean-cc, whose entry 0 is `/middle/a.c`. The compilation unit's name (`.file 0`'s) is
   GCC's: the source path as given, under the maps, or the placeholder
   when the mapped name is refused (`CUnit.debugUnitName`), not a
   presumed name, so `#line 1 ""` before any code leaves it the path (the

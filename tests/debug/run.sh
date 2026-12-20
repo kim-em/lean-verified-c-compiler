@@ -436,6 +436,11 @@ fs = d.split(b"\0")
 n = int(fs[16])
 assert fs[17 + n] == b"1", fs[17 + n:]
 fs[17 + n:-1] = [b"0"]
+# The directory without maps: the working directory, where the record
+# keeps it (a relative CPATH or C_INCLUDE_PATH makes it), else as it was
+# (absolute), so the decode accepts the record and the replay judges it.
+if fs[3] != b"/":
+    fs[13] = fs[3]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)

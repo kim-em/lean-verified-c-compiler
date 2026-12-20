@@ -1486,7 +1486,9 @@ the driver also puts `.file 0 "<mapped directory>" "<unit name>"` before
 the printed program, which sets the line table's directory 0 and the
 compilation unit's name (`CUnit.file0Asm`): before it, because with
 `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
-their directory entries. GNU `as` 2.41 drops one trailing `/` from
+their directory entries. With chained maps GCC's own directory 0 and
+file entry 0 differ from lean-cc's, which maps each name once
+(docs/design/HARDENING.md, D1b3b). GNU `as` 2.41 drops one trailing `/` from
 the directory in the line table's directory 0 and keeps it in
 `DW_AT_comp_dir` (a map to `/logical/` gives `/logical` and
 `/logical/`), for GCC's `.file 0` as for this one (tests/debug/run.sh).
