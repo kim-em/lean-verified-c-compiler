@@ -738,7 +738,7 @@ theorem lc_store_load :
     ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
   refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
-      (by simp [memArr]) rfl rfl), ?_⟩
+      (by simp [memArr]) rfl rfl) (.of_nil fun blk h => by simp [memArr] at h; subst h; rfl), ?_⟩
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
   have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
@@ -747,7 +747,8 @@ theorem lc_store_load :
     simp only [Mem.setBytes, arr] at this
     simp only [Mem.locOf]
     omega
-  refine ⟨_, .load (q := .blk 0 4) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)), ?_⟩
+  refine ⟨_, .load (q := .blk 0 4) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) hal) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_))
+    (.of_nil fun blk h => by rw [hb] at h; cases h; rfl), ?_⟩
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
   · rfl
@@ -774,7 +775,7 @@ theorem lc_init_const :
     omega
   refine ⟨.init (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arrRO) (.blk (blk := arrRO) (by simp [memRO]) rfl rfl (by decide) hal) (by simp [memRO]) rfl)
-    (s := 0) rfl, ?_⟩
+    (s := 0) rfl (.of_nil fun blk h => by simp [memRO] at h; subst h; rfl), ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
   | store hp _ hs =>

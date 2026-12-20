@@ -78,9 +78,42 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .plain => Mem.Load
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
+/-- No byte of the `n` bytes at offset `off` of block `b` of `m` is one
+of the block's volatile bytes (`Block.volatile`, `C.VolHit`): an
+ordinary access (`load`, `store`, `init`, `copy`) is undefined on a
+volatile byte, which only a volatile access (`VolInstrStep`) may touch
+(volatile part (c), c-1c-ii). The C semantics makes such an access
+undefined through a non-volatile lvalue (`RedUB.volObj`, C17 6.7.3p7
+(N1570's p6)); the lowering's obligation is that each ordinary access
+it emits touches no volatile byte (today every block has none: the
+intake refuses volatile types). -/
+def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
+  ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
+
+/-- A block with no volatile bytes has none an access hits. -/
+theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
+    (h : ∀ blk, m.blocks b = some blk → blk.volatile = []) : NoVolHit m b off n := by
+  intro blk hb ⟨_, r, hr, _⟩
+  rw [h blk hb] at hr
+  cases hr
+
+/-- No block of `m` has a volatile byte: true of every memory of a
+program the intake accepts, which refuses volatile types (volatile part
+(c): the lowering and the bridge keep it, c-1c-ii). -/
+def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.volatile = []
+
+/-- In a memory with no volatile byte, no access hits one. -/
+theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : NoVolHit m b off n :=
+  .of_nil (h b)
+
+/-- Memories with the same blocks have the same volatile bytes. -/
+theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
+  fun b blk hb => hv b blk (h ▸ hb)
+
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
-the temporaries and the memory after it. -/
+the temporaries and the memory after it. An ordinary access is
+undefined on a volatile byte (`NoVolHit`). -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -93,11 +126,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
   (`step_loadBool`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
-      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.store p e al) m ρ m'
   /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
   `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
   too. The object must be the current instance of one of the
@@ -110,7 +145,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   fault there. -/
   | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} {s : SlotId} : p.eval X ρ = some (.ptr q) →
       e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
-      InstrStep X ρ (.init p e al) m ρ m'
+      NoVolHit m b off (Cfg.chunkOf t).size → InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. An ambiguous `p` is
   committed by the offset, or for a member's address by the size of the
@@ -172,7 +207,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
-      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
