@@ -37,7 +37,7 @@ label), lays out the unit's data from its `DataItem`s, and builds both
 
 Both come from one list of `EItem`s per section, so they cannot drift
 apart; the `.text` program items add the functions' CFI directives
-(`funcItems`) and, when the unit asks for them (`Mx.Unit.lines`), their
+(`funcItems`) and, when the unit is compiled with them (`Compile.Opts.debugLines`), their
 line rows (`.loc` items, `funcLines`, with the program's file table,
 `lineFiles`: D1b2, `Backend/X64/Lines.lean`), and with those erased they
 are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
@@ -270,8 +270,8 @@ def funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assig
 
 /-! ### Line rows
 
-Milestone 11, D1b2 (`Backend/X64/Lines.lean`): when the unit asks for
-them (`Mx.Unit.lines`), each function's items get their `.loc` rows
+Milestone 11, D1b2 (`Backend/X64/Lines.lean`): when the unit is compiled
+with them (`Compile.Opts.debugLines`), each function's items get their `.loc` rows
 (`funcLines`) and the program its file table (`lineFiles`). -/
 
 /-- The positions of the directives of function `fi`'s code
@@ -531,18 +531,19 @@ def undefVis (vi : Std.HashMap String Bool) (refs : Std.HashSet String) (n : Str
   if vi[n]? == some true && refs.contains n then .hidden else .default
 
 /-- The file table the unit's rows are made from: `lineFiles` when the
-unit asks for line rows (`Mx.Unit.lines`), else none. -/
-def lineTbl (u : Mx.Unit) : List String := if u.lines then lineFiles u else []
+unit is compiled with line rows (`Compile.Opts.debugLines`), else none. -/
+def lineTbl (o : Opts) (u : Mx.Unit) : List String := if o.debugLines then lineFiles u else []
 
 /-- The items of the unit's `.text` section: its start label, then each
-function's items (`funcItems`), with their rows when the unit asks for
-them (`funcLines`, from `lineTbl`). -/
+function's items (`funcItems`), with their rows when the unit is
+compiled with them (`Compile.Opts.debugLines`; `funcLines`, from
+`lineTbl`). -/
 def textItems (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : List (Item X86Asm.x86_64) :=
   let fns := funcNames u
-  let tbl := lineTbl u
+  let tbl := lineTbl o u
   let idx := fileIndex tbl
   .kraken (.label (startLabel o .text)) :: u.funcs.zipIdx.flatMap fun (f, fi) =>
-    if u.lines then funcLines idx tbl.length o fns fi f (alloc f) (funcItems o fns fi f (alloc f))
+    if o.debugLines then funcLines idx tbl.length o fns fi f (alloc f) (funcItems o fns fi f (alloc f))
     else funcItems o fns fi f (alloc f)
 
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
@@ -584,7 +585,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
       { name := g.name.name, func := false, size := g.size })
-  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if u.lines then filesOf (lineTbl u) textItems else [] }
+  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if o.debugLines then filesOf (lineTbl o u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
     writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size)
