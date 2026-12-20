@@ -1335,7 +1335,7 @@ theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops
   case callIn => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case callInVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
 
-/-! ### A non-volatile access to a volatile object (C17 6.7.3p6)
+/-! ### A non-volatile access to a volatile object (C17 6.7.3p7 (N1570's p6))
 
 `*(int *)&v` for `volatile int v`: block 0 is `v`'s, volatile, and the
 access is through a lvalue of type `int`. -/
@@ -1635,9 +1635,16 @@ theorem volRanges_cyclic :
       (.mk (.composite 0) {} none) = [] := by decide
 
 theorem volRanges_cyclic_vol :
-    volRanges T #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
-      { name := some "v", type := vintTy, offset := 0, align := 4 }]] 4
+    volRanges T #[{ unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
+      { name := some "v", type := vintTy, offset := 0, align := 4 }] with size := 8 }] 8
       (.mk (.composite 0) {} none) = [(0, 4)] := by decide
+
+/-- `compMemo` keeps the fallback past the levels in its memo, so the
+entry that needs it reads it: a union holding itself, one level, a
+fallback `[(0, 1)]` and a default `[]`. -/
+theorem compMemo_base_kept :
+    (compMemo #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]]
+      heldComps (fun _ tab => tab 0) (fun _ => [(0, 1)]) [] 1 0 .nil).1 = [(0, 1)] := by decide
 
 /-- A structure the object does not hold is not looked at: `struct sv`
 in the table, with a volatile member of its own, is not among the

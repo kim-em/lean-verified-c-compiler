@@ -152,8 +152,9 @@ def NatMap.insert {α : Type} (m : NatMap α) (n : Nat) (a : α) : NatMap α := 
 
 /-- The value of entry `c` of the composite table `cs`, by `f` from the
 values of the entries `deps d` it needs, each computed once and kept in
-`memo` (a `NatMap`, empty at the start): work in the entries reached,
-not in the table. `base d` past
+`memo` (a `NatMap`, empty at the start) when the walk is acyclic (on a
+cyclic one an entry is computed at each level of the cycle before it is
+kept): work in the entries reached, not in the table. `base d` past
 `fuel` levels, kept in the memo too, so the entry that needs it reads it (a table whose entries held themselves by value, which no
 C program has; `cs.size + 1` levels reach every entry otherwise), and
 `dflt` for an entry outside the table. -/
@@ -234,16 +235,17 @@ def heldComps (d : Composite) : List Nat :=
 /-- The ranges, relative to its start, of each structure and union an
 object of type `t` needs: those of `compRanges`, computed once for each
 structure or union the object holds by value, at any depth (`compMemo`,
-from the entry asked for), so the cost is that of the types the object
+from the entry asked for; once each on an acyclic table), so the cost is that of the types the object
 holds, each member of each visited once, not of the unit's table. A
 structure cannot contain itself (C17 6.7.2.1p3), so `cs.size + 1` levels
 reach every entry: `compMemo` descends one level per `heldComps` edge
 and stops at an index outside the table, so running out of fuel takes a
 chain of `cs.size + 2` entries of the table, two of them the same, and
-fuel-out happens only on a cyclic table (C17 6.7.2.1p3: none in C). An
-entry past the levels of such a table has no volatile bytes (the base
-`[]`), so an object of a type no C program has is judged by the bytes
-the levels reach. -/
+fuel-out happens only on a cyclic table (C17 6.7.2.1p3: none in C). On
+such a table a visit with no fuel left writes `[]` into the memo (the
+base), which may replace the ranges an earlier visit of that entry
+computed, so an object of a type no C program has can have fewer
+volatile bytes than its members do. -/
 def volTable (T : Target) (cs : Array Composite) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
   (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1) c .nil).1
 
