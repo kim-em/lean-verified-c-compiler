@@ -1098,7 +1098,7 @@ and each PR chooses its fixtures, reviewed there.
    > `indet.charRead` and padding fields are laid out so that C3's picks
    > extend them without a change of format.
 
-   > Note (2026-12-20, C2's split): C2 lands in two PRs. **C2a** gives a
+   > Note (2026-12-20, C2's split; sketch, the definitions it names are normative): C2 lands in two PRs. **C2a** gives a
    > dead block's fragment the byte of its address (`Mem.fragAddr`,
    > `Mem.intByte`) and, at every access that exposes a byte's fragments
    > (`ExposeFrags.fragDead`) or only reveals them (`RevealFrags.fragDead`,

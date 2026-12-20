@@ -955,7 +955,7 @@ cannot be called), by the call rule
 for a compatible function type (C17 6.5.2.2p9; PR 10's fourth
 review).
 
-`__builtin_memcpy`, GCC's counterpart of `memcpy` (C17 7.24.2.1),
+*Sketch; the definitions (`Mem.intByte`, `Mem.fragAddr`, `Mem.ExposeFrags`, `Mem.RevealFrags`, `Mem.RevealDead`, `Mem.DeadAddr`) are normative, here and in the paragraphs of this section through `c17-143`'s.* `__builtin_memcpy`, GCC's counterpart of `memcpy` (C17 7.24.2.1),
 copies abstract bytes (`Red.memcpy`), so a byte it copies from a pointer
 object holding a pointer's fragments is that fragment wherever it lands
 (a pointer object can hold integer bytes instead, written by the
@@ -9808,7 +9808,7 @@ Undefined behaviour at the start, `Step.asmUB`:
   a conflict between operands' evaluations, see `asmConflictUB` (6.5p2,
   as for any operator's operands).
 
-For the start and these undefined cases, see `asmEnter`, `asmS0`,
+*Sketch; the definitions (`Step.asmEnter` and the rules named here, `Mem.AllPlaced`) are normative.* For the start and these undefined cases, see `asmEnter`, `asmS0`,
 `asmUB`, `asmS0UB`, `asmPlaceUB` and `asmS0PlaceUB` (`asm_unplaced_not_ub`,
 `asm_pre_placement`, `asm_pre_placement_enter`). `asmEnter`, `asmS0`,
 `asmUB`, `asmS0UB` and `asmVolUB` judge the block in a complete
