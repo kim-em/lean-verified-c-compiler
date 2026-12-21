@@ -177,3 +177,12 @@ file = "TrackerTheorems/Bytes/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "FNV-1a of eight zero bytes is 9be17165"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "digits"
+namespace = "TrackerTheorems.Digits"
+ast = "TrackerTheorems/Digits/Program.lean"
+file = "TrackerTheorems/Digits/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The squares below 100000 sum to 333328333350000"
+proofs = ["c_spec", "machine_spec"]
