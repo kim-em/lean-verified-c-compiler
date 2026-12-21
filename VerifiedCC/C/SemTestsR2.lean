@@ -214,12 +214,12 @@ def charPtrTy : QualType := .mk (.pointer charQT) {} none
 /-- `(int *)((char *)a + k)`. -/
 def castA (k : Nat) : Ast.Expr :=
   .mk (.conv .pointerToPointer
-    (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false) charPtrTy .rvalue default) (ex (.intConst k)) 1 false)
-      charPtrTy .rvalue default) true false) ptrTy .rvalue default
+    (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false []) charPtrTy .rvalue default) (ex (.intConst k)) 1 false)
+      charPtrTy .rvalue default) true false []) ptrTy .rvalue default
 
 def addrB : Ast.Expr := .mk (.addrOf (.mk (.var (.global "b")) intTy .lvalue default)) ptrTy .rvalue default
 
-def nullP : Ast.Expr := .mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default
+def nullP : Ast.Expr := .mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default
 
 /-- `(int *)((char *)a + k) ? &b : 0`. -/
 def condA (k : Nat) : Ast.Expr := .mk (.cond (castA k) addrB nullP) ptrTy .rvalue default
@@ -257,8 +257,8 @@ theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
     (hb : m.blocks 0 = some (blk0 (fxInts 2) 8 4 (.object true) .unit none false)) {e₂ : RExpr} {m₂ : Mem}
     (rest : RedStar (staticCtx (LCond st k) 0)
       (.op (.cond (castA k) addrB nullP) ptrTy
-        [.op (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false) charPtrTy .rvalue default)
-          (ex (.intConst k)) 1 false) charPtrTy .rvalue default) true false) ptrTy [.val (.ptr (.blk 0 k)) []]])
+        [.op (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false []) charPtrTy .rvalue default)
+          (ex (.intConst k)) 1 false) charPtrTy .rvalue default) true false []) ptrTy [.val (.ptr (.blk 0 k)) []]])
       (m.commitAdd (.blk 0 0) ((if false = true then -(k : Int) else k) * 1)) e₂ m₂) :
     RedStar (staticCtx (LCond st k) 0) (.src (condA k)) m e₂ m₂ := by
   have hres : (LCond st k).resolve 0 "a" = some 0 := by
