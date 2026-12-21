@@ -188,6 +188,51 @@ theorem order_refusals : True := by
   run_tac (expectEq (tags (run { cWit with rows := both })) [])
   trivial
 
+/-! ### Two foreign contributors ordered by one statement (P1-1) -/
+
+def dataStmt : Option (Nat × String) := some (20, " *(.data .data.*)")
+
+/-- A second foreign weak `x`, in `d.o`'s `.data` (`dFlags`: its flags). -/
+def dwObj (dFlags : Nat := 3) : InputObj :=
+  { occ := 3, name := "d.o", notes := [], secs := [nullSec, iText, { iData with flags := dFlags }], syms := [bX] }
+
+/-- `a.o b.o d.o` selected; the one statement covering the three,
+`*(.data .data.*)`, lists `a.o d.o b.o`: the map's order, not the
+command line's. -/
+def twoRows : List MapRow :=
+  [{ name := ".text", owner := "start.o", out := some ".text", addr := 0x401000, size := 0x20, stmt := textStmt },
+   { name := ".text", owner := "a.o", out := some ".text", addr := 0x401020, size := 0, stmt := textStmt },
+   { name := ".data", owner := "a.o", out := some ".data", addr := 0x403000, size := 0, stmt := dataStmt },
+   { name := ".data", owner := "d.o", out := some ".data", addr := 0x403000, size := 4, stmt := dataStmt },
+   { name := ".data", owner := "b.o", out := some ".data", addr := 0x403004, size := 4, stmt := dataStmt },
+   { name := "COMMON", owner := "a.o", out := some ".bss", addr := 0x404000, size := 4, stmt := some (30, " *(COMMON)") }]
+
+def twoWit (dFlags : Nat := 3) : InputWitness :=
+  { cWit with inputs := [aObj, bObj, sObj, dwObj dFlags], rows := twoRows, symRows := [{ row := 5, addr := 0x404000, text := "x" }] }
+
+/-- The association of a witness, when the pre-model phases pass. -/
+def assocOf (w : InputWitness) : Option (List (Nat × Nat)) :=
+  match gather cFile [aUnit] {} (focusOf [aUnit] [aRep] (canonWitness w)) [aRep] with
+  | .ok g => some g.assoc
+  | .error _ => none
+
+/-- **Two foreign contributors take the map's order** (`orderOf`): the
+covering statement's `a.o d.o b.o`, so `d.o` (occurrence 3, renumbered
+2 in the focus) is component 1 and `b.o` component 2, though `b.o` is
+first on the command line; accepted. With `d.o`'s `.data`
+`SHF_LINK_ORDER` (P22: GNU ld orders such sections by the sections they
+link to), the statement is no evidence of the input order, and the link
+is refused (`commonOrderUnknown`). -/
+theorem two_contributors_order : True := by
+  run_tac (expectEq (orderOf (focusOf [aUnit] [aRep] (canonWitness twoWit)).inputs twoRows ["a.o", "b.o", "d.o"]).toOption
+      (some ["a.o", "d.o", "b.o"]))
+  run_tac (expectEq (assocOf twoWit) (some [(0, 0), (1, 2), (2, 1)]))
+  run_tac (expectEq (tags (run twoWit)) [])
+  run_tac (expectEq (tags (run (twoWit (3 ||| SHF_LINK_ORDER)))) ["commonOrderUnknown"])
+  run_tac (expectEq (tags (run { twoWit with inputs := [aObj, { bObj with secs := [nullSec, iText, { iData with flags := 0x83 }] }, sObj, dwObj] }))
+      ["commonOrderUnknown"])
+  trivial
+
 /-- Input forms: a TLS row, a weak common, a regular row in an
 `SHF_MERGE` section, a row past its section; an undefined `STT_OBJECT`
 reference is admitted, an undefined `STT_TLS` one is not; a foreign

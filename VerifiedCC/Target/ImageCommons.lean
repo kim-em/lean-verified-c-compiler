@@ -159,6 +159,9 @@ structure UnitObj where
 def SHF_MERGE : Nat := 0x10
 def SHF_STRINGS : Nat := 0x20
 def SHF_GROUP : Nat := 0x200
+/-- `SHF_LINK_ORDER`: GNU ld orders such sections by the sections they
+link to, not by input order (the ELF gABI, *Sections*). -/
+def SHF_LINK_ORDER : Nat := 0x80
 
 /-! ## The canonical order of the occurrences -/
 
@@ -309,36 +312,53 @@ def unitIdentity (u : UnitObj) (o : InputObj) : Option String :=
 /-! ## The input order (section 3.1) -/
 
 /-- The statements of the memory map, in order of their first kept row,
-each with its kept rows' owners in order, grouped by the statement
-(its map line and text) wherever its rows sit. -/
-def statements (rows : List MapRow) : List ((Nat × String) × List String) :=
+each with its kept rows' owners and input-section names in order,
+grouped by the statement (its map line and text) wherever its rows
+sit. -/
+def statements (rows : List MapRow) : List ((Nat × String) × List (String × String)) :=
   let kept := rows.filterMap fun r => match r.out, r.stmt with
-    | some _, some st => some (st, r.owner)
+    | some _, some st => some (st, (r.owner, r.name))
     | _, _ => none
   let byKey := groupByK (·.1) kept
   (dedup (kept.map (·.1))).map fun st => (st, (byKey.getD st []).map (·.2))
+
+/-- The `(input, section name)` pairs of the inputs `xs` whose section of
+that name has `SHF_LINK_ORDER`, built once. -/
+def linkOrderSecs (xs : List InputObj) : Std.HashSet (String × String) :=
+  xs.foldl (fun h o => o.secs.foldl (fun h s =>
+    if s.flags &&& SHF_LINK_ORDER != 0 then h.insert (o.name, s.name) else h) h) {}
 
 /-- A selector's text names a sort (`SORT`, `SORT_BY_NAME`, ...). -/
 def hasSort (t : String) : Bool := 1 < (t.splitOn "SORT").length
 
 /-- **The relative order of the relevant occurrences** (their spellings
-`rel`): read from every `SORT`-free statement with a row for every one
-of them, which must list each once and agree on their order; that
-order. Else `commonOrderUnknown`. Each statement is read once. -/
-def orderOf (rows : List MapRow) (rel : List String) : Except Problem (List String) :=
+`rel`, sections from `xs`): read from every `SORT`-free statement with a
+row for every one of them, which must list each once and agree on their
+order; that order. Else `commonOrderUnknown`. A covering statement with
+a row of a relevant input's `SHF_LINK_ORDER` section is refused too:
+GNU ld orders those by the sections they link to, whatever the input
+order (P22: `*(.ordered)` listed `c.o b.o` for inputs `a.o b.o c.o`).
+Each statement is read once. -/
+def orderOf (xs : List InputObj) (rows : List MapRow) (rel : List String) : Except Problem (List String) :=
   let relSet : Std.HashSet String := Std.HashSet.ofList rel
   let relCount := (dedup rel).length
+  let lo := linkOrderSecs xs
   let readings := (statements rows).filterMap fun (st, os) =>
     if hasSort st.2 then none else
-    let listed := os.filter relSet.contains
-    if (dedup listed).length == relCount then some (st, listed) else none
+    let rs := os.filter (relSet.contains ·.1)
+    let listed := rs.map (·.1)
+    if (dedup listed).length == relCount then some (st, listed, rs.any lo.contains) else none
+  if let some (st', _, _) := readings.find? (·.2.2) then
+    .error (.commonOrderUnknown
+      s!"the statement {reprStr st'.2} has a relevant input's SHF_LINK_ORDER section, which GNU ld orders by its linked section")
+  else
   match readings with
   | [] => .error (.commonOrderUnknown
       "no input-section statement without SORT lists every relevant input (a sorted link, or one whose inputs have no common section)")
-  | (st, listed) :: rest =>
+  | (st, listed, _) :: rest =>
     if (dedup listed).length != listed.length then
       .error (.commonOrderUnknown s!"the statement {reprStr st.2} lists a relevant input twice")
-    else if rest.any (·.2 != listed) then
+    else if rest.any (·.2.1 != listed) then
       .error (.commonOrderUnknown "two input-section statements list the relevant inputs in different orders")
     else .ok listed
 
@@ -726,7 +746,7 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
   need (ownerProblems ns w)
   let uo := noteOccs w objs
   let evs := evidenceOccs ns w uo
-  let order ← (orderOf w.rows (uo.filterMap (·.map (·.name)) ++ evs.map (·.name))).mapError ([·])
+  let order ← (orderOf w.inputs w.rows (uo.filterMap (·.map (·.name)) ++ evs.map (·.name))).mapError ([·])
   need (w.inputs.flatMap (formProblemsOf ns))
   need (unitProblems w units objs)
   let assoc := associate (uo.filterMap id) evs order
@@ -1198,7 +1218,7 @@ def preStage (f : Elf.File) (units : List CompiledUnit) (w : InputWitness) (objs
   need (dynProblems f names)
   need (ownerProblems ns w)
   let fw := focus objs ns w
-  let _ ← (orderOf fw.rows (fw.inputs.map (·.name))).mapError ([·])
+  let _ ← (orderOf fw.inputs fw.rows (fw.inputs.map (·.name))).mapError ([·])
   need (w.inputs.flatMap (formProblemsOf ns))
 
 /-- **The linked-image check of a link with commons** (see the module
@@ -1416,7 +1436,7 @@ structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : In
   owners : ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
   forms : w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = []
   unitInputs : unitProblems w units objs = []
-  order : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+  order : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order
   assigns : assignProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
 
@@ -1427,7 +1447,7 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
     {objs : List UnitObj} {g : Gathered} (hd : (w.inputs.map (·.occ)).Nodup)
     (h : gather f units fnNames w objs = .ok g) :
     dynProblems f (ourCommonNames units) = [] ∧ WitnessValid units objs w ∧
-      g.names = ourCommonNames units ∧ ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+      g.names = ourCommonNames units ∧ ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
         (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
       g.assoc = associate ((noteOccs w objs).filterMap id)
         (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order := by
@@ -1770,7 +1790,7 @@ winner, `provider` (the model's provider is the row the witness selects
 by `InputDefId`) and `sized` (that row's `st_size` is positive). -/
 structure CommonEvidence (units : List CompiledUnit) (objs : List UnitObj) (f : Elf.File) (R : RawImage)
     (w : InputWitness) (g : Gathered) (L : Linked) : Prop where
-  assoc : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+  assoc : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
     g.assoc = associate ((noteOccs w objs).filterMap id)
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order
@@ -2035,7 +2055,7 @@ theorem need_eq_ok {ps : List Problem} (h : need ps = .ok ()) : ps = [] := by
 theorem preStage_ok_iff {f : Elf.File} {units : List CompiledUnit} {w : InputWitness} {objs : List UnitObj} :
     preStage f units w objs = .ok () ↔
       dynProblems f (ourCommonNames units) = [] ∧ ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = [] ∧
-      (∃ o, orderOf (focusOf units objs w).rows ((focusOf units objs w).inputs.map (·.name)) = .ok o) ∧
+      (∃ o, orderOf (focusOf units objs w).inputs (focusOf units objs w).rows ((focusOf units objs w).inputs.map (·.name)) = .ok o) ∧
       w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = [] := by
   constructor
   · intro h
