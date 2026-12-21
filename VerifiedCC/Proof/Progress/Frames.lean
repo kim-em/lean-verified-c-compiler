@@ -31,10 +31,33 @@ theorem Keep.sizeKeep {m m' : Mem} (h : Keep m m') : SizeKeep m m' := fun b blk 
   obtain ⟨blk', h1, h2, -⟩ := h b blk hb; exact ⟨blk', h1, h2⟩
 
 theorem ActOK.sk {a : Act} {m m' : Mem} (h : ActOK L a m) (hk : SizeKeep m m') : ActOK L a m' := by
-  refine ⟨h.sizes, fun x b hx => ?_, h.defn, h.inj, h.resDest⟩
-  obtain ⟨lv, blk, hlv, hb, hs⟩ := h.bound x b hx
-  obtain ⟨blk', hb', hs'⟩ := hk b blk hb
-  exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩
+  refine ⟨h.sizes, fun x b hx => ?_, h.defn, h.inj, h.resDest, fun b hb => ?_, h.vaLocal⟩
+  · obtain ⟨lv, blk, hlv, hb, hs⟩ := h.bound x b hx
+    obtain ⟨blk', hb', hs'⟩ := hk b blk hb
+    exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩
+  · obtain ⟨blk, hblk⟩ := h.vaLive b hb
+    obtain ⟨blk', hb', -⟩ := hk b blk hblk
+    exact ⟨blk', hb'⟩
+
+/-- Binding locals (`AllocFacts`) keeps the variadic areas blocks of the
+memory, and bound to no local: the new locals' blocks are fresh. -/
+theorem ActOK.va_af {a a₁ : Act} {m m₁ : Mem} {xs : List String} {bs : List BlockId} (h : ActOK L a m)
+    (hw : MInv m) (af : AllocFacts L a m xs a₁ m₁ bs) :
+    (∀ b ∈ vaBlocks a₁, ∃ blk, m₁.blocks b = some blk) ∧ (∀ x b, a₁.locals x = some b → b ∉ vaBlocks a₁) := by
+  have hv : vaBlocks a₁ = vaBlocks a := by unfold vaBlocks; rw [af.va]
+  refine ⟨fun b hb => ?_, fun x b hx hb => ?_⟩
+  · rw [hv] at hb
+    obtain ⟨blk, hblk⟩ := h.vaLive b hb
+    obtain ⟨blk', hb', -⟩ := af.keep b blk hblk
+    exact ⟨blk', hb'⟩
+  · rw [hv] at hb
+    by_cases hxs : x ∈ xs
+    · obtain ⟨b', hb', he⟩ := af.bound x hxs
+      rw [hx] at he; cases he
+      obtain ⟨blk, hblk⟩ := h.vaLive b hb
+      have h₁ := hw.lt_next hblk
+      exact absurd (af.fresh _ hb') (Nat.not_le.2 h₁)
+    · rw [af.other x hxs] at hx; exact h.vaLocal x b hx hb
 
 /-- The blocks an activation binds are below the next block. -/
 theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :

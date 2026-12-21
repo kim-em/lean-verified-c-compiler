@@ -311,6 +311,7 @@ def stySl : Frontend.Slice.Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
   | .void => .ptr
+  | .fn _ _ => .ptr
   | .arr _ _ => .ptr
   -- Only a pointer's target or an array's element (#869), never a value's.
   | .flt _ => .ptr

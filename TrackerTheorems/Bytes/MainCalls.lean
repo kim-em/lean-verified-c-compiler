@@ -73,7 +73,7 @@ theorem reach_phReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W
   have hLp := hL.ph
   haveI := hLp.hex.pre
   have hP₀ : P log := by simpa using hP [] ⟨[], hex8 v, [], rfl, .nil, .inl rfl⟩
-  refine reach_ready1_internal notAsm_discard hfa (ph_callsInternal hLp hi.pb)
+  refine reach_ready1_internal notAsm_discard (ph_callsInternal hLp hi.pb)
     ⟨_, ph_callStep hLp rfl hi.ok hi.pb he hv hfa⟩ hP₀ fun st hs => ?_
   rw [ph_callStep_inv hLp hi.pb hv hs]
   refine ph_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ a' hw hfn hk₂ hok₂ hext₂ => ?_
@@ -84,7 +84,7 @@ theorem reach_phReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W
 theorem reach_pcReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W c)
     (hi : MInv L E u bp bc bh bf N b x k M) {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
     {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int} {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w)
-    {fpa : Footprint} (hfa : Reads fpa) (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
+    {fpa : Footprint} (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bp bc bh bf N b x k M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
@@ -98,7 +98,7 @@ theorem reach_pcReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hH.contract hH.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he
+  refine reach_putchar hW hH.contract hH.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he
     (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
   · intro sp
     rw [← hch]
@@ -152,8 +152,8 @@ theorem reach_sep (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W c)
       (if k = 7 then 10 else 32) :=
     ⟨⟨_, pv_eq7 hT hi.ck ls, rfl⟩, by by_cases h : k = 7 <;> simp [h] <;> rfl, ⟨.int, rfl⟩⟩
   refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hL.ph.hex.resolvePc) hok _ .src) hP₀ ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  exact reach_pcReady hL hW hi rfl (sep_arg k) hfa hP hk
+  rintro _ ⟨fpa, -, rfl⟩
+  exact reach_pcReady hL hW hi rfl (sep_arg k) hP hk
 end
 
 end TrackerTheorems.Bytes

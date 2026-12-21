@@ -1072,6 +1072,71 @@ theorem profile_macros : True := by
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
   trivial
 
+/-- A `-D` of `_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, joined or
+separate, in either order and whatever the values, a later `-U`
+included, is refused (`fortifyArg?`), conservatively: with both positive,
+glibc's `<features.h>` fortifies the library calls, whose checks abort
+some calls C17 defines (docs/C-SEMANTICS.md, `c17-1137-1`). Either
+alone is not. -/
+theorem fortify_refused : True := by
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D", "_FORTIFY_SOURCE", "-D", "__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=0", "-D__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-U__OPTIMIZE__", "x.c"]) (some true)
+  run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
+  -- The names match exactly: an adjacent name of either is not the pair.
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE_EXTRA=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURCE=2", "-D__OPTIMIZE_SIZE__=1", "x.c"]) (some false)
+  run_tac expectEq (macroRefused ["-D_FORTIFY_SOURC=2", "-D__OPTIMIZE__=1", "x.c"]) (some false)
+  -- A malformed `-U` keeps its own diagnostic with the pair present.
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO/*", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "unterminated comment").length == 2
+    | .ok _ => false) (some true)
+  -- So does a `-U` with an invalid universal character name (`badUcn`).
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO \\u0041", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "a universal character name no identifier may hold").length == 2
+    | .ok _ => false) (some true)
+  trivial
+
+/-- The replay of a unit record (`CUnit.compileRecorded`) skips the
+intake's #984 check (`frontendSliceFull`'s `fresh`), soundly: a record
+the replay finds current (its hash, of the printed assembly, matching)
+recompiles to the assembly its object was emitted with, and when the
+source defines `_edata` that assembly is one the compile's object gate
+(`CUnit.ldAssignedSymbol`, #984) refuses, so lean-cc has emitted no
+object carrying such a record since that gate (an object from an
+earlier lean-cc can; a checked link of it is the linked-image check's);
+one whose hash does not match is refused as stale (`staleMessage`). A
+fresh compile of the source is refused by the intake. -/
+def replayLdAssigned : IO (List Bool) := do
+  let d ← scratchDir "replay-ld"
+  try
+    let path := d ++ "/e.c"
+    IO.FS.writeFile path "int _edata = 5;\nint main(void) { return _edata != 5; }\n"
+    let some o := ok [path] | return [false]
+    let fresh := match ← frontendSlice (frontendOptions o).toOption.get! path (IO.getEnv ·) with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    let r ← CUnit.recordOf path o .O0 "e" ""
+    let .ok (_, ob, stale) ← CUnit.compileRecorded mkTempDir r | return [fresh, false]
+    let r' := { r with hash := UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) }
+    let .ok (_, ob', same) ← CUnit.compileRecorded mkTempDir r' | return [fresh, false]
+    let gated := match CUnit.ldAssignedGate path ob' with
+      | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+      | .ok _ => false
+    return [fresh, !stale, same, CUnit.ldAssignedSymbol ob' == some "_edata", gated]
+  finally
+    IO.FS.removeDirAll d
+
+theorem replay_ld_assigned : True := by
+  run_tac do expectEq (← replayLdAssigned) [true, true, true, true, true]
+  trivial
+
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
 `__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
 `-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four
@@ -3970,6 +4035,16 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
     compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  -- Another unit's prototype against an external old-style definition
+  -- (C17 6.7.6.3p15): compatible only with the promoted parameter types
+  -- (`Linked.WF.knrProto`). `char` comes in as `int`, `float` as
+  -- `double`, `char *` as itself.
+  run_tac expectEq (wfLinks? [knrAtomic1 "char", "int f(c) char c; { return c; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(c) char c; { return c; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "float", "int f(x) float x; { return x > 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "double", "int f(x) float x; { return x > 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(char *); int main(void) { return f(0); }",
+    "int f(p) char *p; { return p != 0; }"]) (some (true, true))
   -- GCC's `packed` on a union of one layout either way: compatible.
   run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
@@ -4585,6 +4660,24 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The references of the static initialiser of `sym` in `src`: its typed
+initialiser's (`exprRefs` of its scalars) and the ones GCC emits
+(`Driver.emittedObjRefs`). -/
+def initRefPair (src sym : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (p.globals.find? (·.symbol == sym)).map fun g =>
+      (((g.init.map (·.typed)).map fun t => (VerifiedCC.C.staticScalars t).flatMap VerifiedCC.C.exprRefs).getD [],
+        emittedObjRefs g)
+  | .error _ => none
+
+/-- The #922 cases below keep a name in the typed initialiser alone
+(`a ? 0 : (int *)0`): the input the check needs. `(int *)(0 && a)` keeps
+none, so it is no substitute, and no form without a `?` keeps one. -/
+theorem typed_only_refs : True := by
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "p") (some (["a"], []))
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = (int *)(0 && a);") "p") (some ([], []))
+  trivial
+
 def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
 
 /-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
@@ -4647,6 +4740,7 @@ theorem visibility_pruned_ref : True := by
   -- #922: a removed object's typed-only reference is no reference of
   -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
   -- with no reference to `a`, nor a body for `f`.
+  -- (`typed_only_refs` pins that these keep a typed-only reference.)
   run_tac do expectEq (← hiddenHeaderIntake
     ("__attribute__((visibility(\"hidden\"))) " ++ declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
@@ -5055,7 +5149,7 @@ def timingOutcomes : IO Bool := do
           simp at this }
   let badAlign : VerifiedCC.Compile.Opt.Pass :=
     { name := "badAlign", prep := fun g => { unit := g }, needsSsa := false, levels := [.O1]
-      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, volatile := [], type := slotTy 4 }] }
+      run := fun _ f => .changed { f with slots := f.slots ++ [{ id := 998, size := 4, align := 3, type := slotTy 4 }] }
         fun e => by
           have := congrArg (fun f : VerifiedCC.IR.Cfg.Func => f.slots.length) e
           simp at this }
@@ -6280,4 +6374,99 @@ theorem unchecked_owners : True := by
     [[true, false, true, true, true, true, false], [true, false, true, true, true, true, false]])
   trivial
 
+/-- The verdict of `CheckImage.uncheckedVerdict` on the units `here` and
+one record `r` with owners `owners`, replayed by `replay`: whether it
+refuses, and whether its refusal contains `sub`. -/
+def verdictOf (here : List CompiledUnit) (owners : List (Option Bool)) (replay : String → IO CheckImage.UncheckedReplay)
+    (sub : String := "") : IO (Bool × Bool) := do
+  let v ← CheckImage.uncheckedVerdict "a.out" lazyWhy here [("r", owners, none)] replay
+  return (v.isSome, v.any fun m => (m.splitOn sub).length > 1)
+
+/-- **The out-of-scope verdict's dispatch** (settled items 22, 23 and 25;
+#1115's sixth review, P2-7 and P3-10), with injected replays: the units
+compiled in the invocation and those that replay are judged together (a
+common in either refuses); a replay that throws is a failed one, judged
+by the record's owners (a common row refuses, saying why; none, the
+note), as one that fails is. -/
+theorem unchecked_verdict : True := by
+  run_tac do
+    let ok (u : CompiledUnit) : String → IO CheckImage.UncheckedReplay := fun _ => pure (.unit u)
+    let throws : String → IO CheckImage.UncheckedReplay := fun _ => throw (IO.userError "no scratch directory")
+    let fails : String → IO CheckImage.UncheckedReplay := fun _ => pure (.failed "f.c" "it does not compile")
+    expectEq (← verdictOf [keeper, commonOnly] [some false] (ok plain)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok commonFn)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok plain)) (false, false)
+    expectEq (← verdictOf [keeper] [some true] throws "its replay failed: no scratch directory") (true, true)
+    expectEq (← verdictOf [keeper] [some false] throws) (false, false)
+    expectEq (← verdictOf [keeper] [] throws) (true, false)
+    expectEq (← verdictOf [keeper] [some true] fails "commonUnchecked") (true, true)
+    expectEq (← verdictOf [keeper] [some false] fails) (false, false)
+  trivial
+
 end CommonDriver
+
+/-! #1171: the function-address refusals (`Driver.FnAddr`), on their own:
+which addresses each finds, so that a weakened scan fails here (the
+mutations `drv-fnaddr-*`), not only in tests/run.sh's end-to-end runs. -/
+
+/-- The unit `src`, elaborated. -/
+def fnAddrUnit (src : String) : Option LeanCFrontend.Ast.Program :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some p
+  | .error _ => none
+
+/-- A found address as its symbol and line. -/
+def fnAddrAt : Option (String × LeanCFrontend.SrcPos) → Option (String × Nat)
+  | some (s, p) => some (s, p.line)
+  | none => none
+
+/-- The refusal `r` is one with the code `code` (`[driver.CODE]`), naming
+the function `sym`, at line `line` of `test.c`. -/
+def fnAddrRefusalIs (r : Option String) (code sym : String) (line : Nat) : Bool :=
+  let has (m n : String) : Bool := (m.splitOn n).length > 1
+  match r with
+  | some m => has m s!"[driver.{code}]" && has m s!"'{sym}'" && has m s!"lean-cc: test.c:{line}:"
+  | none => false
+
+/-- The scans find a function designator wherever it is converted to an
+address (C17 6.3.2.1p4), except as the plain callee of a direct call,
+which lowering emits as a direct call: in a call's argument, at the
+designator's line; in an automatic object's initialiser, at the
+designator's line; and in a defined global's initialiser, at the
+object's line. `firstDeclaredAddr` finds a function the unit only
+declares, `firstExternalAddr` any with external linkage, and neither a
+`static` one. A PIC compile refuses any such address, and a non-PIE
+compile one of a declared-only function; with neither, nothing is
+refused. A link into a non-PIE executable refuses a declared-only
+address unless a unit of the link defines the function with external
+linkage (a `static` definition of the name is another function, C17
+6.2.2p2-3); a shared object's units refuse any such address. -/
+theorem fn_addr_scans : True := by
+  run_tac do
+    let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
+    let some arg := fnAddrUnit "int g(void);\nint apply(int (*h)(void));\nint f(void) { return g() + apply(\n  g); }" | throwError "arg"
+    let some decl := fnAddrUnit "int g(void);\nint (*p)(void) =\n  g;" | throwError "decl"
+    let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
+    let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
+    let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
+    let some mixed := fnAddrUnit "int g(void) { return 0; }\nint k(void);\nint (*p)(void) =\n  g;\nint (*q)(void) =\n  k;" | throwError "mixed"
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr decl), fnAddrAt (FnAddr.firstExternalAddr decl)) (some ("g", 2), some ("g", 2))
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr stat), fnAddrAt (FnAddr.firstExternalAddr stat)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr defn), fnAddrAt (FnAddr.firstExternalAddr defn)) (none, some ("g", 4))
+    expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome,
+      (FnAddr.linkNoPieRefusal [decl, statDef]).isSome) (true, false, true)
+    expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
+    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
+    expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
+    -- The first address of a declared-only function, after a defined one's.
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
+    -- A later unit's address is found too.
+    expectEq ((FnAddr.linkNoPieRefusal [statDef, decl]).isSome, (FnAddr.sharedRefusal [stat, defn]).isSome) (true, true)
+    -- Each refusal's code, function and line.
+    expectEq (fnAddrRefusalIs (FnAddr.picRefusal true defn) "fn-addr-pic" "g" 4,
+      fnAddrRefusalIs (FnAddr.noPieRefusal true decl) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true, true)
+  trivial

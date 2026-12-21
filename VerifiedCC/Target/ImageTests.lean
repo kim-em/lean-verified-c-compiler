@@ -1424,6 +1424,19 @@ theorem iface_tail_rendered : True := by
   run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) tailFreeX)) tailRenderedX
   trivial
 
+/-- **The same-label exception while the refusal is assembled**
+(`tailBad`'s guard that a label with a sized entry is judged by its
+ranges, not by the size-free placement rule): `x` before the tail has
+both a valid sized row `("x", 16, 8)` and an alignment row `("x", 4)`,
+and `y`, whose source extent `[0x2010, 0x2014)` starts in the tail,
+fails on its own. The refusal names `y` only. -/
+theorem iface_tail_sized_label_unnamed : True := by
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) [.declsFit ["y"] [] []]
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) "y") true
+  trivial
+
 /-- The zero-size case agrees with the decision. -/
 theorem iface_tail_zero_size : Open.declsFit (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)]) = true := by
   decide +kernel

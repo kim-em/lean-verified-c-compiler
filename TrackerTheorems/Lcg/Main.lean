@@ -35,19 +35,19 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
   M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
-    (volRanges L.target (L.comps u) n (mLV x).type) (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_sum (M : Mem) :
-    lAlloc L u "sum" 8 M = M.alloc 8 8 (L.declTy u (mLV "sum").type) [] (.object true) .unit
+    lAlloc L u "sum" 8 M = M.alloc 8 8 (L.declTy u (mLV "sum").type) (.object true) .unit
       (regLikeIn mainBody (mLV "sum")) := by
   simp only [lAlloc, mLV_sum]; rw [hT]; rfl
 
 theorem lAlloc_i (M : Mem) :
-    lAlloc L u "i" 4 M = M.alloc 4 4 (L.declTy u (mLV "i").type) [] (.object true) .unit
+    lAlloc L u "i" 4 M = M.alloc 4 4 (L.declTy u (mLV "i").type) (.object true) .unit
       (regLikeIn mainBody (mLV "i")) := by
   simp only [lAlloc, mLV_i]; rw [hT]; rfl
 
@@ -135,12 +135,12 @@ theorem main_spec : MainSpecOK := by
   have hcellS : CellAt (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1 m₀.next 8 8 := by
     rw [lAlloc_i hT]
     obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "sum" 8 m₀).1 m₀.next 8 8 := by
-      rw [lAlloc_sum hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+      rw [lAlloc_sum hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     exact ⟨blk, by rw [alloc_blocks_ne (by simp [Mem.alloc]), hblk], hrest⟩
   have hcellI : CellAt (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1 (m₀.next + 1) 4 4 := by
     rw [lAlloc_i hT]
     have : (lAlloc L u "sum" 8 m₀).1.next = m₀.next + 1 := by simp [Mem.alloc]
-    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1.blocks c = m₀.blocks c := by
     intro c hc
     rw [lAlloc_i hT, alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_sum hT, alloc_blocks_ne (by bomega)]
@@ -228,8 +228,8 @@ theorem main_spec : MainSpecOK := by
   -- `putchar('\n');`
   refine only_exprS.reach hPb ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hLp.resolvePc) (v := 10) rfl _ .src) hPb ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_pcReady hLp hW hi₂ rfl charArg_nl hfa (pre_seg hP h₂ hw₁₂ hl₂) fun evs₃ M₃ hw₃ hi₃ => ?_
+  rintro _ ⟨fpa, -, rfl⟩
+  refine reach_pcReady hLp hW hi₂ rfl charArg_nl (pre_seg hP h₂ hw₁₂ hl₂) fun evs₃ M₃ hw₃ hi₃ => ?_
   have hw₁₃ : Writes (firstLine ++ decimal (value x₇) ++ ['\n']) (evs₁ ++ evs₂ ++ evs₃) := hw₁₂.append hw₃
   have hl₃ : log₀ ++ evs₁ ++ evs₂ ++ evs₃ = log₀ ++ (evs₁ ++ evs₂ ++ evs₃) := by simp only [List.append_assoc]
   have hPc := pre_nil hP h₃ hw₁₃ hl₃
@@ -259,8 +259,8 @@ theorem main_spec : MainSpecOK := by
   -- `putchar('\n');`
   refine only_exprS.reach hPd ?_
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_global_m hLp.resolvePc) (v := 10) rfl _ .src) hPd ?_
-  rintro _ ⟨fpa'', hfa'', rfl⟩
-  refine reach_pcReady hLp hW hi₇ rfl charArg_nl hfa'' (pre_seg hP h₄ hw₁₄ hl₄) fun evs₅ M₈ hw₅ hi₈ => ?_
+  rintro _ ⟨fpa'', -, rfl⟩
+  refine reach_pcReady hLp hW hi₇ rfl charArg_nl (pre_seg hP h₄ hw₁₄ hl₄) fun evs₅ M₈ hw₅ hi₈ => ?_
   have hw : Writes output (evs₁ ++ evs₂ ++ evs₃ ++ evs₄ ++ evs₅) := by
     rw [hout]; have := hw₁₄.append hw₅; simpa only [List.append_assoc] using this
   have hPe := hP _ (WritesPre.done hw)

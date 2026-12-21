@@ -21,8 +21,8 @@ piece:
 * extent: a provider of size 8 with only 4 bytes left in its piece is
   refused for a 4-byte need (`extent_short`), and the 8-byte control fits
   (`extent_ok`); the need larger than the input definition's own size is
-  refused (`size_short`); an unsized input definition fits no storage need
-  (`unsized`), an explicitly sized one does (`sized`);
+  refused (`size_short`); an unsized input definition fits no positive
+  storage need (`unsized`), an explicitly sized one does (`sized`);
 * alignment: a 4-byte provider at an odd address is refused
   (`align_odd`), and the aligned control fits (`align_ok`);
 * writability: `.rodata` fits a read-only need (`rodata_ro`) and not a

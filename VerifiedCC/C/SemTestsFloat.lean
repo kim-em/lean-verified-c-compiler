@@ -915,9 +915,9 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double)
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted (.ofBits x) (IEEEFloat.F32.ofBits r) ∧
-      (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).2 0) (.f32 r)
-        (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type) .unit false).2 0 m₁ := by
+      (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).1.Initialise (.flt .f32) al
+        (.blk (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0) (.f32 r)
+        (m.alloc 4 q.var.align (L.declTy a.unit q.var.type) (.object true) .unit false).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
     simp only [hv, hi, entryVal] at hin
@@ -1029,7 +1029,7 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
     (hcl : m₁.ExposeClosure vs m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym abis 0))
-      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
+      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb ha hkd hx hr hva hpre hta hl hcl
 
 /-- `Step.retOutUB` makes a return to the environment undefined when the
@@ -1140,7 +1140,7 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) [.f64 x] h t knr)
     (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [.f64 x] m₂.sharedView) (hcl : m.ExposeClosure [.f64 x] m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym [.sse 64 x] 0))
-      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) := by
+      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) := by
   refine .external hp hv hnc hn hb ha hkd hx (by rw [hr, hT]; decide)
     (by rw [hargs]; rintro ⟨_, h, _, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre ?_ rfl hcl
   rw [hargs]
@@ -1162,11 +1162,11 @@ theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 exactly the returned bits (`Step.extRet`). -/
 theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {f args hist rt e c k a stk m ops m₁ fp e'} (x : BitVec 64)
-    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.sse 64 x)) ops))
+    (hal : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.sse 64 x)) ops))
     (hops : m.EnvOps (E.area log) ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') (hbr : ¬ RetBreach log m₁) :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
-      (.expr e' c k a stk m₁) := by
+      (.expr e' c k a stk m₁.popView) := by
   refine .extRet hal hops ?_ hp hbr
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))

@@ -163,7 +163,7 @@ theorem hexPreN_prefix (n v : Nat) {j k : Nat} (h : j ≤ k) : ∃ rest, hexPreN
 bytes, passing the decay's check for `const char[17]`, with no volatile
 bytes, byte `d < 16` the code of `hexDigit d`. -/
 def hxTable (bh : BlockId) (m : Mem) : Prop :=
-  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ blk.volatile = [] ∧
+  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
     ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat)
 
 theorem hxTable.of_blocks {bh : BlockId} {m m' : Mem} (h : hxTable bh m) (he : m'.blocks bh = m.blocks bh) :
@@ -189,13 +189,13 @@ theorem hxBytes_digit : ∀ d, d < 16 →
 `hxBytes`**, is a table (`hxTable`); the bytes alone do not make one (a
 dead block may still hold them). -/
 theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = some blk) (ha : blk.alive = true)
-    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : blk.volatile = [])
+    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : VerifiedCC.Logic.blockVolFree blk = true)
     (hc : ∀ d, d < 17 → blk.contents d = hxBytes.getD d .undef) : hxTable bh m :=
   ⟨blk, hb, ⟨ha, hk, by rw [hs]; exact Nat.le_refl _, by simp⟩, hv, fun d hd => by
     rw [hc d (by omega)]; exact (hxBytes_digit d hd).1⟩
 
 theorem decayExtent_hxHex {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (17, 1) := by
+    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := { const := true }) (an := none)
     (n := 17) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -291,7 +291,7 @@ theorem pureVal_hxDigit {P : Program} {g : GlobalVar} {bh : BlockId} (hu : L.uni
   have hrd := pureVal_globalElem (X := ⟨L, a⟩) (m := M) (sz := 1) (sb := true) (el := hxCC) (t := hxHex)
     (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (n := 1) (sg := true) (al := 1) (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
-    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact hok)
+    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
     (pureVal_hxIdx hT hx hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (by rw [hT]; rfl)
   have hcell := cellValAt_oneByte (s := true) hb hok.1 hok.2.1 (k := (v >>> i) &&& 15) (by omega) hvol (hc _ hd)
   have e : ((((v >>> i) &&& 15 : Nat) : Int) * (1 : Nat)).toNat = (v >>> i) &&& 15 := by omega
@@ -404,9 +404,9 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     have hdig := pureVal_hxDigit hT hx hu hg hgt hL.resolveHex hf.table hf.cv hci (by omega) ld
     refine Exec.reach (exec_call1 notAsm_discard (show refBlock ⟨L, a⟩ (.global "putchar" none) = some bc
       from hL.resolvePc) hdig _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch := (hxBytes_digit ((v >>> (4 * (n - 1 - j))) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
       (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_
     · intro sp
       rw [hch]

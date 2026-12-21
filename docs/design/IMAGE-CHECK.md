@@ -92,8 +92,9 @@ relies on; #236 cites this section for them.
 - **`C.CImplements units E sym spec`**: for an environment `E` and a
   relation on arguments, result and shared memory before and after (a
   `CallSpec`: its entry, `CallEntry`, is the trace before the call, the
-  ABI arguments, the `callIn`'s operations and the shared view,
-  `Mem.sharedView`, of the waiting memory before them; `post` also gets
+  ABI arguments, the `callIn`'s operations, the shared view,
+  `Mem.sharedView`, of the waiting memory before them, and the view at
+  the last handoff before the call, `CallEntry.last`; `post` also gets
   the result, the shared view after the matching `retOut` and the
   invocation's trace); it
   covers the call from the waiting state, parameter binding included,
@@ -744,9 +745,11 @@ checked bytes. A unit whose only definitions are common symbols is a
 third case: it is not declaration-only, and it is checked through the
 link's evidence (docs/design/COMMON-EVIDENCE.md), so a success compares
 compiled bytes or, for such units, their common contributions with the
-link's. That commons-aware verdict supplies the replay correspondence;
-the bridge from it to `LinkedFrom` with common bases is follow-up work
-(section 4, *Premises*; COMMONS.md, section 8).
+link's. For a link with such units, the evidence check (Q7 PR 2) states
+what an accepted verdict establishes about the image and the input
+witness (`checkFileCommons_nil`), which supplies the replay
+correspondence; the bridge from it to `LinkedFrom` with common bases is
+follow-up work (section 4, *Premises*; COMMONS.md, section 8).
 
 **Trust boundary.** The check is an executed program, not a kernel
 proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
@@ -829,10 +832,16 @@ are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
 **Load bias.** `ImageCheck.checkFile_nil` gives the model at link
-addresses. For a PIE loaded at a nonzero bias, the handoff supplies the
-rebased link premise that `Open.LinkLoaded` and the footprint premise
-use, under `BiasOk`, through `PieTransfer.checkFile_nil_at`; for a
-fixed-address executable the link addresses are the run-time ones.
+addresses. For an `ET_DYN` image (a PIE or a supported shared object)
+loaded at a bias `β` that `Elf.File.BiasOk` admits, two theorems supply
+the rebased premises. `PieTransfer.checkFile_nil_at` gives the checker
+model's facts at the bias (`PieTransfer.AtBias` of `L`), which
+`Open.LinkLoaded` and the footprint premise use. `Main.Handoff.linkedFrom_of_check`
+gives the `LinkedFrom compileObj` witness at the bias: `L'.rebase β`,
+the opaque `linkWith []` witness `L'` moved by `β`, at the placed bases
+moved by `β`. Both are of the default profile `.exe`, for a shared object
+too. For a fixed-address executable the link addresses are the run-time
+ones.
 
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical

@@ -16,8 +16,10 @@ section 5). Its intake is the source path's (`Driver.frontendSliceFull`)
 as far as the AST suffices: the frontend's `WellTyped` checker, the
 pruning of unused system-header definitions (`Slice.prune`, which also
 drops the other names of the symbols it removes and the string literal
-objects no kept definition designates, whatever the classification), the checker
-again on the pruned unit, and the intake's decision (`Compile.sourceCheck`).
+objects no kept definition designates, whatever the classification), the
+checks of the definitions it removed (`prunedRefs`: `prunedHiddenRef`,
+`prunedEmittedRef`), the checker again on the pruned unit, and the
+intake's decision (`Compile.sourceCheck`).
 The checks that need source text, tokens or the preprocessor are not run
 (IMAGE-CHECK.md section 5, *Checks*), and neither is the elaboration:
 that the program is the pinned elaboration's, under the manifest's
@@ -74,12 +76,22 @@ def checkPruned (what : String) (q : Ast.Program) : Except String Unit := do
     throw s!"{what}: the frontend's checker rejects the unit after pruning its system-header definitions the reference scan found unused ({checkMessage e}); this is a bug in lean-cc's intake"
   if let .error e := VerifiedCC.Compile.sourceCheck q then throw (intakeMessage what e)
 
+/-- The checks of the definitions the pruning removed from `p`, `q` the
+pruned unit (`Driver.prunedRefRefusal?`: `prunedHiddenRef` and
+`prunedEmittedRef`, with the source path's diagnostics; issue #1133):
+they read the AST only. -/
+def prunedRefs (what : String) (p q : Ast.Program) : Except String Unit :=
+  match prunedRefRefusal? what p q with
+  | some e => throw e
+  | none => pure ()
+
 /-- The post-intake unit of the frozen program `p` with the intake inputs
 `m` and `r` (the module docstring), checked as the source path checks its
 intake, or why it is not one. `what` names the program in diagnostics. -/
 def intake (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
     Except String Ast.Program := do
   let q ← pruned what m r p
+  prunedRefs what p q
   checkPruned what q
   return q
 

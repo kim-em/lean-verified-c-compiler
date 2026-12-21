@@ -135,6 +135,44 @@ theorem groupBy_getD {α : Type} (key : α → Label) (n : Label) :
 def groupByK {α κ : Type} [BEq κ] [Hashable κ] (key : α → κ) (xs : List α) : Std.HashMap κ (List α) :=
   xs.foldr (fun x m => m.insert (key x) (x :: m.getD (key x) [])) {}
 
+theorem groupByK_getD {α κ : Type} [BEq κ] [Hashable κ] [LawfulBEq κ] (key : α → κ) (k : κ) :
+    ∀ xs : List α, (groupByK key xs).getD k [] = xs.filter (key · == k)
+  | [] => by simp [groupByK]
+  | x :: xs => by
+    have ih := groupByK_getD key k xs
+    simp only [groupByK, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert, List.filter_cons]
+    by_cases h : key x = k
+    · subst h; simp [ih]
+    · simp [h, ih]
+
+/-- Whether the elements of `xs` are distinct, in one pass
+(`nodup_of_distinctB`). -/
+def distinctB {α : Type} [BEq α] [Hashable α] (xs : List α) : Bool :=
+  (xs.foldl (fun (p : Std.HashSet α × Bool) x => (p.1.insert x, p.2 && !p.1.contains x)) ({}, true)).2
+
+theorem distinctB_go {α : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] :
+    ∀ (xs : List α) (s : Std.HashSet α) (ok : Bool) (pre : List α), (∀ z, s.contains z = true ↔ z ∈ pre) →
+      (xs.foldl (fun (p : Std.HashSet α × Bool) x => (p.1.insert x, p.2 && !p.1.contains x)) (s, ok)).2 = true →
+        ok = true ∧ xs.Nodup ∧ ∀ x ∈ xs, x ∉ pre
+  | [], _, ok, _, _, h => by simpa using h
+  | x :: xs, s, ok, pre, hs, h => by
+    rw [List.foldl_cons] at h
+    have hs' : ∀ z, (s.insert x).contains z = true ↔ z ∈ x :: pre := fun z => by
+      rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hs, List.mem_cons, eq_comm]
+    obtain ⟨hok, hn, hpre⟩ := distinctB_go xs (s.insert x) _ (x :: pre) hs' h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
+    have hx : x ∉ pre := fun hm => by rw [← hs] at hm; rw [hm] at hok; exact Bool.false_ne_true hok.2.symm
+    refine ⟨hok.1, List.nodup_cons.mpr ⟨fun hm => hpre x hm (List.mem_cons_self ..), hn⟩, ?_⟩
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact hx
+    · exact fun hm => hpre y hy (List.mem_cons_of_mem _ hm)
+
+theorem nodup_of_distinctB {α : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] {xs : List α}
+    (h : distinctB xs = true) : xs.Nodup :=
+  (distinctB_go xs {} true [] (fun z => by simp) h).2.1
+
 /-! ## The names and the replayed objects -/
 
 /-- **The names to which a unit of ours contributes a common request**:
@@ -159,6 +197,9 @@ structure UnitObj where
 def SHF_MERGE : Nat := 0x10
 def SHF_STRINGS : Nat := 0x20
 def SHF_GROUP : Nat := 0x200
+/-- `SHF_LINK_ORDER`: GNU ld orders such sections by the sections they
+link to, not by input order (the ELF gABI, *Sections*). -/
+def SHF_LINK_ORDER : Nat := 0x80
 
 /-! ## The canonical order of the occurrences -/
 
@@ -204,7 +245,7 @@ inductive RowClass where
   deriving DecidableEq, Repr
 
 /-- **Section 3.2's table** for a non-local row `s` of input `o`. -/
-def classify (o : InputObj) (s : InputSym) : RowClass :=
+def classify (secs : Array InputSec) (s : InputSym) : RowClass :=
   if s.bind != Elf.STB_GLOBAL && s.bind != Elf.STB_WEAK then .bad s!"binding {s.bind} (STB_GNU_UNIQUE, or another)"
   else if s.type == Elf.STT_TLS || s.type == Elf.STT_GNU_IFUNC then .bad s!"type {s.type} (STT_TLS or STT_GNU_IFUNC)"
   else match s.place with
@@ -217,7 +258,7 @@ def classify (o : InputObj) (s : InputSym) : RowClass :=
     else .bad s!"a common of type {s.type}"
   | .section k v =>
     if ![Elf.STT_OBJECT, Elf.STT_NOTYPE, Elf.STT_FUNC].contains s.type then .bad s!"a defined row of type {s.type}"
-    else match o.secs[k]? with
+    else match secs[k]? with
     | none => .bad s!"section index {k}, which the input does not have"
     | some sec =>
       if sec.flags &&& Elf.SHF_ALLOC == 0 then .bad s!"in the section {sec.name}, which is not allocated"
@@ -233,22 +274,24 @@ def ourSyms (ns : Std.HashSet Label) (o : InputObj) : List InputSym :=
   o.syms.filter fun s => s.bind != Elf.STB_LOCAL && ns.contains s.name
 
 /-- The admitted defined rows of `o` among `syms`, numbered per name
-(`counts`: the earlier definitions of each name). -/
-def rowsFrom (o : InputObj) : Std.HashMap Label Nat → List InputSym → List WRow
+(`counts`: the earlier definitions of each name); `secs`, `o`'s
+sections as an array, made once per input. -/
+def rowsFrom (o : InputObj) (secs : Array InputSec) : Std.HashMap Label Nat → List InputSym → List WRow
   | _, [] => []
   | counts, s :: ss =>
-    match classify o s with
+    match classify secs s with
     | .defined form func =>
       let k := counts.getD s.name 0
-      { occ := o.occ, input := o.name, nth := k, sym := s, form, func } :: rowsFrom o (counts.insert s.name (k + 1)) ss
-    | _ => rowsFrom o counts ss
+      { occ := o.occ, input := o.name, nth := k, sym := s, form, func } :: rowsFrom o secs (counts.insert s.name (k + 1)) ss
+    | _ => rowsFrom o secs counts ss
 
 /-- **The admitted defined rows of one input** of the names `ns`. -/
-def inputRows (ns : Std.HashSet Label) (o : InputObj) : List WRow := rowsFrom o {} (ourSyms ns o)
+def inputRows (ns : Std.HashSet Label) (o : InputObj) : List WRow := rowsFrom o o.secs.toArray {} (ourSyms ns o)
 
 /-- The refused rows of one input (`commonInputForm`). -/
 def formProblemsOf (ns : Std.HashSet Label) (o : InputObj) : List Problem :=
-  (ourSyms ns o).filterMap fun s => match classify o s with
+  let secs := o.secs.toArray
+  (ourSyms ns o).filterMap fun s => match classify secs s with
     | .bad why => some (.commonInputForm o.name s.name why)
     | _ => none
 
@@ -273,7 +316,7 @@ def secIndexOf : InputPlace → Nat
   | .section k _ => k
   | _ => 0
 
-def placeProj (secs : List InputSec) : InputPlace → PlaceProj
+def placeProj (secs : Array InputSec) : InputPlace → PlaceProj
   | .undef => .undef
   | .common s a l => .common s a l
   | .section k v => match secs[k]? with
@@ -282,7 +325,7 @@ def placeProj (secs : List InputSec) : InputPlace → PlaceProj
   | .other i v => .other i v
 
 /-- A row's projection, for `UnitIdentity`. -/
-def symProj (secs : List InputSec) (s : InputSym) : String × Nat × Nat × Nat × PlaceProj × Nat :=
+def symProj (secs : Array InputSec) (s : InputSym) : String × Nat × Nat × Nat × PlaceProj × Nat :=
   (s.name, s.bind, s.type, s.vis, placeProj secs s.place, s.size)
 
 /-- The two lists are equal as multisets, in one pass over each: of
@@ -302,43 +345,117 @@ def unitIdentity (u : UnitObj) (o : InputObj) : Option String :=
   else if !bagEq ((o.secs.filter (·.flags &&& Elf.SHF_ALLOC != 0)).map secProj)
       ((u.secs.filter (·.flags &&& Elf.SHF_ALLOC != 0)).map secProj) then
     some s!"its input {o.name}'s allocated sections are not the replayed object's"
-  else if !bagEq (o.syms.map (symProj o.secs)) (u.syms.map (symProj u.secs)) then
+  else if !bagEq (o.syms.map (symProj o.secs.toArray)) (u.syms.map (symProj u.secs.toArray)) then
     some s!"its input {o.name}'s symbol table is not the replayed object's"
   else none
 
 /-! ## The input order (section 3.1) -/
 
 /-- The statements of the memory map, in order of their first kept row,
-each with its kept rows' owners in order, grouped by the statement
-(its map line and text) wherever its rows sit. -/
-def statements (rows : List MapRow) : List ((Nat × String) × List String) :=
+each with its kept rows' owners and input-section names in order,
+grouped by the statement (its map line and text) wherever its rows
+sit. -/
+def statements (rows : List MapRow) : List ((Nat × String) × List (String × String)) :=
   let kept := rows.filterMap fun r => match r.out, r.stmt with
-    | some _, some st => some (st, r.owner)
+    | some _, some st => some (st, (r.owner, r.name))
     | _, _ => none
   let byKey := groupByK (·.1) kept
   (dedup (kept.map (·.1))).map fun st => (st, (byKey.getD st []).map (·.2))
 
+/-- The `(input, section name)` pairs of the inputs `xs` whose section of
+that name has `SHF_LINK_ORDER`, built once. -/
+def linkOrderSecs (xs : List InputObj) : Std.HashSet (String × String) :=
+  xs.foldl (fun h o => o.secs.foldl (fun h s =>
+    if s.flags &&& SHF_LINK_ORDER != 0 then h.insert (o.name, s.name) else h) h) {}
+
 /-- A selector's text names a sort (`SORT`, `SORT_BY_NAME`, ...). -/
 def hasSort (t : String) : Bool := 1 < (t.splitOn "SORT").length
 
+/-- A linker-script wildcard `p` matches the name `s`: `*` any run of
+characters, `?` one character, any other character itself. A pattern
+with a character class (`[`) matches nothing, so a statement using one is
+not read (fails closed). -/
+def globMatch : List Char → List Char → Bool
+  | [], s => s.isEmpty
+  | '*' :: ps, s => globMatch ps s || (match s with
+      | [] => false
+      | _ :: cs => globMatch ('*' :: ps) cs)
+  | '[' :: _, _ => false
+  | '?' :: ps, _ :: cs => globMatch ps cs
+  | p :: ps, c :: cs => p == c && globMatch ps cs
+  | _ :: _, [] => false
+termination_by p s => p.length + s.length
+
+/-- The section patterns of a selector line whose file pattern is `*`:
+`*(P1 … Pn)`, possibly inside `KEEP (…)`. Any other form (a named file,
+`EXCLUDE_FILE`, `INPUT_SECTION_FLAGS`) gives `none`, and the statement's
+rows cannot be checked against it. -/
+def selectorPatterns (t : String) : Option (List String) :=
+  if 1 < (t.splitOn "EXCLUDE_FILE").length || 1 < (t.splitOn "INPUT_SECTION_FLAGS").length then none else
+  let toks := ((((t.replace "\t" " ").replace "(" " ( ").replace ")" " ) ").splitOn " ").filter (· ≠ "")
+  -- `KEEP (` wrappers, as whole tokens before the selector: a `KEEP`
+  -- inside a section pattern (`*(.aKEEPb)`) is part of the pattern.
+  let (k, rest) := keepPrefix toks 0
+  match rest with
+  | "*" :: "(" :: more =>
+    let ps := more.takeWhile fun s => s != "(" && s != ")"
+    if !ps.isEmpty && more.drop ps.length == List.replicate (k + 1) ")" then some ps else none
+  | _ => none
+where
+  /-- The number of leading `KEEP (` token pairs, and the tokens after them. -/
+  keepPrefix : List String → Nat → Nat × List String
+    | "KEEP" :: "(" :: r, n => keepPrefix r (n + 1)
+    | r, n => (n, r)
+
+/-- Of the rows `rs` (`(owner, input-section name)`) of the statement
+`t`, the first whose name none of `t`'s patterns matches, or `("", "")`
+when `t`'s patterns cannot be read (`selectorPatterns`); `none` when
+every row is one the statement names. -/
+def unnamedRow (t : String) (rs : List (String × String)) : Option (String × String) :=
+  match selectorPatterns t with
+  | none => some ("", "")
+  | some ps => rs.find? fun (_, n) => !ps.any fun q => globMatch q.toList n.toList
+
 /-- **The relative order of the relevant occurrences** (their spellings
-`rel`): read from every `SORT`-free statement with a row for every one
-of them, which must list each once and agree on their order; that
-order. Else `commonOrderUnknown`. Each statement is read once. -/
-def orderOf (rows : List MapRow) (rel : List String) : Except Problem (List String) :=
+`rel`, sections from `xs`): read from every `SORT`-free statement with a
+row for every one of them, which must list each once and agree on their
+order; that order. Else `commonOrderUnknown`. A covering statement with
+a row of a relevant input's `SHF_LINK_ORDER` section is refused too:
+GNU ld orders those by the sections they link to, whatever the input
+order (P22: `*(.ordered)` listed `c.o b.o` for inputs `a.o b.o c.o`).
+So is one with a relevant row its patterns do not name, or whose
+patterns cannot be read (`unnamedRow`): GNU ld appends an orphan input
+section to an existing output section of its name after that section's
+last statement, and the map then prints it under that statement's
+selector, after the statement's own rows, whatever the input order
+(P24). Each statement is read once. -/
+def orderOf (xs : List InputObj) (rows : List MapRow) (rel : List String) : Except Problem (List String) :=
   let relSet : Std.HashSet String := Std.HashSet.ofList rel
   let relCount := (dedup rel).length
+  let lo := linkOrderSecs xs
   let readings := (statements rows).filterMap fun (st, os) =>
     if hasSort st.2 then none else
-    let listed := os.filter relSet.contains
-    if (dedup listed).length == relCount then some (st, listed) else none
+    let rs := os.filter (relSet.contains ·.1)
+    let listed := rs.map (·.1)
+    if (dedup listed).length == relCount then some (st, listed, rs.any lo.contains, unnamedRow st.2 rs) else none
+  if let some (st', _, _) := readings.find? (·.2.2.1) then
+    .error (.commonOrderUnknown
+      s!"the statement {reprStr st'.2} has a relevant input's SHF_LINK_ORDER section, which GNU ld orders by its linked section")
+  else
+  if let some (st', _, _, u) := readings.find? (·.2.2.2.isSome) then
+    .error (.commonOrderUnknown (match u with
+      | some (o, n) =>
+        if o.isEmpty then s!"the statement {reprStr st'.2} is not a plain *(…) selector, so its rows cannot be checked against it"
+        else s!"the statement {reprStr st'.2} lists {o}'s section {n}, which none of its patterns names (an orphan GNU ld appended after it)"
+      | none => ""))
+  else
   match readings with
   | [] => .error (.commonOrderUnknown
       "no input-section statement without SORT lists every relevant input (a sorted link, or one whose inputs have no common section)")
-  | (st, listed) :: rest =>
+  | (st, listed, _, _) :: rest =>
     if (dedup listed).length != listed.length then
       .error (.commonOrderUnknown s!"the statement {reprStr st.2} lists a relevant input twice")
-    else if rest.any (·.2 != listed) then
+    else if rest.any (·.2.1 != listed) then
       .error (.commonOrderUnknown "two input-section statements list the relevant inputs in different orders")
     else .ok listed
 
@@ -726,10 +843,14 @@ def gather (f : Elf.File) (units : List CompiledUnit) (fnNames : Std.HashSet Lab
   need (ownerProblems ns w)
   let uo := noteOccs w objs
   let evs := evidenceOccs ns w uo
-  let order ← (orderOf w.rows (uo.filterMap (·.map (·.name)) ++ evs.map (·.name))).mapError ([·])
+  let order ← (orderOf w.inputs w.rows (uo.filterMap (·.map (·.name)) ++ evs.map (·.name))).mapError ([·])
   need (w.inputs.flatMap (formProblemsOf ns))
   need (unitProblems w units objs)
   let assoc := associate (uo.filterMap id) evs order
+  -- Injective, checked before any component is built: two units' replays
+  -- can name one selected input (each lookup finding it once).
+  need (if distinctB (assoc.map (·.2)) then [] else
+    [.commonUnitInput "" "two units, or a unit and an evidence input, are associated with one selected input"])
   need (if (order.filterMap ((ofFirst (evs.map fun o => (o.name, o)))[·]?)).length == evs.length then []
     else [.commonOrderUnknown "the evidence inputs' spellings are not unique in the input order"])
   need (assignProblems ns w)
@@ -818,17 +939,25 @@ def rangesOfList (xs : List (Nat × Nat)) : Array (Nat × Nat) :=
 
 /-- The evidence pieces' nonempty extents, sorted by start, with the
 component of each by its start; refused if two overlap
-(`commonInputSection`), so an address lies in at most one, the last
-starting at or below it (`lastAtOrBelow`). -/
-def evidenceExtents (evPieces : List (List (Nat × Nat × SecKind × List (Label × Nat)))) :
+(`commonInputSection`, naming both input sections by `ident`: a
+component and a piece's start give its input and section name), so an
+address lies in at most one, the last starting at or below it
+(`lastAtOrBelow`). -/
+def evidenceExtents (ident : Nat → Nat → String × String)
+    (evPieces : List (List (Nat × Nat × SecKind × List (Label × Nat)))) :
     Except Problem (Array (Nat × Nat) × Std.HashMap Nat Nat) := do
-  let xs := evPieces.zipIdx.flatMap fun (ps, j) => ps.filterMap fun (a, sz, _, _) =>
-    if 0 < sz then some (a, a + sz, j) else none
-  let sorted : Array (Nat × Nat × Nat) := (sortByFast (·.1) xs).toArray
+  let xs := evPieces.zipIdx.flatMap fun (ps, j) => ps.filterMap fun (a, sz, _, ls) =>
+    if 0 < sz then some (a, a + sz, j, (ls.head?.map (·.1)).getD "") else none
+  let sorted : Array (Nat × Nat × Nat × Label) := (sortByFast (·.1) xs).toArray
   for i in [1:sorted.size] do
-    if sorted[i]!.1 < sorted[i - 1]!.2.1 then
-      throw (.commonInputSection "" "" s!"two evidence sections overlap at {Elf.hex sorted[i]!.1}")
-  pure (sorted.map fun (a, b, _) => (a, b), sorted.foldl (fun m (a, _, j) => m.insert a j) {})
+    let (a, _, j, n) := sorted[i]!
+    let (a', _, j', n') := sorted[i - 1]!
+    if a < sorted[i - 1]!.2.1 then
+      let (o, sn) := ident j a
+      let (o', sn') := ident j' a'
+      throw (.commonInputSection o n
+        s!"its section {sn} at {Elf.hex a} overlaps {o'}'s section {sn'} (of {n'}) at {Elf.hex a'}")
+  pure (sorted.map fun (a, b, _) => (a, b), sorted.foldl (fun m (a, _, j, _) => m.insert a j) {})
 
 /-- **The model of a link with commons** (section 5.2): the placed units,
 the evidence components, the opaque component (today's foreign pieces
@@ -851,7 +980,12 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let k := units.length
   let evOccs := (g.assoc.filter (k ≤ ·.1)).filterMap fun (_, o) => byOcc[o]?
   let evPieces ← (evOccs.mapM fun o => evidencePieces R g (rowsByOcc.getD o.occ []) o).mapError ([·])
-  let (evArr, evStart) ← (evidenceExtents evPieces).mapError ([·])
+  -- An evidence piece's input and section name, for the overlap refusal.
+  let ident (j a : Nat) : String × String := match evOccs[j]? with
+    | some o => (o.name, (((List.range o.secs.length).find? fun i =>
+        (g.placed[(o.occ, i)]?).map (·.1) == some a).bind (o.secs[·]?)).elim "" (·.name))
+    | none => ("", "")
+  let (evArr, evStart) ← (evidenceExtents ident evPieces).mapError ([·])
   let sizes : Std.HashMap Label Nat := ofFirst g.allocSizes
   let allocIvs := g.bases.filterMap fun (n, b) => (sizes[n]?).map fun s => (b, b + s)
   let allocRanges := rangesOfList allocIvs
@@ -869,9 +1003,12 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let fsyms := R.symbols.filter fun s => (f.isShared || !localised.contains s.name) && !ns.contains s.name &&
     !strongOurs.contains s.name && inForeign s.value
   let decls : Std.HashMap Label ForeignFn := ofFirst (contracts.map fun c => (c.name, c))
+  -- A contract makes only an `STT_NOTYPE` label a function, as in
+  -- `ImageCheck.modelWith` (#1102): an object, or a symbol of any other
+  -- type, is not made one.
   let fdef (s : RawSym) : SymDef :=
     let decl := (decls[s.name]?).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && s.notype), size := s.size, arity := decl }
   -- The evidence piece holding an address (by its start), and its component.
   let pieceAt (v : Nat) : Option Nat := match lastAtOrBelow evArr v evArr.size 0 evArr.size with
     | some (a, b) => if a ≤ v && v < b then some a else none
@@ -905,7 +1042,9 @@ def modelCommons (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (cont
   let missing := foreignConflicts contracts ++ missing ++ contractProblems ours code contracts ++
     visProblems syms units cs f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++
-    ((symTypeProblems syms cs).filter fun p => match p with | .symType l _ => !ns.contains l | _ => true) ++
+    -- Our names are phase 4's (`finalRowProblems`): left out of the scan
+    -- (a name's winner reads only its own definitions).
+    symTypeProblems syms (cs.map fun c => if c.foreign then c else { c with defs := c.defs.filter (!ns.contains ·.name) }) ++
     (alignErrors (placements units ours)).map .image
   match modelLink g.bases cs envRet with
   | .ok L =>
@@ -983,6 +1122,19 @@ def finalRowProblems (m : Std.HashMap Label Int64) (isExt : Label → Bool)
       else [.commonRow n "the reader's row of it fails the symbol comparison with the model's"]
     | none => [.commonRow n "the model has no symbol of it"]
 
+/-- **The final row's type for a regular winner** of an evidenced name
+(phase 4), from its input row's type `t` and input section `isec`: the
+input row's own type, except that an untyped (`STT_NOTYPE`) row in a
+non-executable section gives an `STT_OBJECT` final row. GNU ld 2.41
+merges the type of our common request (an object's) into the winning
+definition's: probe P23 (`.globl x; .size x,4` with no `.type`, in
+`.data`, `.rodata` or `.bss`, beside `.comm x,4,4`, in both input
+orders) wrote `OBJECT` every time. The rule is no wider than the probe
+needs: an untyped row in an executable section keeps `STT_NOTYPE`, so
+a final `STT_OBJECT` row there is refused (`commonRow`). -/
+def winnerOutType (t : Nat) (isec : InputSec) : Nat :=
+  if t == Elf.STT_NOTYPE && isec.flags &&& Elf.SHF_EXECINSTR == 0 then Elf.STT_OBJECT else t
+
 /-- The key of an input definition in `provIndex`. -/
 def idKey (x : InputDefId) : Nat × String × Nat := (x.comp, x.name, x.nth)
 
@@ -1052,6 +1204,9 @@ def phase4Name (f : Elf.File) (m : Std.HashMap Label Int64) (isExt : Label → B
     (cm : Std.HashMap Nat Nat) (byName : Std.HashMap Label (List WRow))
     (g : Gathered) (k : Nat) (n : Label) : List Problem :=
   if indexCanon idx n != witnessCanonIdx cm byName n then [.commonContribution n] else
+  -- The model's resolution is the one phase 2 predicted, and checked the
+  -- allocation or the placement of.
+  if decide (indexResolution idx n ≠ predictIdx cm byName n) then [.commonContribution n] else
   match indexResolution idx n, g.imageRows[n]? with
   | some (.commonStorage s _), some sym => finalRowProblems m isExt symIdx rIdx hidden n sym s Elf.STT_OBJECT
   | some (.regular x), some sym =>
@@ -1072,7 +1227,7 @@ def phase4Name (f : Elf.File) (m : Std.HashMap Label Int64) (isExt : Label → B
           else if k ≤ x.comp && !ownB.contains (x.comp, a) then
             [.commonProvider n "no piece of the provider's component is at the placed section"]
           else if k ≤ x.comp && r.sym.size == 0 then [.commonProviderUnsized n]
-          else finalRowProblems m isExt symIdx rIdx hidden n sym r.sym.size r.sym.type
+          else finalRowProblems m isExt symIdx rIdx hidden n sym r.sym.size (winnerOutType r.sym.type isec)
         | none => [.commonProvider n "the winning row's section is not placed"]
       | _, _ => [.commonProvider n "the winning row is not in a section of its input"]
   | some _, none => [.commonRow n "the image has no row of it"]
@@ -1086,7 +1241,11 @@ def phase4Problems (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (w 
   let rIdx : Std.HashMap String RawSym := R.symbols.foldr (fun d s => s.insert d.name d) {}
   let hidden : Std.HashSet Label := Std.HashSet.ofList (units.flatMap (·.hidden))
   let byOcc : Std.HashMap Nat InputObj := w.inputs.foldl (fun m o => m.insert o.occ o) {}
-  g.names.flatMap (phase4Name f m (fun x => ((extMap L)[x]?).isSome) idx (provIndex L) (ownerBases L) symIdx rIdx
+  -- The indexes, built once, outside the per-name closure.
+  let ext := extMap L
+  let prov := provIndex L
+  let ownB := ownerBases L
+  g.names.flatMap (phase4Name f m (fun x => (ext[x]?).isSome) idx prov ownB symIdx rIdx
     hidden byOcc (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length)
 
 /-! ## After the model -/
@@ -1126,15 +1285,24 @@ def commonStage (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (contr
   need (phase4Problems f R units w g M.L (labelMap M.L) (modelIndex M.L))
   pure (g, M)
 
-/-- `checkFileCommons` of the parsed file `f`, its loader view `R`, and
-the witness in canonical order. -/
+/-- `checkFileCommonsWith` of the parsed file `f`, its loader view `R`,
+and the witness `w`: the problems, and, when there are none, the model
+the stages built and the checks after it passed on (`M.L`). -/
+def checkParsedWith (f : Elf.File) (R : RawImage) (listing : String) (units : List CompiledUnit)
+    (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
+    (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem × Option Linked :=
+  match commonStage f R units contracts envRet protos w objs with
+  | .error ps => (if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps, none)
+  | .ok (_, M) =>
+    let ps := postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+      (commonAligns M.L (modelIndex M.L))
+    (ps, if ps.isEmpty then some M.L else none)
+
+/-- `checkParsedWith`'s problems. -/
 def checkParsed (f : Elf.File) (R : RawImage) (listing : String) (units : List CompiledUnit)
     (contracts : List ForeignFn) (envRet : Label) (start : Option Label) (iface : Option Open.Iface)
     (protos : List ForeignFn) (w : InputWitness) (objs : List UnitObj) : List Problem :=
-  match commonStage f R units contracts envRet protos w objs with
-  | .error ps => if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps
-  | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
-      (commonAligns M.L (modelIndex M.L))
+  (checkParsedWith f R listing units contracts envRet start iface protos w objs).1
 
 /-! ## The relevant inputs (section 4, settled item 16) -/
 
@@ -1169,16 +1337,28 @@ def focusSymRows (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitnes
     (fun m ((_, i), j) => m.insert i j) {}
   w.symRows.filterMap fun y => (idx[y.row]?).map fun j => { y with row := j }
 
+/-- The rows `rows`, each statement's map line renumbered to its place
+among the rows' distinct statement lines in order of first appearance.
+The renumbering is injective on those lines, so it keeps the grouping
+`statements` reads (a statement is its line and text), and drops where
+the map printed the selector: moving an unrelated row across it, which
+shifts every later line, leaves the result alone. -/
+def renumberStmts (rows : List MapRow) : List MapRow :=
+  let lines := dedup (rows.filterMap fun r => r.stmt.map (·.1))
+  let idx : Std.HashMap Nat Nat := lines.zipIdx.foldl (fun m (n, i) => m.insert n i) {}
+  rows.map fun r => { r with stmt := r.stmt.map fun (n, t) => (idx.getD n 0, t) }
+
 /-- **The witness the evidence reads** (settled item 16): the relevant
 inputs, in the order of their identities, renumbered `0, 1, ...` in that
-order; their map rows and the symbol rows under them; the common table's
-rows and the assignments of our names. The unassociated inputs, their
+order; their map rows, their statements renumbered (`renumberStmts`),
+and the symbol rows under them; the common table's rows and the
+assignments of our names. The unassociated inputs, their
 identities and their map rows are gone, so where they sit, and what they
 are numbered, cannot reach the verdict after intake
 (`checkFileCommons_unassoc`). -/
 def focus (objs : List UnitObj) (ns : Std.HashSet Label) (w : InputWitness) : InputWitness :=
   { inputs := (relevantInputs objs ns w).zipIdx.map fun (o, i) => { o with occ := i },
-    rows := relevantRows objs ns w, symRows := focusSymRows objs ns w,
+    rows := renumberStmts (relevantRows objs ns w), symRows := focusSymRows objs ns w,
     assigns := w.assigns.filter (ns.contains ·.target), allocs := w.allocs.filter (ns.contains ·.name),
     loads := [], needed := [] }
 
@@ -1198,7 +1378,7 @@ def preStage (f : Elf.File) (units : List CompiledUnit) (w : InputWitness) (objs
   need (dynProblems f names)
   need (ownerProblems ns w)
   let fw := focus objs ns w
-  let _ ← (orderOf fw.rows (fw.inputs.map (·.name))).mapError ([·])
+  let _ ← (orderOf fw.inputs fw.rows (fw.inputs.map (·.name))).mapError ([·])
   need (w.inputs.flatMap (formProblemsOf ns))
 
 /-- **The linked-image check of a link with commons** (see the module
@@ -1210,18 +1390,31 @@ common-aware discard classification, `commonDiscardProblems`, runs
 first, on every unit), `objs` their replayed objects, in order;
 `contracts` the declared foreign contracts. The witness is read in the
 canonical order of its occurrences (`canonWitness`); intake reads every
-input (`preStage`), and the rest only the relevant ones (`focusOf`). -/
+input (`preStage`), and the rest only the relevant ones (`focusOf`).
+
+With no problem, `checkFileCommonsWith` also gives the image and the
+model the checks passed on, from the one run (`checkFileCommons_accepted`:
+the pair `checkFileCommons_nil` is about), for the driver's freestanding
+start-call check; no second model is built. -/
+def checkFileCommonsWith (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
+    (w : InputWitness) (objs : List UnitObj) : List Problem × Option (Elf.File × Linked) :=
+  if !occDistinct w then ([.commonInputUnknown "two selected inputs have one occurrence identity"], none) else
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => ([.elf e], none)
+  | .ok (f, R) =>
+    match preStage f units (canonWitness w) objs with
+    | .error ps => (if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps, none)
+    | .ok () =>
+      let r := checkParsedWith f R listing units contracts envRet start iface protos
+        (focusOf units objs (canonWitness w)) objs
+      (r.1, r.2.map (f, ·))
+
+/-- **The common check's verdict**: `checkFileCommonsWith`'s problems. -/
 def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
     (w : InputWitness) (objs : List UnitObj) : List Problem :=
-  if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
-  | .error e => [.elf e]
-  | .ok (f, R) =>
-    match preStage f units (canonWitness w) objs with
-    | .error ps => if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps
-    | .ok () => checkParsed f R listing units contracts envRet start iface protos (focusOf units objs (canonWitness w))
-        objs
+  (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).1
 
 end VerifiedCC.Target.ImageCommons
 
@@ -1229,6 +1422,38 @@ namespace VerifiedCC.Target.ImageCommons
 
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck VerifiedCC.Target.ImageCheck
 open VerifiedCC.Target.CommonEvidence
+
+theorem checkParsed_eq {f : Elf.File} {R : RawImage} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} :
+    checkParsed f R listing units contracts envRet start iface protos w objs =
+      match commonStage f R units contracts envRet protos w objs with
+      | .error ps => if ps.isEmpty then [.commonInputUnknown "the common check failed without a diagnostic"] else ps
+      | .ok (_, M) => postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+          (commonAligns M.L (modelIndex M.L)) := by
+  unfold checkParsed checkParsedWith
+  split <;> rfl
+
+theorem checkFileCommons_eq {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} :
+    checkFileCommons b listing units contracts envRet start iface protos w objs =
+      if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
+      match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+      | .error e => [.elf e]
+      | .ok (f, R) =>
+        match preStage f units (canonWitness w) objs with
+        | .error ps => if ps.isEmpty then [.commonInputUnknown "the intake failed without a diagnostic"] else ps
+        | .ok () => checkParsed f R listing units contracts envRet start iface protos
+            (focusOf units objs (canonWitness w)) objs := by
+  unfold checkFileCommons checkFileCommonsWith
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · rfl
 
 /-! ## The verdict does not read where the inputs sit (section 3.1, settled item 16) -/
 
@@ -1283,7 +1508,7 @@ theorem checkFileCommons_unassoc_perm {b : ByteArray} {listing : String} {units 
     intro hn
     unfold canonWitness
     rw [canonInputs_perm hperm hn, ← hrest]
-  unfold checkFileCommons
+  rw [checkFileCommons_eq, checkFileCommons_eq]
   rw [hd]
   by_cases hn : (w.inputs.map (·.occ)).Nodup
   · rw [hc hn]
@@ -1408,16 +1633,18 @@ owner and spelling rules hold; every row of our names has an admitted
 form; each unit's input is the one occurrence carrying its note and its
 `UnitIdentity` holds; the input order the association is read in (our
 units', then the evidence occurrences, from one `SORT`-free statement;
-the association, `associate`, is total and injective by construction)
-is read; and no
+the association, `associate`, is total by construction, and injective
+as checked: no selected input is associated twice) is read; and no
 active assignment targets our names. -/
 structure WitnessValid (units : List CompiledUnit) (objs : List UnitObj) (w : InputWitness) : Prop where
   occs : (w.inputs.map (·.occ)).Nodup
   owners : ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
   forms : w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = []
   unitInputs : unitProblems w units objs = []
-  order : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
-      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order
+  order : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+      (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
+    ((associate ((noteOccs w objs).filterMap id) (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w
+      (noteOccs w objs)) order).map (·.2)).Nodup
   assigns : assignProblems (Std.HashSet.ofList (ourCommonNames units)) w = []
 
 /-- The pre-model phases' success: the dynamic refusals passed, the
@@ -1427,7 +1654,7 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
     {objs : List UnitObj} {g : Gathered} (hd : (w.inputs.map (·.occ)).Nodup)
     (h : gather f units fnNames w objs = .ok g) :
     dynProblems f (ourCommonNames units) = [] ∧ WitnessValid units objs w ∧
-      g.names = ourCommonNames units ∧ ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+      g.names = ourCommonNames units ∧ ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
         (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
       g.assoc = associate ((noteOccs w objs).filterMap id)
         (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order := by
@@ -1437,6 +1664,7 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
   obtain ⟨order, ho, h⟩ := bind_ok h
   obtain ⟨h3, h⟩ := need_ok h
   obtain ⟨h4, h⟩ := need_ok h
+  obtain ⟨hinj, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨h7, h⟩ := need_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
@@ -1445,7 +1673,12 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
-  exact ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho⟩, h7⟩, rfl, order, mapError_ok ho, rfl⟩
+  have hn : ((associate ((noteOccs w objs).filterMap id) (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w
+      (noteOccs w objs)) order).map (·.2)).Nodup := by
+    split at hinj
+    · rename_i hb; exact nodup_of_distinctB hb
+    · cases hinj
+  exact ⟨h1, ⟨hd, h2, h3, h4, ⟨order, mapError_ok ho, hn⟩, h7⟩, rfl, order, mapError_ok ho, rfl⟩
 
 
 /-- **An image row of `n`** as phase 1 selects it (`imageRowOf`): a row
@@ -1519,6 +1752,7 @@ theorem gather_imageRows {f : Elf.File} {units : List CompiledUnit} {fnNames : S
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
   obtain ⟨-, h⟩ := need_ok h
@@ -1670,20 +1904,228 @@ theorem finalRowProblems_nil {L : Linked} {R : RawImage} {units : List CompiledU
     · cases h
   · cases h
 
+/-- **The common allocation of `n`** (section 5.3, phase 2; COMMONS.md
+section 8), of size `s` and alignment `a`, at the image row `sym`, as
+`allocOf` checks it, in the witness's terms: the image row is in an
+ordinary section; a kept `COMMON` row `r` of the map (the `i`-th) has
+one symbol row of `n`, at the row's address, and holds its extent; the
+common table's one row of `n` is of size `s` and names `r`'s owner,
+which has a common request of `n` among the witness rows `rows`; the
+image section holding the extent is `r`'s output section, writable,
+allocated, `SHT_NOBITS` and not TLS; and the base is aligned to `a`. -/
+structure AllocFact (f : Elf.File) (w : InputWitness) (rows : List WRow) (n : Label) (s a : Nat)
+    (sym : Elf.Symbol) : Prop where
+  ordinary : Elf.SHN_UNDEF < sym.shndx ∧ sym.shndx < Elf.SHN_LORESERVE
+  kept : ∃ r i, w.rows[i]? = some r ∧ r.name = "COMMON" ∧ r.out.isSome = true ∧
+    (∃ y ∈ w.symRows, y.row = i ∧ y.text = n ∧ y.addr = sym.value) ∧
+    r.addr ≤ sym.value ∧ sym.value + s ≤ r.addr + r.size ∧
+    (∃ c, w.allocs.filter (·.name == n) = [c] ∧ c.size = s ∧ c.file = r.owner) ∧
+    (∃ x ∈ rows, x.sym.name = n ∧ x.input = r.owner ∧ ∃ cs ca cl, x.form = .common cs ca cl) ∧
+    ∃ sec, f.sections[sym.shndx]? = some sec ∧ sec.name = r.out.getD "" ∧ sec.addr ≤ sym.value ∧
+      sym.value + s ≤ sec.addr + sec.size ∧ sec.type = Elf.SHT_NOBITS ∧ sec.alloc = true ∧ sec.write = true ∧
+      sec.tls = false
+  aligned : sym.value % a = 0
+
+theorem allocOf_ok {f : Elf.File} {w : InputWitness} {rows : List WRow} {n : Label} {s a b : Nat}
+    {img : Option Elf.Symbol}
+    (h : allocOf f (allocIdx w) (rows.filter (·.sym.name == n)) n s a img = .ok b) :
+    ∃ sym, img = some sym ∧ sym.value = b ∧ AllocFact f w rows n s a sym := by
+  unfold allocOf at h
+  simp only [allocIdx, groupBy_getD] at h
+  split at h
+  rotate_left
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+  rename_i c hc
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h; done))
+  split at h
+  · split at h
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · have hne : ∀ (p : Bool) (e1 e2 : Problem),
+          (if p = true then throw e1 else throw e2 : Except Problem Nat) ≠ .ok b := by
+        intro p e1 e2; cases p <;> simp [throw, throwThe, MonadExceptOf.throw]
+      exact absurd h (hne _ _ _)
+  rename_i sym
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h; done))
+  rename_i hord
+  split at h
+  rotate_left
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  rename_i x hkept
+  simp only [pure, Except.pure, bind, Except.bind] at h
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+  rename_i hys
+  split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+  rename_i hext
+  split at h
+  · rename_i y _
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hown
+    split at h
+    rotate_left
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    rename_i _ sec hsec
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hs
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i htab
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hal
+    simp only [Except.ok.injEq] at h
+    subst h
+    refine ⟨sym, rfl, rfl, ?_⟩
+    have hc' : w.allocs.filter (·.name == n) = [c] := by
+      revert hc
+      cases w.allocs.filter (·.name == n) with
+      | nil => simp
+      | cons c' t => cases t with
+        | nil => simp only [Option.some.injEq]; intro hc; rw [hc]
+        | cons _ _ => simp
+    obtain ⟨r, i⟩ := x
+    have hm : (r, i) ∈ [(r, i)] := List.mem_singleton_self _
+    rw [← hkept, List.mem_filter, List.mem_filterMap] at hm
+    obtain ⟨⟨i', -, hi'⟩, hrk⟩ := hm
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hi'
+    obtain ⟨r', hr', rfl, rfl⟩ := hi'
+    simp only [List.getElem?_toArray] at hr'
+    simp only [Bool.and_eq_true, beq_iff_eq] at hrk
+    simp only [groupByK_getD, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hys
+    obtain ⟨hy1, hy2⟩ := hys
+    obtain ⟨y, hy⟩ : ∃ y, y ∈ w.symRows.filter (fun y => (y.row, y.text) == (i', n)) :=
+      List.exists_mem_of_length_pos (by omega)
+    have hya := hy2 y hy
+    rw [List.mem_filter] at hy
+    obtain ⟨hy, hyk⟩ := hy
+    simp only [beq_iff_eq, Prod.mk.injEq] at hyk hya
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hext hord
+    simp only [List.any_eq_true, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hown
+    obtain ⟨x, ⟨hx, hxn⟩, hxo, hxf⟩ := hown
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at htab
+    simp only [beq_iff_eq] at hal
+    have hxf' : ∃ cs ca cl, x.form = .common cs ca cl := by
+      revert hxf; cases x.form <;> simp
+    exact ⟨hord, ⟨r', i', hr', hrk.2, hrk.1, ⟨y, hy, hyk.1, hyk.2, hya⟩, hext.1, hext.2, ⟨c, hc', htab.1, htab.2⟩,
+      ⟨x, hx, hxn, hxo, hxf'⟩, sec, hsec, hs.1.1.1.1.1.1, hs.1.1.1.1.1.2, hs.1.1.1.1.2, hs.1.1.1.2, hs.1.1.2, hs.1.2,
+      hs.2⟩, hal⟩
+  · split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hown
+    split at h
+    rotate_left
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    rename_i _ sec hsec
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hs
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i htab
+    split at h <;> try (focus (simp [throw, throwThe, MonadExceptOf.throw] at h; done))
+    rename_i hal
+    simp only [Except.ok.injEq] at h
+    subst h
+    refine ⟨sym, rfl, rfl, ?_⟩
+    have hc' : w.allocs.filter (·.name == n) = [c] := by
+      revert hc
+      cases w.allocs.filter (·.name == n) with
+      | nil => simp
+      | cons c' t => cases t with
+        | nil => simp only [Option.some.injEq]; intro hc; rw [hc]
+        | cons _ _ => simp
+    obtain ⟨r, i⟩ := x
+    have hm : (r, i) ∈ [(r, i)] := List.mem_singleton_self _
+    rw [← hkept, List.mem_filter, List.mem_filterMap] at hm
+    obtain ⟨⟨i', -, hi'⟩, hrk⟩ := hm
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hi'
+    obtain ⟨r', hr', rfl, rfl⟩ := hi'
+    simp only [List.getElem?_toArray] at hr'
+    simp only [Bool.and_eq_true, beq_iff_eq] at hrk
+    simp only [groupByK_getD, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hys
+    obtain ⟨hy1, hy2⟩ := hys
+    obtain ⟨y, hy⟩ : ∃ y, y ∈ w.symRows.filter (fun y => (y.row, y.text) == (i', n)) :=
+      List.exists_mem_of_length_pos (by omega)
+    have hya := hy2 y hy
+    rw [List.mem_filter] at hy
+    obtain ⟨hy, hyk⟩ := hy
+    simp only [beq_iff_eq, Prod.mk.injEq] at hyk hya
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hext hord
+    simp only [List.any_eq_true, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hown
+    obtain ⟨x, ⟨hx, hxn⟩, hxo, hxf⟩ := hown
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hs
+    simp only [Bool.and_eq_true, beq_iff_eq] at htab
+    simp only [beq_iff_eq] at hal
+    have hxf' : ∃ cs ca cl, x.form = .common cs ca cl := by
+      revert hxf; cases x.form <;> simp
+    exact ⟨hord, ⟨r', i', hr', hrk.2, hrk.1, ⟨y, hy, hyk.1, hyk.2, hya⟩, hext.1, hext.2, ⟨c, hc', htab.1, htab.2⟩,
+      ⟨x, hx, hxn, hxo, hxf'⟩, sec, hsec, hs.1.1.1.1.1.1, hs.1.1.1.1.1.2, hs.1.1.1.1.2, hs.1.1.1.2, hs.1.1.2, hs.1.2,
+      hs.2⟩, hal⟩
+
+theorem filterMapM_loop_ok {α β ε : Type} {g : α → Except ε (Option β)} :
+    ∀ (xs : List α) (acc ys : List β), List.filterMapM.loop g xs acc = .ok ys → ∀ x ∈ xs, ∃ r, g x = .ok r
+  | [], _, _, _, x, hx => by simp at hx
+  | y :: xs, acc, ys, h, x, hx => by
+    unfold List.filterMapM.loop at h
+    obtain ⟨o, ho, h⟩ := bind_ok h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨o, ho⟩
+    · cases o with
+      | none => exact filterMapM_loop_ok xs acc ys h x hx
+      | some b => exact filterMapM_loop_ok xs (b :: acc) ys h x hx
+
+/-- **Every predicted common allocation was checked** (section 5.3,
+phase 2): for each name of ours that the witness predicts common
+storage of size `s` and alignment `a`, its image row is selected and
+`AllocFact` holds of it. -/
+theorem gather_allocs {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.HashSet Label}
+    {w : InputWitness} {objs : List UnitObj} {g : Gathered}
+    (h : gather f units fnNames w objs = .ok g) :
+    ∀ n ∈ ourCommonNames units, ∀ s a, predict g.assoc g.rows n = some (.commonStorage s a) →
+      ∃ sym, g.imageRows[n]? = some sym ∧ AllocFact f w g.rows n s a sym := by
+  unfold gather at h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨rows, -, h⟩ := bind_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨-, h⟩ := need_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨allocs, ha, h⟩ := bind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  intro n hn s a hp
+  have ha' := mapError_ok ha
+  unfold List.filterMapM at ha'
+  obtain ⟨r, hr⟩ := filterMapM_loop_ok _ _ _ ha' n hn
+  simp only [predictIdx_eq] at hr
+  simp only at hp
+  rw [hp] at hr
+  obtain ⟨b, hb, -⟩ := bind_ok hr
+  rw [groupBy_getD] at hb
+  obtain ⟨sym, hs, -, hf⟩ := allocOf_ok hb
+  exact ⟨sym, hs, hf⟩
+
 /-- **The storage fact** of `n` (section 5.3, phase 4), keyed by its
 resolution in `L`: for common storage, the image's row of `n` is the
-final row of the allocation's size; for a regular winner, the row the
+final row of the allocation's size, and the allocation is witnessed
+(`AllocFact`: the kept `COMMON` row and its symbol row, the common
+table's owner, the `SHT_NOBITS` output section and extent, and the
+alignment); for a regular winner, the row the
 witness selects by `InputDefId` is in a section of its input, placed at
 `a` in the output section `out`, and the image's row of `n` is at the
 placed `a + value`, in the image section `out` holding the placed
 section; for our own winner the placed label is there too; for a foreign
 one the model's provider is the row, a piece of its component is at
 `a`, and the row is sized; and the image's row is the final row of the
-selected row's size and type. No resolution is never accepted. -/
+selected row's size, of the type `winnerOutType` gives it (P23). No
+resolution is never accepted. -/
 def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (w : InputWitness)
     (g : Gathered) (n : Label) : Prop :=
   match L.resolution n with
-  | some (.commonStorage s _) => ∃ sym, g.imageRows[n]? = some sym ∧ FinalRow L R units n sym s Elf.STT_OBJECT
+  | some (.commonStorage s a) => ∃ sym, g.imageRows[n]? = some sym ∧ FinalRow L R units n sym s Elf.STT_OBJECT ∧
+      AllocFact f w g.rows n s a sym
   | some (.regular x) => ∃ r sym sk v isec a out, rowOfId g.assoc g.rows x = some r ∧ g.imageRows[n]? = some sym ∧
       r.sym.place = .section sk v ∧ ((byOccOf w)[r.occ]?).bind (·.secs[secIndexOf r.sym.place]?) = some isec ∧
       g.placed[(r.occ, sk)]? = some (a, out) ∧ sym.value = a + v ∧
@@ -1692,7 +2134,7 @@ def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List Compile
       (x.comp < units.length → (L.addr n).map (·.toBitVec.toNat) = some (a + v)) ∧
       (units.length ≤ x.comp → L.providerDef n = some r.toDef ∧
         ((L.pieces.zip L.owners).any fun (p, o) => o == some x.comp && p.base == a) = true ∧ 0 < r.sym.size) ∧
-      FinalRow L R units n sym r.sym.size r.sym.type
+      FinalRow L R units n sym r.sym.size (winnerOutType r.sym.type isec)
   | none => False
 
 theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List CompiledUnit}
@@ -1700,20 +2142,30 @@ theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List 
     (h : phase4Name f (labelMap L) (fun x => ((extMap L)[x]?).isSome) (modelIndex L) (provIndex L) (ownerBases L)
       (L.symbols.foldr (fun d s => s.insert d.name d) {})
       (R.symbols.foldr (fun d s => s.insert d.name d) {}) (Std.HashSet.ofList (units.flatMap (·.hidden)))
-      (byOccOf w) (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length n = []) :
+      (byOccOf w) (compOf g.assoc) (groupBy (·.sym.name) g.rows) g units.length n = [])
+    (halloc : ∀ s a, predict g.assoc g.rows n = some (.commonStorage s a) →
+      ∃ sym, g.imageRows[n]? = some sym ∧ AllocFact f w g.rows n s a sym) :
     modelCanon L n = witnessCanon g.assoc g.rows n ∧ StorageFact f R L units w g n := by
   have hm : ∀ l, (labelMap L)[l]? = L.addr l := fun l => congrFun (labelMap_get L) l
   unfold phase4Name at h
-  rw [indexCanon_eq, indexResolution_eq, witnessCanonIdx_eq] at h
+  rw [indexCanon_eq, indexResolution_eq, witnessCanonIdx_eq, predictIdx_eq] at h
   simp only [rowOfIdx_eq] at h
   split at h
   · cases h
   rename_i hc
+  split at h
+  · cases h
+  rename_i hpr
+  simp only [ne_eq, decide_eq_true_eq, Decidable.not_not] at hpr
   refine ⟨by simpa using hc, ?_⟩
   unfold StorageFact
   split at h
-  · rename_i s _ sym hr hi
-    rw [hr]; exact ⟨sym, hi, finalRowProblems_nil h⟩
+  · rename_i s a sym hr hi
+    rw [hr]
+    obtain ⟨sym', hi', haf⟩ := halloc s a (hpr ▸ hr)
+    rw [hi] at hi'
+    cases hi'
+    exact ⟨sym, hi, finalRowProblems_nil h, haf⟩
   · rename_i x sym hr hi
     rw [hr]
     split at h
@@ -1770,7 +2222,7 @@ winner, `provider` (the model's provider is the row the witness selects
 by `InputDefId`) and `sized` (that row's `st_size` is positive). -/
 structure CommonEvidence (units : List CompiledUnit) (objs : List UnitObj) (f : Elf.File) (R : RawImage)
     (w : InputWitness) (g : Gathered) (L : Linked) : Prop where
-  assoc : ∃ order, orderOf w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
+  assoc : ∃ order, orderOf w.inputs w.rows ((noteOccs w objs).filterMap (·.map (·.name)) ++
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)).map (·.name)) = .ok order ∧
     g.assoc = associate ((noteOccs w objs).filterMap id)
       (evidenceOccs (Std.HashSet.ofList (ourCommonNames units)) w (noteOccs w objs)) order
@@ -1878,7 +2330,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       ImageFacts f R L listing start iface protos contracts units ∧
       CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
       WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
-  unfold checkFileCommons at h
+  rw [checkFileCommons_eq] at h
   by_cases hd : occDistinct w = true
   · simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false] at h
     cases hp : Elf.parse b with
@@ -1893,7 +2345,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       · cases h
       · rename_i hne; subst h; simp at hne
     rename_i hpre
-    unfold checkParsed at h
+    rw [checkParsed_eq] at h
     split at h
     · split at h
       · cases h
@@ -1910,7 +2362,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
       have h4' := List.flatMap_eq_nil_iff.mp h4
       have hph : ∀ n ∈ ourCommonNames units, modelCanon M.L n = witnessCanon g.assoc g.rows n ∧
           StorageFact f R M.L units (focusOf units objs (canonWitness w)) g n := fun n hn =>
-        phase4Name_nil (h4' n (hnames ▸ hn))
+        phase4Name_nil (h4' n (hnames ▸ hn)) (gather_allocs hg n hn)
       refine ⟨f, R, M.ours, M.foreign, M.commons, M.L, g, M, rfl, hr, hours, hlink', hg, hm, rfl, rfl, rfl, rfl,
         hif, ⟨hassoc, fun n hn => (hph n hn).1, fun n hn => (hph n hn).2, gather_imageRows hg, ?_, ?_⟩,
         ⟨(dynProblems_facts hdyn).1, (dynProblems_facts hdyn).2.1, (dynProblems_facts hdyn).2.2,
@@ -2007,14 +2459,18 @@ theorem OwnOK_erase {ns : Std.HashSet Label} {xs : List InputObj} {rows : List M
   exact Iff.rfl
 
 theorem OwnOK_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} {rows rows' : List MapRow}
-    (hx : xs.Perm xs') (hr : rows.Perm rows') (h : OwnOK ns xs rows) : OwnOK ns xs' rows' := by
+    (hx : xs.Perm xs') (hr : (rows.map (·.owner)).Perm (rows'.map (·.owner))) (h : OwnOK ns xs rows) :
+    OwnOK ns xs' rows' := by
   have hc : ∀ n, (rows.map (·.owner)).contains n = (rows'.map (·.owner)).contains n := fun n => by
-    rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact (hr.map _).mem_iff
+    rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact hr.mem_iff
   obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨fun r hr' => (hx.map _).mem_iff.mp (h1 r (hr.mem_iff.mpr hr')), fun o ho => h2 o (hx.mem_iff.mpr ho),
+  refine ⟨fun r hr' => ?_, fun o ho => h2 o (hx.mem_iff.mpr ho),
     fun o ho => by rw [← hc]; exact h3 o (hx.mem_iff.mpr ho), fun o ho => ?_⟩
-  rw [← hc, ← (hx.map (·.name)).count_eq]
-  exact h4 o (hx.mem_iff.mpr ho)
+  · obtain ⟨r0, hr0, he⟩ := List.mem_map.mp (hr.mem_iff.mpr (List.mem_map_of_mem (f := (·.owner)) hr'))
+    rw [← he]
+    exact (hx.map _).mem_iff.mp (h1 r0 hr0)
+  · rw [← hc, ← (hx.map (·.name)).count_eq]
+    exact h4 o (hx.mem_iff.mpr ho)
 
 theorem forms_perm {ns : Std.HashSet Label} {xs xs' : List InputObj} (hx : (xs.map eraseOcc).Perm (xs'.map eraseOcc))
     (h : xs.flatMap (formProblemsOf ns) = []) : xs'.flatMap (formProblemsOf ns) = [] := by
@@ -2035,7 +2491,7 @@ theorem need_eq_ok {ps : List Problem} (h : need ps = .ok ()) : ps = [] := by
 theorem preStage_ok_iff {f : Elf.File} {units : List CompiledUnit} {w : InputWitness} {objs : List UnitObj} :
     preStage f units w objs = .ok () ↔
       dynProblems f (ourCommonNames units) = [] ∧ ownerProblems (Std.HashSet.ofList (ourCommonNames units)) w = [] ∧
-      (∃ o, orderOf (focusOf units objs w).rows ((focusOf units objs w).inputs.map (·.name)) = .ok o) ∧
+      (∃ o, orderOf (focusOf units objs w).inputs (focusOf units objs w).rows ((focusOf units objs w).inputs.map (·.name)) = .ok o) ∧
       w.inputs.flatMap (formProblemsOf (Std.HashSet.ofList (ourCommonNames units))) = [] := by
   constructor
   · intro h
@@ -2061,16 +2517,19 @@ distinct occurrence identities, such that:
 * their other inputs are a permutation of each other up to their
   identities (`h2`): they may be numbered anyhow, and interleaved
   anyhow among the relevant ones;
-* the relevant inputs' map rows are equal, in map order (`h3`), and the
-  map rows are a permutation of each other (`h4`): the other inputs'
-  rows may sit anywhere;
+* the relevant inputs' map rows are equal, in map order, up to a
+  consistent renumbering of their statements' map lines
+  (`renumberStmts`, `h3`), and the map rows' owners are a permutation of
+  each other (`h4`): the other inputs' rows may sit anywhere, and
+  moving them shifts no verdict;
 * the symbol rows under the relevant inputs' rows, renumbered to them,
   are equal (`h5`), and so are the common table's rows and the
   assignments of our names (`h6`, `h7`).
 
-Then the two checks read the same witness after intake (`focusOf`), and
-one accepts exactly when the other does; when intake passes, they
-return the same problems. -/
+Then the two checks read the same witness after intake (`focusOf`),
+intake passes for one exactly when it passes for the other (`preStage`),
+and one accepts exactly when the other does. The problems of two
+refusals are not stated equal. -/
 theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {objs : List UnitObj} {w w' : InputWitness}
@@ -2080,9 +2539,9 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
     (h2 : ((w.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map
       eraseOcc).Perm
       ((w'.inputs.filter fun o => !relevant (noteSet objs) (Std.HashSet.ofList (ourCommonNames units)) o).map eraseOcc))
-    (h3 : relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
-      relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
-    (h4 : w.rows.Perm w'.rows)
+    (h3 : renumberStmts (relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w) =
+      renumberStmts (relevantRows objs (Std.HashSet.ofList (ourCommonNames units)) w'))
+    (h4 : (w.rows.map (·.owner)).Perm (w'.rows.map (·.owner)))
     (h5 : focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w =
       focusSymRows objs (Std.HashSet.ofList (ourCommonNames units)) w')
     (h6 : w.allocs.filter (fun c => (Std.HashSet.ofList (ourCommonNames units)).contains c.name) =
@@ -2115,19 +2574,19 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
     have sw := split w
     rw [h1] at sw
     exact sw.trans (((List.Perm.refl _).append h2).trans (split w').symm)
-  have hrows : (canonWitness w).rows.Perm (canonWitness w').rows := h4
+  have hrows : ((canonWitness w).rows.map (·.owner)).Perm ((canonWitness w').rows.map (·.owner)) := h4
   have hpre : ∀ f, preStage f units (canonWitness w) objs = .ok () ↔ preStage f units (canonWitness w') objs = .ok () := by
     intro f
     rw [preStage_ok_iff, preStage_ok_iff, ownerProblems_nil_iff, ownerProblems_nil_iff, hfoc]
     have ho : ∀ {v v' : InputWitness}, ((canonWitness v).inputs.map eraseOcc).Perm ((canonWitness v').inputs.map eraseOcc) →
-        (canonWitness v).rows.Perm (canonWitness v').rows →
+        ((canonWitness v).rows.map (·.owner)).Perm ((canonWitness v').rows.map (·.owner)) →
         OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v).inputs (canonWitness v).rows →
         OwnOK (Std.HashSet.ofList (ourCommonNames units)) (canonWitness v').inputs (canonWitness v').rows :=
       fun hp hr h => OwnOK_erase.mpr (OwnOK_perm hp hr (OwnOK_erase.mp h))
     exact ⟨fun ⟨a, b, c, d⟩ => ⟨a, ho hall hrows b, c, forms_perm hall d⟩,
       fun ⟨a, b, c, d⟩ => ⟨a, ho hall.symm hrows.symm b, c, forms_perm hall.symm d⟩⟩
   refine ⟨hfoc, hpre, ?_⟩
-  unfold checkFileCommons
+  rw [checkFileCommons_eq, checkFileCommons_eq]
   simp only [hd, hd', Bool.not_true, Bool.false_eq_true, ite_false]
   cases hp : (Elf.parse b >>= fun f => f.toRawImage.map (f, ·)) with
   | error e => exact Iff.rfl
@@ -2151,4 +2610,83 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
       simp only
       rw [hfoc]
 
+
+/-- **The accepted pair is the verdict's** (section 5.7): when
+`checkFileCommonsWith` gives an image and a model, the verdict is
+empty, the image is the parsed `b`, and the model is the link
+`checkFileCommons_nil` is about, from the same run: every fact it
+states holds of that `f` and `L`. -/
+theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} {f : Elf.File} {L : Linked}
+    (h : (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).2 = some (f, L)) :
+    checkFileCommons b listing units contracts envRet start iface protos w objs = [] ∧ Elf.parse b = .ok f ∧
+    ∃ R ours foreign commons g M, f.toRawImage = .ok R ∧
+      units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
+      gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (focusOf units objs (canonWitness w)) objs =
+        .ok g ∧
+      modelCommons f R units contracts envRet (focusOf units objs (canonWitness w)) g = .ok ([], M) ∧
+      M.ours = ours ∧ M.foreign = foreign ∧ M.commons = commons ∧ M.L = L ∧
+      ImageFacts f R L listing start iface protos contracts units ∧
+      CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
+      WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
+  -- The run that gave the pair.
+  have hrun : ∃ R g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ occDistinct w = true ∧
+      preStage f units (canonWitness w) objs = .ok () ∧
+      commonStage f R units contracts envRet protos (focusOf units objs (canonWitness w)) objs = .ok (g, M) ∧
+      postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
+        (commonAligns M.L (modelIndex M.L)) = [] ∧ M.L = L := by
+    unfold checkFileCommonsWith at h
+    split at h
+    · simp at h
+    rename_i hd
+    split at h
+    · simp at h
+    rename_i f' R' hpr
+    split at h
+    · simp at h
+    rename_i hpre
+    simp only at h
+    unfold checkParsedWith at h
+    split at h
+    · simp at h
+    rename_i g M hst
+    simp only at h
+    split at h
+    · rename_i hps
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      cases hp : Elf.parse b with
+      | error e => simp [hp, bind, Except.bind] at hpr
+      | ok f₀ =>
+        cases hr : f₀.toRawImage with
+        | error e => simp [hp, hr, bind, Except.bind, Except.map] at hpr
+        | ok R₀ =>
+          simp only [hp, hr, bind, Except.bind, Except.map, Except.ok.injEq, Prod.mk.injEq] at hpr
+          obtain ⟨rfl, rfl⟩ := hpr
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hd
+          exact ⟨R₀, g, M, rfl, hr, by simpa using hd, hpre, hst, List.isEmpty_iff.mp hps, rfl⟩
+    · simp at h
+  obtain ⟨R, g, M, hp, hr, hd, hpre, hst, hpost, hL⟩ := hrun
+  have h0 : checkFileCommons b listing units contracts envRet start iface protos w objs = [] := by
+    rw [checkFileCommons_eq]
+    simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false, hp, hr, bind, Except.bind, Except.map, hpre]
+    rw [checkParsed_eq]
+    simp only [hst]
+    exact hpost
+  obtain ⟨f₁, R₁, ours, foreign, commons, L₁, g₁, M₁, hp1, hr1, hpl, hlk, hg1, hm1, ho, hf, hc, hL1, rest⟩ :=
+    checkFileCommons_nil h0
+  rw [hp] at hp1
+  cases hp1
+  rw [hr] at hr1
+  cases hr1
+  obtain ⟨hg, hm, -⟩ := commonStage_ok hst
+  rw [hg] at hg1
+  cases hg1
+  rw [hm] at hm1
+  cases hm1
+  have e : L₁ = L := hL1.symm.trans hL
+  subst e
+  exact ⟨h0, hp, R, ours, foreign, commons, g, M, hr, hpl, hlk, hg, hm, ho, hf, hc, hL1, rest⟩
 end VerifiedCC.Target.ImageCommons

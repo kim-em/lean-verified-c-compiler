@@ -815,32 +815,111 @@ def notesOfFile (path : String) :
     IO (Kind × List String) :=
   (fun (k, ns, _) => (k, ns)) <$> scanFile path
 
+/-- One occurrence of a unit record in a link's inputs, for a link
+outside the check's scope (settled items 23 and 25 of #1068): the
+record, the verdict on the object that carries it (`walk`: whether its
+symbol table has a common row, or `none` when it cannot be read, or for
+a record of assembly this link assembles, which has no object), and,
+for an archive's member, the archive's path and the member's name, by
+which the link's map shows whether the link included it
+(`selectedOwners`). -/
+structure OwnerRow where
+  record : String
+  verdict : Option Bool
+  member : Option (String × String) := none
+  deriving BEq, Repr
+
 /-- **Each record's owner, judged by `walk`** (settled item 22 of
-#1068, as amended by item 23): for the link input `path`, an object or
-an archive, each unit record its objects carry (`elfScan`), with `walk`
-of the bytes of the object that carries it (the file, or the archive's
-member): for the driver, whether its symbol table has a common row, or
-`none` when it cannot be read (`CheckImage.commonRowsOf`). A thin
-archive's member whose file is gone, or one not for the target, has no
-records and gives none here, as `memberNotes`. Read only for a link
-outside the check's scope. -/
-def scanCommons (path : String) (walk : ByteArray → Option Bool) : IO (List (String × Option Bool)) := do
+#1068, as amended by items 23 and 25): for the link input `path`, an
+object or an archive, each unit record its objects carry (`elfScan`),
+with `walk` of the bytes of the object that carries it (the file, or the
+archive's member, named in the row): for the driver,
+`CheckImage.commonRowsOf`. A thin archive's member whose file is gone,
+or one not for the target, has no records and gives none here, as
+`memberNotes`. Read only for a link outside the check's scope. -/
+def scanCommons (path : String) (walk : ByteArray → Option Bool) : IO (List OwnerRow) := do
   let b ← IO.FS.readBinFile path
   if isElf b then
     return match elfScan b with
-      | .ok (ns, _) => ns.map (·, walk b)
+      | .ok (ns, _) => ns.map fun r => { record := r, verdict := walk b }
       | .error _ => []
   match members b with
   | .error _ => return []
   | .ok ms =>
-    let mut out : List (String × Option Bool) := []
+    let mut out : List OwnerRow := []
     for m in ms do
       if let some f := memberFile path m then
         unless ← System.FilePath.pathExists f do continue
       let data ← memberData path m
       unless elfForTarget data do continue
-      if let .ok (ns, _) := elfScan data then out := out ++ ns.map (·, walk data)
+      if let .ok (ns, _) := elfScan data then
+        out := out ++ ns.map fun r => { record := r, verdict := walk data, member := some (path, m.name) }
     return out
+
+/-- **The occurrences the link included** (settled item 25 of #1068),
+of the pre-scan's `rows`, by the names of the files its map lists
+(`mapOwners`, kept and discarded input sections; `none` when the link
+has no map that can be read): an object on the command line, or
+assembly this link assembles, always. An archive's member when the map
+names it as GNU ld spells it: a regular archive's as `ARCHIVE(MEMBER)`,
+with `ARCHIVE` the same file (its real path) and `MEMBER` its name, at
+any `(` of the name; a thin archive's by its file's path (P17;
+`memberFile`, compared as `CommonEvidence.memberCandidates` does, and by
+real path). Without a map, every member counts as possibly included;
+and so does a member that cannot be told from the map's names: a thin
+archive's member that names another archive's member, a member of an
+archive that cannot be read, and every member of an archive the map
+names with a member it does not have (#1115's seventh review: against
+all its members, so that a member without records the link took does
+not mark the others). Each fails closed: a member counted so is judged
+as an included one. -/
+def selectedOwners (rows : List OwnerRow) (owners : Option (Array String)) : IO (List OwnerRow) := do
+  let some owners := owners | return rows
+  let real (p : String) : IO String := do
+    try pure (← IO.FS.realPath p).toString catch _ => pure p
+  let norm (p : String) : String :=
+    (if p.startsWith "/" then "/" else "") ++ "/".intercalate ((p.splitOn "/").filter fun c => c != "." && c != "")
+  -- Each `ARCHIVE(MEMBER)` reading of the map's names, by the archive's
+  -- real path (every `(` that leaves an existing file before it).
+  let mut named : List (String × String) := []
+  for n in owners do
+    unless n.endsWith ")" do continue
+    let parts := n.splitOn "("
+    for i in List.range parts.length do
+      if i == 0 then continue
+      let ar := "(".intercalate (parts.take i)
+      if (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) then
+        named := named ++ [(← real ar, ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString)]
+  -- The map's names as paths: a thin member's spelling.
+  let mut paths : List String := []
+  for n in owners do
+    paths := paths ++ [norm n, ← real n]
+  -- Each archive's members, read once (`none`: it cannot be read).
+  let mut cache : Std.HashMap String (Option (List Member)) := {}
+  let mut out : List OwnerRow := []
+  for row in rows do
+    match row.member with
+    | none => out := out ++ [row]
+    | some (ar, m) =>
+      let ms ← match cache.get? ar with
+        | some ms => pure ms
+        | none => do
+          let ms ← try pure ((members (← IO.FS.readBinFile ar)).toOption) catch _ => pure none
+          cache := cache.insert ar ms
+          pure ms
+      let some ms := ms | out := out ++ [row]; continue
+      let ra ← real ar
+      let ofAr := named.filter (·.1 == ra)
+      let unresolved := ofAr.any fun (_, n) => !ms.any (·.name == n)
+      let mine := ms.filter (·.name == m)
+      let taken ← mine.anyM fun mem => do
+        match memberFile ar mem with
+        | none => pure (ofAr.any (·.2 == m))
+        | some f =>
+          if mem.nested.isSome then pure true
+          else pure (paths.contains (norm f) || paths.contains (← real f))
+      if mine.isEmpty || taken || unresolved then out := out ++ [row]
+  return out
 
 /-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
 (`lean-cc -S`'s output, assembled by the link that names it): each
@@ -1095,12 +1174,12 @@ structure Prescan where
   `ldDefaultDirs`), read for a `-shared` link or one with `-l`: where
   the toolchain's linker scripts (`libc.so`) are. -/
   toolDirs : List String := []
-  /-- Each record found, with its owner's verdict (`scanCommons`'s
-  `walk`), once per owner; a record of assembly this link assembles
+  /-- Each occurrence of a record found, with its owner's verdict
+  (`scanCommons`'s `walk`); a record of assembly this link assembles
   (`notesOfAsm`) has no object, and `none`. Kept only when `prescan` is
-  given a `walk` (a link outside the check's scope: settled item 23 of
-  #1068). -/
-  owners : List (String × Option Bool) := []
+  given a `walk` (a link outside the check's scope: settled items 23
+  and 25 of #1068). -/
+  owners : List OwnerRow := []
 
 
 /-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
@@ -1171,7 +1250,7 @@ def prescan (o : Options) (static0 : Bool) (walk : Option (ByteArray → Option 
   let mut static := static0 || hasDriverFlag o.items "-static"
   let mut saved : List Bool := []
   let mut out : List String := []
-  let mut owners : List (String × Option Bool) := []
+  let mut owners : List OwnerRow := []
   let mut lto := false
   for a in ld do
     let file ← match a with
@@ -1227,7 +1306,7 @@ def prescan (o : Options) (static0 : Bool) (walk : Option (ByteArray → Option 
       let some text := String.fromUTF8? (← IO.FS.readBinFile f)
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
       out := out ++ notesOfAsm text
-      if walk.isSome then owners := owners ++ (notesOfAsm text).map (·, none)
+      if walk.isSome then owners := owners ++ (notesOfAsm text).map fun r => { record := r, verdict := none }
       continue
     if ← System.FilePath.isDir f then continue
     -- A shared library's records (a checked library's, or one `gcc

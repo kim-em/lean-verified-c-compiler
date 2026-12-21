@@ -11,6 +11,7 @@ import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
+import VerifiedCC.Proof.Lower.VolAccess
 
 /-!
 # The overall relation of `Lower.correct`
@@ -178,13 +179,50 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
   funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
-  /-- Every block's volatile range list is empty (`NoVol.lean`), which
+  /-- No block has a volatile bit (`NoVolMem`, `NoVol.lean`), which
   supplies the `NoVolHit` premise of `Lc`'s ordinary accesses
   (`NoVolMem.hit`); their other premises are discharged as before. -/
   novol : ∀ m, memOf s = some m → NoVolMem m
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false
+
+/-! ### The volatility facts of the sites, from `InvAt.novol`
+
+The lowering's proof reads `InvAt.novol` only here (and where the
+invariant is kept, `InvStep.lean`): every site uses `VolAccAt` and
+`LocalNoVol` (VolAccess.lean). Volatile part (c), c-2a-ii, replaces
+these proofs, not their statements. -/
+
+/-- Redex steps add no volatile byte. -/
+theorem noVolMem_rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem}
+    (h : CStep.RStar L a x m x' m') (hp : NoVolMem m) : NoVolMem m' := by
+  induction h with
+  | refl => exact hp
+  | step hs _ ih =>
+    obtain ⟨_, _, _, _, hr⟩ := hs
+    exact ih (noVolMem_red hr hp)
+
+/-- **The access-level fact at a state's expression.** -/
+theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    (h : InvAt fl ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m :=
+  fun _ _ _ _ hs b off n _ _ => (noVolMem_rstar hs (h.novol m rfl)).hit b off n
+
+/-- **The blocks of a statement state's scopes** have no volatile byte. -/
+theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
+    (h : InvAt fl ps (.stmt s k a stk m)) (_ : b ∈ k.scopes) : LocalNoVol m b :=
+  h.novol m rfl b
+
+/-- **The object a statement state's initialisation initialises** has
+no volatile byte. -/
+theorem InvAt.initRestNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
+    (h : InvAt fl ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
+  h.novol m rfl b
+
+/-- **The object an initialiser initialises** has no volatile byte. -/
+theorem InvAt.initNoVol {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
+    (h : InvAt fl ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
+  h.novol m rfl b
 
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)

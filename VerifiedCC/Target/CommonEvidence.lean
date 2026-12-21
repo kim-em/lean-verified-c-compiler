@@ -15,7 +15,7 @@ script assignments and the common table).
 
 This module only defines the data. The driver collects it (`Driver`,
 from the map `-Map` wrote and the input files), and
-`ImageCheck.checkFileCommons` checks it against the image and the
+`ImageCommons.checkFileCommons` checks it against the image and the
 replayed units. Everything here is trusted tooling: the check's verdict
 is about the witness it is given, and the standalone correspondence
 premise (TRUST.md) is that the witness is the real link's.
@@ -64,7 +64,12 @@ structure InputSec where
 
 /-- One selected static input, by occurrence. -/
 structure InputObj where
-  /-- The occurrence's index in `InputWitness.inputs`. -/
+  /-- The occurrence's identity: distinct across `InputWitness.inputs`
+  (else the check refuses), and independent of the input's position
+  there (the collector numbers the archive table's members first, then
+the `LOAD` rows' objects, each in map order; the check
+  reads the inputs in the order of their identities,
+  `ImageCommons.canonWitness`). -/
   occ : Nat
   /-- As the map spells it (`a.o`, `lib.a(m.o)`, a thin member's path). -/
   name : String

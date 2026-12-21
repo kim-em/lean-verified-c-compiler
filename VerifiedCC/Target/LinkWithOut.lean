@@ -132,19 +132,4 @@ theorem eraseWith_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : N
     rw [this]; rfl
   · rfl
 
-/-- **Our pieces are in the link, unchanged**: each piece of a
-component of strong regular definitions is a piece of a successful
-`linkWith`, with its component's classification. -/
-theorem piece_mem_of_strong (h : linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Component}
-    (hc : cs[i]? = some c) (hs : ∀ d ∈ c.defs, d.weak = false ∧ d.form = .regular) {p : Piece}
-    (hp : p ∈ c.pieces) : { p with foreign := c.foreign } ∈ L.pieces := by
-  rw [linkWith_pieces h, placedW, List.mem_map]
-  refine ⟨({ p with foreign := c.foreign }, some i), ?_, rfl⟩
-  rw [mem_sortBy, List.mem_append]
-  left
-  rw [List.mem_flatMap]
-  refine ⟨(c, i), by rw [List.mem_zipIdx_iff_getElem?]; simpa using hc, ?_⟩
-  rw [List.mem_map]
-  exact ⟨p, hp, by rw [eraseWith_of_strong h hc hs]⟩
-
 end VerifiedCC.Target.LinkWithOut

@@ -112,8 +112,9 @@ theorem objRanges_rebase {L : Linked} (hwf : L.wfErrors = []) {β : Nat} (hβ : 
   · rw [addrNat_rebase hwf hβ]
     cases Open.addrNat L d.name <;> simp [rebaseRange, Nat.add_right_comm]
 
-/-- `declsFit` (f) is kept by the move: the tails, the source extents and
-the recorded ranges all move by `β`. -/
+/-- `declsFit` (f) is kept by the move: the tails, the source extents,
+the recorded ranges, and the address of each label with an alignment
+row and no sized row (compared with every tail's end) all move by `β`. -/
 theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = [])
     (hβ : Rebase.Fits β L)
     (h : (L.commonTails.isEmpty ||

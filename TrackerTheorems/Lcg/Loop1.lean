@@ -104,8 +104,8 @@ theorem loop1_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hrs : R
         l[26]!) (cI 10 l[27]!) (cI 32 l[28]!) tInt ((if j = 9 then 1 else 0 : Int) != 0) (if j = 9 then 10 else 32) :=
       ⟨⟨_, pv_eq9 hT hi₁.ci _ _ _ _, rfl⟩, by by_cases h : j = 9 <;> simp [h] <;> rfl, ⟨.int, rfl⟩⟩
     refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hLp.resolvePc) hok _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_pcReady hLp hW hi₁ rfl (sep_arg j) hfa
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_pcReady hLp hW hi₁ rfl (sep_arg j)
       (fun p hp => by rw [List.append_assoc]; exact hPl _ (hpiece ▸ hp.prepend hw₁)) fun evs₂ M₂ hw₂ hi₂ => ?_
     have hw' : Writes (pieces (j + 1)) (evs ++ (evs₁ ++ evs₂)) := by
       rw [pieces_succ, hpiece]; exact hw.append (hw₁.append hw₂)

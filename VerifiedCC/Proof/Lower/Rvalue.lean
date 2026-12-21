@@ -105,7 +105,7 @@ theorem node_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e
   refine Succ.bind (ih hl) fun _ _ => ?_
   refine Succ.bind (succ_styOf' hc.T hτ') fun t ht => ?_
   refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => ?_
-  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (slice_nonvol hτ)) fun _ _ => ?_
   subst ht
   exact Succ.pure (valOk_sty hτ' _)
 
@@ -118,6 +118,15 @@ theorem node_convArray {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e f
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
+
+/-- A function designator decays to its address (fn-ptr F3a), as an
+array does. -/
+theorem node_convFun {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e fl)
+    (h : Typed.node' Y ty (.conv .functionDecay e cf fe rp) fl = true) :
+    Succ (rvalueNode X ty (.conv .functionDecay e cf fe rp) fl) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  rw [rvalueNode]
+  exact Succ.bind (ih h.1.1.1) fun _ _ => Succ.pure (valOk_fnPtr h.1.2 _)
 
 theorem node_convVoid {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .toVoid e cf fe rp) fl = true) : Succ (rvalueNode X ty (.conv .toVoid e cf fe rp) fl) (ValOk ty) := by
@@ -132,10 +141,10 @@ theorem node_convNull {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
   rw [rvalueNode]
   refine Succ.bind (ih h.1.1) fun r _ => ?_
   match r with
-  | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | none => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | none => exact Succ.pure (valOk_ptrFn h.2 _)
 
 theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe rp) fl = true) :
@@ -184,7 +193,11 @@ theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e}
     rcases h'.2 with ⟨ha, hb, -⟩ | hid
     · exact Or.inl ⟨ha, hb⟩
     · obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
-      exact Or.inr ⟨by simp [Typed.isPtr, Typed.tyOf, hτ], by simp [Typed.qIsPtr, hd, hτ], by simp [Typed.tyOf, hd]⟩
+      have hnf := identityPtrCast_notFn hid
+      have hτf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => hnf r ps (h ▸ hτ)
+      refine Or.inr ⟨?_, ?_, by simp [Typed.tyOf, hd]⟩
+      · cases τ <;> simp_all [Typed.isPtr, Typed.tyOf]
+      · cases τ <;> simp_all [Typed.qIsPtr]
   -- With the flag, neither type is floating: the integer conversion, or
   -- the identity pointer cast.
   obtain ⟨he, hint | ⟨hp, hpty, hty⟩⟩ := key
@@ -306,6 +319,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   rw [rvalueNode]
   case x_2 => intro e he; simp at he
   simp only [hov]
+  rw [if_neg (by rw [slice_nonvol hok]; simp)]
   refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
     ?_ fun vs hvs => ?_
   · show Succ (rvalueList X [a, b, p] fl) _
@@ -433,9 +447,14 @@ theorem node_toBool {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
 theorem node_cmpPtr {fe : Bool} {ty : QualType} {op a b} (iha : IH X Y a fl) (ihb : IH X Y b fl)
     (h : Typed.node' Y ty (.cmp op .pointer a b fe) fl = true) : Succ (rvalueNode X ty (.cmp op .pointer a b fe) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨ha, hb, hpa, hpb, hty⟩ := h
-  obtain ⟨τa, hτa⟩ := ptr_of hpa
-  obtain ⟨τb, hτb⟩ := ptr_of hpb
+  obtain ⟨ha, hb, hp, hty⟩ := h
+  obtain ⟨⟨τa, hτa⟩, ⟨τb, hτb⟩⟩ : (∃ τ, Slice.QualType.slice? a.ty = some (.ptr τ)) ∧
+      ∃ τ, Slice.QualType.slice? b.ty = some (.ptr τ) := by
+    rcases Bool.or_eq_true_iff.1 hp with hp | hp
+    · have hp := Bool.and_eq_true_iff.1 hp
+      exact ⟨ptr_of hp.1, ptr_of hp.2⟩
+    · have hp := Bool.and_eq_true_iff.1 hp
+      exact ⟨fnPtr_of (Bool.and_eq_true_iff.1 hp.1).2, fnPtr_of hp.2⟩
   rw [rvalueNode]
   refine Succ.bindVal (iha ha) hτa fun va hva => Succ.bind (succ_asTy hva) fun _ _ => ?_
   refine Succ.bindVal (ihb hb) hτb fun vb hvb => Succ.bind (succ_asTy hvb) fun _ _ => ?_
@@ -625,7 +644,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl)
     refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOf' hc.T hτ) fun t ht => ?_
     subst ht
     refine Succ.bindVal (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
-    refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => Succ.bind (succ_storeI _ _ _ _ (slice_nonvol hτ)) fun _ _ => ?_
     exact Succ.pure (valOk_sty (hty.trans hτ) _)
   · -- A structure assignment: the two designators' addresses, then the copy.
     unfold Typed.aggAssignOk at h
@@ -641,7 +660,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl)
             rw [h1, hsh.1.1.1.1]
           · cases hsh
         obtain ⟨n, hn, -, -⟩ := copyOk_size hok
-        rw [rvalueNode_assignAgg hk (by rw [hc.P]; exact hok)]
+        rw [rvalueNode_assignAgg hk (by rw [hc.P]; exact hok) (aggAssignShape_nonvol hsh).1 (aggAssignShape_nonvol hsh).2]
         refine Succ.bind (ihl hl) fun _ _ => Succ.bind (ihe e cf fe rp rty c lc rfl he) fun _ _ => ?_
         rw [hk, C.objSize, hc.P, hn]
         exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_none (slice_comp hty))
@@ -672,7 +691,7 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
     refine Succ.bind (succ_styOf' hc.T hkc) fun tc htc => ?_
     subst htl htc
     refine Succ.bind (succ_alignOfQ' hc.T hkl) fun _ _ => ?_
-    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (slice_nonvol hkl)) fun _ _ => ?_
     dsimp only [sty_intK]
     refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
     refine Succ.bind (succ_checkKind' hkc hk') fun _ _ => ?_
@@ -680,7 +699,7 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
       (fun hs => by rw [hvr, hkr' hs]; rfl)) fun e he => ?_
     refine Succ.bind (succ_setFresh e) fun z hz => ?_
     refine Succ.bind (succ_convFresh (hz.trans he ▸ isIntSty_sty kc) (isIntSty_sty kl)) fun z' hz' => ?_
-    exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_some fun τ hτ => by
+    exact Succ.bind (succ_storeI _ _ _ _ (slice_nonvol hkl)) fun _ _ => Succ.pure (valOk_some fun τ hτ => by
       rw [hty, Typed.tyOf, hkl] at hτ; cases hτ; exact hz')
 
 theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (ihl : IHL X Y l fl) (ihi : IH X Y i fl)
@@ -694,8 +713,8 @@ theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (i
   obtain ⟨ki, hki⟩ := intTy_of hii
   refine Succ.bindVal (ihi hi) hki fun vi hvi => ?_
   refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => ?_
-  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (slice_nonvol hτ)) fun _ _ => ?_
+  refine Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.bind (succ_storeI _ _ _ _ (slice_nonvol hτ)) fun _ _ => ?_
   exact Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
 
 theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IHL X Y l fl)
@@ -713,7 +732,7 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
     refine Succ.bind (succ_styOf' hc.T hkc) fun tc htc => ?_
     subst htl htc
     refine Succ.bind (succ_alignOfQ' hc.T hkl) fun _ _ => ?_
-    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+    refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (slice_nonvol hkl)) fun _ _ => ?_
     dsimp only [sty_intK]
     refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
     refine Succ.bind (succ_checkKind' hkc hk') fun _ _ => ?_
@@ -722,7 +741,7 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
     subst hw hs
     refine Succ.bind (succ_setFresh _) fun z hz => ?_
     refine Succ.bind (succ_convFresh (hz ▸ isIntSty_int _ _) (isIntSty_sty kl)) fun z' hz' => ?_
-    refine Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_some fun τ hτ => ?_)
+    refine Succ.bind (succ_storeI _ _ _ _ (slice_nonvol hkl)) fun _ _ => Succ.pure (valOk_some fun τ hτ => ?_)
     rw [hty, Typed.tyOf, hkl] at hτ; cases hτ
     cases pre
     · rfl
@@ -737,9 +756,9 @@ theorem node_ptrIncDec (hc : Compat X Y) {ty : QualType} {pre inc l sz} (ihl : I
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
   refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (slice_nonvol hτ)) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
+  exact Succ.bind (succ_storeI _ _ _ _ (slice_nonvol hτ)) fun _ _ => Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
 
 theorem callee_inv {e : Ast.Expr} (h : Typed.callee Y e = true) :
     ∃ f t c l cf fe rp t' c' l', e = .mk (.conv .functionDecay (.mk (.var (.global f)) t c l) cf fe rp) t' c' l' ∧
@@ -748,6 +767,19 @@ theorem callee_inv {e : Ast.Expr} (h : Typed.callee Y e = true) :
   split at h
   · exact ⟨_, _, _, _, _, _, _, _, _, _, rfl, h⟩
   · cases h
+
+/-- A typed expression that is a named function's decay names a symbol
+with a linkage in the unit (`C.declLinkage`); that its declaration is a
+function's the frontend-typed path establishes separately. -/
+theorem expr_direct_link {f t c l cf fe rp t' c' l'}
+    (h : Typed.expr Y (.mk (.conv .functionDecay (.mk (.var (.global f)) t c l) cf fe rp) t' c' l') fl = true) :
+    (C.declLinkage Y.P f).isSome = true := by
+  cases fl
+  · simp only [Typed.expr, Typed.node', Typed.lvalue, Bool.and_eq_true] at h; exact h.1.1.1
+  · simp only [Typed.expr] at h
+    split at h
+    · simp +decide [Typed.nodeF, Slice.fltConvOk] at h
+    · simp only [Typed.node', Typed.lvalue, Bool.and_eq_true] at h; exact h.1.1.1
 
 theorem lvalue_var_local (hc : Compat X Y) {x t c l} (h : Typed.lvalue Y (.mk (.var (.local x)) t c l) fl = true) :
     Succ (lvalue X (.mk (.var (.local x)) t c l) fl) (fun _ => True) := by
@@ -771,7 +803,7 @@ theorem lvalue_str (hc : Compat X Y) {s t c l} (h : Typed.lvalue Y (.mk (.string
 theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e fl) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) fl = true) :
     Succ (lvalue X (.mk (.deref e sb) t c l) fl) (fun _ => True) := by
   simp only [Typed.lvalue, Bool.and_eq_true] at h
-  obtain ⟨τ, hτ⟩ := ptr_of h.2
+  obtain ⟨τ, hτ⟩ := ptrOrFn_of h.2
   rw [lvalue, lvalueNode]
   exact Succ.bindVal (ih h.1) hτ fun v hv => Succ.mono (succ_asTy hv) fun _ _ => trivial
 

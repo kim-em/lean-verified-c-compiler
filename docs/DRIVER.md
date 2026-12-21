@@ -781,17 +781,31 @@ host gcc. Under `-v`, the banner, which asks the host gcc for its
 version, comes before that refusal. This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. Such a link
 is not only noted when it may hold a unit with a common symbol (settled
-items 22 and 23 of #1068): a unit compiled in the invocation, or a
-recorded unit of its inputs whose replay succeeds, with a common-form
-definition refuses it, naming the unit and the name; a recorded unit
-whose replay fails (its note does not decode, a frozen unit has no AST
-record whose replay gives its note, its source does not compile, or it
-compiles to other assembly) refuses it (`commonUnchecked`) when an
-object of the inputs carrying its record has a `SHN_COMMON` row, when
-that object's symbol table cannot be read, or when its record is in
-assembly the link assembles or in no object at all; otherwise the note
-is given, unchanged. Each refusal removes the link's output. The
-pre-scan reads those symbol tables only for such a link. A final link of an executable for which
+items 22, 23 and 25 of #1068). The units judged are those compiled in
+the invocation and the records of the inputs the link included, as the
+pre-scan found them, not the output's notes (a link to `/dev/null`, or
+a script that discards `.note.vcc.unit`, keeps none): every object on
+the command line and assembly it assembles, and an archive's member when
+the link's map names it. For that map, a link whose pre-scan found
+records in an archive's members gets the driver's private `-Map`, as a
+checked link does, copied byte for byte to the user's `-Map` file after
+the link; with `-M` or `--print-map`, `-Map=-`, a `%` in the user's map
+name, a user's map named by a directory, `--no-print-map-discarded`, or
+a private map that cannot be read, there is no map to read, and every
+member carrying a record counts as possibly included (failing closed).
+A unit, compiled here or a recorded one whose replay succeeds, with a
+common-form definition refuses the link, naming the unit and the name.
+A recorded unit whose replay fails (its note does not decode, a frozen
+unit has no AST record whose replay gives its note, its source does not
+compile or compiles to other assembly, or the replay throws: its scratch
+directory cannot be made, say) refuses it (`commonUnchecked`) when one
+of the included objects carrying its record has a `SHN_COMMON` or
+`SHN_X86_64_LCOMMON` row, when one's symbol table cannot be read or is
+absent (`objcopy --strip-all` keeps the note and drops `.symtab`), or
+when its record is in assembly the link assembles or in no object at
+all; otherwise the note is given, unchanged. Each refusal removes the
+link's output. The pre-scan reads those symbol tables only for such a
+link. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
 assembly made by `lean-cc -S`, or anything else; `Driver.uncheckedFinalLink`,
@@ -1033,12 +1047,13 @@ these restrictions do not apply to it (PR 21's eleventh review). A checked link 
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no
-arguments (`Driver.startupAsm`), so only a `main` of type `int (void)`
-is accepted there: `int main(void) { ... }`, or a definition whose
-merged declaration has that prototype (`int main(void);` before or after
-`int main() { ... }`); a bare `int main() { ... }` alone is refused by
-the intake (`slice.function`, as *Checking separate links* says), and the
-driver admits no C23 dialect, where `int main()` would be a prototype.
+arguments (`Driver.startupAsm`), so only a `main` without parameters
+is accepted there: `int main(void) { ... }`, a definition whose merged
+declaration has that prototype (`int main(void);` before or after
+`int main() { ... }`), or a bare `int main() { ... }`, defined without a
+prototype and with no parameters (`tests/intake/accept/main-empty.c`, as
+*Checking separate links* says); the driver admits no C23 dialect, where
+`int main()` would be a prototype.
 It must be defined, with external
 linkage, by a lean-cc C unit of the link: compiled in this invocation,
 or recompiled from the record of an object compiled earlier
@@ -1255,7 +1270,13 @@ macros that reflect the host compiler's own code-generation state
 `-mtune=`) are, in the checked translation unit, the frontend's own
 (`__NO_INLINE__` defined, the others not), the macros of what this
 compiler compiles: a known restriction, kept so that common build flags
-stay accepted. The code model's macros are GCC's (milestone 6,
+stay accepted. Since the frontend defines no `__OPTIMIZE__`, glibc's
+fortification (`<features.h>`'s `__USE_FORTIFY_LEVEL`) is reached from the
+command line only by a `-D` of `_FORTIFY_SOURCE` with a `-D` of
+`__OPTIMIZE__`, and that pair is refused with C input
+(`Frontend.fortifyArg?`): glibc's checking functions abort some calls C17
+defines, such as a `%n` through a writable format at level 2
+(docs/design/HARDENING.md, section 3). The code model's macros are GCC's (milestone 6,
 `Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
 are 2 under `-fPIE`, 1 under `-fpie`; under `-fPIC` or `-fpic`,
 `__pic__` and `__PIC__` are 2 or 1 and `__pie__` and `__PIE__`
@@ -2093,9 +2114,11 @@ first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, returning `int` and
 taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
-the intake refuses a definition without a prototype unless it is
-static (docs/design/SLICES.md, *Functions without a prototype*), so a
-bare `int main() { ... }`, which has external linkage, is refused there. One with a prototype `int main(void);`
+the intake takes a definition without a prototype at any linkage
+(docs/design/SLICES.md, *Functions without a prototype*), so a bare
+`int main() { ... }` is taken there too (`tests/intake/accept/main-empty.c`,
+also freestanding), and a K&R `main(argc, argv)` with the C library only
+(`tests/intake/accept-libc/main-knr.c`). One with a prototype `int main(void);`
 before it is taken (the definition's declarator then has the composite
 type, with the prototype, 6.2.7p3-4). So is one with the prototype only
 after it. There C17 does not change the definition's type: the
@@ -2658,7 +2681,7 @@ then runs it (`execute`), or prints it for `-###`.
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), then, under `-shared`, `-shared -Wl,-z,relro -Wl,-Bsymbolic-functions` (`Driver.sharedLinkArgs`, *Shared objects*); for an executable no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. A record is written only of a unit whose elaborated program and post-intake unit are exactly what their encodings decode to (`Frozen.roundTrip`, #480): a program the frontend's encoding does not read back as (the pinned codec gives none: it keeps a `bits` width since lean-c-frontend#276, and refuses at encoding the floating constants and depths it cannot keep), or one with a type-table entry of more than 4096 nodes as a tree (4096 levels of pointers, say), fails the compile after its object is written, publishing no new record (an earlier one at the destination is kept, beside the new object), where `-c` without `-fvcc-ast-record=` compiles it. When that refusal fires, compile the unit without `-fvcc-ast-record=` (it has no record a consumer could compare; a frozen compile, which always writes one, refuses the unit instead: *Frozen units*); for the first, should one arise, the frontend's encoding would have to carry the field (#480); for the second, make the type's expanded tree smaller (a typedef is a synonym, C17 6.7.8p3, so renaming one, or spelling it out, changes nothing: fewer levels of function types taking the last, or fewer parameters of it) (docs/COMPLETENESS.md, *Current behaviour*). `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
 | compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
-| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding, with the C library, or `-shared`, with or without it), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead, in an executable's link (`-shared` refuses each: *Shared objects*), for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone; a unit with a common definition is checked, through the evidence of *Links with common symbols*), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
+| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding, with the C library, or `-shared`, with or without it), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead, in an executable's link (`-shared` refuses each: *Shared objects*), for a user's `-static` or `-z lazy` link with the host C library (above; refused instead when it may hold a unit with a common symbol, `commonUnchecked`), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone; a unit with a common definition is checked, through the evidence of *Links with common symbols*), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
 Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
 and the host preprocessor of C and `.S`: `Driver.cppCommon`,
