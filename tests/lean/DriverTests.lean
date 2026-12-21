@@ -1638,6 +1638,13 @@ theorem expect_hint : True := by
   run_tac expectEq (expectHintAt "enum { P = 0 };\nlong fp(long x) { typedef volatile int *P; return __builtin_expect(x, *(P)0x1000); }" "0") (some [(2, 51)])
   run_tac expectEq (expectHintAt "enum { E3 = 0 };\nlong fq(volatile long E3) { return __builtin_expect(1, E3); }" "0") (some [(2, 36)])
   run_tac expectEq (expectHintAt "typedef long Q;\nlong fr(void) { enum { Q = 1 }; return Q; }" "__builtin_expect(1, (Q)1)") (some [(3, 25)])
+  -- An enumeration constant written in a typedef declaration (right, but
+  -- refused), and one hidden by a block's static object.
+  run_tac expectEq (expectHintAt "typedef enum { LIKELY = 1 } K;" "__builtin_expect(1, LIKELY)") (some [(2, 25)])
+  run_tac expectEq (expectHintAt "enum { S = 0 };\nlong fs(void) { static volatile long S; return __builtin_expect(1, S); }" "0") (some [(2, 48)])
+  -- A `__builtin_expect` token not followed by the call's `(`.
+  run_tac expectEq ((ExpectHint.refusedHints (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c"
+      "__builtin_expect ; (__builtin_expect)(x, 1)").1 default).map (·.col)) [1]
   -- The refusal's position is the builtin's name.
   run_tac expectEq (expectHintAt ehPre "__builtin_expect(x, h)") (some [(3, 25)])
   -- `__builtin_expect_with_probability` is rejected by the pinned frontend.
