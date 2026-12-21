@@ -1112,8 +1112,11 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 ls = ls[:-len(opt[1])]
             return join_refusals(ls, src), opt
 
-        # Each attempt writes its own object: a successful attempt that
-        # wrote none does not inherit the one before.
+        # A compile that exits 0 and writes no object has not compiled: each
+        # attempt writes its own object (a later attempt does not inherit an
+        # earlier one's), checked as soon as it exits, so an objectless
+        # attempt makes the unit an error whatever the attempts after it do.
+        no_object = False
         for _ in range(max(1, reps)):
             if os.path.lexists(obj):
                 os.unlink(obj)
@@ -1125,6 +1128,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
+                break
+            if not os.path.isfile(obj):
+                no_object = True
                 break
         if fail_err is not None and not failure_in(split(err)[0]):
             err = fail_err  # publish the attempt that failed, not a later clean one
@@ -1147,8 +1153,6 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             if opt:
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
-        # A compile that exits 0 and writes no object has not compiled.
-        no_object = rc == 0 and not failed and not os.path.isfile(obj)
         if no_object:
             o = o + ["the compile exited 0 but wrote no object"]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)

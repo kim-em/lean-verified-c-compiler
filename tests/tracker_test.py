@@ -3836,13 +3836,16 @@ try:
     # A compile that exits 0 and writes no object has not compiled: each
     # attempt writes its own object, so a later attempt does not inherit an
     # earlier one's. The stand-in writes its object unless OBJMODE says
-    # not: "none" never, "once" on its first attempt only.
+    # not: "none" never, "once" on its first attempt only, "first" on every
+    # attempt but its first (an objectless first attempt is not hidden by
+    # the ones after it).
     nob_cc_ = ('if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
                'obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; prev=$a; done\n'
                '[ -n "$obj" ] || exit 0\n'
                'n=$(cat "' + work + '/nob-n" 2>/dev/null || echo 0); echo $((n + 1)) > "' + work + '/nob-n"\n'
                '[ "${OBJMODE:-}" = none ] && exit 0\n'
                '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0\n'
+               '[ "${OBJMODE:-}" = first ] && [ "$n" -eq 0 ] && exit 0\n'
                'echo obj > "$obj"\n')
     nob_prog_ = os.path.join(work, "nob-programs.toml")
     with open(nob_prog_, "w") as f:
@@ -3867,9 +3870,11 @@ try:
         with open(os.path.join(work, out)) as f:
             return json.load(f)["programs"][0]
     nob1_, nob2_, nob3_ = run_nob("nob1.json", "none"), run_nob("nob2.json", "once", "2"), run_nob("nob3.json", None, "2")
-    check("collect: a compile that exits 0 and writes no object is an error, on any attempt; two attempts that each"
-          " write one are ok",
-          [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob1_, nob2_, nob3_)] == ["error", "error", "ok"]
+    nob4_ = run_nob("nob4.json", "first", "2")
+    check("collect: a compile that exits 0 and writes no object is an error, on any attempt, the first too (a later"
+          " attempt that writes one does not hide it); two attempts that each write one are ok",
+          [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob1_, nob2_, nob3_, nob4_)]
+          == ["error", "error", "ok", "error"]
           and "the compile exited 0 but wrote no object" in json.dumps(nob1_.get("other_errors")))
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
