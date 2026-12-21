@@ -1929,7 +1929,7 @@ def castBoolTy (src : String) : Option Ast.QualType :=
 -- A used declaration whose type points to a volatile object, with no
 -- call (`usedDeclsOk` at `vol && !vla`); a volatile `++` in a GNU
 -- statement expression (its `stmts`), against the ordinary control.
-#guard typedFlags "extern int g(volatile int *); static int (*p)(volatile int *) = g; int main(void) { return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(volatile int *); static int (*p)(volatile int *) = g; int main(void) { return 0; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(void) { static volatile int x = 1; ({ if (1) ++x; }); return 0; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(void) { static int x = 1; ({ if (1) ++x; }); return 0; }" = some [true, true, true, true, true, true, true, true]
 -- A volatile read as a call's argument (`argList`), and a call whose
