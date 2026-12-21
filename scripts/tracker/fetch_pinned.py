@@ -219,6 +219,9 @@ def check_artifact(files, run_url=None):
         flags = [f for f in PINNED.config(n[:-len(".json")], "lean-cc")[1] if f != "--size-only"]
         cc = {"gcc": [PINNED.GCC], "clang": [PINNED.CLANG]}.get(comp)
         argv = b.get("cc_argv")
+        if comp == "lean-cc" and not (isinstance(b.get("cc_version"), str)
+                                      and b["cc_version"].startswith(PINNED.LEAN_CC_BANNER)):
+            raise ValueError(f"{n}: lean-cc did not answer its version probe ({b.get('cc_version')!r})")
         if (got != want or b.get("cflags") != flags or b.get("ldflags") != []
                 or not (isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str))
                 or (cc is not None and argv != cc) or b["host"].get("pinned_cpu") != PINNED.CPU):
@@ -274,7 +277,7 @@ def candidates(repo, get, per_page=30, pages=4, log=lambda m: None):
         return v if isinstance(v, str) else "~"
 
     ready = []  # (upload time, run id, artefact id)
-    for r in sorted(runs, key=updated, reverse=True):
+    for r in sorted((r for r in runs if isinstance(r, dict)), key=updated, reverse=True):
         while ready and ready[-1][0] >= updated(r):
             yield ready.pop()[1:]
         rid = r.get("id")

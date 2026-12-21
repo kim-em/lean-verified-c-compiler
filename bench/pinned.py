@@ -159,7 +159,7 @@ def pick(repo, get, per_page=50, pages=4, log=lambda m: print(m, file=sys.stderr
         runs += got
         if len(got) < per_page:
             break
-    for r in sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True):
+    for r in sorted((r for r in runs if isinstance(r, dict)), key=lambda r: r.get("created_at") or "", reverse=True):
         sha, rid = r.get("head_sha"), r.get("id")
         if (r.get("head_branch") != "main" or r.get("event") not in PICK_EVENTS or r.get("conclusion") != "success"
                 or not isinstance(sha, str)
@@ -267,6 +267,8 @@ def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=tim
         sleep(min(poll, deadline - now))
 
 
+# The start of `lean-cc --version`'s first line.
+LEAN_CC_BANNER = "lean-cc "
 # The options measure passes on to run.sh (testing; the nightly passes
 # none), each with its value.
 MEASURE_EXTRA = ("--workloads", "--reps", "--warmup", "--cpu", "--compile-reps")
@@ -307,6 +309,11 @@ def complete_results(path, rc, name, extra=()):
             return False
     if not name.startswith("lean-cc-"):
         return rc == 0 and not fails
+    # lean-cc answered run.py's version probe (bench/run.py cc_version):
+    # a binary that never ran (a loader refusing it) fails every workload,
+    # which is not a measurement of it.
+    if not (isinstance(b.get("cc_version"), str) and b["cc_version"].startswith(LEAN_CC_BANNER)):
+        return False
     return rc == 0 or (rc == 1 and bool(fails))
 
 

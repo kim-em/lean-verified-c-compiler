@@ -333,7 +333,8 @@ def bench_key(b):
         return None  # a driver name that selects another mode (clang-cl, clang++)
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
-    if comp == "clang" and not set(bench_run().UNSET_ENV) <= set(b.get("protocol", {}).get("unset_env") or []):
+    ue = b.get("protocol", {}).get("unset_env") if isinstance(b.get("protocol"), dict) else None
+    if comp == "clang" and not (isinstance(ue, list) and set(bench_run().UNSET_ENV) <= {v for v in ue if isinstance(v, str)}):
         return None  # CCC_OVERRIDE_OPTIONS, or CL mode's CL and _CL_, may have rewritten the recorded flags
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
@@ -526,7 +527,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
     if timed and wa.get("suite") == "Lua" and not all(
-            set(bench_run().RUN_UNSET_ENV) <= set(x.get("protocol", {}).get("unset_env") or []) for x in (a, b)):
+            isinstance(x.get("protocol", {}).get("unset_env"), list)
+            and set(bench_run().RUN_UNSET_ENV) <= {v for v in x["protocol"]["unset_env"] if isinstance(v, str)}
+            for x in (a, b)):
         return "Lua's startup code (LUA_INIT) not recorded as removed"
     return None
 

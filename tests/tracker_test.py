@@ -5466,6 +5466,16 @@ try:
               for fl_ in ("-Ibench/libs", "-L/x", "-lfoo"))
           and gen.pair_problem(bset_of(variant(ldflags=["-L/x"])), lean_key, base_key, "coremark", True)
           == "include or library search flags (the files they select are not recorded)")
+    bad_ue_ = dict(g1["protocol"], unset_env=5)
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [dict(g1, protocol=bad_ue_)], "size": []}
+    check("pair_problem: a malformed unset_env is no record of Lua's startup variables removed (not a crash), and "
+          "a Clang file with one is not shown",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=dict(unset_env=5),
+                                 cc_version="clang version 18.1.8", cflags=["--no-default-config", "-O2"],
+                                 ldflags=[])) is None)
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -7070,7 +7080,7 @@ def fp_zip_(files_, run_=FP_RUN_):
 def fp_api_(runs_, jobs_, arts_, blobs_):
     """The API over RUNS_ (each run's artefacts uploaded at its creation
     unless they say otherwise)."""
-    at_ = {r_["id"]: r_["created_at"] for r_ in runs_}
+    at_ = {r_["id"]: r_["created_at"] for r_ in runs_ if isinstance(r_, dict)}
     of_ = {a_["id"]: i_ for i_, as_ in arts_.items() for a_ in as_}
 
     def get_(path_, raw=False):
@@ -7275,6 +7285,8 @@ fp_bad_ = {
     "a result without its arguments": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", args=None)}),
     "another protocol version": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", version=4)}),
     "another GCC command": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cc_argv=["gcc"])}),
+    "a lean-cc that did not answer its version probe": dict(fp_good_, **{"lean-cc-O1.json": fp_top_(
+        "lean-cc-O1", cc_version="unknown")}),
     "another CPU": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", host=dict(
         json.loads(fp_res_("gcc-O1", "g"))["host"], pinned_cpu=7))}),
     "no input fingerprints": dict(fp_good_, **{"gcc-O1.json": fp_mod_("gcc-O1", inputs=None)}),
@@ -7454,6 +7466,9 @@ fp_inprog_ = list(fp.candidates("o/r", fp_api_(
     {14: fp_ok_, 15: fp_ok_}, {14: fp_art_(14, 140), 15: fp_art_(15, 150, created_at="2026-12-18T03:55:00Z")}, {})))
 check("fetch_pinned: a run still running when listed is read first (its upload may be newer than its updated_at)",
       fp_inprog_ == [(15, 150), (14, 140)])
+check("fetch_pinned: a runs list entry that is not a run is passed over",
+      list(fp.candidates("o/r", fp_api_([None, fp_run_(14, "2026-12-18T03:39:00Z")], {14: fp_ok_},
+                                        {14: fp_art_(14, 140)}, {}))) == [(14, 140)])
 # Attempt 1's pinned job succeeded; attempt 2's replaced the artefact and
 # is still running, or failed: the artefact is not counted.
 fp_att2_ = [{"name": "pinned", "conclusion": "success", "started_at": "2026-12-17T00:00:00Z",
