@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.Step
 
 /-!
 # Designations of accesses, and the pair classifier for `slice.union-unseq`
@@ -304,10 +304,12 @@ def kids (n : ExprNode) : List Expr :=
 
 /-- Whether the rule of a node may make an access of its own (other than
 a size-zero mark, `C.tmpMark`): `some false` when only reads, `some true`
-when it may write. A load (`conv .lvalue`), the assignments, increments
-and decrements, and the atomic operations do. -/
+when it may write. A load (`conv .lvalue`), a member of a structure or
+union value (`C.memberFp`), the assignments, increments and decrements,
+and the atomic operations do. -/
 def ownTouch : ExprNode → Option Bool
   | .conv .lvalue .. => some false
+  | .member e _ _ => if e.cat = .rvalue then some false else none
   | .assign .. | .compoundAssign .. | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec ..
   | .ptrIncDec .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .atomicLoad .. | .atomicStore ..
   | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange .. | .compoundLit .. | .stmtExpr .. =>
@@ -430,5 +432,108 @@ def occs : Expr → List Occ
                  byCall := o.byCall || settlesByCall n i })
   termination_by e => sizeOf e
   decreasing_by exact this
+
+/-- `o`, an access of operand `i` of `n`, counted from `n`. -/
+def Occ.up (n : ExprNode) (i : Nat) (o : Occ) : Occ :=
+  { o with pos := i :: o.pos, settled := o.settled || settles n i,
+           byCall := o.byCall || settlesByCall n i }
+
+/-- Whether `n`'s own access is compared with `o`, an access of one of
+its unsequenced operands counted from `n`: a write that is not settled,
+for a load (`C.WriteClash`); a write not settled by a call, for a node
+that may write (`C.WriteClash` for its store, and `C.CompoundNoConflict`
+for the read of a compound assignment, which a sequence point other than
+a call does not order). -/
+def ownMeets (n : ExprNode) (o : Occ) : Bool :=
+  o.write && match ownTouch n with
+    | some false => !o.settled
+    | some true => !o.byCall
+    | none => false
+
+/-- The pairs of accesses of `e` that the semantics may compare, by
+their positions from the root of `e`:
+* an access of one unsequenced operand with an access of another, one of
+  them possibly a write (`C.NoConflict`);
+* the node's own access with an access of an unsequenced operand
+  (`ownMeets`);
+* and the pairs within each operand. -/
+def pairs : Expr → List (List Nat × List Nat)
+  | .mk n ty cat loc =>
+    let nk := ((C.kidsOf n).getD []).length
+    let ops := (kids n).attach.zipIdx.map fun ⟨⟨k, _⟩, i⟩ => (i, (occs k).map (Occ.up n i))
+    let uns := ops.filter (·.1 < nk)
+    (uns.flatMap fun (i, os) => uns.flatMap fun (j, os') =>
+      if i < j then
+        os.flatMap fun o => (os'.filter fun o' => o.write || o'.write).map fun o' => (o.pos, o'.pos)
+      else []) ++
+    (if (ownTouch n).isSome then
+      uns.flatMap fun (_, os) => (os.filter (ownMeets n)).map fun o => ([], o.pos)
+    else []) ++
+    ((kids n).attach.zipIdx.flatMap fun ⟨⟨k, hk⟩, i⟩ =>
+      have := sizeOf_kids_lt (ty := ty) (cat := cat) (loc := loc) hk
+      (pairs k).map fun (a, b) => (i :: a, i :: b))
+  termination_by e => sizeOf e
+  decreasing_by exact this
+
+/-- The node at position `pos` of `e`. -/
+def nodeAt : Expr → List Nat → Option Expr
+  | e, [] => some e
+  | .mk n _ _ _, i :: pos => match (kids n)[i]? with
+    | some k => nodeAt k pos
+    | none => none
+
+/-- Whether the rule check covers the node: not a compound literal, a
+statement expression, a node of a variable length array, a builtin or an
+atomic operation (whose operands or accesses the semantics treats
+otherwise), and not an access through a `volatile` lvalue (`C.VolStep`). -/
+def coveredNode : ExprNode → Bool
+  | .compoundLit .. | .stmtExpr .. | .vlaSizeof .. | .vlaBoundExpr .. | .vmPtrAdd .. | .vmPtrDiff ..
+  | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .builtin .. | .atomicLoad .. | .atomicStore ..
+  | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange .. | .atomicFence .. | .atomicSignalFence .. =>
+    false
+  | n => match accessLv? n with
+    | some l => !l.ty.quals.volatile
+    | none => true
+
+/-- Every node of `e` is covered (`coveredNode`). -/
+def Expr.covered : Expr → Bool
+  | .mk n ty cat loc =>
+    coveredNode n && (kids n).attach.all fun ⟨k, hk⟩ =>
+      have := sizeOf_kids_lt (ty := ty) (cat := cat) (loc := loc) hk
+      Expr.covered k
+  termination_by e => sizeOf e
+  decreasing_by exact this
+
+/-! ## The states of a full expression's evaluation, and the pairs compared there -/
+
+/-- The runtime expressions the evaluation of the full expression `e`
+passes through in its own activation, with context `X`:
+* a step of a redex at an evaluable position (`C.Step.exprStep`, by
+  `C.PlugRed`);
+* the start of a call, whose node becomes a hole holding its operands'
+  footprints (`C.Step.internal` and the other call rules);
+* a call's return into the hole (`C.Step.retInternal`,
+  `C.Step.retExternal`).
+
+The callee runs in another activation; its accesses are in no footprint
+of `e` (C17 6.5.2.2p10). -/
+inductive ExprReach (X : C.Ctx) (e : Expr) : C.RExpr → Prop
+  | start : ExprReach X e (.src e)
+  | red {r x y r' m m'} : ExprReach X e r → C.PlugRed r x y r' → C.Red X x m y m' → ExprReach X e r'
+  | call {r f args fty gen ty kids vs fps r'} : ExprReach X e r →
+      C.Plug r (.op (.call f args fty gen) ty kids) (.hole fps.flatten) r' →
+      C.valsOf kids = some (vs, fps) → ExprReach X e r'
+  | ret {r fp v r'} : ExprReach X e r → C.PlugRet r (.hole fp) (.val v fp.settleCall) r' → ExprReach X e r'
+
+/-- The touch `t` may have been made by the node at position `p` of `e`:
+a node that makes accesses (`occs`), one that may write if `t` is a
+write. -/
+def MadeAt (e : Expr) (p : List Nat) (t : C.Touch) : Prop :=
+  ∃ o ∈ occs e, o.pos = p ∧ (t.write = true → o.write = true)
+
+/-- A pair of touches the enumeration covers: two positions it lists, in
+either order, at which they may have been made. -/
+def Covers (e : Expr) (x y : C.Touch) : Prop :=
+  ∃ p q, ((p, q) ∈ pairs e ∨ (q, p) ∈ pairs e) ∧ MadeAt e p x ∧ MadeAt e q y
 
 end VerifiedCC.Frontend.Slice
