@@ -63,7 +63,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("cursor", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -77,8 +77,9 @@ DEMOS = {
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
 # dsum: arrays of double and pointers to them, #869; heapsort: structure
 # assignment, #771; revcast: identity pointer casts, #808, which retired
-# void-ptr).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast"]
+# void-ptr; digits: an element of a named array and another variable
+# around a call, d72-sequencing S1).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort", "revcast", "digits"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -380,7 +381,8 @@ check("classify: long double, __int128 and enumerated types, their objects and c
 # containing 'variadic' is not the reason (the messages are lean-cc's,
 # checked by hand at the pinned compiler).
 check("classify: unsupported types nested or qualified, aligned arrays, volatile string "
-      "initialisers, unsupported.long-double, an identifier named like a reason",
+      "initialisers, pointer conversions of volatile or function pointees, unsupported.long-double, "
+      "an identifier named like a reason",
       [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
        ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
         "aligned(32) array of int")]
@@ -391,6 +393,29 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
                        "to 'pointer to char' is outside the slice", rules) == "unsupported"
       and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
                        rules) == "attributes"
+      # sqlite3-shell's pointer conversions of a volatile or function pointee
+      # (each the restricted type's alone, not the catch-all's unclassified).
+      and [gen.classify_all("slice.conv", "a conversion between different pointer types from '" + f_ + "' to '" + t_
+                            + "' is outside the slice (only between pointer types of the slice, 'void *' included)", rules)
+           for f_, t_ in (("pointer to volatile a structure or union type", "pointer to void"),
+                          ("pointer to volatile unsigned int", "pointer to void"),
+                          ("pointer to volatile unsigned int", "pointer to unsigned int"),
+                          ("pointer to pointer to volatile unsigned int", "pointer to void"),
+                          ("pointer to volatile a structure or union type", "pointer to a structure or union type"),
+                          ("pointer to volatile unsigned short", "pointer to char"),
+                          ("pointer to volatile unsigned int", "pointer to char"),
+                          ("pointer to volatile unsigned short", "pointer to unsigned char"),
+                          ("pointer to volatile unsigned int", "pointer to unsigned char"),
+                          ("pointer to volatile unsigned short", "pointer to unsigned int"),
+                          ("pointer to const pointer to a function type", "pointer to void"),
+                          ("pointer to pointer to a function type", "pointer to void"),
+                          ("pointer to pointer to a function type", "pointer to pointer to void"))] \
+          == [["volatile"]] * 10 + [["fn-ptr"]] * 3
+      # Neither is `alone`: another restricted type adds its unblocker.
+      and [gen.classify_all("slice.conv", "a conversion between different pointer types from '" + f_
+                            + "' to 'pointer to void' is outside the slice", rules)
+           for f_ in ("pointer to volatile _Atomic int", "pointer to _Atomic pointer to a function type")] \
+          == [["volatile", "atomics"], ["fn-ptr", "atomics"]]
       and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
                        "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
       and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
@@ -1396,8 +1421,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; revcast, #808) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("revcast", "revcast.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; revcast, #808; digits, d72-sequencing S1) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("revcast", "revcast.c"), ("digits", "digits.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1406,7 +1431,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum and revcast classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, revcast and digits classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1541,7 +1566,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "mandel", "revcast"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "mandel", "revcast", "digits"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True

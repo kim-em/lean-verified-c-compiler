@@ -258,8 +258,10 @@ def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map era
 not constrained) is a visibility, default or hidden
 (`SymbolAttrs.visOnly`), with no inline-only definition, and every
 flattened initialiser has its zero runs merged (as the frontend makes
-them, `DataItem.zeros`). Not excluded: a tentative (`common`) object,
-which `ResolveOK.noCommon` refuses. -/
+them, `DataItem.zeros`). Not excluded: a common object
+(`GlobalVar.common`), which resolution leaves common (it may erase its
+visibility) and `ResolveOK.commonWeak` refuses weak (`Linked.objDefs`
+keeps one of the common definitions of a name). -/
 structure Linked.VisOnly (L : Linked) : Prop where
   objAttrs : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.visOnly = true
   funAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.visOnly = true

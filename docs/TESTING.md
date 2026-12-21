@@ -1051,7 +1051,11 @@ Each quick mode ends with a completion trailer, `difftest: N results`
 `tests/run.sh` fails a harness whose last line is not that trailer, so
 one that stopped early, or returned 0 having run nothing, is not a pass
 (#649; its other sub-harnesses, the mutation-check, tracker, link-image
-and bench tests, end the same way).
+and bench tests, end the same way, and since #773 so do the driver
+children under `tests/driver/`, `tests/build-systems/run.sh` and
+`selftest.sh`, `tests/visibility/run.sh`, `tests/emit/smoke.sh` and
+`tests/regalloc-corpus.sh`; `tests/difftest/quick.sh` checks the unit
+tests' own trailer, `difftest unit: N results`, the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
 - the unit tests of `harness_test.py` (run by `tests/difftest/quick.sh`

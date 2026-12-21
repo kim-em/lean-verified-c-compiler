@@ -519,4 +519,25 @@ theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Func
       simp only [hb, Option.isNone_none, Bool.and_true, List.contains_iff_mem.2 hu]
       revert hl; cases f.linkage <;> decide
 
+open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty) in
+/-- **The slice has no common symbol**: an object a unit in the slice
+defines is not common (`Slice.checkGlobal` refuses one, `slice.global`). -/
+theorem slice_noCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hd : g.status ≠ .declaration) : g.common = false := by
+  have hdf := (check_parts h).1
+  unfold defsOf at hdf
+  rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
+  have hgs := hdf.1.1
+  rw [← Array.foldl_toList] at hgs
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have hd' : (g.status == .declaration) = false := by
+    revert hd; cases g.status <;> decide
+  simp only [hd', Bool.false_eq_true, ite_false] at this
+  unfold checkGlobal at this
+  simp only [rej_append, isEmpty_append] at this
+  cases hc : g.common
+  · rfl
+  · simp [hc, reject] at this
+
 end VerifiedCC.Proof.Lower.SliceRefs

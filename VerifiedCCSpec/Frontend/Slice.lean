@@ -2794,9 +2794,9 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   checkObjTy g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++
-  -- A common symbol (GCC's `common` attribute) is merged by the linker
-  -- with the others of its name and with a definition, which the
-  -- semantics' linking (a tentative definition is a definition) does not do.
+  -- A common symbol (GCC's `common` attribute): the semantics merges the
+  -- common definitions of a name (`Linked.objDefs`), but the compiler
+  -- emits no common symbol (`.comm`) yet.
   (if g.common then
     reject "slice.global" g.loc s!"{what} is a common symbol (the common attribute), outside the slice" else ok) ++
   -- GNU labels as values (lean-c-frontend#283): an object whose
@@ -3836,12 +3836,36 @@ the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
-/-- The object the lvalue names, if it is a variable (`x`), with whether
-it is automatic. -/
-def Expr.varName? : Expr → Option (Bool × String)
+mutual
+/-- The variable an lvalue is part of, with whether it is automatic,
+when its syntax shows one: the variable (`x`), a member of an lvalue that
+is part of it (`x.m`, `x.s.a`), or a dereference of a pointer into it
+(`Expr.ptrBase?`: `x.b[i]`, `*(&x.b[0] + 1)`, `(&x)->m`, `buf[n]` for an
+array `buf`). Such an access is to the variable's block or undefined:
+the variable designates its block (`Red.localVar`, `Red.globalVar`), and a member
+step (`Red.member`), `&`, an array's decay and pointer arithmetic (`Mem.PtrAdd`, only
+within the block and one past its end) keep its block, so it never
+touches another variable's bytes (`Touch.Same` needs the same block). -/
+def Expr.baseName? : Expr → Option (Bool × String)
   | .mk (.var (.local x)) _ _ _ => some (true, x)
   | .mk (.var (.global x)) _ _ _ => some (false, x)
+  | .mk (.member e _ _) _ _ _ => Expr.baseName? e
+  | .mk (.deref p _) _ _ _ => Expr.ptrBase? p
   | _ => none
+  termination_by structural x => x
+
+/-- The variable from whose block a pointer is derived, when its syntax shows one
+(`Expr.baseName?`): the address of an lvalue that is part of it, by `&`
+or by an array's decay (`&x`, `&x.m`, `buf`), or such a pointer moved by
+pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
+an array's decay, a conditional, a comma, an assignment or a load does
+not show one. -/
+def Expr.ptrBase? : Expr → Option (Bool × String)
+  | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
+  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q
+  | _ => none
+  termination_by structural x => x
+end
 
 /-- The size of an access of type `t`, when it is a slice scalar. -/
 def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
@@ -3853,15 +3877,17 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
   | some a, some b => a == b || a == 1 || b == 1
   | _, _ => true
 
-/-- An access, by the variable it names (if it names one, with whether it
-is an automatic object whose address the function never takes, which no
-pointer reaches) and its size (`accessSize`). -/
+/-- An access, by the variable it is part of (`Expr.baseName?`, if its
+syntax shows one, with whether it is an automatic object whose address,
+or any part's, the function never takes, by `&` or an array's decay, which
+no pointer reaches) and its size
+(`accessSize`). -/
 abbrev Access := Option (Bool × String) × Option Nat
 
 /-- The access of lvalue `e`; `addr` lists the automatic objects whose
 address the function takes. -/
 def Access.of (addr : List String) (e : Expr) : Access :=
-  (match Expr.varName? e with
+  (match Expr.baseName? e with
     | some (true, x) => some (!addr.contains x, x)
     | some (false, x) => some (false, x)
     | none => none, accessSize e.ty)
@@ -3871,9 +3897,11 @@ def Access.unreached : Access → Bool
   | (some (u, _), _) => u
   | _ => false
 
-/-- Two accesses may be to one object: they do not name two different
-variables, neither is an access through a pointer while the other names
-an automatic object no pointer reaches (`Access.unreached`), and their
+/-- Two accesses may be to one object: they are not parts of two
+different variables (`Expr.baseName?`: `buf[n]` and `len`, `g.a` and
+`x`, are not), neither is an access through a pointer whose syntax shows
+no variable while the other is part of an automatic object no pointer
+reaches (`Access.unreached`), and their
 sizes may alias (`sizeMayAlias`). Two accesses naming such an object do
 meet: a call sequenced after a write to it can reveal the order by its
 own effects (`(n = 1, set()) + (flag && n)`, with `flag` 0 initially and
@@ -4328,9 +4356,11 @@ unsequenced access to any of those bytes, and the read with an
 unsequenced write to any of them: also to another member of a union
 holding the structure, reached through a pointer, where C17 has distinct
 objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
-(6.5.2.2p10; `fullChecks`' call-order check does not relate a whole
-access to a named automatic object whose address the function never
-takes to that object's members). The slice admits a structure assignment
+(6.5.2.2p10; `fullChecks`' call-order check relates a whole access to
+the members of the same variable, `Expr.baseName?`, and pairs accesses
+through pointers whose syntax shows no variable, but it applies only to a
+full expression with a call, and this placement is checked whatever it
+finds). The slice admits a structure assignment
 only where no access is unsequenced with its store and no write with its
 read: as the whole of its full expression, or on a path from its root
 through successive comma operands (the right one only under a cast to
