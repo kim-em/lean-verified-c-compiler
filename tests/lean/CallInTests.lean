@@ -102,7 +102,7 @@ def xVarAt : LocalVar := { name := "x", source := "x", type := u64, align := 8, 
 def xParamAt : Param := { var := xVarAt f b, incoming := u64, fenvAccess := false }
 
 def rdXAt : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false) u64 .rvalue (pos f b 40)
+  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false []) u64 .rvalue (pos f b 40)
 def kConstAt : Expr := .mk (.intConst 6148914691236517205) ulong .rvalue (pos f b 44)
 def xorEAt : Expr := .mk (.arith .bitXor (.unsigned 64) (rdXAt f b) (kConstAt f b) false) ulong .rvalue (pos f b 42)
 

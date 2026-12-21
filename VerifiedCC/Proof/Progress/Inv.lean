@@ -66,7 +66,7 @@ structure or union without volatile parts, and its assignment, of a
 known padding layout (`LaidOut`); with every operand evaluated and no
 `Red` step, each is undefined (`Step.exprAggUB`, `aggOK_in`). -/
 def AggOK (T : Target) (cs : Array Composite) : ExprNode → QualType → Prop
-  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
+  | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
       (objSize T cs e.ty.ty).isSome
   | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
       l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty

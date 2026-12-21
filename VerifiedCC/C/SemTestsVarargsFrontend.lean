@@ -94,7 +94,7 @@ whether each is `ap` (or `aq`) decayed to a pointer to the structure. -/
 def nodeShape (e : Ast.Expr) : Option (String × Nat × Bool) :=
   let decayed (a : Ast.Expr) : Bool :=
     match a.node, a.ty.ty with
-    | .conv .arrayDecay _ _ _, .pointer (.mk (.composite 0) _ _) => true
+    | .conv .arrayDecay _ _ _ _, .pointer (.mk (.composite 0) _ _) => true
     | _, _ => false
   match e.node, kidsOf e.node with
   | .builtin .vaStart _ _ _, some ks => some ("vaStart", ks.length, ks.all decayed)
@@ -129,7 +129,7 @@ def callShape (p : Ast.Program) : Except String (Nat × Bool × List (CType × B
   let call? : Stmt → Option (Nat × Bool × List (CType × Bool)) := fun
     | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
       some (fty.params.length, fty.variadic, args.toList.map fun a =>
-        (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+        (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ _ => true | _ => false))
     | _ => none
   match ss.findSome? call? with
   | some r => .ok r
@@ -164,7 +164,7 @@ theorem frontend_va_call_type : True := by
         | .ret (some (.mk (.call _ args fty _) _ _ _)) =>
           let ct := VerifiedCC.Frontend.Slice.callType fty args
           some (ct.params.map (·.ty), ct.variadic, args.toList.map fun a =>
-            (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ => true | _ => false))
+            (a.ty.ty, match a.node with | .conv .defaultArgPromotion _ _ _ _ => true | _ => false))
         | _ => none
       match ss.findSome? call? with
       | none => throwError "no call"

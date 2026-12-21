@@ -23,7 +23,7 @@ def twiceSrc : String :=
 def tInt : QualType := .mk (.int .int) {} none
 def pos (c : Nat) : SrcPos := { file := "twice.c", line := 1, col := c, offset := c - 1 }
 def var (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (pos c)
-def rd (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (var x c) false false) tInt .rvalue (pos c)
+def rd (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (var x c) false false []) tInt .rvalue (pos c)
 def lit (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (pos c)
 
 def cond : Expr := .mk (.cmp .gt (.signed 32) (rd "n" 44) (lit 0 48) false) tInt .rvalue (pos 46)
@@ -352,10 +352,10 @@ def tUL : QualType := .mk (.int .ulong) {} none
 def digitE : Expr :=
   .mk (.conv .cast
     (.mk (.arith .rem (.unsigned 64)
-      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false) tInt .rvalue
-        (posD 44)) true false) tUL .rvalue (posD 44))
-      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false) tUL .rvalue (posD 48)) false)
-      tUL .rvalue (posD 46)) true false) tInt .rvalue (posD 46)
+      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false []) tInt .rvalue
+        (posD 44)) true false []) tUL .rvalue (posD 44))
+      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false []) tUL .rvalue (posD 48)) false)
+      tUL .rvalue (posD 46)) true false []) tInt .rvalue (posD 46)
 
 def digitBody? : Option Stmt :=
   match parse' "d.c" "int d(int n) { return (int)((unsigned long)n % 10); }" with
@@ -406,10 +406,10 @@ def a2E : Expr :=
   .mk (.conv .lvalue
     (.mk (.deref
       (.mk (.ptrAdd
-        (.mk (.conv .arrayDecay aV false false) tPInt .rvalue
+        (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue
           (posA 44))
         (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45))
-    false false) tInt .rvalue (posA 45)
+    false false []) tInt .rvalue (posA 45)
 
 def a2Body? : Option Stmt :=
   match parse' "a.c" "int a[3] = {1, 2, 3}; int f(void) { return a[2]; }" with
@@ -433,15 +433,15 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
       runtimeArray, lenRuntime, arrayExtent, rowSize, objSize, scalarSize, rowAlign, hT]
     exact ⟨rfl, rfl⟩
   simp only [aV] at hx
-  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
+  have hd : ptrVal ⟨L, a⟩ m (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44)) = some (.blk b 0) := by
     simp [ptrVal, decayPtr, aV, refBlock, hres, hx, hb, hok]
     rfl
-  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+  have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
     simp [ptrVal.eq_5, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
-  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
+  have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false []) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
     simp [volFree, namedObj, ptrObj, constOff, aV, hu, hg, hgt, pendAcc, constVal, subscriptObj, natIdx, tArr3,
       QualType.quals]
@@ -485,7 +485,7 @@ overflows (`n` is `INT_MIN`). -/
 def posU (c : Nat) : SrcPos := { file := "u.c", line := 1, col := c, offset := c - 1 }
 def tUInt : QualType := .mk (.int .uint) {} none
 def rdU (x : String) (t : QualType) (c : Nat) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false) t .rvalue (posU c)
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (posU c)) false false []) t .rvalue (posU c)
 def negE : Expr := .mk (.unary .neg (.signed 32) (rdU "n" tInt 24)) tInt .rvalue (posU 23)
 def notE : Expr := .mk (.logNot (rdU "n" tInt 24)) tInt .rvalue (posU 23)
 def complE : Expr := .mk (.unary .bitNot (.unsigned 32) (rdU "n" tUInt 34)) tUInt .rvalue (posU 33)
@@ -567,8 +567,8 @@ the pointer variable `p` (`readPtr`: its cell's whole pointer,
 `ptrCellAt`), then an integer read where it points (`pureVal`'s `*p`
 case, `cellValAt`), in any live object. -/
 
-def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false) tPInt .rvalue (posU 25)
-def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false) tInt .rvalue (posU 24)
+def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false []) tPInt .rvalue (posU 25)
+def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false []) tInt .rvalue (posU 24)
 
 #guard bodyU? "int f(int *p) { return *p; }" == some (.block #[] #[.ret (some derefPE)])
 
@@ -615,7 +615,7 @@ is evaluated only if `p != e`. -/
 def ptrRd (x : String) (c : Nat) : Expr := rdU x tPInt c
 def neE : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 39) (ptrRd "e" 44) false) tInt .rvalue (posU 41)
 def starP : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false) tInt .rvalue (posU 49)
+  .mk (.conv .lvalue (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) false false []) tInt .rvalue (posU 49)
 def neV : Expr := .mk (.cmp .ne (.signed 32) starP (rdU "v" tInt 55) false) tInt .rvalue (posU 52)
 def findC : Expr := .mk (.logAnd neE neV) tInt .rvalue (posU 46)
 def incP : Stmt := .expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tPInt .lvalue (posU 58)) 4) tPInt .rvalue (posU 59))
@@ -872,7 +872,7 @@ as the frontend gives it, proved with the `for` rules. -/
 
 def posF (c : Nat) : SrcPos := { file := "tf.c", line := 1, col := c, offset := c - 1 }
 def varF (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posF c)
-def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false) tInt .rvalue (posF c)
+def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false []) tInt .rvalue (posF c)
 def litF (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posF c)
 def condF : Expr := .mk (.cmp .gt (.signed 32) (rdF "n" 35) (litF 0 39) false) tInt .rvalue (posF 37)
 def subF : Expr := .mk (.arith .sub (.signed 32) (rdF "n" 46) (litF 1 50) false) tInt .rvalue (posF 48)
@@ -1032,7 +1032,7 @@ step and a prefix increment as the body. -/
 
 def posC (c : Nat) : SrcPos := { file := "tc.c", line := 1, col := c, offset := c - 1 }
 def varC (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posC c)
-def rdC (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varC x c) false false) tInt .rvalue (posC c)
+def rdC (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varC x c) false false []) tInt .rvalue (posC c)
 def litC (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posC c)
 def condC : Expr := .mk (.cmp .gt (.signed 32) (rdC "n" 35) (litC 0 39) false) tInt .rvalue (posC 37)
 def stepC : Expr := .mk (.incDec false false (varC "n" 42) (.signed 32) tInt false) tInt .rvalue (posC 43)
@@ -1264,8 +1264,8 @@ variable. -/
 def tVla : QualType := .mk (.array tInt (.variable "n")) {} none
 def vla0E : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
-      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false) tPInt .rvalue (pos 1))
-      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+      (.mk (.var (.local "v")) tVla .lvalue (pos 1)) false false []) tPInt .rvalue (pos 1))
+      (lit 0 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false []) tInt .rvalue (pos 1)
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some vla0E)) k a stk m) := by
   c_exec
@@ -1276,9 +1276,9 @@ def tPArr3 : QualType := .mk (.pointer tArr3) {} none
 def a01E : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
       (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "a" none)) tArr23 .lvalue (pos 1))
-        false false) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
-      false false) tPInt .rvalue (pos 1))
-      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false) tInt .rvalue (pos 1)
+        false false []) tPArr3 .rvalue (pos 1)) (lit 0 1) 12 false) tPArr3 .rvalue (pos 1)) true) tArr3 .lvalue (pos 1))
+      false false []) tPInt .rvalue (pos 1))
+      (lit 1 1) 4 false) tPInt .rvalue (pos 1)) true) tInt .lvalue (pos 1)) false false []) tInt .rvalue (pos 1)
 example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some a01E)) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some a01E)) k a stk m) := by
   c_exec
@@ -1297,9 +1297,9 @@ screening of the kind; the operand's type `tp` is unknown, so no side
 condition would be decided false). -/
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
-      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
-      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
+      (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1309,12 +1309,12 @@ goal as it is (`ptrTyShape`; the pointee type `tq` is unknown, so no side
 condition would be decided false). -/
 example {Q : State → Prop} {tq : QualType}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
-      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
-      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false [])
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false [])
       tq .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
-      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
-      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false [])
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false [])
       tq .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
@@ -1339,10 +1339,10 @@ leaves the `while` as it is (`condShape`; `p`'s cell is unknown, so the
 side condition would not be decided false). -/
 example {Q : State → Prop} {body : Stmt}
     (h : Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
       body) k a stk m)) :
     Exec L E log Q (.stmt (.while (.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1))
       body) k a stk m) := by
   c_exec
   exact h
@@ -1353,9 +1353,9 @@ constant, `nullToPointer`) is no pure expression: `c_exec` leaves the
 condition would not be decided false). -/
 example {Q : State → Prop}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.ptrDiff (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4) tLong .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1371,19 +1371,19 @@ run_elab do
   let ok ← shape VerifiedCC.Logic.CExec.condShape
     (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1) (ptrRd "q" 2) false) tInt .rvalue (pos 1)))
   let l ← shape VerifiedCC.Logic.CExec.condShape
-    (← `(.mk (.cmp .ne .pointer (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1))
+    (← `(.mk (.cmp .ne .pointer (.mk (.conv .nullToPointer (lit 0 1) false false []) tPInt .rvalue (pos 1))
       (ptrRd "p" 2) false) tInt .rvalue (pos 1)))
   let r ← shape VerifiedCC.Logic.CExec.condShape
     (← `(.mk (.cmp .ne .pointer (ptrRd "p" 1)
-      (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1)))
+      (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) false) tInt .rvalue (pos 1)))
   unless ok && !l && !r do throwError "condShape: pointer comparison operands ({ok}, {l}, {r})"
   let ok ← shape VerifiedCC.Logic.CExec.pureShape
     (← `(.mk (.ptrDiff (ptrRd "p" 1) (ptrRd "q" 2) 4) tLong .rvalue (pos 1)))
   let l ← shape VerifiedCC.Logic.CExec.pureShape
-    (← `(.mk (.ptrDiff (.mk (.conv .nullToPointer (lit 0 1) false false) tPInt .rvalue (pos 1)) (ptrRd "p" 2) 4)
+    (← `(.mk (.ptrDiff (.mk (.conv .nullToPointer (lit 0 1) false false []) tPInt .rvalue (pos 1)) (ptrRd "p" 2) 4)
       tLong .rvalue (pos 1)))
   let r ← shape VerifiedCC.Logic.CExec.pureShape
-    (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4)
+    (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false []) tPInt .rvalue (pos 2)) 4)
       tLong .rvalue (pos 1)))
   unless ok && !l && !r do throwError "pureShape: pointer difference operands ({ok}, {l}, {r})"
   -- The operand of `!` and the left operand of `&&` and `||` are
@@ -1689,7 +1689,7 @@ def tShort : QualType := .mk (.int .short) {} none
 
 /-- The integer promotion of a `short` (C17 6.3.1.1p2) is in `pureVal`. -/
 example (hT : L.target = Target.x86_64_linux) :
-    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false) tInt .rvalue
+    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false []) tInt .rvalue
       (pos 1)) = some 5 := by
   have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
   have h5 : convInt L.target .int 5 = 5 := by
@@ -1702,20 +1702,20 @@ example (hT : L.target = Target.x86_64_linux) :
 `c_exec` leaves the goal as it is. -/
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
-      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
       k a stk m)) :
     Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
-      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
       k a stk m) := by
   c_exec
   exact h
 
 example {Q : State → Prop} {tp : QualType}
     (h : Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
-      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
       .rvalue (pos 1))) k a stk m)) :
     Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
-      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      tp .lvalue (pos 1)) false false []) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
       .rvalue (pos 1))) k a stk m) := by
   c_exec
   exact h
@@ -1736,8 +1736,8 @@ def tVolInt : QualType := .mk (.int .int) { volatile := true } none
 /-- `return (double)1;` converts to a floating type, outside `pureVal`:
 the goal is left. -/
 example {Q : State → Prop}
-    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m)) :
-    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m) := by
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false []) tDouble .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false []) tDouble .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -1745,9 +1745,9 @@ example {Q : State → Prop}
 to one outside `exec_assign`: the goals are left. -/
 example {Q : State → Prop}
     (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
-      false) tInt .rvalue (pos 1)))) k a stk m)) :
+      false []) tInt .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
-      false) tInt .rvalue (pos 1)))) k a stk m) := by
+      false []) tInt .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 
@@ -2106,9 +2106,9 @@ def tPCh : QualType := .mk (.pointer tCh) {} none
 /-- `lo < hi`, two `char *` locals. -/
 def ltE : Expr := .mk (.cmp .lt .pointer (rdU "lo" tPCh 1) (rdU "hi" tPCh 2) false) tInt .rvalue (posU 1)
 /-- `(char *)s`, `s` a `char *` local. -/
-def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false) tPCh .rvalue (posU 1)
+def castE : Expr := .mk (.conv .cast (rdU "s" tPCh 2) true false []) tPCh .rvalue (posU 1)
 /-- `(char *)p` tagged `.cast`, `p` an `int *` local: no identity cast. -/
-def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false) tPCh .rvalue (posU 1)
+def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false []) tPCh .rvalue (posU 1)
 
 /-- A `char *` local read whole. -/
 theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {bp : BlockId} {q : Ptr}

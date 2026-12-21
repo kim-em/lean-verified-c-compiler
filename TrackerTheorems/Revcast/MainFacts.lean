@@ -112,7 +112,7 @@ theorem pv_cmp {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool} {ty : Qual
 theorem pv_conv {k : ConvKind} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
     {k₂ : IntKind} {x : Int} (hk : intConvKind k = true) (he : intTy e.ty = true) (hty : ty.ty = .int k₂)
     (hk' : k ≠ .lvalue) (hx : pureVal X m e = some x) :
-    pureVal X m (.mk (.conv k e cst fe) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X m (.mk (.conv k e cst fe []) ty cat l) = some (convInt X.L.target k₂ x) := by
   cases k <;> simp_all [pureVal, intConvKind]
 end
 

@@ -21,8 +21,8 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 it is evaluated, `v` designating the block `b`. -/
 inductive FnF (X : Ctx) (m : Mem) (v : Ast.Expr) (cst fe : Bool) (pT : QualType) (cat : ValueCat) (l : SrcPos)
     (b : BlockId) : RExpr → Prop
-  | src : FnF X m v cst fe pT cat l b (.src (.mk (.conv .functionDecay v cst fe) pT cat l))
-  | op {k} : PE X m v k → FnF X m v cst fe pT cat l b (.op (.conv .functionDecay v cst fe) pT [k])
+  | src : FnF X m v cst fe pT cat l b (.src (.mk (.conv .functionDecay v cst fe []) pT cat l))
+  | op {k} : PE X m v k → FnF X m v cst fe pT cat l b (.op (.conv .functionDecay v cst fe []) pT [k])
   | val : FnF X m v cst fe pT cat l b (.val (.ptr (.blk b 0)) [])
 
 section
@@ -30,12 +30,12 @@ variable {X : Ctx} {m m' : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {cst f
   {cat : ValueCat} {l : SrcPos} {b : BlockId}
 
 theorem red_decay_src {x : RExpr}
-    (h : Red X (.src (.mk (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT cat l)) m x m') :
-    x = .op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT [.src (.mk (.var r) t .lvalue lv)] ∧ m' = m := by
+    (h : Red X (.src (.mk (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT cat l)) m x m') :
+    x = .op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [.src (.mk (.var r) t .lvalue lv)] ∧ m' = m := by
   cases h <;> simp_all [kidsOf, vmKids]
 
 theorem red_decay_op {k x : RExpr} (hk : PE X m (.mk (.var r) t .lvalue lv) k)
-    (h : Red X (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT [k]) m x m') :
+    (h : Red X (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) m x m') :
     ∃ b', refBlock X r = some b' ∧ k = .loc (.blk b' 0) [] ∧ x = .val (.ptr (.blk b' 0)) [] ∧ m' = m := by
   rcases hk.var_cases with rfl | ⟨b', hb, rfl⟩
   · cases h with
@@ -65,7 +65,7 @@ variable {L : Linked} {a : Act} {m : Mem} {r : VarRef} {t : QualType} {lv : SrcP
 
 /-- The decay node, its operand the designator partly evaluated. -/
 theorem inert_decay_op {k : RExpr} (hk : PE ⟨L, a⟩ m (.mk (.var r) t .lvalue lv) k) :
-    Inert L a m (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT [k]) where
+    Inert L a m (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) where
   notBuiltin := rfl
   notCall := by intros; simp
   notVol := by intro _ _ _ _ h; cases h
@@ -79,8 +79,8 @@ theorem inert_decay_op {k : RExpr} (hk : PE ⟨L, a⟩ m (.mk (.var r) t .lvalue
   notVolRMW := by intro _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT [k]) →
-        ∃ r' m', Red ⟨L, a⟩ (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe) pT [k]) m₁ r' m' := by
+    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) →
+        ∃ r' m', Red ⟨L, a⟩ (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨b', -, rfl⟩ := hk.var_done hs.1

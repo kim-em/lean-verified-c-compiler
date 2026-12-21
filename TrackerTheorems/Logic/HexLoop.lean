@@ -84,7 +84,7 @@ abbrev hxPcFty : FunType := .mk hxI [hxI] false true
 `int` and `unsigned`; for a qualified `t` the lvalue conversion's type
 would drop the qualifiers, C17 6.3.2.1p2, and this form is not it). -/
 abbrev hxRd (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂
 
 /-- `i >= 0`. -/
 abbrev hxCond (iv : String) (l : List SrcPos) : Expr :=
@@ -103,14 +103,14 @@ abbrev hxIdx (x iv : String) (l : List SrcPos) : Expr :=
 
 /-- `hex`, decayed to a pointer to its first element. -/
 abbrev hxDecay (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) hxHex .lvalue l₁) false false) hxPCC .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) hxHex .lvalue l₁) false false []) hxPCC .rvalue l₂
 
 /-- `hex[(x >> i) & 15u]`, converted to `int`: the argument of the
 loop's call of `putchar`. -/
 abbrev hxDigit (x iv : String) (l : List SrcPos) : Expr :=
   .mk (.conv .assign
     (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (hxDecay l[0]! l[1]!) (hxIdx x iv (l.drop 6)) 1 false) hxPCC
-      .rvalue l[2]!) true) hxCC .lvalue l[3]!) false false) hxC .rvalue l[4]!) false false) hxI .rvalue l[5]!
+      .rvalue l[2]!) true) hxCC .lvalue l[3]!) false false []) hxC .rvalue l[4]!) false false []) hxI .rvalue l[5]!
 
 /-- **The loop** `for (i = …; i >= 0; i -= 4) putchar(hex[(x >> i) & 15u]);`
 as the frontend leaves it after it extracts the expression first clause
@@ -289,7 +289,7 @@ theorem pureVal_hxDigit {P : Program} {g : GlobalVar} {bh : BlockId} (hu : L.uni
   obtain ⟨-, hint, hlt, -⟩ := hxBytes_digit _ hd
   have hsz := hok.2.2.1
   have hrd := pureVal_globalElem (X := ⟨L, a⟩) (m := M) (sz := 1) (sb := true) (el := hxCC) (t := hxHex)
-    (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false)
+    (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (n := 1) (sg := true) (al := 1) (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
     hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact hok)
     (pureVal_hxIdx hT hx hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (by rw [hT]; rfl)
