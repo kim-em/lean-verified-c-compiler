@@ -5012,7 +5012,18 @@ This relies on `Expr.mayOverlap` flagging every write that may share
 bytes with a distinct object, and on `C.addrPath` and `C.ptrRoot`
 recognising only what `C.MemberRepr` reads: relaxing either, or the
 `slice.pun-unseq` refusal, requires re-checking the other. It does not
-rely on `slice.union-unseq`.
+rely on `slice.union-unseq`. It covers the accesses of one full
+expression only: an address formed through `memberPun` that escapes it
+(under `&`, through an array's decay, or stored in a pointer object)
+and is dereferenced later is outside this argument, and belongs to the
+class *a member reached through a converted pointer*, whose
+member-aware accesses are #455. A tracked instance is
+`unsigned char *p = &((struct S *)&g)->c;` followed by
+`(*q = 1u) + *p`, with `union U { unsigned i; struct S s; } g` and `q`
+designating `g.i`: `*p` keeps its representation flag, a spurious
+conflict with the store (tests/intake/accept/pun-member-escape.c; the
+typed-temporary spelling `struct S *s = (struct S *)&g;
+unsigned char *p = &s->c;` was admitted before #599's C2).
 This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a

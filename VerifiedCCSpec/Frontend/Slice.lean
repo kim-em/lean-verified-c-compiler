@@ -4190,11 +4190,10 @@ mutual
 full expression, whose own write is exempt from `unionWrite`. -/
 def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
   | .mk n ty _ _, root =>
-    let f := ExprNode.facts cs addr track n root
-    if (match n with
+    { pun2 := match n with
         | .deref q _ => pun2 .elem ty q
         | .member (.mk (.deref q _) ..) _ _ => pun2 .base ty q
-        | _ => false) then { f with pun2 := true } else f
+        | _ => false } ++ ExprNode.facts cs addr track n root
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
