@@ -193,8 +193,7 @@ theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek 
     simp [Lc.seek, seek_jf J h.1, seek_jf J h.2]
   | .block b, h | .loop b, h | .scope _ b, h => by
     simp only [Lc.Stmt.jumpFree] at h; simp [Lc.seek, seek_jf J h]
-  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by
-    simp [Lc.Stmt.jumpFree] at h
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [Lc.Stmt.jumpFree] at h
 
 /-! ### The `goto` paths of the lowered body (`setPaths`) -/
 
@@ -204,10 +203,9 @@ theorem setPaths_id_of_jf (B : St) : ∀ {st : St}, st.jumpFree = true → setPa
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [setPaths, setPaths_id_of_jf B h.1, setPaths_id_of_jf B h.2]
-  | .block b, h | .loop b, h | .scope _ b, h => by
+  | .block b, h | .loop b, h | .scope _ b, h | .dynExit _ b, h => by
     simp only [Lc.Stmt.jumpFree] at h; simp [setPaths, setPaths_id_of_jf B h]
-  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h | .dynExit .., h => by
-    simp [Lc.Stmt.jumpFree] at h
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [Lc.Stmt.jumpFree] at h
 
 theorem setPaths_seqList_map (B : St) : ∀ l : List St, setPaths B (seqList l) = seqList (l.map (setPaths B))
   | [] => rfl

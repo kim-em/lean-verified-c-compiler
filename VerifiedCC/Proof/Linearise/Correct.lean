@@ -48,7 +48,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
   | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi⟩ := h2'
-    have hlf := check_of_funcIn hok hfi
+    have hlf := check_of_funcIn (fun U hU => (hok U hU).1) hfi
     have hdl := dynScoped_of_funcIn hok hfi
     obtain ⟨-, -, hentry, hbuilt⟩ := lineariseFunc_spec hlf
     rw [hentry] at h6; cases h6
@@ -86,7 +86,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
   | envBad h => exact Goal.step .envWrong (.envBad (envViolation hs h))
 
 /-- Every `Lc` step of the environment is one of the linearised units. -/
-theorem wait_back (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
+theorem wait_back (hok : ∀ U ∈ us, Lc.Ok U) {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem}
     (hs : StackR stk stk') {lg l s} (h : Lc.Step us E lg (.wait stk' m) l s) :
     ∃ c, Cfg.Step instrSem (us.map linearise) E lg (.wait stk m) l c := by
   cases h with
@@ -364,7 +364,7 @@ def sim (hok : ∀ U ∈ us, OkD U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lt
           exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), hc, rfl⟩)))
         · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
             fun l s' h => ?_⟩)
-          obtain ⟨c, hc'⟩ := wait_back hok (.cons hf hs') h.1
+          obtain ⟨c, hc'⟩ := wait_back (fun U hU => (hok U hU).1) (.cons hf hs') h.1
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
