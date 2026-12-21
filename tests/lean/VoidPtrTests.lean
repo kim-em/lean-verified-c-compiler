@@ -70,6 +70,15 @@ def reasons (src : String) : List String :=
     | .error (.internal ..) => ["internal"]
     | .ok _ => if Typed.check p then [] else ["untyped"]
 
+/-- Whether a rejection `id` of a C source has a message containing
+`frag` (since #599's C2: pins the wording of `slice.pun-unseq`). -/
+def rejectionSays (src id frag : String) : Bool :=
+  match parse src with
+  | .ok p => match lower p with
+    | .error (.rejected rs) => rs.any fun r => r.id == id && (r.message.splitOn frag).length > 1
+    | _ => false
+  | .error _ => false
+
 /-- The lowered body of `f`, printed, or why there is none (the source
 does not parse, elaborate or lower, or has no function `f`). -/
 def bodyOps (src : String) (f : String) : Except String String :=
@@ -380,6 +389,22 @@ theorem voidptr_outside : True := by
   -- A root under an implicit conversion (of a returned value) is not the
   -- root of the elaborated expression: refused, conservatively.
   run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; int f(void) { return ++((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejectionSays "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; int f(void) { return ++((struct S *)&g)->c; }" "slice.pun-unseq" "an implicit conversion, such as of a returned value, is a root above it") true
+  run_tac expectEq (rejectionSays "struct S { int x; }; struct O { struct S s; } g; int z; int *q = &z; int f(void) { return (*q = 1) + (&*(struct S *)&g != 0); }" "slice.pun-unseq" "a designation through a type-changing pointer conversion, of a member path or of an aggregate through `*`") true
+  -- Casts to `void` at the root are transparent (`Expr.facts` passes the
+  -- root through `.conv .toVoid`); under a comma the update is nested.
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void f(void) { (void)++((struct S *)&g)->c; }") []
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void f(void) { (void)(++((struct S *)&g)->c, 0); }") ["slice.pun-unseq"]
+  -- Pointer-valued nested updates through a pointer count too.
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { int *p; struct S s; } g; int **q = (int **)&g; int f(void) { return ((*q += 1) != 0) + ((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { int *p; struct S s; } g; int **q = (int **)&g; int f(void) { return ((*q)++ != 0) + ((struct S *)&g)->c; }") ["slice.pun-unseq"]
+  -- A member wider than a byte through a loaded root beside a write
+  -- through a pointer: exempt from `pun2` (`!wideChunk`, and `goodPun` of
+  -- its base `*p`), so in.
+  run_tac expectEq (rejections "struct S { int x; } g; void *p = &g; long f(long *q) { return (*q = 1) + ((struct S *)p)->x; }") []
+  -- The back-cast keeps only `slice.union-addr` (for `&g.i`): its member
+  -- access is no longer `slice.pun`.
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)(void *)&g.i)->c; }") ["slice.union-addr"]
   -- A write to a union member directly: both refusals.
   run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void *p = &g; int f(void) { return (g.i = 1u) + ((struct S *)p)->c; }") ["slice.union-unseq", "slice.pun-unseq"]
   -- A write to another variable, with the byte's flag kept (the block is
