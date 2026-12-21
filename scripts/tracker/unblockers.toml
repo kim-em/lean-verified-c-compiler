@@ -663,9 +663,25 @@ code = "slice.conv"
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 
+# A conversion between pointer types one of which is outside the slice
+# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
+# 'pointer to void', and its 'pointer to pointer to a function type' to
+# 'pointer to void'): the restricted type's unblocker, first, so the
+# catch-all below does not make it unclassified (the `also` rules above
+# only add one).
+[[rule]]
+code = "slice.conv"
+type = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.conv"
+type = "\\ba function type\\b"
+unblocker = "fn-ptr"
+
 # A pointer conversion no typed rule above claims: void-ptr's until it
 # was retired (#808 admitted the identity pointer casts, its last
-# refusals), and no collected program has one.
+# refusals); no collected program has one.
 [[rule]]
 code = "slice.conv"
 match = "pointer"

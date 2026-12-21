@@ -380,7 +380,8 @@ check("classify: long double, __int128 and enumerated types, their objects and c
 # containing 'variadic' is not the reason (the messages are lean-cc's,
 # checked by hand at the pinned compiler).
 check("classify: unsupported types nested or qualified, aligned arrays, volatile string "
-      "initialisers, unsupported.long-double, an identifier named like a reason",
+      "initialisers, pointer conversions of volatile or function pointees, unsupported.long-double, "
+      "an identifier named like a reason",
       [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
        ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
         "aligned(32) array of int")]
@@ -391,6 +392,16 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
                        "to 'pointer to char' is outside the slice", rules) == "unsupported"
       and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
                        rules) == "attributes"
+      # sqlite3-shell's pointer conversions of a volatile or function pointee
+      # (each the restricted type's alone, not the catch-all's unclassified).
+      and [gen.classify_all("slice.conv", "a conversion between different pointer types from '" + f_ + "' to '" + t_
+                            + "' is outside the slice (only between pointer types of the slice, 'void *' included)", rules)
+           for f_, t_ in (("pointer to volatile unsigned int", "pointer to void"),
+                          ("pointer to pointer to volatile unsigned int", "pointer to void"),
+                          ("pointer to volatile a structure or union type", "pointer to a structure or union type"),
+                          ("pointer to const pointer to a function type", "pointer to void"),
+                          ("pointer to pointer to a function type", "pointer to pointer to void"))] \
+          == [["volatile"]] * 3 + [["fn-ptr"]] * 2
       and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
                        "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
       and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
