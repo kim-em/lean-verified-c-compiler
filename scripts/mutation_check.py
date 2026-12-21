@@ -23053,7 +23053,7 @@ MUTATIONS += [
     dict(id="fnptr-sig-ok",
          what="Slice.Ty.fnSigOk: a function type may take a pointer to a function (fn-ptr F3b's)",
          file=SLICE,
-         hunks=[("  | .comp _ | .fn _ _ => false\n", "  | .comp _ => false\n  | .fn _ _ => true\n")],
+         hunks=[("  | .comp _ | .fn _ _ | .vla _ => false\n", "  | .comp _ | .vla _ => false\n  | .fn _ _ => true\n")],
          test=(INTAKE_TESTS, "fnptr_slice_types")),
     dict(id="fnptr-ptr-conv",
          what="Slice.ptrToPtrConv: a conversion from or to a function pointer is admitted",
