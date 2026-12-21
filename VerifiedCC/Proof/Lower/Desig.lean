@@ -70,6 +70,22 @@ recorded so that they need not be derived again:
   with `void` (the `SEHole` forms), which is at every root, because no
   statement expression gives a value (`stmtVal_excluded`, used by
   `stateDesig_step`, so admitting one breaks the build).
+* **24** A global whose type has a volatile part (`hasVolatile`) has a
+  size (`nameSize` some) in every unit that declares it: an untrusted
+  `Admit` conjunct, a completeness limit (it refuses
+  `extern volatile T a[];`). Without it, `VolTouch`'s by-designation
+  ranges of an unsized array cover only `blk.size / sz * sz` bytes, with
+  `sz` the accessing unit's element size, and the block's size is the
+  defining unit's. Recovering it is a follow-up.
+* **26** The root-volatility lemma needs, at every `.member e c i` of a
+  root path, `namedObj X e` of a structure or union type (`NInv.member`):
+  without it `(a).x` over `volatile int a[2]` designates a non-volatile
+  `int` with `v = false` while its bytes are volatile. The typing
+  invariant does not give it (`Typed.lvalue`'s member case asks only
+  `memberOk`; #1208). It is `PathTyped`: an untrusted `Admit` conjunct
+  over each unit's function bodies, and an `InvAt` field over every
+  source expression of the state, kept by C's steps. `Admit.globals`
+  stays `Good ∨ hasVolatile`.
 -/
 
 namespace VerifiedCC.Proof.Lower
