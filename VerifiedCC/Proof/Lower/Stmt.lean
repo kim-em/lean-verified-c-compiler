@@ -100,19 +100,22 @@ theorem succ_condStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
 
 theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {c : Ast.Expr}
     (h : CondOk Y fl c) :
-    Succ (loopTest X c fl) (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) := by
+    Succ (loopTest X c fl)
+      (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧ r.isStatic = true) := by
   unfold loopTest
-  refine Succ.bind (succ_condStmt hc h) fun ⟨sc, w, sg, ec⟩ hr => Succ.pure ⟨fun r' d hd => ?_, ?_, ?_⟩
+  refine Succ.bind (succ_condStmt hc h) fun ⟨sc, w, sg, ec⟩ hr => Succ.pure ⟨fun r' d hd => ?_, ?_, ?_, ?_⟩
   · show (sc.check r' d && (true && decide (0 < d))) = true
     rw [hr.1]; simp [hd]
   · show sc.binders ++ ([] ++ []) = []
     rw [hr.2.1]; rfl
   · show (sc.jumpFree && (true && true)) = true
-    rw [hr.2.2]; rfl
+    rw [hr.2.2.1]; rfl
+  · show (sc.isStatic && (true && true)) = true
+    rw [hr.2.2.2]; rfl
 
 theorem stOk_zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) :
     StOk (.loop (zeroBody base es k w i p)) :=
-  ⟨fun _ _ => by simp [Lc.Stmt.check, zeroBody, Instr.sigOk], rfl, rfl⟩
+  ⟨fun _ _ => by simp [Lc.Stmt.check, zeroBody, Instr.sigOk], rfl, rfl, rfl⟩
 
 theorem succ_zeroLoop (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSome = true) (k : Nat) :
     Succ (zeroLoop base es k) (fun _ => True) := by
@@ -465,7 +468,7 @@ theorem GotoOkL.mono {lab : String → Option Nat} {ns ns' : List String} {a : L
 theorem gotoTargets_jf : ∀ {st : Lc.Stmt}, st.jumpFree = true → gotoTargets st = []
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
   | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _ => rfl
-  | .dynExit .., h => by simp [Lc.Stmt.jumpFree] at h
+  | .dynExit _ b, h => by simp only [Lc.Stmt.jumpFree] at h; simp [gotoTargets, gotoTargets_jf h]
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [gotoTargets, gotoTargets_jf h.1, gotoTargets_jf h.2]
@@ -496,8 +499,8 @@ def SOk (sret : Option Sty) (X : SCtx) (s : Ast.Stmt) (st : Lc.Stmt) : Prop :=
 /-- A statement with no labels, emitted as the lowering of expressions. -/
 theorem SOk.of_stOk {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt} (h : StOk st)
     (hb : Typed.blockVars s = []) (hn : nlabels s = 0) (hcr : Typed.caseRanges s = []) : SOk sret X s st :=
-  ⟨fun d _ => h.check _ d, by rw [h.2.1, hb]; rfl, by rw [jumpFree_labels h.2.2, hn]; rfl,
-    by rw [gotoTargets_jf h.2.2]; exact GotoOkL.nil, by rw [jumpFree_caseRanges h.2.2, hcr], jumpFree_static h.2.2⟩
+  ⟨fun d _ => h.check _ d, by rw [h.2.1, hb]; rfl, by rw [jumpFree_labels h.2.2.1, hn]; rfl,
+    by rw [gotoTargets_jf h.2.2.1]; exact GotoOkL.nil, by rw [jumpFree_caseRanges h.2.2.1, hcr], h.2.2.2⟩
 
 /-- The controlling expression of a `switch` of an integer type `k` is
 lowered to code and a value of `k`'s lowered type. -/
@@ -592,17 +595,17 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show sc.binders ++ (t'.binders ++ e'.binders) = _
       rw [hsc.2.1, ht'.2.1, he'.2.1]; simp [Typed.blockVars]; rfl
     · show sc.labels ++ (t'.labels ++ e'.labels) = _
-      rw [jumpFree_labels hsc.2.2, ht'.2.2.1, he'.2.2.1]
+      rw [jumpFree_labels hsc.2.2.1, ht'.2.2.1, he'.2.2.1]
       simp only [SCtx.shift, List.nil_append, nlabels]
       exact List.range'_append_1
     · show GotoOkL X.lab _ (gotoTargets sc ++ (gotoTargets t' ++ gotoTargets e'))
-      rw [gotoTargets_jf hsc.2.2]
+      rw [gotoTargets_jf hsc.2.2.1]
       exact GotoOkL.nil.append ((ht'.2.2.2.1.mono (by simp [Typed.gotoNames])).append
         (he'.2.2.2.1.mono (by simp [Typed.gotoNames])))
     · show caseRangesLc sc ++ (caseRangesLc t' ++ caseRangesLc e') = _
-      rw [jumpFree_caseRanges hsc.2.2, ht'.2.2.2.2.1, he'.2.2.2.2.1]; rfl
+      rw [jumpFree_caseRanges hsc.2.2.1, ht'.2.2.2.2.1, he'.2.2.2.2.1]; rfl
     · show (sc.isStatic && (t'.isStatic && e'.isStatic)) = true
-      rw [jumpFree_static hsc.2.2, ht'.2.2.2.2.2, he'.2.2.2.2.2]; rfl
+      rw [hsc.2.2.2, ht'.2.2.2.2.2, he'.2.2.2.2.2]; rfl
   | X, .while c b, _, _, hc, _, h, hj, hla, hgo => by
     obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
@@ -618,13 +621,13 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show test.binders ++ b'.binders = _
       rw [ht.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show test.labels ++ b'.labels = _
-      rw [jumpFree_labels ht.2.2, hb'.2.2.1]; rfl
+      rw [jumpFree_labels ht.2.2.1, hb'.2.2.1]; rfl
     · show GotoOkL X.lab _ (gotoTargets test ++ gotoTargets b')
-      rw [gotoTargets_jf ht.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf ht.2.2.1]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc test ++ caseRangesLc b' = _
-      rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2.1]; rfl
+      rw [jumpFree_caseRanges ht.2.2.1, hb'.2.2.2.2.1]; rfl
     · show (test.isStatic && b'.isStatic) = true
-      rw [jumpFree_static ht.2.2, hb'.2.2.2.2.2]; rfl
+      rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .doWhile b c, _, _, hc, _, h, hj, hla, hgo => by
     obtain ⟨hcc, hb⟩ := condOk_of (Y := Y) (fl := fl) (c := c) (P := Typed.stmt Y ret b fl = true)
       (fun h0 => by subst h0; simpa [Typed.stmt, and_assoc] using h)
@@ -639,19 +642,20 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show b'.binders ++ test.binders = _
       rw [ht.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show b'.labels ++ test.labels = _
-      rw [jumpFree_labels ht.2.2, hb'.2.2.1]; simp only [List.append_nil, nlabels]; rfl
+      rw [jumpFree_labels ht.2.2.1, hb'.2.2.1]; simp only [List.append_nil, nlabels]; rfl
     · show GotoOkL X.lab _ (gotoTargets b' ++ gotoTargets test)
-      rw [gotoTargets_jf ht.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf ht.2.2.1]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc b' ++ caseRangesLc test = _
-      rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2.1]; simp [Typed.caseRanges]
+      rw [jumpFree_caseRanges ht.2.2.1, hb'.2.2.2.2.1]; simp [Typed.caseRanges]
     · show (b'.isStatic && test.isStatic) = true
-      rw [jumpFree_static ht.2.2, hb'.2.2.2.2.2]; rfl
+      rw [ht.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .for c step b i, _, _, hc, _, h, hj, hla, hgo => by
     have hb : Typed.stmt Y ret b fl = true := by
       cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.2
     simp only [Typed.jumps] at hj
     have key : ∀ (T S : LM Lc.Stmt),
-        Succ T (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) →
+        Succ T (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧
+          r.isStatic = true) →
         Succ S StOk →
         Succ (do
             let test ← T
@@ -668,18 +672,19 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
               show test.binders ++ (b'.binders ++ st.binders) = _
               rw [ht.2.1, hb'.2.1, hs.2.1]; simp [Typed.blockVars]; rfl, by
               show test.labels ++ (b'.labels ++ st.labels) = _
-              rw [jumpFree_labels ht.2.2, hb'.2.2.1, jumpFree_labels hs.2.2]
+              rw [jumpFree_labels ht.2.2.1, hb'.2.2.1, jumpFree_labels hs.2.2.1]
               simp only [List.append_nil, List.nil_append, nlabels]; rfl, by
               show GotoOkL X.lab _ (gotoTargets test ++ (gotoTargets b' ++ gotoTargets st))
-              rw [gotoTargets_jf ht.2.2, gotoTargets_jf hs.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1, by
+              rw [gotoTargets_jf ht.2.2.1, gotoTargets_jf hs.2.2.1]; simpa [Typed.gotoNames] using hb'.2.2.2.1, by
               show caseRangesLc test ++ (caseRangesLc b' ++ caseRangesLc st) = _
-              rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2.1, jumpFree_caseRanges hs.2.2]; simp [Typed.caseRanges], by
+              rw [jumpFree_caseRanges ht.2.2.1, hb'.2.2.2.2.1, jumpFree_caseRanges hs.2.2.1]; simp [Typed.caseRanges], by
               show (test.isStatic && (b'.isStatic && st.isStatic)) = true
-              rw [jumpFree_static ht.2.2, hb'.2.2.2.2.2, jumpFree_static hs.2.2]; rfl⟩
-    have hskip : Succ (pure Lc.Stmt.skip : LM Lc.Stmt) StOk := Succ.pure ⟨fun _ _ => rfl, rfl, rfl⟩
+              rw [ht.2.2.2, hb'.2.2.2.2.2, hs.2.2.2]; rfl⟩
+    have hskip : Succ (pure Lc.Stmt.skip : LM Lc.Stmt) StOk := Succ.pure ⟨fun _ _ => rfl, rfl, rfl, rfl⟩
     have hskip' : Succ (pure Lc.Stmt.skip : LM Lc.Stmt)
-        (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) :=
-      Succ.pure ⟨fun _ _ _ => rfl, rfl, rfl⟩
+        (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true ∧
+          r.isStatic = true) :=
+      Succ.pure ⟨fun _ _ _ => rfl, rfl, rfl, rfl⟩
     have hst : ∀ e, step = some e → Typed.expr Y e fl = true := by
       rintro e rfl; cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact h.1.2
     cases c with
@@ -738,13 +743,13 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show s.binders ++ [] = _
       rw [hst.2.1]; simp [Typed.blockVars]
     · show s.labels ++ [] = _
-      rw [jumpFree_labels hst.2.2]; rfl
+      rw [jumpFree_labels hst.2.2.1]; rfl
     · show GotoOkL X.lab _ (gotoTargets s ++ [])
-      rw [gotoTargets_jf hst.2.2]; exact GotoOkL.nil
+      rw [gotoTargets_jf hst.2.2.1]; exact GotoOkL.nil
     · show caseRangesLc s ++ [] = _
-      rw [jumpFree_caseRanges hst.2.2]; rfl
+      rw [jumpFree_caseRanges hst.2.2.1]; rfl
     · show (s.isStatic && true) = true
-      rw [jumpFree_static hst.2.2]; rfl
+      rw [hst.2.2.2]; rfl
   | X, .ret none, _, _, _, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     rw [stmt]
@@ -787,13 +792,13 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     · show sc.binders ++ b'.binders = _
       rw [hsc.2.1, hb'.2.1]; simp [Typed.blockVars]; rfl
     · show sc.labels ++ b'.labels = _
-      rw [jumpFree_labels hsc.2.2, hb'.2.2.1]; rfl
+      rw [jumpFree_labels hsc.2.2.1, hb'.2.2.1]; rfl
     · show GotoOkL X.lab _ (gotoTargets sc ++ gotoTargets b')
-      rw [gotoTargets_jf hsc.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
+      rw [gotoTargets_jf hsc.2.2.1]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc sc ++ [] = _
-      rw [jumpFree_caseRanges hsc.2.2]; rfl
+      rw [jumpFree_caseRanges hsc.2.2.1]; rfl
     · show (sc.isStatic && b'.isStatic) = true
-      rw [jumpFree_static hsc.2.2, hb'.2.2.2.2.2]; rfl
+      rw [hsc.2.2.2, hb'.2.2.2.2.2]; rfl
   | X, .case lo hi t, brk, cont, hc, hl, h, hj, hla, hgo => by
     simp only [Typed.stmt] at h
     simp only [Typed.jumps] at hj

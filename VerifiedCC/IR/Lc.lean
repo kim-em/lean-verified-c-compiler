@@ -207,13 +207,12 @@ def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => []
 
 /-- The statement has no jump and no label (`switch`, `goto` and the
-labels), and no dynamic statement of milestone 9. -/
+labels). -/
 def Stmt.jumpFree : Stmt → Bool
-  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
   | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
-  | .block b | .loop b | .scope _ b => Stmt.jumpFree b
+  | .block b | .loop b | .scope _ b | .dynExit _ b => Stmt.jumpFree b
   | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
-  | .dynAlloc .. | .dynFree _ | .alloca .. | .dynExit .. => false
 
 /-- The label of a labelled statement. -/
 def Stmt.labelId : Stmt → Option Nat
@@ -566,8 +565,8 @@ binds is in `slots`, no `scope` names a dynamic slot
 def Func.dynDeclsOk (f : Func) : Bool :=
   (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup && f.body.dynSlots.all (· ∈ f.dyns.map (·.id))
 
-/-- The checks of one function: its slot declarations are distinct and
-aligned, its parameters and its scopes' slots are declared slots, each
+/-- The checks of one function: its slot declarations are aligned
+(`Func.dynDeclsOk` makes them distinct), its parameters and its scopes' slots are declared slots, each
 bound once, the parameters have the signature's types, and its body
 passes `Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
 linearised code's blocks of the labelled statements), and every `goto`
@@ -580,7 +579,7 @@ checked here: `Expr.slotRefs` and `Stmt.temps` remain for diagnostics.) -/
 def Func.check (f : Func) : Bool :=
   let ids := f.slots.map (·.id)
   let bound := f.params.map (·.1) ++ f.body.binders
-  f.dynDeclsOk && ids.Nodup && f.slots.all (0 < ·.align) &&
+  f.dynDeclsOk && f.slots.all (0 < ·.align) &&
   bound.Nodup && bound.all (· ∈ ids) &&
   f.params.map (·.2) == f.sig.params &&
   f.body.check f.sig.ret 0 &&
@@ -610,7 +609,7 @@ theorem Func.scope_not_dyn {f : Func} (h : f.check = true) :
     ∀ x ∈ f.params.map (·.1) ++ f.body.binders, x ∉ f.dyns.map (·.id) := by
   intro x hx hd
   simp only [Func.check, Func.dynDeclsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  have hnd := h.1.1.1.1.1.1.1.1.1.1.1
+  have hnd := h.1.1.1.1.1.1.1.1.1.1
   have hb := h.1.1.1.1.1.1.2 x hx
   exact (List.nodup_append.1 hnd).2.2 x hb x hd rfl
 
