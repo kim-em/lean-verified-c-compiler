@@ -118,7 +118,8 @@ theorem not_volAggAt_of_volFree {blk : Block} (hb : blockVolFree blk = true) (of
     simp only [tyVolFree] at hb
     rintro (⟨⟨p, q, t', c, hs, hc, hn⟩, hall⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, hall⟩)
     · have := hall p q t' c hs hc hn; rw [(sub_volFree hb hs).2.1] at this; cases this
-    · have := hall p o q t' s hs hsz h1 h2; rw [(sub_volFree hb hs).2.1] at this; cases this
+    · have := hall p o q t' s hs hsz h1 h2
+      rw [(sub_volFree hb hs).2.1, qtNoVol_arrayQuals (sub_volFree hb hs).1] at this; simp at this
   | untyped => exact id
   | unknown => exact id
 

@@ -3520,9 +3520,14 @@ access violates 6.5p7. Either way C17 leaves it undefined, whatever
 `V`'s type, so `*(struct I *)&s.m` for `struct S { volatile struct I m;
 } s` is undefined. In the fallback, the containing objects are the
 referent's candidates, and asking every one to be volatile makes a
-non-volatile reading win. So no access C17 defines is undefined here; a
+non-volatile reading win. An array whose elements are volatile (`arrayQuals`:
+C17 6.7.3p10 (N1570's p9) qualifies the elements, not the array) counts as a volatile
+candidate there, since each of its bytes is a volatile element's, so
+`*(struct S *)v` for `volatile int v[2]` and `struct S { int x, y; }`,
+read or assigned, refers to volatile objects, through a non-volatile
+lvalue or against 6.5p7. So no access C17 defines is undefined here; a
 non-volatile structure or union of the same size at `off`, of any type,
-makes the access defined, and so does a pun into a non-volatile object
+makes the access defined, and so does a pun into a non-volatile structure or union
 with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
 *Volatile accesses*). Never for a block without a declared type. -/
 def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
@@ -3534,7 +3539,7 @@ def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
     ((¬ ∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
       (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
       ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
-        q.volatile = true)
+        q.volatile = true ∨ (arrayQuals t').volatile = true)
   | .untyped | .unknown => False
 
 /-- A whole read or assignment of a structure or union, of `n` bytes at

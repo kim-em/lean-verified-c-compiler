@@ -7731,7 +7731,11 @@ size at its offset, or, with none, the declared objects that contain
 the copy; it is undefined when there is a candidate and every one is
 volatile (`agg_vol_member_ptr_ub` for `*(struct I *)&s.m` with `struct S
 { volatile struct I m; int k; } s`, `agg_vol_whole_ptr_ub`,
-`agg_union_wholly_volatile_ub`). An `asm` statement's register output
+`agg_union_wholly_volatile_ub`). A containing array whose elements are
+volatile counts as volatile (`arrayQuals`; 6.7.3p10 qualifies the
+elements, not the array), so `*(struct pt *)v` for `volatile long
+v[2]`, read or assigned, is undefined (`agg_vol_array_pun_ub`), and over
+`long v[2]` it is defined (`agg_array_pun_defined`). An `asm` statement's register output
 stored after the block is judged by the bits too (`Step.asmRetVolUB`:
 the destinations keep no lvalue; `asm_ret_vol_int_ub`,
 `asm_ret_union_defined`). A bit volatile at every leaf is a bit of a
@@ -7776,9 +7780,11 @@ designates, it is defined here, more defined than C17, in six cases:
   (`agg_union_same_type_sibling_defined` for `union W { volatile struct I
   a; struct I b; char pad[8]; }`, `agg_union_other_type_sibling_defined`
   with `struct K b` of the same size), and so is a pun of a size that no
-  structure or union at the offset has, into an object that is not
-  volatile though it has volatile members (`agg_pun_nowhere_defined`, 4
-  bytes at offset 4 of `struct P { int a; volatile int b; }`). *More
+  structure or union at the offset has, into a structure or union that
+  is not volatile though it has volatile members
+  (`agg_pun_nowhere_defined`, 4 bytes at offset 4 of `struct P { int a;
+  volatile int b; }`; an array of volatile elements is no such object,
+  `agg_vol_array_pun_ub`). *More
   defined than C17 (6.7.3p6, 6.5p7): forbids* treating such a copy as
   unreachable.
 * <a id="c17-1048-4"></a>**An object only declared `volatile` here and

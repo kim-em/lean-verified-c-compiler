@@ -1483,6 +1483,54 @@ theorem agg_vol_unlaid_not_ub :
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => skip
 
+/-- `long[2]`, its elements `volatile` when `v` (the frontend keeps an
+array's qualifiers on its elements). -/
+def arrTy (v : Bool) : QualType := SemTests.fxArr (SemTests.fxQ .long { volatile := v }) 2
+
+/-- A `long v[2]` (16 bytes), `volatile long` elements when `v`, as
+unit 0 of `SemTestsStructAbi.L` declares it. -/
+def arrBlk (v : Bool) : Block :=
+  SemTestsStructAbi.objWith 16 (.object true) (.int 7) (SemTestsStructAbi.L.declTy 0 (arrTy v))
+def arrMem (v : Bool) : Mem := SemTests.mem1 (arrBlk v)
+
+theorem arr_resolve (v : Bool) : (arrMem v).Resolve ((arrMem v).norm (.blk 0 0)) 16 8 0 0 :=
+  .blk rfl rfl rfl (by cases v <;> decide) (SemTestsStructAbi.al8 16 _ 8 (Nat.dvd_refl 8))
+
+/-- The read `s = *(struct pt *)v` and the assignment `*(struct pt *)v =
+t`, of `v` through `struct pt` (16 bytes, as `v`). -/
+def punRead : RExpr :=
+  .op (.conv .lvalue (SemTestsStructAbi.lv SemTestsStructs.ptTy) false false []) SemTestsStructs.ptTy
+    [.loc (.blk 0 0) []]
+def punAssign : RExpr :=
+  .op (.assign (SemTestsStructAbi.lv SemTestsStructs.ptTy) (SemTestsStructAbi.rd SemTestsStructs.ptTy))
+    SemTestsStructs.ptTy [.loc (.blk 0 0) [], .val (.agg SemTestsStructAbi.ones) []]
+
+/-- **A pun of a structure over an array of volatile elements is
+undefined** (C17 6.7.3p7): `*(struct pt *)v` for `volatile long v[2]`,
+read or assigned. No structure or union of 16 bytes is at offset 0, so
+the candidates are the objects containing the copy (`Block.VolAggAt`'s
+second case): `v` alone, whose elements are volatile (`arrayQuals`),
+though C17 6.7.3p10 leaves the array type itself unqualified. -/
+theorem agg_vol_array_pun_ub : RedUB SemTestsStructAbi.X punRead (arrMem true) ∧
+    RedUB SemTestsStructAbi.X punAssign (arrMem true) := by
+  have hv : (arrBlk true).VolAggAt 0 16 :=
+    Or.inr (VolFacts.aggContain VolFacts.volDepth (by decide +kernel) (by decide +kernel) (by decide +kernel))
+  exact ⟨.volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl (arr_resolve true)
+      (fun _ _ _ _ h => by cases h) rfl hv,
+    .volAgg (c := 0) rfl rfl SemTestsStructAbi.pt_novol rfl rfl rfl (arr_resolve true)
+      (fun _ _ _ _ _ => SemTestsStructAbi.laidOut_flat rfl rfl) rfl hv⟩
+
+/-- **The same pun over `long v[2]`, elements not volatile, reduces**:
+the read steps (`Red.loadAgg`), and the copy touches no volatile object
+(`v`, its one candidate, is not volatile), so `RedUB.volAgg` does not
+apply. -/
+theorem agg_array_pun_defined :
+    (∃ r' m', Red SemTestsStructAbi.X punRead (arrMem false) r' m') ∧
+      ¬ VolTouchAgg SemTestsStructAbi.X (some (SemTestsStructAbi.lv SemTestsStructs.ptTy)) (arrBlk false) 0 16 :=
+  ⟨⟨_, _, .loadAgg (c := 0) (n := 16) (al := 8) rfl SemTestsStructAbi.pt_novol rfl rfl rfl
+      (.mk (arr_resolve false) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)⟩,
+    VolFacts.notAggContain VolFacts.volDepth (by decide +kernel) (by decide +kernel)⟩
+
 /-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:
 16 bytes, `tail` at 9. -/
 def fvComp : Composite :=
