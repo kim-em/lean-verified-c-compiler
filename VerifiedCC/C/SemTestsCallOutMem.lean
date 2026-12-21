@@ -16,6 +16,9 @@ result from the temporary, frees it, and resumes with no temporary
 (`ExtRetVal`). The fixture is `SemTestsRetMem`'s: `struct t { long a,
 b, c; }`, 24 bytes, entry 0 of unit 0's table.
 
+* **Such a call is covered** (`sig_outbound_mem`), and only out, on
+  x86-64, for a result over 16 bytes (`not_sig_inbound_mem`,
+  `not_sig_outbound_16`, `not_sig_outbound_aarch64`).
 * **Such a call is always the memory path** (`call_out_mem`): never
   `CallStep.external`.
 * **The response is INTEGER bits** (`retShape_mem`, `not_retShape_agg`).
@@ -25,6 +28,9 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
   second call out from it with a result in registers starts from none
   and reads its result as before (`second_call_out_none`,
   `second_extRetVal_reg`).
+* **A return from a `_Noreturn` such function is undefined**
+  (`noreturn_mem_ret_ub`, `Step.extRetNoreturnUB` reads as `ExtRetVal`),
+  and the structure's bytes are no such return (`noreturn_mem_agg_not_ub`).
 * **The environment cannot free the temporary** (`temp_owner_unit`,
   `env_free_refused`): `Mem.EnvOps.free` frees only blocks the
   environment allocated (`Owner.envHeap`).
@@ -46,6 +52,20 @@ def mT : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some tmp
 
 /-- An activation of unit 0 with the temporary pending. -/
 def aT : Act := { Act.startIn 0 sF sBody none with outDest := some (.blk 1 0) }
+
+/-! ### Coverage -/
+
+def pTy : QualType := .mk (.composite 1) {} none
+
+/-- **A call out to `struct t f(void)` is covered** (`SigCovered
+.outbound`, through `retInMem`); a call in through the same type is not
+(`DefCovered` is the gate for those), nor is a call out with a 16-byte
+result, nor one on AArch64. -/
+theorem sig_outbound_mem : SigCovered .outbound Target.x86_64_linux comps #[] sTy = true := by decide
+theorem not_sig_inbound_mem : SigCovered .inbound Target.x86_64_linux comps #[] sTy = false := by decide
+theorem not_sig_outbound_16 :
+    SigCovered .outbound Target.x86_64_linux comps #[] (.mk pTy [] false true) = false := by decide
+theorem not_sig_outbound_aarch64 : SigCovered .outbound Target.aarch64_linux comps #[] sTy = false := by decide
 
 /-! ### The call -/
 
@@ -152,6 +172,45 @@ theorem second_extRetVal_reg {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val
   split
   · exact absurd ‹_› (by decide)
   · rfl
+
+/-! ### A `_Noreturn` function returning in memory -/
+
+/-- `_Noreturn struct t g(void);`, external, declared in unit 0 beside
+`s`. -/
+def gF : FunctionDecl :=
+  { sF with name := "g", symbol := "g", linkage := .external, noreturn := true, body := none }
+def LN : Linked :=
+  { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ unitS with functions := #[sF, gF] }] }
+
+theorem g_noreturn : ∃ d ∈ LN.funDecls ⟨none, "g"⟩, d.2.noreturn = true := by decide +kernel
+
+/-- **A return from `g` that `extRet` would take is undefined**
+(`Step.extRetNoreturnUB`, C17 6.7.4p8): its result read from the
+temporary, as `ExtRetVal` reads it. -/
+theorem noreturn_mem_ret_ub (hbr : ¬ RetBreach log mT) :
+    Step LN EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) .discard .stop aT] mT)
+      (some (.extRet (some (.mk 64 4096)) [])) .wrong := by
+  refine .extRetNoreturnUB (m₂ := mT.free 1 tmpBlk) (v := .agg (Mem.getBytes tmpBlk 0 24)) trivial .nil ?_ g_noreturn hbr
+  unfold ExtRetVal
+  split
+  case isFalse hc => exact absurd rfl hc
+  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, mT, _, tmpBlk, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl, rfl, rfl⟩
+
+/-- **A return of the structure's bytes is no return `extRet` would
+take, so not undefined either**: `RetShape` rejects it. -/
+theorem noreturn_mem_agg_not_ub (bs : List (BitVec 8)) :
+    ¬ Step LN EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) .discard .stop aT] mT)
+      (some (.extRet (some (.agg bs)) [])) .wrong := by
+  intro h
+  cases h with
+  | extRetNoreturnUB _ _ hv =>
+    unfold ExtRetVal at hv
+    split at hv
+    case isFalse hc => exact hc rfl
+    obtain ⟨⟨w, hw⟩, -⟩ := hv
+    cases hw
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 /-! ### The environment cannot free the temporary -/
 

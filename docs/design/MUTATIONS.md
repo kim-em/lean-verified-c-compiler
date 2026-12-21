@@ -6269,13 +6269,14 @@ withdrawn.
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 
 The rules mutated here are `C.CallStep.external` and
-`C.CallStep.externalMem`, `C.RetShape`, `C.ExtRetVal` and
-`C.Step.extRet`; see their definitions. The six mutations below are not
+`C.CallStep.externalMem`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
+`C.Step.extRetNoreturnUB` and `C.SigCovered`; see their definitions. The
+eight mutations below are not
 yet run (the weekly hosted run takes them); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` rejects.
 
-The same PR re-anchored 18 mutations whose hunks quoted text it changed,
-with unchanged tests:
+The same PR re-anchored 21 mutations whose hunks quoted text it changed,
+with the same named targets:
 
 * `c-callext-defined`, `flt-ext-ret`, `c-r4-pre-log`,
   `c-237-pre-after-share` and `m4sv-extcall-unit` quoted premises
@@ -6297,6 +6298,10 @@ with unchanged tests:
   unit 0's tables.
 * `m50-sig-proto` quotes `SigCovered`, which covers a call out whose
   result is returned in memory.
+* `sg-noreturn-ext-abi`, `atom-noreturn-nonatomic` and
+  `ea-noreturn-enums` quote `Step.extRetNoreturnUB`, which reads the
+  result with `ExtRetVal`; the last two put back an `OfAbiRet` read with
+  the mutated type or table.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6306,6 +6311,8 @@ with unchanged tests:
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
 | `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
+| `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
+| `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
