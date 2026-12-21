@@ -14,10 +14,14 @@ For a whole program that is the one unit `program`, meant to write
 `output` with `putchar` from `main`, the full descriptions of the
 sample theorems, `c_run : CSpecOf program (Outcome output)` and
 `machine_run : MachineSpecOf program (Outcome output)`, follow from the
-program's facts (`Facts`):
+program's facts (`Facts`, or the weaker `FactsM`, with `c_runM` and
+`machine_runM`):
 * its link: `main`'s declaration and body (no parameters, none
   volatile, returning `int`, not `_Noreturn`), `main` the only
-  definition with no parameters (`Facts.funDefIn_main`), the startup
+  definition with no parameters (`Facts.funDefIn_main`) or, for a
+  program with a static function of no parameters, the only one with no
+  parameters the environment can call in to at `main`'s entry
+  (`FactsM.callIn_main`, from `Top.callIn_ext_after`), the startup
   defined (`StartupOK`), the link well formed (`C.Linked.WF`), and the
   number of startup blocks of its symbols and string literals;
 * its startup memory: a startup memory with recorded comparisons that
@@ -57,9 +61,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main Ver
 `o`. -/
 abbrev linkedOf (program : Ast.Program) (o : Compile.Opts) : C.Linked := srcOf Target.x86_64_linux [(o, program)]
 
-/-- **The facts of a whole program meant to write `output`** from which
-its full descriptions follow (module documentation). -/
-structure Facts (program : Ast.Program) (output : String) where
+/-- **The facts of a whole program meant to write `output`**, all but
+the one about the calls in (`Facts`, `FactsM`; module documentation). -/
+structure Core (program : Ast.Program) (output : String) where
   /-- `main`'s declaration. -/
   mainDecl : FunctionDecl
   /-- `main`'s body. -/
@@ -71,10 +75,6 @@ structure Facts (program : Ast.Program) (output : String) where
   params : mainBody.params.toList = []
   vol : hasVolParam mainBody = false
   noreturn : ∀ o, ¬ (linkedOf program o).NoreturnFn mainDecl
-  /-- `main` is the only definition with no parameters. -/
-  funDefIn_main : ∀ o {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody},
-    (linkedOf program o).funDefIn u f = some (d, body) → body.params.toList = [] →
-      u = 0 ∧ d = mainDecl ∧ body = mainBody
   startupOK : ∀ o m, StartupOK (linkedOf program o) m
   wf : ∀ o, (linkedOf program o).WF
   /-- A startup memory, with recorded comparisons `cs` that name only the
@@ -104,24 +104,55 @@ structure Facts (program : Ast.Program) (output : String) where
     Reach (openLTS (linkedOf program o) (env A)) (fun c => P c.2) W Q
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start 0 mainDecl mainBody) [] m₀, log₀)
 
-variable {program : Ast.Program} {output : String} (F : Facts program output)
-include F
+/-- **The facts of a whole program meant to write `output`** from which
+its full descriptions follow (module documentation), with `main` the
+only definition with no parameters. -/
+structure Facts (program : Ast.Program) (output : String) extends Core program output where
+  /-- `main` is the only definition with no parameters. -/
+  funDefIn_main : ∀ o {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody},
+    (linkedOf program o).funDefIn u f = some (d, body) → body.params.toList = [] →
+      u = 0 ∧ d = mainDecl ∧ body = mainBody
 
-section
-variable {o : Compile.Opts} {A : Nat → Prop}
+/-- **The facts of a whole program meant to write `output`**, with the
+calls in stated of the memory they are made in: from a startup memory,
+after the environment's operations before the call in, which read
+nothing, the only definition with no parameters the environment can call
+(`CallInTarget`: its block shared, so a static definition whose address
+never escaped is not among them) is `main`'s. `Facts` gives them
+(`Facts.toM`), for a program whose only definition with no parameters is
+`main`'s. -/
+structure FactsM (program : Ast.Program) (output : String) extends Core program output where
+  /-- The only definition with no parameters the environment can call in
+  to, from a startup memory, is `main`'s. -/
+  callIn_main : ∀ o A {m : Mem} {cs : List PlaceCon} {ops : List EnvOp} {m₁ : Mem} {fa u : Nat} {d : FunctionDecl}
+    {body : FunctionBody}, InitMem (linkedOf program o) m → MemOK { m with constraints := cs } →
+    Mem.EnvOps A { m with constraints := cs } ops m₁ → Libc.NoReads ops →
+    CallInTarget (linkedOf program o) m₁ fa u d body → body.params.toList = [] →
+      u = 0 ∧ d = mainDecl ∧ body = mainBody
 
-omit F in
+/-- `Facts` give `FactsM`: a definition the environment can call in to
+is a definition. -/
+def Facts.toM {program : Ast.Program} {output : String} (F : Facts program output) : FactsM program output where
+  toCore := F.toCore
+  callIn_main o _ _ _ _ _ _ _ _ _ _ _ _ _ ht hp := by
+    unfold CallInTarget at ht
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    exact F.funDefIn_main o hdef hp
+
 theorem ofAbiList_nil {T : Target} {cs : Array Composite} {es : Array EnumInfo} {m m' : Mem} {ts : List CType}
     {vs : List Val} (h : OfAbiList T cs es m ts [] m' vs) : ts = [] ∧ m' = m ∧ vs = [] := by
   cases h; exact ⟨rfl, rfl, rfl⟩
 
-omit F in
 theorem bindParams_nil {L : Linked} {a a' : Act} {m m' : Mem} {vs : List Val} {bs : List BlockId}
     (h : BindParams L a m [] vs a' m' bs) : vs = [] ∧ a' = a ∧ m' = m ∧ bs = [] := by
   cases h; exact ⟨rfl, rfl, rfl, rfl⟩
 
+section
+variable {program : Ast.Program} {output : String} (F : Facts program output)
+include F
+
 /-- **The callee of a call in with no arguments is `main`.** -/
-theorem callIn_main {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem} {vs : List Val}
+theorem callIn_main {o : Compile.Opts} {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem} {vs : List Val}
     (ht : CallInTarget (linkedOf program o) m₁ f u d body)
     (hof : OfAbiList (linkedOf program o).target ((linkedOf program o).comps u) ((linkedOf program o).enums u) m₁
       (body.params.toList.map (·.incoming.ty.nonAtomic)) [] m₂ vs) :
@@ -134,13 +165,21 @@ theorem callIn_main {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : Function
 
 /-- `callIn_main`, from the call in's arguments (`InArgs`): with no
 arguments there is no result object. -/
-theorem callIn_main_in {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem} {vs : List Val}
+theorem callIn_main_in {o : Compile.Opts} {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem} {vs : List Val}
     {dest : Option Ptr} (ht : CallInTarget (linkedOf program o) m₁ f u d body)
     (hin : InArgs (linkedOf program o) m₁ u d body [] m₂ vs dest) :
     u = 0 ∧ d = F.mainDecl ∧ body = F.mainBody ∧ m₂ = m₁ ∧ vs = [] ∧ dest = none := by
   obtain ⟨hof, rfl⟩ := hin.nil
   obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := callIn_main F ht hof
   exact ⟨h₁, h₂, h₃, h₄, h₅, rfl⟩
+
+end
+
+variable {program : Ast.Program} {output : String} (F : FactsM program output)
+include F
+
+section
+variable {o : Compile.Opts} {A : Nat → Prop}
 
 omit F in
 /-- A trace whose erased form (`Event.eraseLog`, the witness erasure;
@@ -159,33 +198,48 @@ theorem eraseLog_eq_snoc_retOut {log pre : List Event} {v : Option AbiVal} {sn :
 
 /-- **The steps at the top level** (module documentation). -/
 theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
-    (hs : Step (linkedOf program o) (env A) log (.wait [] m) l s) :
+    (hs : Step (linkedOf program o) (env A) log (.wait [] m) l s)
+    (hci : log = [] → ∀ {ops : List EnvOp} {m₁ : Mem} {fa u : Nat} {d : FunctionDecl} {body : FunctionBody},
+      m.EnvOps A ops m₁ → Libc.NoReads ops → CallInTarget (linkedOf program o) m₁ fa u d body →
+        body.params.toList = [] → u = 0 ∧ d = F.mainDecl ∧ body = F.mainBody) :
     (∃ ev, l = some ev ∧ s = .envWrong) ∨
       (log = [] ∧ ∃ f ops lo top m₁, l = some (.callIn f [] ops lo top) ∧ Libc.NoReads ops ∧ m.EnvOps A ops m₁ ∧
         s = .stmt F.mainBody.body (.endBlock [] .stop) (Act.start 0 F.mainDecl F.mainBody) [] m₁) ∨
       ∃ st ops, l = some (.exit st ops) ∧ (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 st)) sn]) ∧ s = .halted := by
+  have harea : (env A).area [] = A :=
+    funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
+  -- The callee of a call in with no arguments is `main`, with no result object.
+  have hmain : ∀ {ops : List EnvOp} {m₁ m₂ : Mem} {fa u : Nat} {d : FunctionDecl} {body : FunctionBody}
+      {vs : List Val} {dest : Option Ptr}, log = [] → m.EnvOps ((env A).area log) ops m₁ → Libc.NoReads ops →
+      CallInTarget (linkedOf program o) m₁ fa u d body →
+      InArgs (linkedOf program o) m₁ u d body [] m₂ vs dest →
+      u = 0 ∧ d = F.mainDecl ∧ body = F.mainBody ∧ m₂ = m₁ ∧ vs = [] ∧ dest = none := by
+    intro ops m₁ m₂ fa u d body vs dest hl hops hnr ht hin
+    subst hl
+    obtain ⟨hof, rfl⟩ := hin.nil
+    obtain ⟨hts, rfl, rfl⟩ := ofAbiList_nil hof
+    obtain ⟨rfl, rfl, rfl⟩ := hci rfl (harea ▸ hops) hnr ht (List.map_eq_nil_iff.1 hts)
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   cases hs with
   | callIn hok ht _ hops hof _ hbind =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmain rfl hops hnr ht hof
     rw [F.params] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
-    have harea : (env A).area [] = A :=
-      funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
     exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, harea ▸ hops, rfl⟩)
-  | callInVol hok ht _ _ hof hvol =>
+  | callInVol hok ht _ hops hof hvol =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
-    obtain ⟨hl, rfl, -⟩ := hok
+    obtain ⟨hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmain rfl hops hnr ht hof
     rw [F.vol] at hvol; cases hvol
-  | callInUB hok ht _ _ hof hno =>
+  | callInUB hok ht _ hops hof hno =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
-    obtain ⟨hl, rfl, -⟩ := hok
+    obtain ⟨hl, rfl, hnr⟩ := hok
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := callIn_main_in F ht hof
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hmain rfl hops hnr ht hof
     rw [F.params] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
   | exit hok =>
@@ -224,7 +278,8 @@ theorem reach_returned {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List 
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
-  rcases step_top F hs with ⟨ev, rfl, rfl⟩ | ⟨hnil, -⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
+  rcases step_top F hs (fun h => by simp at h) with ⟨ev, rfl, rfl⟩ | ⟨hnil, -⟩ |
+    ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · simp at hnil
   · rw [show Event.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn] =
@@ -295,7 +350,8 @@ theorem reach_init {m : Mem} (hm : InitMem (linkedOf program o) m) {cs : List Pl
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
-  rcases step_top F hs with ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hops, rfl⟩ |
+  rcases step_top F hs (fun _ _ _ _ _ _ _ hops hr ht hp => F.callIn_main o A hm hok hops hr ht hp) with
+    ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hops, rfl⟩ |
     ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · subst hlog
@@ -312,7 +368,7 @@ behaviour is the run attempting every character of `output`, in order
 (each call answered as the contract allows, `EOF` included), or one of
 the environment's stops, breaches and idles after a prefix of it
 (`Common.Outcome`). -/
-theorem c_run : CSpecOf program (Outcome output) := by
+theorem c_runM : CSpecOf program (Outcome output) := by
   intro o A c₀ _ ⟨_, hlog, m, hm, hst⟩
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
@@ -366,12 +422,21 @@ theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : Li
 
 /-- **The full description, for the machine code**: as `MachineSpecOf`,
 with the outcome `Common.Outcome output` for the fact. -/
-theorem machine_run : MachineSpecOf program (Outcome output) := by
+theorem machine_runM : MachineSpecOf program (Outcome output) := by
   intro o prof bases foreign envRet L st s₀ A _ hL hld hfp
   obtain ⟨c₀, hst, hb⟩ := compile_safe prof (env A) [(o, program)] bases foreign envRet L st s₀ hL (F.wf o)
     hld hfp fun _ hc => (image_outcome F hL hld hc).1
   refine ⟨c₀, hst, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hrel⟩ := hb bt hbt
   exact ⟨bs, hbs, (image_outcome F hL hld hst).2 bs hbs, hrel⟩
+
+omit F in
+/-- **The full description**, from `Facts` (`c_runM`). -/
+theorem c_run (F : Facts program output) : CSpecOf program (Outcome output) := c_runM F.toM
+
+omit F in
+/-- **The full description, for the machine code**, from `Facts`
+(`machine_runM`). -/
+theorem machine_run (F : Facts program output) : MachineSpecOf program (Outcome output) := machine_runM F.toM
 
 end TrackerTheorems.Top

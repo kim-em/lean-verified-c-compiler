@@ -74,6 +74,7 @@ theorem lowK_base {X k L B} (h : LowKAt fl X k L B) {bs : List Nat} (hk : k.base
   | @endSwitch _ _ K _ ih =>
     show K.base = _
     rw [base_kflat]; exact ih hk
+  | stmtExpr _ ih => exact ih hk
 
 /-- The instances of the slots of a block's lowered scope are the blocks
 of its objects. -/

@@ -63,8 +63,8 @@ variable {L : Linked} {E : EnvSpec} {u bl rb bp bc : Nat} {b : BlockId} {M M' : 
 
 /-- `buf`'s block, as a call of `roman` needs it. -/
 theorem RInv.buf (h : RInv L E u bl rb bp bc b M) : BufBlk b M := by
-  obtain ⟨blk, hb, -, ha, hk, hs, -, -, hv⟩ := h.cb
-  exact ⟨blk, hb, ha, hk, hs, hv, h.priv b (Nat.le_refl _) (by bomega) blk hb⟩
+  obtain ⟨blk, hb, -, ha, hk, hs, -, -, hv, hcf⟩ := h.cb
+  exact ⟨blk, hb, ha, hk, hs, hv, h.priv b (Nat.le_refl _) (by bomega) blk hb, hcf⟩
 
 /-- What a call of `roman` needs of the memory. -/
 theorem RInv.rmInv (h : RInv L E u bl rb bp bc b M) : RmInv u bl rb b M := ⟨h.rm, h.lb, h.buf⟩

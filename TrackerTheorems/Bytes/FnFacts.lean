@@ -145,7 +145,7 @@ theorem cellValAt_storeMem_byte {m : Mem} {b : BlockId} {al : Nat} (hc : CellAt 
     simp [Mem.setBytes, bytesOfInt, hi, List.getD_eq_getElem?_getD]
   rw [cellValAt_oneByte hbs (by simp [Mem.setBytes, hok.2.1])
     (by simp [Mem.setBytes, Block.isObject, hok.2.2.1]) (by simp [Mem.setBytes]; have := hok.2.2.2.1; omega)
-    (by simp [Mem.setBytes, hok.2.2.2.2.2.2]) hx]
+    (by simpa [Mem.setBytes, blockVolFree] using hok.2.2.2.2.2.2.1) hx]
   simp only [intOfBytes, Bool.false_eq_true, ↓reduceIte, natOfBytes, BitVec.extractLsb'_toNat, byteAt]
   have : (BitVec.ofInt (8 * 8) (v : Int)).toNat = v := by
     rw [BitVec.toNat_ofInt]; omega

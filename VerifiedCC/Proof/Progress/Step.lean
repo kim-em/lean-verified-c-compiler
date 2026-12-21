@@ -78,6 +78,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
+    rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
+    rotate_left
+    · exact sePre_progress hpre hv
     cases hd : e.done with
     | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
@@ -198,7 +201,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
-      | stmtExpr => exact hk.elim
+      | stmtExpr bs v body e c k =>
+        obtain ⟨rfl, rfl, rfl, hse, -, -⟩ := hk
+        exact seHole_progress hse
       | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩
