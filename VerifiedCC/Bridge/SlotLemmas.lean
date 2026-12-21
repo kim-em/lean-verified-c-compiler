@@ -78,7 +78,7 @@ theorem stkLive_above {FL : FlatLayout} {ta : TA} {m : Mem} :
     simp only [stkLive, List.flatMap_cons, List.mem_append, frameAct] at hb
     rcases hb with hb | hb
     · obtain ⟨y, blk, hta, hblk, h1, h2⟩ := ha.live_bounds hf hb
-      have := stkSp_le_top hn; have := hf.caller; have := hf.hi; have := hf.sp_eq
+      have := stkSp_le_top hn; have := hf.caller; have := hf.hi
       exact ⟨y, blk, hta, hblk, h1, by omega⟩
     · obtain ⟨y, blk, hta, hblk, h1, h2⟩ := stkLive_above hs hn b hb
       have := hf.caller; have := hf.hi; have := hf.sp_eq
@@ -89,7 +89,7 @@ theorem stkLive_above {FL : FlatLayout} {ta : TA} {m : Mem} :
     simp only [stkLive, List.flatMap_cons, List.mem_append, frameAct] at hb
     rcases hb with hb | hb
     · obtain ⟨y, blk, hta, hblk, h1, h2⟩ := ha.live_bounds hf hb
-      have := stkSp_le_top hn; have := hf.caller; have := hf.hi; have := hf.sp_eq
+      have := stkSp_le_top hn; have := hf.caller; have := hf.hi
       exact ⟨y, blk, hta, hblk, h1, by omega⟩
     · obtain ⟨y, blk, hta, hblk, h1, h2⟩ := stkLive_above hs hn b hb
       have := hf.caller; have := hf.hi; have := hf.sp_eq
@@ -163,7 +163,7 @@ theorem stack_avoid {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m :
   | _, _, .internal (a := a) (fa := fa) (fstk := fstk) ha hs, ⟨hf, hn⟩, b, hb, y, blk, i, hy, hblk, hi => by
     have hf : Fits FL fa _ := hf
     simp only [stkLive, List.flatMap_cons, List.mem_append, frameAct] at hb
-    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16; have := hf.sp_eq
+    have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16
     simp only [stackReserved, Bool.or_eq_false_iff]
     rcases hb with hb | hb
     · obtain ⟨y', blk', hy', hblk', g1, g2⟩ := ha.live_bounds hf hb
@@ -213,7 +213,7 @@ theorem reserved_run {FL : FlatLayout} (hlo : FL.stackLo % 16 = 0) {ta : TA} {m 
     Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk y i hb hal _ _ hy hi
   have htop := stkSp_le_top hn
-  have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16; have := hf.sp_eq; have h4 := hf.sp_lo
+  have h1 := hf.caller; have h2 := hf.hi; have h3 := hf.base16; have h4 := hf.sp_lo
   rcases hown b blk y hb hal hy with hout | hl | ⟨how, -, -, hnh⟩
   rotate_right
   · exact hC b blk y hb hal how hy i hi (hnh i hi)
@@ -592,7 +592,7 @@ theorem live_disjoint {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : 
   obtain ⟨y, blk, hy, hb, -, g2⟩ := ha.live_bounds hf h1
   obtain ⟨y', blk', hy', hb', g3, -⟩ := stkLive_above hs hn b h2
   rw [hy] at hy'; cases hy'
-  have := hf.caller; have := hf.hi; have := hf.sp_eq
+  have := hf.caller; have := hf.hi
   omega
 
 /-- The units' read-only bytes are outside the stack. -/

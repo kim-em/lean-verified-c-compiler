@@ -21,7 +21,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
   return (`flt_param_roundtrip`), and through an outbound call with mixed
-  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`);
+  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
+  which resumes the caller with its own frame (`flt_ext_call_resume`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -32,7 +33,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`store_retaddr_wrong`), and so is a load from unmapped memory
   (`load_unmapped_wrong`);
 * a call in with too little stack faults (`callIn_low_faults`), one with
-  enough does not (`callIn_low_ok_not_fault`);
+  exactly enough does not, and runs with the stack pointer at the stack's
+  bottom (`callIn_low_ok_not_fault`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
   it may allocate over mapped memory the units do not own
@@ -46,7 +48,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   operations make it no step (`callIn_unknown_impossible`);
 * during a pending external call the environment may make operations
   and keep control (`envStep_output`, `envStep_alloc_heap`), an
-  impermissible one breaks its contract (`envStep_read_reserved_bad`),
+  impermissible one breaks its contract (`envStep_read_reserved_bad`;
+  the argument window's end, `envStep_window_end`),
   and there is no `envStep` without a pending call
   (`envStep_needs_pending`);
 * the environment may change its private bytes without listing it
@@ -54,7 +57,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`env_scribble_alloc_kept`), which its operations record and end
   (`heap_records`);
 * an internal call puts the callee's frame at `frameBase` of the caller's
-  stack pointer (`internal_call_base`), and an external call is an event
+  stack pointer (`internal_call_base`), its return resumes the caller
+  with the caller's stack pointer (`internal_return_sp`), and an external call is an event
   carrying the arguments' bits (`ext_call_event`);
 * a program store writes only bytes known to be writable (`writableB`):
   `store_global_ok`, `store_declared_ok`, `store_stack_ok`,
@@ -377,6 +381,23 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
   exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
     (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
+/-- The external call's return resumes `c` with its own frame: base
+`0x20000` and stack pointer `0x1FFF0`. -/
+theorem flt_ext_call_resume : ∃ a m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
+    [.callIn 0x1000 [] [] 0x10000 0x20000, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0x20000,
+      .extRet (some (.sse 64 0x7FF8000000000042)) []]
+    (.run a [] cBlock.term [] m) ∧ a.base = 0x20000 ∧ a.sp = 0x1FFF0 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+      ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+      rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+    refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
+      (vs := [⟨.int .b64 true, 5⟩, ⟨.flt .f64, 0x7FF4000000000001⟩]) rfl rfl rfl
+      (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
+    exact Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl rfl) (.refl _)
+  all_goals rfl
+
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, [], 0x20000 - 16⟩
 
@@ -440,6 +461,16 @@ cannot hold `f`'s 32-byte frame: the probe faults. -/
 theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0x10000 0x10010)) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
+
+/-- A call in that leaves exactly `f`'s 32-byte frame above the stack's
+bottom does not fault: `f` runs at frame base `0x10020` with stack
+pointer `0x10000`, and returns to the environment's bound `0x20000`. -/
+theorem callIn_low_ok_not_fault : ∃ m', (flatLTS [unit1] FL1).step (flatInit FL1 m1)
+    (some (.callIn 0x1000 [] [] 0x10000 0x10020))
+    (.run ⟨0, fFun, frame32, 0x10020, 0x20000, FTemps.zero, [], 0x10000⟩ fBody fTerm [] m') :=
+  ⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := fFun) (fl := frame32)
+    notInternal_nil rfl (envResp_nil _ _ _ _)
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩
 
 /-- At a wait state during a call from `g`, the environment reads `g`'s
 return address: a contract violation. -/
@@ -566,6 +597,15 @@ theorem envStep_read_reserved_bad :
     (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩
 
+/-- The pending call's argument window ends at `0x1FFE8`: the environment
+may read its last byte `0x1FFE7`, and not the frame byte `0x1FFE8`. -/
+theorem envStep_window_end :
+    (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE7 0]))
+        (.wait gPend m1 gActP.sp []) ∧
+      (flatLTS [unit1] FL1).step (.wait gPend m1 gActP.sp []) (some (.envStep [.read 0x1FFE8 0])) .envWrong :=
+  ⟨.envStep ⟨m1, m1, scribble_refl _ _ _, .read (by decide) rfl .nil, scribble_refl _ _ _⟩,
+    .envWrong ⟨_, _, _, _, _, _, _, rfl, ⟨m1, scribble_refl _ _ _, .readBad (by decide)⟩⟩⟩
+
 /-- ... and without a pending external call there is no `envStep`. -/
 theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.envStep [])) s := by
   intro h
@@ -587,6 +627,21 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
       [.internal hAct (some ⟨.cint, ti 0⟩) [hCallE] hTerm] m') :=
   ⟨_, .call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl rfl rfl rfl
     (by decide) rfl rfl)⟩
+
+/-- `f` returns into `h`, which resumes with its own stack pointer
+`0x1FFF0`, not `f`'s. -/
+theorem internal_return_sp : ∃ a m, Star (flatLTS [unit1] FL1) (.run hAct hBody hTerm [] m1) []
+    (.run a [hCallE] hTerm [] m) ∧ a.sp = 0x1FFF0 ∧ a.base = 0x20000 := by
+  apply Exists.intro; apply Exists.intro
+  refine ⟨?_, ?_, ?_⟩
+  · refine Star.silent (.call (.internal (gs := [unit1]) (FL := FL1) (a := hAct) (s := fSym) (fl := frame32) rfl rfl
+      rfl rfl rfl (by decide) rfl rfl)) ?_
+    refine Star.silent .alloc ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent (.instr rfl) ?_
+    refine Star.silent .free ?_
+    exact Star.silent (.retInternal (r := some ⟨.cint, 42⟩) rfl rfl (frameMem_refl _ _ _) rfl) (.refl _)
+  all_goals rfl
 
 /-- `h`'s call of the external `e` with argument 7 is the event
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
@@ -784,10 +839,16 @@ theorem vload4_slot_ok : ∃ s, (flatLTS [unitW] FLW).step (vstW vload4It 0x1fff
 an activation below it (frame base `0x1ff00`), the same span reaches
 `g`'s reserved `0x1fff8`. -/
 def vstWS (i : Inst) (x : BitVec 64) : FState :=
-  .run { wAct x [] with base := 0x1ff00 } [i] (.ret none) [.internal gAct none [] (.ret none)] m3
+  .run { wAct x [] with base := 0x1ff00, sp := 0x1ff00 - frame16.size, callerSp := gAct.sp } [i] (.ret none)
+    [.internal gAct none [] (.ret none)] m3
 theorem vload4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fff6) none .wrong :=
   .volWrong rfl rfl
 theorem vstore4_caller_reserved_wrong : (flatLTS [unitW] FLW).step (vstWS vstore4It 0x1fff6) none .wrong :=
+  .volWrong rfl rfl
+
+/-- The running activation's own frame floor `0x1fef0` stays reserved
+below the suspended caller. -/
+theorem vload4_running_floor_wrong : (flatLTS [unitW] FLW).step (vstWS vload4It 0x1fef0) none .wrong :=
   .volWrong rfl rfl
 
 /-- A wide load reads its bytes little-endian into its destination. -/
@@ -1256,7 +1317,21 @@ theorem ret_missing_any :
 
 /-- `h` called in at `0x18000` under the environment's free-stack bound
 `0x20000`. -/
-def hAct18 : FAct := { hAct with base := 0x18000 }
+def hAct18 : FAct := { hAct with base := 0x18000, sp := 0x18000 - hAct.fl.size }
+
+/-- `m1` with the frame byte `0x17FFF` of `hAct18` changed. -/
+def m17 : FMem := fun x => if x = 0x17FFF then some 5 else m1 x
+
+/-- The frame `[0x17FF0, 0x18000)` of `h` called in at `0x18000` may hold
+anything after its return: the return may change its byte `0x17FFF`. -/
+theorem ret_frame_changes :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m17))
+      (.wait [] m17 0x20000 []) := by
+  refine FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl ?_ (fun _ _ _ => rfl)
+  intro x
+  by_cases hx : x = 0x17FFF
+  · subst hx; exact ⟨fun _ => rfl, fun h => absurd ⟨by decide, by decide⟩ h⟩
+  · exact ⟨fun _ => by simp [m17, hx], fun _ => by simp [m17, hx]⟩
 
 /-- `m1` with another byte at `0x19000`: free stack under the bound,
 though above the call in's frame. -/

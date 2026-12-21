@@ -121,7 +121,7 @@ theorem pendSps_ge : ∀ {fstk : List FFrame}, Nested FL fstk → ∀ s ∈ pend
   | .pending a .. :: rest, ⟨hf, hn⟩, s, h => by
     simp only [pendSps, List.mem_cons] at h
     simp only [fframeAct] at hf
-    have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo; have := hf.sp_eq
+    have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo
     rcases h with rfl | h
     · exact ⟨Nat.le_refl _, show FL.stackLo ≤ a.sp by omega⟩
     · have ih := pendSps_ge hn s h
@@ -151,14 +151,14 @@ theorem stk_live_nowin {ta : TA} {m : Mem} :
     simp only [fframeAct] at hf
     rcases hb with hb | hb
     · have := act_live ha hf hb hblk hta
-      have := hf.base16; have := hf.caller; have := hf.hi; have := hf.sp_eq
+      have := hf.base16; have := hf.caller; have := hf.hi
       exact nowin_below hn (by unfold frameBase; omega)
     · exact stk_live_nowin hs hn hr hb hblk hta i hi
   | _, _, .pending (fa := fa) ha hs, ⟨hf, hn⟩, ⟨hra, hr⟩, b, hb, blk, hblk, x, hta, i, hi => by
     simp only [stkLive, List.flatMap_cons, List.mem_append] at hb
     simp only [fframeAct] at hf
     simp only [pendSps, inWindows, List.any_cons, Bool.or_eq_false_iff]
-    have := hf.base16; have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo; have := hf.sp_eq; have := hra.1
+    have := hf.base16; have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo; have := hra.1
     rcases hb with hb | hb
     · have h1 := act_live ha hf hb hblk hta
       have h2 := act_live_room ha hf hra hb hblk hta
@@ -225,7 +225,7 @@ theorem wait_live_held {ta : TA} {m : Mem} {stk : List Cfg.Frame} {fstk : List F
     obtain ⟨hra, hr'⟩ := hr
     simp only [fframeAct] at hf
     simp only [stkLive, List.flatMap_cons, List.mem_append] at hb
-    have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo; have := hf.sp_eq
+    have := hf.caller; have := hf.hi; have := hf.lo
     rcases hb with hb | hb
     · have h1 := act_live ha hf hb hblk hta
       have h2 := act_live_room ha hf hra hb hblk hta
