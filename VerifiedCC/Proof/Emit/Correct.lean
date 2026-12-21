@@ -592,7 +592,9 @@ def StackParam (M : DataMem) (A : Nat) (w : Bits) (x : BitVec 64) : Prop :=
 the prologue stores them, and, for the INTEGER ones past the sixth, in
 their eightbyte stack slots above the return address (`StackParam`,
 psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
-only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
+only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`; their
+value bytes end in the stack, so the prologue's reads of them avoid the
+volatile ranges), every
 other home holding its value, the callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
@@ -601,6 +603,8 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     (∀ q ∈ paramSrcs a.fn.params a.fn.pflt, a.regs q.1.2 = Val.zext q.1.1 (srcVal s.data q.2)) ∧
     (∀ (j : Nat) (p : Bits × Mx.VReg), (stackParams a.fn.params a.fn.pflt)[j]? = some p →
       StackParam s.data.dmem (a.base + 8 * j) p.1 (a.regs p.2)) ∧
+    (∀ (j : Nat) (p : Bits × Mx.VReg), (stackParams a.fn.params a.fn.pflt)[j]? = some p →
+      a.base + 8 * j + p.1.bytes ≤ E.I.base.top) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl

@@ -597,6 +597,19 @@ theorem seq_leaLabelA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} 
     SeqWpA I F Av Q pc (sized (leaLabel R l :: cs)) s :=
   Step1.toA (noAcc_leaLabel R l) (seq_leaLabel (cs := []) (Q := SeqWpA I F Av Q _ (sized cs)) hp hQ)
 
+/-- `jumpTo l` up to its jump, with the jump's `JumpWpA` (it makes no
+access). -/
+theorem seq_jumpToA {J : MachineState → Prop} {pc : Int64} {s : MachineData} {l : Kraken.Label}
+    (hS : Spans I pc (sized (jumpTo l)))
+    (hJ : J ⟨{ s with regs := s.regs.set64 .r11 (@Kraken.label! I.exe.labels l).toBitVec },
+      @Kraken.label! I.exe.labels l⟩) :
+    SeqWpA I F Av (JumpWpA I F Av (pc + .ofNat (dirSize (leaLabel .r11 l))) ⟨jmpR .r11, dirSize (jmpR .r11)⟩ J) pc
+      (sized [leaLabel .r11 l]) s := by
+  rw [jumpTo_eq] at hS
+  refine seq_leaLabelA (cs := []) hS.head ?_
+  refine jumpWpA_jmpR hS.tail.head ?_
+  simpa [get64_set64_same] using hJ
+
 /-- Every access of bytes between `rsp` and the end of the frame `fr`
 satisfies `Av`. -/
 def FrameAv (Av : DataAccess → Prop) (s : MachineData) (fr : Frame) : Prop :=

@@ -288,7 +288,7 @@ theorem match_frameOK {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : O
   obtain ⟨-, -, -, l, b, k, -, -, -, -, hpos⟩ := hm
   rcases hpos with hb | he | hc
   · exact hb.2.2.2.frameOK
-  · exact he.2.2.2.2.2.2.2.frameOK
+  · exact he.2.2.2.2.2.2.2.2.frameOK
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hc
     exact hr.frameOK
 
