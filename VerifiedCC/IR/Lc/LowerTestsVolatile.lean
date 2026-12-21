@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.Proof.Lower.VolSim
 
 /-!
 # Tests of the lowering of volatile accesses (volatile part (c), c-2a-iii)
@@ -335,5 +337,237 @@ rejected, its plain twin lowers -/
   ["slice.type", "slice.type", "slice.type", "slice.type"]
 #guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
+
+/-! ### End to end: `*p = 7; return *p;` (c-2a-iii-2)
+
+Through `volatile int *p` the lowering makes a `vstore` and a `vload`.
+With the pointer at offset 4 of a volatile object placed at 16
+(`C.SemTestsVolatile.mem`), each has a step, every step of each has the
+event C's access has (address 20, the value 7), the memory and value
+C's has, and C has that step (`vstore_volStep`, `vload_volStep`). The
+mutants: no step of either has the event with another value; an
+indeterminate value stored or read gives the lowered access any bits,
+and C's access is undefined (`vstore_sim`, `vload_sim`'s `VolUBAt`). -/
+
+#guard accBoth "int f(volatile int *p) { *p = 7; return *p; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8", "vstore i32 @t0 7:i32 al4", "t1 := load ptr @&slot0 al8",
+   "t2 := vload i32 @t1 al4", "ret t2", "end"]
+
+namespace E2E
+
+open VerifiedCC.C (Mem Event VolStep WriteClash NoConflict)
+open VerifiedCC.C.SemTestsVolatile (mem blk zeros seven undefs vI2 vintTy lv rv resolve4 aligned0)
+open VerifiedCC.Proof.Lower (VolUBAt vload_volStep vstore_volStep vload_sim vstore_sim)
+
+abbrev L : C.Linked := C.SemTestsVolatile.L
+
+def G : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+
+/-- `t0` and `t1` hold `p`, the address of offset 4 of block 0. -/
+def ρ : Cfg.Temps := (Cfg.Temps.init.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 4))).set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4))
+
+/-- The lowered `*p = 7` (`vstore i32 @t0 7:i32 al4`) and `*p`
+(`t2 := vload i32 @t1 al4`). -/
+def vs (v : Expr (.int .b32 true)) : Instr := .vstore (.temp (t := .ptr) ⟨0⟩) v 4
+def vl : Instr := .vload (t := .int .b32 true) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 (Lower.readKind C.SemTestsVolatile.T vintTy)
+
+def seven32 : Expr (.int .b32 true) := .const (BitVec.ofInt 32 7)
+
+/-- C's redexes: `*p = 7` and `*p`. -/
+def cStore (v : C.Val) : C.RExpr := C.SemTestsVolatile.vstore v []
+def cLoad : C.RExpr := C.SemTestsVolatile.vload
+
+theorem noConflict_nil : NoConflict [[], []] := by
+  rintro i j f g - hf hg ⟨x, hx, -⟩
+  match i, hf with
+  | 0, hf => simp at hf; subst hf; simp at hx
+  | 1, hf => simp at hf; subst hf; simp at hx
+
+theorem noClash_nil {a : C.Touch} : ¬ WriteClash [] a := by
+  rintro ⟨x, hx, -⟩; simp at hx
+
+/-- The event's address: the access at offset 4 of block 0, placed at 16. -/
+theorem base_of_reveal {m₁ m₂ : Mem} {blk' : C.Block} {base : Nat} (hb : m₁.blocks 0 = some blk')
+    (ha : blk'.addr = some 16) (hr : m₁.Reveal 0 m₂ base) : base = 16 ∧ m₂ = m₁ := by
+  cases hr with
+  | known hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'; exact ⟨rfl, rfl⟩
+  | fresh hb' _ ha' => rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'
+
+/-- **The lowered `*p = 7` steps.** -/
+theorem e2e_store_steps : ∃ m', VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2)
+    (.vol true 20 (.mk 32 (BitVec.ofInt 32 7))) ρ m' :=
+  ⟨_, .store (q := .blk 0 4) (v := .int 7) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)
+    (.known rfl rfl rfl) .int⟩
+
+/-- **Every step of the lowered `*p = 7` is C's `v = 7`, with its event**:
+the write of 7 at 20, the same memory, and the temporaries unchanged. -/
+theorem e2e_store {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) ev ρ' m') :
+    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ∃ r', VolStep L (cStore (.int 7)) (mem 8 zeros vI2) ev r' m' := by
+  obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, hvv, rfl, hstep⟩ :=
+    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+      (q := .blk 0 4) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
+  refine ⟨rfl, ?_, _, hstep trivial noConflict_nil noClash_nil⟩
+  cases hst with
+  | mk hres hb _ _ =>
+    obtain ⟨rfl, rfl⟩ := Proof.CStep.resolve_det (resolve4 (contents := zeros) (ty := vI2) (Nat.le_refl _)) hres
+    simp only [mem, ↓reduceIte, Option.some.injEq] at hb
+    subst hb
+    obtain ⟨rfl, rfl⟩ := base_of_reveal rfl rfl hr
+    cases hvv with
+    | int => rfl
+    | indet hn => exact absurd trivial hn
+
+/-- Mutant: no step of the lowered `*p = 7` writes 8. -/
+theorem e2e_store_not8 {ρ' : Cfg.Temps} {m' : Mem} :
+    ¬ VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) (.vol true 20 (.mk 32 (BitVec.ofInt 32 8))) ρ' m' := fun h => by
+  have := (e2e_store h).2.1
+  simp at this
+
+/-- The value of `t3`, never assigned: indeterminate. -/
+def t3 : Expr (.int .b32 true) := .temp ⟨3⟩
+
+/-- Mutant: **storing an indeterminate value**: the lowered store steps
+with any bits, and C's `v = x` is undefined (`vstore_sim`'s `VolUBAt`:
+no step of C's has an event value, `C.SemTestsVolatile.vol_store_indet_ub`). -/
+theorem e2e_store_indet (x : BitVec 32) :
+    (∃ m', VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ m') ∧
+      VolUBAt L (cStore .undef) (mem 8 zeros vI2) := by
+  have hs : VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ _ :=
+    .store (q := .blk 0 4) (v := .undef) (b := 0) (off := 4) (base := 16) rfl rfl
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)
+      (.known rfl rfl rfl) (.indet id)
+  refine ⟨⟨_, hs⟩, ?_⟩
+  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+      (q := .blk 0 4) rfl rfl (.inl rfl) rfl rfl rfl rfl hs).2 with ⟨_, _, hc⟩ | hub
+  · exact absurd hc (C.SemTestsVolatile.vol_store_indet_ub _ _ _)
+  · exact hub
+
+/-- **The lowered `*p` steps**, reading 7. -/
+theorem e2e_load_steps : ∃ m', VolInstrStep G ρ vl (mem 8 seven vI2)
+    (.vol false 20 (.mk 32 (BitVec.ofInt 32 7))) (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int 7)) m' :=
+  ⟨_, .load (q := .blk 0 4) (b := 0) (off := 4) (base := 16) rfl
+    (.mk (resolve4 (Nat.le_refl _)) rfl C.SemTestsVolatile.decode7) (C.SemTestsVolatile.reveal16 (off := 4)) .int⟩
+
+theorem exposeInts_det {m m' : Mem} : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map .int) m' → m' = m
+  | [], h => by cases h; rfl
+  | _ :: l, h => by
+    cases h with
+    | other _ h => exact exposeInts_det l h
+
+/-- **Every step of the lowered `*p` is C's read of `v`, with its event**:
+the read of 7 at 20, the temporary set to 7, the same memory. -/
+theorem e2e_load {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
+    ev = .vol false 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ρ' = ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int 7) ∧
+      ∃ r', VolStep L cLoad (mem 8 seven vI2) ev r' m' := by
+  obtain ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, hvv, rfl, rfl, hstep⟩ :=
+    vload_volStep (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+      (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4) rfl rfl rfl rfl rfl h
+  have key : b = 0 ∧ off = 4 ∧ m₁ = mem 8 seven vI2 ∧ v = .int 7 := by
+    cases hlv with
+    | other _ hl =>
+      cases hl with
+      | mk hres hb hd =>
+        cases hres
+        simp only [mem, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        have hd' : Mem.Decode ((mem 8 seven vI2).commit (.blk 0 4) true) (.int 4 true)
+            (([7, 0, 0, 0] : List (BitVec 8)).map .int) m₁ v := hd
+        cases hd' with
+        | int he hi =>
+          simp [Mem.intBytes, Mem.intByte] at hi; subst hi
+          exact ⟨rfl, rfl, exposeInts_det _ he, rfl⟩
+        | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := key
+  obtain ⟨rfl, rfl⟩ := base_of_reveal rfl rfl hr
+  cases hvv with
+  | int => exact ⟨rfl, rfl, _, hstep trivial noClash_nil⟩
+  | indet hn => exact absurd trivial hn
+
+/-- Mutant: no step of the lowered `*p` reads 8. -/
+theorem e2e_load_not8 {ρ' : Cfg.Temps} {m' : Mem} :
+    ¬ VolInstrStep G ρ vl (mem 8 seven vI2) (.vol false 20 (.mk 32 (BitVec.ofInt 32 8))) ρ' m' := fun h => by
+  have := (e2e_load h).1
+  simp at this
+
+/-- The never-written object: a placement at 16, a memory invariant. -/
+theorem consistentU : (mem 8 undefs vI2).Consistent (fun _ => 16) := by
+  refine ⟨fun b blk' hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by simp [mem] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [blk, Mem.addrBound, C.Block.Fits]
+    · simp [mem, h] at hb
+  · by_cases h : b = 0
+    · subst h
+      by_cases h' : b' = 0
+      · exact absurd h'.symm hne
+      · simp [mem, h'] at hb'
+    · simp [mem, h] at hb
+
+theorem minvU : C.MInv (mem 8 undefs vI2) where
+  bounded b hb := by
+    have : b ≠ 0 := by rintro rfl; simp [mem] at hb
+    simp [mem, this]
+  died b blk' hb _ := by
+    by_cases h : b = 0
+    · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+    · simp [mem, h] at hb
+  consistent := ⟨_, consistentU⟩
+
+theorem objPosU : Proof.CStep.ObjPos (mem 8 undefs vI2) := fun b blk' hb _ _ => by
+  by_cases h : b = 0
+  · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+  · simp [mem, h] at hb
+
+theorem undefs_bytes : Mem.getBytes (blk 8 undefs vI2) 4 4 = [.undef, .undef, .undef, .undef] := rfl
+
+theorem exposeUndefs (m : Mem) : Mem.ExposeFrags m [.undef, .undef, .undef, .undef] m :=
+  .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+    (.other (fun _ _ h => by cases h) .nil)))
+
+/-- C's read of the never-written `volatile int` has no step: its value
+is indeterminate, with no event value. -/
+theorem noStepU : ¬ ∃ ev r' m', VolStep L cLoad (mem 8 undefs vI2) ev r' m' := by
+  rintro ⟨ev, r', m', hc⟩
+  cases hc with
+  | load _ hacc hl _ _ ha =>
+    cases hacc
+    cases hl with
+    | other _ hl =>
+      cases hl with
+      | mk hres hb hd =>
+        cases hres
+        simp only [mem, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        have hd' : Mem.Decode ((mem 8 undefs vI2).commit (.blk 0 4) true) (.int 4 true)
+            [.undef, .undef, .undef, .undef] _ _ := hd
+        cases hd' with
+        | int _ hi => simp [Mem.intBytes, Mem.intByte] at hi
+        | indet => cases ha
+
+/-- Mutant: **reading a never-written `volatile int`**: the lowered read
+steps with any bits, and C's read is undefined (`vload_sim`'s
+`VolUBAt`: its value is indeterminate, with no event value). -/
+theorem e2e_load_indet (x : BitVec 32) :
+    (∃ v m', VolInstrStep G ρ vl (mem 8 undefs vI2) (.vol false 20 (.mk 32 x)) (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ v) m') ∧
+      VolUBAt L cLoad (mem 8 undefs vI2) := by
+  have hs : VolInstrStep G ρ vl (mem 8 undefs vI2) (.vol false 20 (.mk 32 x))
+      (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.mixed ((Mem.getBytes (blk 8 undefs vI2) 4 4).map (Mem.intAByte (mem 8 undefs vI2)))))
+      (mem 8 undefs vI2) :=
+    .load (q := .blk 0 4) (b := 0) (off := 4) (base := 16) rfl
+      (.mk (resolve4 (Nat.le_refl _)) rfl
+        (.indet (m := (mem 8 undefs vI2).commit (.blk 0 4) true) (c := .int 4 true)
+          (bs := Mem.getBytes (blk 8 undefs vI2) 4 4) (by simp) (by simp)
+          (by rw [undefs_bytes]; exact exposeUndefs _) (by rw [undefs_bytes]; rfl)))
+      (C.SemTestsVolatile.reveal16 (off := 4)) (.indet id)
+  refine ⟨⟨_, _, hs⟩, ?_⟩
+  rcases vload_sim (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+      (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4) minvU objPosU rfl rfl rfl rfl rfl hs with
+    ⟨v, b, off, -, hc⟩ | hub
+  · exact absurd ⟨_, _, _, hc⟩ noStepU
+  · exact hub
+
+end E2E
 
 end VerifiedCC.IR.Lc.LowerTestsVolatile
