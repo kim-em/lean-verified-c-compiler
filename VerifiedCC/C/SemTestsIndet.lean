@@ -427,7 +427,7 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
 
 def boolTy : QualType := .mk (.int .bool) {} none
 /-- A `_Bool` read of the never-written byte. -/
-def bR : RExpr := .op (.conv .lvalue (lc boolTy) false false) boolTy [.loc (.blk 0 0) []]
+def bR : RExpr := .op (.conv .lvalue (lc boolTy) false false []) boolTy [.loc (.blk 0 0) []]
 
 theorem bR_steps (o : Option Nat) : ∃ r' m', Red ctxA bR (mem1 { uBlk with addr := o }) r' m' :=
   ⟨_, _, .load (c := .bool) (al := 1) rfl rfl
@@ -456,7 +456,7 @@ theorem bR_not_ub : ¬ RedUB ctxA bR uMem := by
 
 /-- The read of `c` itself (`uc = c`'s read): the load steps whatever the
 pick, so `RedUB.picked` does not make it undefined. -/
-def ldR : RExpr := .op (.conv .lvalue (lc ucTy) false false) ucTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue (lc ucTy) false false []) ucTy [.loc (.blk 0 0) []]
 
 theorem ldR_steps (x : BitVec 8) :
     Red ctxA ldR uMem (.val (.int (intOfBytes false [x])) [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩])
@@ -700,7 +700,7 @@ theorem bits_no_access : accessOf T bitsTy = none := rfl
 /-- ... so the lvalue conversion of `c` has no step: never the pick of
 255 at a type whose values are 0 to 7. -/
 theorem bits_no_load (m : Mem) :
-    ∀ r' m', ¬ Red ctxA (.op (.conv .lvalue (lc bitsTy) false false) bitsTy [.loc (.blk 0 0) []]) m r' m' := by
+    ∀ r' m', ¬ Red ctxA (.op (.conv .lvalue (lc bitsTy) false false []) bitsTy [.loc (.blk 0 0) []]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_)
   cases h with
   | defer => exact hnp _ _ rfl

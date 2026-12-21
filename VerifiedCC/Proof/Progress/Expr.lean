@@ -367,8 +367,8 @@ An expression of the slice has no volatile access: `NodeInSlice` asks
 the lvalue of a conversion or an assignment to be non-volatile, so no
 `VolStep` and no `Step.volUB` applies to its redexes. -/
 
-theorem GR.not_volLoad {cf fe : Bool} {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
-    (h : GR L a (.op (.conv .lvalue el cf fe) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
+theorem GR.not_volLoad {cf fe : Bool} {rp} {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
+    (h : GR L a (.op (.conv .lvalue el cf fe rp) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
     rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn
