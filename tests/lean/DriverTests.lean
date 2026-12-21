@@ -6050,3 +6050,101 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 -- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
 #guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
 end DebugVerdict
+
+/-! ## Links with our commons (docs/design/COMMON-EVIDENCE.md, sections 5.6 and 9)
+
+The driver's part of the check of a link where a unit of ours
+contributes a common symbol, on structural units: checkability, the
+common-aware discard classification, and the refusals `commonInputs`
+raises before the checker runs. The real links are
+tests/link-image/commons.sh's. -/
+
+namespace CommonDriver
+
+open VerifiedCC.Target VerifiedCC.Target.ImageCheck Driver
+
+/-- `.comm x,4,4`, and nothing else (a common-only unit). -/
+def commonOnly : CompiledUnit :=
+  { name := "c", pieces := [], defs := [{ name := "x", func := false, size := 4, form := .common 4 }] }
+
+/-- `cf: ret` and `.comm x,4,4`. -/
+def commonFn : CompiledUnit :=
+  { name := "cf", pieces := [{ kind := .text, dirs := [⟨.label "cf", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "cf", size := 1 }, { name := "x", func := false, size := 4, form := .common 4 }] }
+
+/-- `main: ret`, placed by its local label `k_anchor`, the witness that
+the image's local symbols are kept. -/
+def keeper : CompiledUnit :=
+  { name := "k", pieces := [{ kind := .text, dirs := [⟨.label "k_anchor", 0⟩, ⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "main", size := 1 }] }
+
+/-- `g: ret`, with no common. -/
+def plain : CompiledUnit :=
+  { name := "g", pieces := [{ kind := .text, dirs := [⟨.label "g", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "g", size := 1 }] }
+
+def sym (name : String) (bind type : Nat) (v : Nat) : Elf.Symbol :=
+  { index := 1, name, value := v, size := 0, bind, type, shndx := 1 }
+
+/-- An image where `keeper` is kept, `cf` and `g` are collected, and `x`
+(the merged common) survives. -/
+def syms : List Elf.Symbol := [sym "k_anchor" 0 2 0x401000, sym "main" 1 2 0x401000, sym "x" 1 1 0x402000]
+
+def problemName : Problem → String
+  | .commonDiscardedUnit u => s!"commonDiscardedUnit {u}"
+  | .discardDefined u n => s!"discardDefined {u} {n}"
+  | .commonRegistered u => s!"commonRegistered {u}"
+  | .commonNoMap => "commonNoMap"
+  | p => toString p
+
+def problemNames (ps : List Problem) : List String := ps.map problemName
+
+/-- **Checkability** (section 5.6): a common-only unit has bytes to
+check, alone and beside a unit of declarations; the driver's
+checked-link decision, `-fvcc-require-image-check`'s and both
+`--check-image` paths' read it from `CUnit.hasCheckedBytes`. -/
+theorem common_checkable : True := by
+  run_tac expectEq (CUnit.hasCheckedBytes [commonOnly]) true
+  run_tac expectEq (CUnit.hasCheckedBytes [unitWith [⟨.label "f", 0⟩], commonOnly]) true
+  run_tac expectEq (CUnit.hasCheckedBytes [{ commonOnly with defs := commonOnly.defs.map ({ · with form := .regular }) }]) false
+  trivial
+
+/-- **The common-aware discard classification** (sections 5.6 and 9,
+case 19): a unit whose code is collected while its merged common
+survives is `commonDiscardedUnit`, where the legacy classification says
+`discardDefined`; a common-only unit is kept; a collected unit without a
+common is still listed as discarded. `discardFlags` takes the
+common-aware classification only when a unit contributes a common. -/
+theorem common_discards : True := by
+  run_tac expectEq (problemNames (discardsOf true syms [] [keeper, commonFn]).2) ["discardDefined cf x"]
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, commonFn]).map id problemNames)
+    ([false, false], ["commonDiscardedUnit cf"]))
+  run_tac expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, commonOnly]).map id problemNames) ([false, false], [])
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, plain, commonOnly]).map id problemNames)
+    ([false, true, false], []))
+  -- With no common the classification is `discards`'.
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, plain]).map id problemNames)
+    ((discardsOf true syms [] [keeper, plain]).map id problemNames))
+  trivial
+
+/-- `commonInputs`' refusals before any file is read (sections 8 and 9):
+a registered unit (`commonRegistered`, one per such unit, whether or not
+a map is given, and in a mixed invocation beside a replayed unit with a
+common, case 22), which precedes the map's absence (`commonNoMap`). -/
+def inputsCases : IO (List (List String)) := do
+  let run (us : List (CompiledUnit × CheckImage.ReplaySrc)) (m : Option String) : IO (List String) := do
+    match ← CheckImage.commonInputs us ByteArray.empty m none (pure "/nonexistent") with
+    | .error ps => pure (problemNames ps)
+    | .ok _ => pure ["ok"]
+  return [← run [({ commonOnly with name := "commonUnit" }, .registered)] (some "map"),
+    ← run [({ commonOnly with name := "commonUnit" }, .registered)] none,
+    ← run [(ImageUnits.aux, .registered), (commonOnly, .asm "")] (some "map"),
+    ← run [(commonOnly, .asm "")] none]
+
+theorem common_inputs_refusals : True := by
+  run_tac do
+    expectEq (← inputsCases)
+      [["commonRegistered commonUnit"], ["commonRegistered commonUnit"], ["commonRegistered aux"], ["commonNoMap"]]
+  trivial
+
+end CommonDriver

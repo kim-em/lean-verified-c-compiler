@@ -372,7 +372,8 @@ def commonsAccepted (b : ByteArray) (units : List CompiledUnit) (foreign : List 
     | .error _ => none
 
 /-- **The common-aware discard classification** (section 5.6) of the
-units `units`, all of them, before any is filtered out, in the file `f`:
+units `units`, all of them, before any is filtered out, in an image with
+the symbol tables `syms` and `dynsyms` (`ImageCheck.discardsOf`'s):
 anchored retention is decided as `ImageCheck.discards` decides it, on
 each unit's pieces and regular definitions only (a common definition is
 left out of `unitDiscarded`'s lookup, so a unit whose code is collected
@@ -382,12 +383,18 @@ common definition is refused (`commonDiscardedUnit`, before the other
 problems), since its request took part in the link's resolution, and is
 not flagged. The retention of each common is the common check's
 (`commonDiscarded`, `commonAllocation`). -/
-def commonDiscards (f : VerifiedCC.Target.Elf.File) (units : List CompiledUnit) (copies : List Nat := []) :
-    List Bool × List Problem :=
+def commonDiscardsOf (hasSymtab : Bool) (syms dynsyms : List VerifiedCC.Target.Elf.Symbol) (units : List CompiledUnit)
+    (copies : List Nat := []) : List Bool × List Problem :=
   let common (u : CompiledUnit) := u.defs.any (·.form != .regular)
-  let (ds, ps) := discards f (units.map fun u => { u with defs := u.defs.filter (·.form == .regular) }) copies
+  let (ds, ps) := discardsOf hasSymtab syms dynsyms
+    (units.map fun u => { u with defs := u.defs.filter (·.form == .regular) }) copies
   let gone := ((units.zip ds).filter fun (u, d) => d && common u).map (·.1.name)
   ((units.zip ds).map fun (u, d) => d && !common u, gone.map .commonDiscardedUnit ++ ps)
+
+/-- `commonDiscardsOf` the file's symbol tables, as `ImageCheck.discards`. -/
+def commonDiscards (f : VerifiedCC.Target.Elf.File) (units : List CompiledUnit) (copies : List Nat := []) :
+    List Bool × List Problem :=
+  commonDiscardsOf f.hasSymtab f.definedSymbols f.dynsyms units copies
 
 /-- `checkPath`, with the image and model a link with our commons was
 accepted with (`commonsAccepted`; `none` for any other link). When a unit
