@@ -63,12 +63,11 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
 
 /-- **The objects of the units' definitions have no volatile bit** (a
 fact of the intake, `objsNoVol_of_lower`): the declared types of the
-parameters and automatic objects of every definition (`IR.NoVolTy`, at
-every size), so that allocating them keeps `InvAt.novol`
+parameters and automatic objects of every definition (`TyNoVol`), so that allocating them keeps `InvAt.novol`
 (`noVolMem_allocLocals`, `noVolMem_bindParams`). -/
 def ObjsNoVol (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, IR.NoVolTy ((srcL ps).declTy u v.type)
+    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, TyNoVol ((srcL ps).comps u) v.type
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with

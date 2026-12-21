@@ -221,9 +221,6 @@ theorem ofGrow (h : Grow m m') : Keeps m m' where
   ty b blk blk' hb hb' := by
     obtain ⟨a, e, s, h', -⟩ := h.same b blk hb
     rw [h'] at hb'; cases hb'; rfl
-  vol b blk blk' hb hb' := by
-    obtain ⟨a, e, s, h', -⟩ := h.same b blk hb
-    rw [h'] at hb'; cases hb'; rfl
 
 theorem setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
     Keeps m (m.update b (Mem.setBytes blk off bs)) where
@@ -236,10 +233,6 @@ theorem setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off :
     · subst e; rw [hb] at h'; cases h'; exact ⟨_, Mem.update_self _ _ _, rfl, rfl, rfl, rfl, rfl, id⟩
     · exact ⟨blk', by rw [Mem.update_ne _ _ e]; exact h', rfl, rfl, rfl, rfl, rfl, id⟩
   ty b' blk₀ blk' h₀ h' := by
-    by_cases e : b' = b
-    · subst e; rw [hb] at h₀; cases h₀; rw [Mem.update_self] at h'; cases h'; rfl
-    · rw [Mem.update_ne _ _ e, h₀] at h'; cases h'; rfl
-  vol b' blk₀ blk' h₀ h' := by
     by_cases e : b' = b
     · subst e; rw [hb] at h₀; cases h₀; rw [Mem.update_self] at h'; cases h'; rfl
     · rw [Mem.update_ne _ _ e, h₀] at h'; cases h'; rfl

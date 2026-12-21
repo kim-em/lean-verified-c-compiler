@@ -65,7 +65,7 @@ structure StaticBlk (blk : Block) : Prop where
   kind : blk.kind = .object true
   owner : blk.owner = .unit
   zero : ∀ i, blk.contents i = if i < 8 then .int 0 else .undef
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   alive : blk.alive = true
   died : blk.died = none
   cf : blockConstFree blk = true

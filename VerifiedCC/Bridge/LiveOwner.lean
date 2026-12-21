@@ -202,7 +202,7 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
   | alloc _ _ hb _ _ _ ih =>
     refine OwnK.trans ?_ ih
-    exact (alloc _ _ _ _ _ _ _).trans (update hb (by rfl))
+    exact (alloc _ _ _ _ _ _).trans (update hb (by rfl))
   | free hb _ _ _ _ ih => exact (free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
@@ -279,7 +279,7 @@ theorem allocSlots {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Me
   | nil => exact ⟨OwnK.refl _, good_nil _⟩
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hg⟩ := ih
-    refine ⟨(OwnK.alloc _ _ _ _ _ _ _).trans hk, ?_⟩
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk, ?_⟩
     exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk) hg
 
 theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
@@ -290,7 +290,7 @@ theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Me
   | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
     obtain ⟨hk, hg⟩ := ih
     have hk' := (OwnK.initialise hS).trans hk
-    refine ⟨(OwnK.alloc _ _ _ _ _ _ _).trans hk', ?_⟩
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk', ?_⟩
     exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ (.object true)).mono hk') hg
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
@@ -347,11 +347,11 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | @dynAlloc s n body term a stk m sz d _ _ _ =>
     show Good _ ([_] ++ (a.live ++ stkLive stk))
     exact (good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
-      (h.mono (OwnK.alloc _ _ _ _ _ _ _))
+      (h.mono (OwnK.alloc _ _ _ _ _ _))
   | dynAllocUB => exact good_nil _
   | @alloca x n body term a stk m sz _ _ =>
     refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true)).append
-      (h.mono (OwnK.alloc _ _ _ _ _ _ _)))
+      (h.mono (OwnK.alloc _ _ _ _ _ _)))
     intro y hy
     simp only [liveOf, IR.allocDyn, List.mem_append, List.mem_singleton] at hy ⊢
     rcases hy with (hy | hy) | hy

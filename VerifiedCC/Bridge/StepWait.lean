@@ -434,7 +434,7 @@ theorem volAt_env {ta ta' : TA} {m m' : Mem} {V : Nat → Bool} {O : Nat → Pro
     obtain ⟨blk₁, h₁, e1, -, e3, -, e5, -⟩ := hp.kept b blk hb
     rw [hb'] at h₁; cases h₁
     rw [he.ta_eq b (by simp [hb])] at hta
-    rw [hp.vol b blk blk' hb hb']
+    rw [volBits_congr (hp.ty b blk blk' hb hb') e1]
     exact h b blk a i hb (e5 hal) (by rw [← isObject_of_kind e3]; exact ho) hta (e1 ▸ hi) hv
 
 theorem stackOwn_env (hwf : FL.WF gs) {ta ta' : TA} {m m' : Mem} {f' : FMem} {L : List BlockId}
@@ -693,8 +693,7 @@ theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps 
 theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (ty : DeclTy) (kind : BlockKind)
     (owner : Owner) {rl : Bool} : Kept m (m.alloc n al ty kind owner rl).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩,
-    fun b blk blk' hb hb' => by simp [alloc_blocks, hI.ne_next hb, hb] at hb'; cases hb'; rfl,
-   fun b blk blk' hb h' => by simp [alloc_blocks, hI.ne_next hb, hb] at h'; subst h'; rfl⟩
+    fun b blk blk' hb hb' => by simp [alloc_blocks, hI.ne_next hb, hb] at hb'; cases hb'; rfl⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
   ⟨fun b blk hb => by
@@ -1706,7 +1705,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         exact .inr ⟨by omega, by omega⟩
     · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, -, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
       · rw [eta] at hta
-        rw [hk₃.vol b blk₁ blk (by rw [hb₂]; exact hb₁) hb]
+        rw [volBits_congr (hk₃.ty b blk₁ blk (by rw [hb₂]; exact hb₁) hb) e1]
         exact hfi₁.vol b blk₁ a i hb₁ (e3 ▸ hal) (by rw [← isObject_of_kind e4]; exact ho) hta (e1 ▸ hi) hv
       · rw [hta'] at hta; cases hta
         obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho

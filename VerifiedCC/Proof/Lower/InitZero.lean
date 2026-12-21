@@ -342,7 +342,7 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
     {blk : C.Block} {mC₀ : C.Mem} {L : List St} {B : Lc.Cont}
     (hw : bitsOf (8 * es) = some w) (hr : ReadsBelow n base) (hs : ∃ s, G.slot s = some b)
     (hb : mC₀.blocks b = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
-    (hsz : blk.size ≤ C.Mem.addrBound) (hle : o₀ + kk * es ≤ blk.size) (hvb : blk.volatile = []) :
+    (hsz : blk.size ≤ C.Mem.addrBound) (hle : o₀ + kk * es ≤ blk.size) (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
     ∀ d j ρ mL, j + d = kk → ρ ⟨.offset, ⟨n⟩⟩ = .int j → base.eval G ρ = some (.ptr (.blk b o₀)) →
       MemEq (zmem mC₀ b blk o₀ (j * es)) mL →
       ZGood G (L, B) (zmem mC₀ b blk o₀ (kk * es)) (d * (stSize (zeroBody base es kk w ⟨n⟩ ⟨n + 1⟩) + 1))
@@ -436,7 +436,7 @@ theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
     (hz : ZeroL base es kk n₁ cs n₂)
     (hs : G.slot s = some b) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
     (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size)
-    (hvb : blk.volatile = []) :
+    (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
     ∃ F, ∀ ρ mL, MemEq mC mL → ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
       (co ++ cs ++ L, B) ρ mL := by
   -- the code after the address, from temporaries `ρ'` in which the base has its value
@@ -505,7 +505,7 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
     (hz : ZeroL base es kk n₁ cs n₂)
     (hs : G.slot s = some b) (hm : MemEq mC mL) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
     (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size)
-    (hvb : blk.volatile = []) :
+    (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
     ∃ F, ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
       (co ++ cs ++ L, B) ρ mL := by
   obtain ⟨F, hF⟩ := zgood_zero_u (L := L) (B := B) ho hz hs hb hal hob hsz hle hvb

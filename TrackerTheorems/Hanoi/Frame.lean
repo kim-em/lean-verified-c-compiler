@@ -64,7 +64,7 @@ abbrev hAct (u : Nat) (b : BlockId) : Act :=
 
 /-- An `int` parameter pushed: a block of declared type `ty` allocated
 at the next block, holding the bytes of `x`. -/
-abbrev push1 (ty : DeclTy) (m : Mem) (x : Int) : Mem := storeMem (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 x
+abbrev push1 (ty : DeclTy) (m : Mem) (x : Int) : Mem := storeMem (m.alloc 4 4 ty (.object true) .unit false).1 m.next 4 x
 
 /-- The memory at `hanoi`'s entry from `m`, its four parameters pushed,
 each of declared type `ty` (`Linked.declTy` of `int` in `hanoi`'s unit,
@@ -88,7 +88,7 @@ theorem push1_cellVal_ne {m : Mem} {b : BlockId} (hb : b ≠ m.next) (x : Int) (
   simp only [cellVal, push1_blocks_ne hb]
 
 theorem push1_cellAt (m : Mem) (hty : tyConstFree ty = true) :
-    CellAt (m.alloc 4 4 ty [] (.object true) .unit false).1 m.next 4 4 :=
+    CellAt (m.alloc 4 4 ty (.object true) .unit false).1 m.next 4 4 :=
   cellAt_alloc (by decide) (by decide) (by decide) (by decide) hty
 
 theorem push1_cell (m : Mem) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) (hty : tyConstFree ty = true) :
@@ -145,7 +145,7 @@ variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem paramAlloc_hP (a : Act) (m : Mem) {i : Nat} (hi : i < 4) :
-    paramAlloc L a m (hP i) 4 = m.alloc 4 4 (L.declTy a.unit tInt) [] (.object true) .unit false := by
+    paramAlloc L a m (hP i) 4 = m.alloc 4 4 (L.declTy a.unit tInt) (.object true) .unit false := by
   simp only [paramAlloc, hP_type i hi, hP_align i hi, volRanges_int hT]
 
 theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
@@ -156,7 +156,7 @@ theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : 
 
 theorem bindParams_step {a : Act} {u : Nat} {m : Mem} {i : Nat} (hi : i < 4) (hu : a.unit = u) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31)
     {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem} {bs : List BlockId}
-    (hpl : ∃ pl, Consistent (m.alloc 4 4 (L.declTy u tInt) [] (.object true) .unit false).1 pl)
+    (hpl : ∃ pl, Consistent (m.alloc 4 4 (L.declTy u tInt) (.object true) .unit false).1 pl)
     (hrest : BindParams L (a.bind (hP i).var.name m.next) (push1 (L.declTy u tInt) m x) ps vs a' m' bs) :
     BindParams L a m (hP i :: ps) (.int x :: vs) a' m' (m.next :: bs) :=
   bindParams_cons_int_exists (by rw [hP_type i hi]; exact size_int hT) (by rw [hP_type i hi]; exact access_int hT)
@@ -189,8 +189,8 @@ section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
 theorem Slot.alloc (h : Slot m pl X) :
-    Consistent (m.alloc 4 4 ty [] (.object true) .unit false).1 (plAt m pl X) ∧
-      Below (m.alloc 4 4 ty [] (.object true) .unit false).1 (plAt m pl X) (X + 4) :=
+    Consistent (m.alloc 4 4 ty (.object true) .unit false).1 (plAt m pl X) ∧
+      Below (m.alloc 4 4 ty (.object true) .unit false).1 (plAt m pl X) (X + 4) :=
   consistent_allocAt h.cons h.fresh h.clocked h.below h.consBelow (Nat.le_refl _) h.align h.pos (by decide)
 
 theorem Slot.push (h : Slot m pl X) (ty : DeclTy) (x : Int) : Slot (push1 ty m x) (plAt m pl X) (X + 4) where

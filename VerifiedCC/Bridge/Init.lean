@@ -61,9 +61,9 @@ def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
 
 /-- A block's volatile bits are its declared type's, over its size: two
 blocks of the same declared type and size have the same. -/
-theorem volBits_congr {blk blk' : Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
+theorem volBits_congr {blk blk' : C.Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
     {off n : Nat} {mask : Nat → BitVec 8} : blk'.VolBits off n mask ↔ blk.VolBits off n mask := by
-  unfold Block.VolBits Block.VolatileAt
+  unfold C.Block.VolBits C.Block.VolatileAt
   rw [ht, hs]
 
 /-- The relation between startup memories, for a given target placement. -/

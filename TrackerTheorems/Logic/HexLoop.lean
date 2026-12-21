@@ -163,7 +163,7 @@ theorem hexPreN_prefix (n v : Nat) {j k : Nat} (h : j ≤ k) : ∃ rest, hexPreN
 bytes, passing the decay's check for `const char[17]`, with no volatile
 bytes, byte `d < 16` the code of `hexDigit d`. -/
 def hxTable (bh : BlockId) (m : Mem) : Prop :=
-  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ blk.volatile = [] ∧
+  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
     ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat)
 
 theorem hxTable.of_blocks {bh : BlockId} {m m' : Mem} (h : hxTable bh m) (he : m'.blocks bh = m.blocks bh) :
@@ -189,7 +189,7 @@ theorem hxBytes_digit : ∀ d, d < 16 →
 `hxBytes`**, is a table (`hxTable`); the bytes alone do not make one (a
 dead block may still hold them). -/
 theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = some blk) (ha : blk.alive = true)
-    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : blk.volatile = [])
+    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : VerifiedCC.Logic.blockVolFree blk = true)
     (hc : ∀ d, d < 17 → blk.contents d = hxBytes.getD d .undef) : hxTable bh m :=
   ⟨blk, hb, ⟨ha, hk, by rw [hs]; exact Nat.le_refl _, by simp⟩, hv, fun d hd => by
     rw [hc d (by omega)]; exact (hxBytes_digit d hd).1⟩

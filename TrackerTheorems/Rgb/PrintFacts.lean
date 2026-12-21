@@ -46,14 +46,14 @@ theorem prBodyAct_v (u : Nat) (b : BlockId) : (prBodyAct u b).locals "v" = some 
 
 /-- `i`'s block, allocated in `M`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type) (volRanges L.target (L.comps u) 4 prLV.type)
+  M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type)
     (.object true) .unit (regLikeIn prBody prLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 (L.declTy u prLV.type) [] (.object true) .unit (regLikeIn prBody prLV) := by
+theorem iAlloc_eq (M : Mem) : iAlloc L u M = M.alloc 4 4 (L.declTy u prLV.type) (.object true) .unit (regLikeIn prBody prLV) := by
   simp only [iAlloc, prLV_type]
   rw [hT]; rfl
 
@@ -146,7 +146,7 @@ theorem hexBytes_digit : ∀ d, d < 16 →
 
 /-- `hex`'s block, as `HexBlock` gives it, passes the decay's check. -/
 theorem HexBlock.decayOK {bh : BlockId} {M : Mem} (h : HexBlock bh M) :
-    ∃ blk, M.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ blk.volatile = [] ∧
+    ∃ blk, M.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
       ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat) := by
   obtain ⟨blk, hb, hi, -, hk, ha, -⟩ := h
   refine ⟨blk, hb, ⟨hi.alive, by simp [Block.isObject, hk], by rw [hi.size]; exact Nat.le_refl _, by simp⟩, hi.vol,

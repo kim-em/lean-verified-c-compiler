@@ -488,6 +488,7 @@ import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
+import VerifiedCC.C.VolFacts
 import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag

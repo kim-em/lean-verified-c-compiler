@@ -145,7 +145,7 @@ theorem PBlocks.entry {bp bc : Nat} (h : PBlocks u bp bc m) (hf : VerifiedCC.Log
 
 theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   have h₁ := h.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
     (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide)
   refine h₁.storeMem (fun blk hb => ?_) 8 v
@@ -190,7 +190,7 @@ theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (
         (.internal (.hole [[], fpa].flatten) c kk a :: stk) (puEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   have hok₁ := (hok.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
     (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl

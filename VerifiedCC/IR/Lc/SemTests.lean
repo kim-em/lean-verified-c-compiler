@@ -868,7 +868,7 @@ theorem lc_init_not_slot :
 `AllocLocals` allocates it: `object true`, with its declared type, which
 makes its bytes read-only (`C.Block.ConstAt`). -/
 theorem lc_slot_const_typed {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, [], false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
+    (h : AllocSlots [⟨0, 4, 4, false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
     ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object true ∧
       blk.ty = ({} : ObjTables).declTy 0 cintQ := by
   cases h with
@@ -937,7 +937,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, [], false, intQ⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, false, intQ⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,

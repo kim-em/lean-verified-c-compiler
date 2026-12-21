@@ -178,11 +178,7 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           exact ⟨blk, by simp [exposeM, m₀, alloc_blocks, hne, hb], rfl, rfl, rfl, rfl, id, fun _ => rfl⟩,
          fun b blk blk' hb hb' => by
           have hne := hI.ne_next hb
-          simp [exposeM, m₀, alloc_blocks, hne, hb] at hb'; cases hb'; rfl,
-         fun b blk blk' hb h' => by
-          have hne := hI.ne_next hb
-          simp [exposeM, m₀, alloc_blocks, hne, hb] at h'
-          subst h'; rfl⟩
+          simp [exposeM, m₀, alloc_blocks, hne, hb] at hb'; cases hb'; rfl⟩
       have hn₁ : NewIn (extTa ta m.next x) m (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true)
           (fun x => O x ∨ A x) := by
         intro b blk' hnb h'
@@ -263,12 +259,7 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
           rw [free_blocks] at h'
           by_cases hbb : b' = b
           · subst hbb; rw [hb] at h; cases h; simp at h'; cases h'; rfl
-          · simp [hbb, h] at h'; cases h'; rfl,
-         fun b' blk₀ blk' h h' => by
-          rw [free_blocks] at h'
-          by_cases hbb : b' = b
-          · subst hbb; rw [hb] at h; cases h; simp at h'; subst h'; rfl
-          · simp [hbb, h] at h'; subst h'; rfl⟩
+          · simp [hbb, h] at h'; cases h'; rfl⟩
       have hn₁ : NewIn ta m (m.free b blk) (fun x => O x ∨ A x) := NewIn.none_of fun b' h => by
         rw [free_blocks]; by_cases hbb : b' = b
         · subst hbb; rw [hb] at h; cases h

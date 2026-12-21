@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Placed
+import VerifiedCC.C.VolFacts
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.Proof.Lower.MemExt
 
@@ -157,7 +158,7 @@ theorem noVolMem_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : NoV
   | read h _ ih => exact ih (noVolMem_readOK h hp)
   | @write m _ _ _ _ b blk _ h1 _ _ ih => exact ih (noVolMem_update hp (hp _ blk h1.1))
   | @alloc m _ _ n _ blk hn _ hb _ _ _ ih =>
-    refine ih (noVolMem_update (noVolMem_alloc hp trivial) ?_)
+    refine ih (noVolMem_update (noVolMem_alloc (t := .unknown) hp trivial) ?_)
     rw [alloc_blocks] at hb; simp only [↓reduceIte, Option.some.injEq] at hb; subst hb
     exact fun _ _ => id
   | @free m _ _ _ b blk hb _ _ _ _ ih => exact ih (noVolMem_free hp (hp _ blk hb))
@@ -217,23 +218,23 @@ theorem noVolMem_initAgg {m m' : Mem} {n al p bs b off} (h : m.InitAgg n al p bs
 /-- Binding parameters with no volatile part. -/
 theorem noVolMem_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs)
-    (hv : ∀ p ∈ ps, NoVolTy (L.declTy a.unit p.var.type)) (hp : NoVolMem m) : NoVolMem m' := by
+    (hv : ∀ p ∈ ps, TyNoVol (L.comps a.unit) p.var.type) (hp : NoVolMem m) : NoVolMem m' := by
   induction h with
   | nil => exact hp
   | cons _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp))))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp) _ _ _)))
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp))))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initialise hin (noVolMem_alloc hp (hv _ (by simp) _ _ _)))
   | consAgg _ _ _ _ _ _ hin _ ih =>
-    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initAgg hin (noVolMem_alloc hp (hv _ (by simp))))
+    exact ih (fun p hp' => hv p (by simp [hp'])) (noVolMem_initAgg hin (noVolMem_alloc hp (hv _ (by simp) _ _ _)))
 
 /-- Allocating objects with no volatile part. -/
 theorem noVolMem_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hv : ∀ x lv, a.localVar x = some lv → NoVolTy (L.declTy a.unit lv.type))
+    (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type)
     (hp : NoVolMem m) : NoVolMem m' := by
   induction h with
   | nil => exact hp
-  | cons hlv _ _ _ ih => exact ih hv (noVolMem_alloc hp (hv _ _ hlv))
+  | cons hlv _ _ _ ih => exact ih hv (noVolMem_alloc hp (hv _ _ hlv _ _ _))
 
 theorem noVolMem_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : NoVolMem m) : NoVolMem m' := by
   cases h with

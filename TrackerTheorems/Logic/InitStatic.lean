@@ -60,7 +60,7 @@ structure InitObj (g : GlobalVar) (n : Nat) (bs : List AByte) (blk : Block) : Pr
   kind : blk.kind = .object true
   owner : blk.owner = .unit
   contents : ∀ i, blk.contents i = bs.getD i .undef
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   alive : blk.alive = true
   died : blk.died = none
 

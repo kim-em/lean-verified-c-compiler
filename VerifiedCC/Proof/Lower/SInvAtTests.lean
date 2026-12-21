@@ -160,7 +160,7 @@ access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
       [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -377,7 +377,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -390,11 +390,12 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
-    · -- Its `double` parameter has no volatile byte.
-      intro p hp n
+    · -- Its `double` parameter has no volatile bit.
+      intro p hp
       simp only [gBody, List.mem_singleton] at hp
       subst hp
-      rfl
+      exact VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
+        (by simp [xParam, param, dblTy, C.topComps])
 
 /-! ### A call with a floating argument and result -/
 

@@ -52,7 +52,7 @@ structure PoolOK (blk : Block) : Prop where
   kind : blk.kind = .object true
   size : blk.size = 1024
   align : blk.align = 16
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   shared : blk.shared = false
   cf : blockConstFree blk = true
 
