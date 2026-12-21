@@ -25,10 +25,10 @@ excludes structure and union types), so the bytes are written at the
 node's step.
 
 The nodes are among those `Step.exprAggUB` makes undefined when they
-have no step (`AggNodeIn`), so the redexes are not `Inert`: `InertA`
-replaces `Inert.notAgg` by the existence of a step after any further
-revealing of addresses (`InertA.aggStep`), and `step_inertA` is
-`step_inert` for it.
+have no step (`AggNodeIn`), so the redexes are not `Inert`; they are
+`InertA` (`ExprStep.lean`), which replaces `Inert.notAgg` by the
+existence of a step after any further revealing of addresses
+(`InertA.aggStep`), and `step_inertA` gives their steps.
 
 * `exec_assignAgg`, `exec_assignAggStmt`: the evaluation and the
   statement `lhs = src;`;
@@ -46,98 +46,6 @@ revealing of addresses (`InertA.aggStep`), and `step_inertA` is
 namespace VerifiedCC.Logic
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-
-/-! ### Redexes whose structure nodes have steps -/
-
-/-- As `Inert`, but a node on structure or union values (`AggNodeIn`)
-is allowed when, with its operands evaluated, it has a step in every
-memory with more addresses revealed (`Mem.RevealMore`), so that
-`Step.exprAggUB` does not apply. -/
-structure InertA (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop where
-  notBuiltin : r.isBuiltin = false
-  notCall : ∀ fn args fty gen ty kids, r ≠ .op (.call fn args fty gen) ty kids
-  notVol : ∀ m₀ ev r' m', ¬ VolStep L r m₀ ev r' m'
-  notVolRedex : ¬ VolRedex L.target r
-  notAtomic : ∀ Y m₀ acc r' m', ¬ AtomicStep Y r m₀ acc r' m'
-  notAtomicVol : ∀ a' m₀ ev r' m', ¬ AtomicVolStep L a' r m₀ ev r' m'
-  notAtomicRedex : ¬ AtomicRedex L.target r
-  notAtomicUBSome : ∀ Y m₀, ¬ AtomicUBSome Y r m₀
-  aggStep : ∀ n ty kids, r = .op n ty kids → (∀ k ∈ kids, k.done.isSome) →
-    AggNodeIn L.target (L.comps a.unit) n ty kids → ∀ m₁, Mem.RevealMore m m₁ →
-    ∃ r' m', Red ⟨L, a⟩ r m₁ r' m'
-  notStmtExpr : ∀ xs body v ty cat loc, r ≠ .src (.mk (.stmtExpr xs body v) ty cat loc)
-  notVolRMW : ∀ T P m₀ evs r' m', ¬ VolRMW T P r m₀ evs r' m'
-  notVolRMWRedex : ¬ VolRMWRedex L.target r
-  notUB : ¬ RedUB ⟨L, a⟩ r m
-  slice : RedInSlice L.target r → ∃ r' m', Red ⟨L, a⟩ r m r' m'
-
-theorem Inert.toA {L : Linked} {a : Act} {m : Mem} {r : RExpr} (h : Inert L a m r) : InertA L a m r where
-  notBuiltin := h.notBuiltin
-  notCall := h.notCall
-  notVol := h.notVol
-  notVolRedex := h.notVolRedex
-  notAtomic := h.notAtomic
-  notAtomicVol := h.notAtomicVol
-  notAtomicRedex := h.notAtomicRedex
-  notAtomicUBSome := h.notAtomicUBSome
-  aggStep := fun n ty kids he _ hagg => absurd hagg (h.notAgg n ty kids he)
-  notStmtExpr := h.notStmtExpr
-  notVolRMW := h.notVolRMW
-  notVolRMWRedex := h.notVolRMWRedex
-  notUB := h.notUB
-  slice := h.slice
-
-/-- **The steps of an expression whose every redex is `InertA`**:
-ordinary `Red` steps. -/
-theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem}
-    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertA L a m r₀) (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertA L a m r₀)
-    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
-    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
-    l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m' := by
-  cases hs
-  all_goals first
-    | (simp [RExpr.done] at hd; done)
-    | (exact absurd rfl (hc _ _ _ _ _))
-    | skip
-  case exprStep =>
-    rename_i r₀ x r' m' _ hplr hr
-    have hp' : Plug r r₀ x r' := by
-      unfold PlugRed at hplr
-      split at hplr
-      · rename_i hb
-        simp [(hpr _ _ _ hplr).notBuiltin] at hb
-      · exact hplr
-    exact ⟨rfl, r₀, x, r', m', hp', hr, rfl⟩
-  all_goals exfalso
-  case alloca => exact absurd (hpr _ _ _ ‹PlugRet _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case allocaUB => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case exprUB =>
-    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).slice ‹RedInSlice _ _›)
-  case exprUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notUB ‹RedUB _ _ _›
-  case exprConflictUB => exact hnc ‹ExprConflict _›
-  case call =>
-    cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _› <;>
-      exact (hp _ _ _ ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›).notCall _ _ _ _ _ _ rfl
-  case trap => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).notVol _ _ _ _ ‹VolStep _ _ _ _ _ _›
-  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRedex ‹VolRedex _ _›
-  case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›
-  case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›
-  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _›
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicRedex ‹AtomicRedex _ _›
-  case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›
-  case callUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
-  case callPreUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notCall _ _ _ _ _ _ rfl
-  case exprAggUB =>
-    exact ‹¬ ∃ _ _, _› ((hp _ _ _ ‹Plug _ _ _ _›).aggStep _ _ _ rfl ‹∀ k ∈ _, _› ‹AggNodeIn _ _ _ _ _› _
-      ‹Mem.RevealMore _ _›)
-  case stmtExprS => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
-  case stmtExprUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notStmtExpr _ _ _ _ _ _ rfl
-  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB =>
-    exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).notVolRMWRedex ‹VolRMWRedex _ _›
 
 /-! ### Memory facts -/
 
