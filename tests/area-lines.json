@@ -2050,7 +2050,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "4839a4d77c0407242d242f5555ce6a344b985a1a05ad3465238bdb4174f8feef",
+  "digest": "c5ff837081d8fe17466028855bdc3a52fa4fa52c4c62b0299735e3b20add2c47",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2402,10 +2402,10 @@
    "'!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;",
    "echo \"run.sh --gate --check-env: the local inputs could not be read, or the state not printed\" >&2; exit 1",
    "# ones, clean (scripts/dep_pins.py, as the run's preflight below: an",
-   "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE and",
    "# blobs; .lake/ is otherwise outside the state.",
-   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE|PYTHONPYCACHEPREFIX) gate_rec+=\"$kv\"$'\\n' ;;",
-   "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX; do"
+   "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and",
+   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=\"$kv\"$'\\n' ;;",
+   "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

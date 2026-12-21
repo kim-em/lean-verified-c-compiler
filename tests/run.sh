@@ -70,8 +70,9 @@ fi
 # --gate: the merge gate's run. scripts/regate_plan.py skips an area only
 # for a run in the gate's fixed environment (its docstring's contract):
 # `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
-# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE and
-# PYTHONPYCACHEPREFIX, and the marker VCC_GATE_ENV=1.
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and
+# the marker VCC_GATE_ENV=1 (no PYTHONPYCACHEPREFIX: a bytecode
+# directory outside the checkout would outlive it).
 # Without the marker, or with any other exported variable (but those
 # bash sets itself, and this script's self-test marker in its self-test
 # mode), or with an exported function (BASH_FUNC_*), --only
@@ -119,7 +120,7 @@ if [ "$gate" = 1 ]; then
     if [ "$kv" = "$gate_env" ]; then gate_env=; else gate_env=${gate_env#*$'\n'}; fi
     v=${kv%%=*}
     case $v in
-      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE|PYTHONPYCACHEPREFIX) gate_rec+="$kv"$'\n' ;;
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+="$kv"$'\n' ;;
       VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_) ;;
       VCC_RUN_SH_SELFTEST) [ "$selftest" = 1 ] || gate_extra+=" variable:$v" ;;
       BASH_FUNC_*) gate_extra+=" function:${v#BASH_FUNC_}" ;;
@@ -268,7 +269,7 @@ if [ "$gate" = 1 ]; then
     # earlier run's results only from a run whose check printed the same
     # line, before the run and after it.
     if ! gate_state=$( {
-          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX; do
+          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do
             case $'\n'"$gate_rec" in *$'\n'"$v="*) ;; *) printf 'env %s unset\n' "$v" ;; esac
           done
           printf '%s' "$gate_rec" | while IFS= read -r l; do printf 'env %q\n' "$l"; done
@@ -6212,17 +6213,17 @@ gate_probe() { local pa=$1 r; shift; local args=(); while [ "$1" != -- ]; do arg
   echo "$r:$?"; }
 gate_run() { local o=$1; shift; gate_probe "$gate_base" --only="$o" -- "$@"; }
 all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
-g_in=$(gate_run scripts VCC_GATE_ENV=1); g_py=$(gate_run scripts VCC_GATE_ENV=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=/var/tmp/gate-pycache); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_py=$(gate_run scripts VCC_GATE_ENV=1 PYTHONDONTWRITEBYTECODE=1); g_pfx=$(gate_run scripts VCC_GATE_ENV=1 PYTHONPYCACHEPREFIX=/var/tmp/x); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
 g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
 g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
 g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
 g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
 g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
 g_all="$all_areas:0"
-if [ "$g_in" = scripts:0 ] && [ "$g_py" = scripts:0 ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+if [ "$g_in" = scripts:0 ] && [ "$g_py" = scripts:0 ] && [ "$g_pfx" = "$g_all" ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
     && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
-  pass "run.sh --gate: --only holds in the gate's environment (with its Python bytecode settings too); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
-else fail "run.sh --gate: in [$g_in] python [$g_py] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
+  pass "run.sh --gate: --only holds in the gate's environment (with PYTHONDONTWRITEBYTECODE too, not a bytecode prefix); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] python [$g_py] prefix [$g_pfx] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
 # Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
 # reports another toolchain, one that reports this one but fails).
 g_p=; g_n=0

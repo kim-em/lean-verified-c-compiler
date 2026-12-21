@@ -59,8 +59,8 @@
 # An area's skip is sound only in the gate's fixed environment
 # (scripts/regate_plan.py's docstring, "The environment contract"):
 # `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
-# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE=1,
-# PYTHONPYCACHEPREFIX=/var/tmp/gate-pycache and VCC_GATE_ENV=1, running
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE=1 and
+# VCC_GATE_ENV=1 (no PYTHONPYCACHEPREFIX), running
 # `tests/run.sh --gate --only AREAS`, which runs every area outside it
 # (and when a PATH entry is relative or in the checkout, or links into it,
 # or elan would not run its lean-toolchain); the planner needs --gate-env
@@ -76,9 +76,11 @@
 # vcc-fresh-head.used before the build, requiring HEAD to equal it, a
 # status (--porcelain --ignored --untracked-files=normal) of nothing or
 # `!! .lake/`, only `H ` entries in `git ls-files -v`, no sparse checkout,
-# no empty directory outside .git and .lake, and scripts/dep_pins.py
-# clean (after the build, which moves the checkouts to their pins); anything else is a full run (the
-# planner's docstring, "The fresh worktree").
+# no empty directory outside .git and .lake, .lake holding only packages/
+# (the dependency checkouts, seeded without their .lake; build outputs
+# come from the artifact cache), and scripts/dep_pins.py clean (after the
+# build, which moves the checkouts to their pins); anything else is a
+# full run (the planner's docstring, "The fresh worktree").
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
 # .gitattributes change counts for every entry (it decides a checkout's

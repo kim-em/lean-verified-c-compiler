@@ -95,7 +95,7 @@ environment it runs in, which no manifest lists. So a skip is sound only
 for an area run as the gate runs it:
   env -i PATH=... HOME=... TMPDIR=... LANG=... LEAN_NUM_THREADS=...
          LAKE_ARTIFACT_CACHE=... LAKE_CACHE_DIR=...
-         PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=/var/tmp/gate-pycache
+         PYTHONDONTWRITEBYTECODE=1
          VCC_GATE_ENV=1 tests/run.sh --gate --only AREAS
 (each allowlisted variable passed only if set). tests/run.sh --gate
 checks that: without VCC_GATE_ENV=1, or with any other exported
@@ -136,9 +136,17 @@ private git directory, outside the checkout); the gate renames it to
 `vcc-fresh-head.used` (so a worktree is fresh for one gate), and
 requires HEAD to equal it, `git status --porcelain --ignored
 --untracked-files=normal` to print nothing or exactly `!! .lake/`, `git
-ls-files -v` to show only `H ` entries, no sparse checkout, and no empty
-directory outside .git and .lake; failing any, genv=1 (`fresh=no:
-REASON`). tests/run.sh --gate --check-env is sampled after the build,
+ls-files -v` to show only `H ` entries, no sparse checkout, no empty
+directory outside .git and .lake, and .lake to hold only packages/ with
+no .lake/packages/*/.lake (vcc-newwt seeds the dependency checkouts
+alone, without their .lake: no build outputs, which the build takes from
+the artifact cache, and no package overrides file); failing any, genv=1
+(`fresh=no: REASON`). So no __pycache__ exists before the run, and an
+interpreter has no earlier bytecode to read; the areas run with
+PYTHONDONTWRITEBYTECODE=1 and no bytecode prefix. The build, the
+planner and every check run in the fixed environment too (only git
+keeps the caller's); when the first sample below fails, every area
+runs. tests/run.sh --gate --check-env is sampled after the build,
 before any check (the build moves the dependency checkouts to their
 pins), and again after every check, and both must exit 0 with the same
 state line; after the run the checkout holds the run's
