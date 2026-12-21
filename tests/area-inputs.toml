@@ -23,8 +23,8 @@
 #   name      the check's name, or the area's name in run.sh's area_list
 #             (at each revision named that has this file, every area there
 #             has exactly one entry here and there is no other, and no area
-#             is listed twice: regate_plan.py checks the names it can read
-#             and refuses an item it cannot; the merge `plan` reads is not
+#             is listed twice: regate_plan.py reads the names from
+#             `tests/run.sh --list`; the merge `plan` reads is not
 #             checked so, nor is a --manifest override, and `plan` runs
 #             every area of the merge's run.sh that no entry names);
 #   paths     globs (`**` any number of directories, `*` within one) of the
@@ -49,10 +49,11 @@
 #             .lean paths a script names);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
-# Two rules hold whatever an entry says: any change to tests/run.sh counts
-# for every area (its blocks share setup, files and state), and when the
-# tree has a symbolic link at any revision, every path counts for every
-# entry (a link can lead anywhere; the repository has none).
+# Three rules hold whatever an entry says: any change to tests/run.sh
+# counts for every area (its blocks share setup, files and state); a
+# .gitattributes change counts for every entry (it decides a checkout's
+# bytes); and when the tree has a symbolic link at any revision, every path
+# counts for every entry (a link can lead anywhere; the repository has none).
 
 # --- The gate's checks -------------------------------------------------------
 

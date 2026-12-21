@@ -77,8 +77,17 @@ if [ "$only_set" = 1 ]; then
     [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
   done
 fi
-# area NAME: whether this run includes area NAME.
+# area NAME: whether this run includes area NAME. A NAME area_list does
+# not list (as --list prints it, read here) stops the whole run, even from
+# a subshell: such a block would run in a full run but never under --only,
+# so the merge gate (scripts/regate_plan.py) could not schedule it.
+run_sh_areas=" "; for e in "${area_list[@]}"; do run_sh_areas+="${e%%:*} "; done
+readonly run_sh_areas  # area() reads it; a block reusing the name fails at once
 area() {
+  case $run_sh_areas in
+    *" $1 "*) ;;
+    *) echo "run.sh: area '$1' is not in area_list" >&2; kill -TERM "$$"; exit 2 ;;
+  esac
   [ "$only_set" = 0 ] && return 0
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
   return 1
@@ -6143,9 +6152,7 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 # The merge gate's re-run planner (scripts/regate_plan.py): its rules on
 # planted repositories, and tests/area-inputs.toml naming exactly the
-# areas of this script's area_list declaration (the one form the planner
-# reads; it refuses any other mention of the list in code but a
-# "${area_list[@]}" read).
+# areas this script's --list prints (which the planner runs to read them).
 python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
 sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
 fi # scripts
