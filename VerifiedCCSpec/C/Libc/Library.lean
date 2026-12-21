@@ -421,8 +421,8 @@ theorem Library.declsAgree_sound {lib : Library} {L : Linked} {e : Entry} (ha : 
 /-- The installed contract of each entry of `lib` whose symbol a unit
 declares (module documentation), or `none` if such an entry has no home,
 a declaration disagrees, or a unit defines the symbol (as a function or
-an object). An object that a unit only declares (`extern int strlen;`)
-does not make the entry installed: no call can designate an object. -/
+an object). An object that a unit only declares, with neither a definition
+nor a tentative one, does not make the entry installed: no call can designate an object. -/
 def Library.installFor (lib : Library) (L : Linked) : Option (List (String × Contract)) :=
   (lib.entries.filter fun e => !(L.funDecls ⟨none, e.sym⟩).isEmpty || !(L.objDefs ⟨none, e.sym⟩).isEmpty).mapM fun e => do
     -- A unit's own external definition of a library symbol (C17 7.1.3p2).
