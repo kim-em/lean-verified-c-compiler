@@ -23,13 +23,22 @@ checked C replays are PR 4's):
   regular `x` overrides A's common (`retained_overridden`), and `x`
   survives as a symbol of `srcAt` (`retained_syms`) and as an object of
   the interface `Open.ifaceOf (srcAt …)` (`retained_objs`). Without the
-  foreign `x`, the common is A's own definition, still an interface
-  object (`retained_own_objs`);
+  foreign `x`, the common is A's own definition: it stays a source
+  symbol (`retained_own_syms`) and is a unit-owned definition, so no
+  object of the environment in the interface (`retained_own_objs`);
+* **a strong definition in another unit shadows the common, through
+  `srcAt`**: unit A has the common `x`, then `int y;` and `int *p = &y;`,
+  unit B `int x = 7;`, with no foreign code. `srcAt` starts from `srcJ`:
+  B's definition is the only one of `x` (`ab_objDefs_x`, while `srcOf`
+  keeps both, `ab_srcOf_objDefs_x`), and the retained declaration keeps
+  the block order `x, y, p`, so `&y` names block 1 (`ab_syms`,
+  `ab_statics`, `ab_resolve_y`);
 * **the read gives 7, at the source**: `mR` is a startup memory of that
   `srcAt` (`mR_init`) whose environment blocks hold `x = 7` and `p = &x`;
   A's `p` names `p`'s block (`resolve_p`), its load gives the pointer to
   `x`'s block (`load_p`), and the load through it gives 7 (`load_x`,
-  `seven`; C17 6.6p9, 6.5.3.2p4). In every startup memory of `srcAt`,
+  `seven`; C17 6.6p9, 6.5.3.2p4), and the state `(.wait [] mR, [])` is
+  an initial state of the open semantics (`SR_boots`). In every startup memory of `srcAt`,
   `x`'s block is the environment's (`srcAt_x_env`); under `srcOf`, the
   control, it is A's own block of four zero bytes (`srcOf_x_zero`). And
   the run: from the startup state `(.wait [] mR, [])` the environment
@@ -85,7 +94,12 @@ def gpDecl : GlobalVar := { gv "p" .external .declaration with type := ptrTy, al
 /-- Unit A: the common `int x;`, never named, and `extern int *p;`, read through. -/
 def uR : List (Compile.Opts × Ast.Program) := [(o "u1", unitOf #[gx, gpDecl] #[readP])]
 
-/-- Foreign `int x = 7;` and `int *p = &x;`, in one `.data` piece. -/
+/-- Foreign `int x = 7;` and `int *p = &x;`, in one `.data` piece, at
+`0x2000` and `0x2008`. The source side uses this component only to
+resolve the names (`x`, defined here, overrides A's common); the startup
+memory `mR` below is a separate fixture of the source semantics, whose
+blocks have addresses of their own (`x` at `0x1000`, `p` at `0x2000`),
+not this link's. -/
 def fXP : Link.Component where
   relro := []
   foreign := true
@@ -110,6 +124,34 @@ theorem retained_own_syms : ⟨none, "x"⟩ ∈ (srcAt Target.x86_64_linux uR []
 
 theorem retained_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR []) ["u1"]).objs.any (·.1 == "x") = false := by
   decide +kernel
+
+/-! ## A strong definition shadows a common, through `srcAt` -/
+
+/-- Unit A: the common `x`, then `int y;` and `int *p = &y;`; unit B:
+`int x = 7;` (`SemTestsCommonRewrite.LAB`, as compiled units). -/
+def uAB : List (Compile.Opts × Ast.Program) := [(o "u1", unitOf #[gx, gy, gp] #[]), (o "u2", unitOf #[gx7] #[])]
+
+/-- No foreign code, so nothing is overridden: the shadowing is `srcJ`'s. -/
+theorem ab_overridden : overriddenCommons uAB [] = [] := by decide +kernel
+
+/-- B's definition is the only one of `x` in `srcAt`. -/
+theorem ab_objDefs_x :
+    ((srcAt Target.x86_64_linux uAB []).objDefs ⟨none, "x"⟩).map (fun (u, g) => (u, g.status, g.init.isSome)) =
+      [(1, .definition, true)] := by decide +kernel
+
+/-- The control: `srcOf` keeps A's common as a second definition. -/
+theorem ab_srcOf_objDefs_x : ((srcOf Target.x86_64_linux uAB).objDefs ⟨none, "x"⟩).map (·.1) = [0, 1] := by
+  decide +kernel
+
+/-- The retained declaration keeps `x` first: the order `x, y, p`. -/
+theorem ab_syms : (srcAt Target.x86_64_linux uAB []).syms = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by
+  decide +kernel
+
+theorem ab_statics : (srcAt Target.x86_64_linux uAB []).statics = [⟨none, "x"⟩, ⟨none, "y"⟩, ⟨none, "p"⟩] := by
+  decide +kernel
+
+/-- `&y`, in A's `p`, names block 1. -/
+theorem ab_resolve_y : (srcAt Target.x86_64_linux uAB []).resolve 0 "y" = some 1 := by decide +kernel
 
 /-! ## The read of `*p` gives 7, at the source
 
@@ -252,6 +294,20 @@ theorem mR_init : C.InitMem SR mR := by
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
+/-- `SR` links: its link check passes (`Driver.CLinkCheck.wfCheck_sound`). -/
+theorem SR_wf : SR.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
+
+/-- No unit defines an object of `SR`: `x` and `p` are the environment's. -/
+theorem sr_objDefs_nil : ∀ s ∈ SR.syms, SR.objDefs s = [] := by rw [sr_syms]; decide +kernel
+
+/-- **`(.wait [] mR, [])` is an initial state of the open semantics of
+`srcAt`** (`C.openInit`): `SR` links, `mR` is a startup memory of it
+(`mR_init`), and its static initialisers are defined, vacuously, as no
+unit defines an object. -/
+theorem SR_boots : C.openInit SR (.wait [] mR, []) := by
+  refine ⟨SR_wf, rfl, mR, mR_init, .inl ⟨⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩, rfl⟩⟩ <;>
+    (rw [sr_objDefs_nil s hs] at hd; cases hd)
+
 /-- A's `p` names block 1; `x` is block 0. -/
 theorem resolve_p : SR.resolve 0 "p" = some 1 := by decide +kernel
 theorem resolve_x : SR.resolve 0 "x" = some 0 := by decide +kernel
@@ -374,12 +430,26 @@ theorem g_returns_seven :
       (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
   rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
+/-- **From an initial state, `g` returns 7**: the trace of
+`g_returns_seven` starts at an initial state of the open semantics
+(`SR_boots`). -/
+theorem g_boots_returns_seven :
+    C.openInit SR (.wait [] mR, []) ∧
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mR, [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
+  ⟨SR_boots, g_returns_seven⟩
+
 /-! ## `wfCheck` on the rewritten AST -/
+
+/-- `x`, the lvalue. -/
+def xV : Ast.Expr := .mk (.var (.global "x")) intTy .lvalue default
+
+/-- `x`'s value, as the frontend gives it (lvalue conversion, C17 6.3.2.1p2). -/
+def loadXV : Ast.Expr := .mk (.conv .lvalue xV false false []) intTy .rvalue default
 
 /-- `int h(void) { return x; }` -/
 def readX : FunctionDecl :=
-  { fd "h" .external .external (some { mainRet0 with body := .ret (some (ex (.var (.global "x")))) }) with
-    type := mainTy }
+  { fd "h" .external .external (some { mainRet0 with body := .ret (some loadXV) }) with type := mainTy }
 
 /-- Unit A: `int x;` (common); unit B: `extern int x;` with the
 visibility `vis`, read by `h`. -/
