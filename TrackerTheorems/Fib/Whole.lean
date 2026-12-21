@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Main
 import TrackerTheorems.Fib.Spec
+import TrackerTheorems.Fib.Model
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says

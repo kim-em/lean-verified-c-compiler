@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Records.Whole
 import TrackerTheorems.Records.Spec
+import TrackerTheorems.Records.Model
 import TrackerTheorems.Records.Math
 import TrackerTheorems.Top.Full
 

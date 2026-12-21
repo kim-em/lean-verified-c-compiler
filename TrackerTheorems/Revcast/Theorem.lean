@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Revcast.Whole
 import TrackerTheorems.Revcast.Spec
+import TrackerTheorems.Revcast.Model
 import TrackerTheorems.Revcast.Math
 import TrackerTheorems.Top.Full
 

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Gcdkr.Main
 import TrackerTheorems.Gcdkr.Spec
+import TrackerTheorems.Gcdkr.Model
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says

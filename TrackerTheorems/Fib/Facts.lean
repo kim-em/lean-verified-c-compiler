@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Body
 import TrackerTheorems.Fib.Spec
+import TrackerTheorems.Fib.Model
 import TrackerTheorems.Logic.FnDecay
 
 /-!
