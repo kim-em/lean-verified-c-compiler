@@ -30,7 +30,10 @@ pins it).
   python3 -I scripts/intake-lean-h.py [--check]      (Python 3.11 or later)
 
 The fixture tool is the repository's own vcc-frozen-fixture, built and
-located by `lake query vcc-frozen-fixture`, so that it is the pinned
+located by `lake -f lakefile.toml query vcc-frozen-fixture`, run as the
+Lake of the checked Lean installation (`lean --print-prefix`) with no
+variable that selects another Lean (LAKE_OVERRIDE_LEAN, LEAN_SYSROOT and
+the like), so that it is the pinned toolchain's and the pinned
 frontend's (the clean checkout of the revision the lakefile requires and
 lake-manifest.json locks, in .lake/packages, with no package override).
 With --check, the committed module is left as it is, and the result is
@@ -59,6 +62,7 @@ module are read again before a PASS or SKIP, and a difference from the
 first reading fails the check. Exit status 1 on FAIL.
 """
 import argparse
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -181,14 +185,26 @@ System headers: {len(heads)}
 """ + "\n".join(f"    {d:64}  {p}" for p, d in heads)
 
 
-def build_tool(rev):
+# The variables that make Lake use another Lean than its own
+# installation's (`lean --print-prefix`, checked by `selected_prefix`).
+LAKE_TOOLCHAIN_VARS = ("LAKE_OVERRIDE_LEAN", "LEAN_SYSROOT", "LEAN", "LEAN_CC", "LAKE", "LAKE_HOME",
+                       "ELAN_TOOLCHAIN", "LEAN_PATH", "LEAN_SRC_PATH")
+
+
+def build_tool(rev, prefix):
     """The repository's vcc-frozen-fixture, built now from the clean
-    frontend checkout at `rev`."""
+    frontend checkout at `rev`, by the Lake of the installation at
+    `prefix` (the release `selected_prefix` checked), with the
+    repository's lakefile.toml."""
     # Checked before Lake, which may reset a stale checkout, and after.
     frontend_checkout(rev)
     # `lake query` builds the target and prints its artifact, wherever the
-    # build directory is.
-    out = run(["lake", "query", "vcc-frozen-fixture"]).strip().splitlines()
+    # build directory is. No variable selects another Lean, and `-f` names
+    # the configuration repo_inputs read (a lakefile.lean beside it would
+    # otherwise be preferred).
+    env = {k: v for k, v in os.environ.items() if k not in LAKE_TOOLCHAIN_VARS}
+    lake = os.path.join(prefix, "bin", "lake")
+    out = run([lake, "-f", "lakefile.toml", "query", "vcc-frozen-fixture"], env=env).strip().splitlines()
     frontend_checkout(rev)
     tool = out[-1] if out else ""
     if not os.path.isabs(tool) or not os.access(tool, os.X_OK):
@@ -387,7 +403,7 @@ def check(ast):
             skip = skip or f"SKIP intake-lean-h: {p} ({disk}) has other bytes than the module was generated from"
     if skip:
         return settled(skip)
-    text, _ = generate(build_tool(inputs[1]), dirs, inputs, ast.lean_string)
+    text, _ = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)
     if text != committed:
         raise Failure(f"{OUT_REL} is not what the fixture gives now: regenerate it with python3 -I scripts/intake-lean-h.py")
     return settled(f"PASS intake-lean-h: {OUT_REL} is what the fixture gives now")
@@ -405,14 +421,23 @@ def main():
             sys.exit(1)
         return
     try:
+        # One generation at a time: a lock on the fixture's directory, held
+        # to the publication, so that an older run cannot replace a newer
+        # module.
+        lock = os.open(PKG, os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
         ast = theorem_ast()
         inputs = repo_inputs()
         prefix = selected_prefix(inputs[2])
         dirs = {"lean": os.path.join(prefix, "include"), "clang": os.path.join(prefix, "include", "clang"),
                 "usr": "/usr/include"}
-        text, n = generate(build_tool(inputs[1]), dirs, inputs, ast.lean_string)
+        text, n = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)
+        # The inputs are read again: a source, manifest or pin changed
+        # during the run fails it rather than publishing a stale module.
+        if repo_inputs() != inputs or f"\nSource: {sha256(os.path.join(PKG, 'src', SRC))}  " not in text:
+            raise Failure(f"{PKG_REL} or a pin changed during the run: run it again")
         # Written to a file of its own beside the module, then moved over
-        # it: an interrupted or concurrent run leaves a whole module.
+        # it: an interrupted run leaves a whole module.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".IntakeLeanHUnit.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:

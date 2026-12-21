@@ -23,7 +23,9 @@ over the arrays both exceed 10000, the limit. That is measured for the
 loops together: the unit has no file-scope `asm` statement, no other name
 of a symbol, two pragmas, one global, four strings, and a kept definition
 that refers to no global symbol, so the loops over those, or the lookup
-in the references, alone going back to the arrays would not show here.
+in the references, alone going back to the arrays would not show here:
+`OneArray` below checks the pragmas', the globals' and the other names'
+loops one at a time.
 -/
 
 namespace IntakeLeanHTests
@@ -161,5 +163,49 @@ theorem intake_eq (sys : String → Bool) (p : Program) :
   simp only [intake, check, prune_eq, checkAt_eq]
 
 end Arr
+
+/-! ## One array at a time
+
+The unit above has few pragmas, globals and other names of a symbol, so
+these cases check the loops over each alone, on the post-intake unit
+with no functions, globals, strings or pragmas and 3000 of one kind of
+element: a pragma (`fenvPragmas`), a global (the definitions' part of
+`checkAt` and `checkComps`), and another name of a function's symbol
+(the `_Noreturn` part of `checkAt`, and `prune`). Over the arrays
+(`Arr`), each exceeds the heartbeat limit, measured when the cases were
+written; over the lists each is within it. The
+loops over file-scope `asm` statements and over the strings show no such
+difference at sizes the kernel reduces (each `asm` statement is a
+rejection, whose appending dominates; `prune`'s filter of the strings is
+linear either way here). -/
+
+namespace OneArray
+
+open LeanCFrontend.Ast
+
+/-- The post-intake unit with no functions, globals, strings or
+pragmas. -/
+def base : Program := { unit with functions := #[], globals := #[], strings := #[], pragmas := #[] }
+
+set_option maxHeartbeats 5000 in
+/-- 3000 pragmas, none `FENV_ACCESS`: no rejection. -/
+theorem pragmas_ok :
+    (checkAt true { base with pragmas := Array.replicate 3000 { text := "once", loc := default } }).size = 0 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- 3000 copies of the unit's global: no rejection. -/
+theorem globals_ok : (checkAt true { base with globals := Array.replicate 3000 program.globals[0]! }).size = 0 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- 3000 other names of a function's symbol, of no function the unit
+defines: no rejection, and `prune` keeps none. -/
+theorem shared_ok :
+    let p := { base with sharedFunctions := Array.replicate 3000 program.functions[0]! }
+    (checkAt true p).size = 0 ∧ (prune (systemFiles.contains ·) p).sharedFunctions.size = 0 := by
+  decide +kernel
+
+end OneArray
 
 end IntakeLeanHTests

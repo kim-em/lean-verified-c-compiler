@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
@@ -5694,12 +5694,15 @@ done
 # it builds only when the host's headers match the module's; it checks the
 # recorded inputs first). SKIP (printed with its reason) on a host whose Lean
 # toolchain's headers or system headers are not those the module lists; a
-# changed source, manifest or pin, or another Lean release selected,
-# fails on every host. Its output is exactly one result
+# changed source, manifest or pin, or another Lean release selected by
+# `lean` (whose installation's Lake builds the tool, with no variable
+# selecting another Lean), fails on every host. Its output is exactly one result
 # line, consistent with its status.
 python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
-mapfile -t ilh < "$out/intake-lean-h.log"
-if [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
+ilh=()
+if ! mapfile -t ilh < "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read"
+elif [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
   fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
 else
   case "$r:${ilh[0]}" in
@@ -6266,6 +6269,19 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
      || [ "$cn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
+# The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
+# (issue #933): on every host, whatever its headers.
+python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
+grep -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/intake-lean-h-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/intake-lean-h-test.log")))
+if { [ "$ilrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/intake-lean-h-test.log"; } || [ "$ilrc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "intake-lean-h unit tests exited $ilrc: $(tail -3 "$out/intake-lean-h-test.log")"
+elif ln=$(grep -c -E '^(PASS|FAIL) ' "$out/intake-lean-h-test.log"); [ "$(tail -1 "$out/intake-lean-h-test.log")" != "intake-lean-h-test: $ln tests" ] \
+     || [ "$ln" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "intake-lean-h unit tests did not finish: $(tail -3 "$out/intake-lean-h-test.log")"; fi
 fi # scripts
 
 if area tracker; then
