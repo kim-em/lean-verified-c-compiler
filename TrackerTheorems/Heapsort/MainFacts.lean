@@ -189,11 +189,11 @@ theorem intArith_bitAnd_mask {x : Nat} (hx : x < 2 ^ 64) {k : Nat} (hk : k ≤ 6
 
 theorem intArith_mul_u64 (x y : Nat) :
     intArith .mul false 64 (x : Int) (y : Int) = some (((x * y) % 2 ^ 64 : Nat) : Int) := by
-  simp [intArith, wrapU]
+  rw [intArith_mul_unsigned, Int.natCast_emod, Int.natCast_mul, Int.natCast_pow]; rfl
 
 theorem intArith_add_u64 (x y : Nat) :
     intArith .add false 64 (x : Int) (y : Int) = some (((x + y) % 2 ^ 64 : Nat) : Int) := by
-  simp [intArith, wrapU]
+  rw [intArith_add_unsigned, Int.natCast_emod, Int.natCast_add, Int.natCast_pow]; rfl
 
 theorem intArith_shr_u64 (x : Nat) {r : Nat} (hr : r < 64) :
     intArith .shr false 64 (x : Int) (r : Int) = some ((x / 2 ^ r : Nat) : Int) := by

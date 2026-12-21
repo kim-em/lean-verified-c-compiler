@@ -104,19 +104,6 @@ theorem Base.reset (h : Base m₀ b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b 
   c4 := resetOf_cellAt hr h.c4
 end
 
-/-- **The end of a scope of distinct live blocks** keeps the memory sound. -/
-theorem memOK_freeAll : ∀ (bs : List BlockId) {M : Mem}, bs.Nodup → (∀ c ∈ bs, ∃ blk, M.blocks c = some blk ∧
-    blk.alive = true) → MemOK M → MemOK (M.freeAll bs)
-  | [], _, _, _, h => h
-  | c :: bs, M, hn, hal, h => by
-    obtain ⟨blk, hb, ha⟩ := hal c (by simp)
-    simp only [Mem.freeAll, hb]
-    have hn' := List.nodup_cons.mp hn
-    refine memOK_freeAll bs hn'.2 (fun c' hc' => ?_) (h.free hb ha)
-    have hne : c' ≠ c := fun e => hn'.1 (e ▸ hc')
-    obtain ⟨blk', hb', ha'⟩ := hal c' (by simp [hc'])
-    exact ⟨blk', by simp [Mem.free, Mem.update, hne, hb'], ha'⟩
-
 theorem charArg_nl : charArg '\n' = BitVec.ofInt 32 10 := by decide
 theorem charArg_sp : charArg ' ' = BitVec.ofInt 32 32 := by decide
 
@@ -349,9 +336,9 @@ theorem main_spec : MainSpecOK := by
   have hPe := hP _ (WritesPre.done hw)
   -- `return 0;`
   have hfree : MemOK (M₅'.freeAll (List.range' b 5)) := by
-    refine memOK_freeAll _ List.nodup_range' (fun c hc => ?_) hi₅.ok
+    refine hi₅.ok.freeAll_alive List.nodup_range' (fun c hc => ?_)
     obtain ⟨k, hk5, rfl⟩ := List.mem_range'.mp hc
-    simpa using hi₅.alive hk5
+    simpa [Mem.isAlive] using hi₅.alive hk5
   have hfin := hk _ _ (.seq [.ret (some (cI 0 lE[7]!))] (.endBlock (List.range' b 5) (.endBlock [] .stop))) A₁₀ hw
     hA₁₀.fn hA₁₀.resDest (by simpa [Cont.scopes] using hfree)
   simp only [List.append_assoc] at hPe hfin ⊢

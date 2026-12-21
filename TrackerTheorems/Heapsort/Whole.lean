@@ -27,11 +27,11 @@ modeled memory (`Libc.NoReads`, with the other `EnvOps` and
 block-ownership premises), leave `main`'s precondition (`MainPre`,
 `mainPre_start`): any binding of `putchar` one the calls agree with
 (`ExtInv`; at the actual startup none is bound, which `MainPre` does not
-expose), the blocks of `print_uint`, `putchar` and `sift` alive,
+expose), the blocks of `print_uint`, `putchar` and `sift` alive, and
 `heap`'s block holding 5000 records of zeros (`HeapHolds 0 m zeroA`: the
 startup block is a `HeapOK` block of 40000 zero bytes, `init_heap`,
 which are `heapBytes zeroA`, `heapBytes_zeroA`, and, not shared, is
-kept, `Top.keep_after`), and the next block id past the symbols'.
+kept, `Top.keep_after`).
 -/
 
 namespace TrackerTheorems.Heapsort
@@ -392,11 +392,10 @@ theorem setBytes_zero_heap {blk : Block} (hi : InitObj (staticDef "heap") 40000 
 `putchar` one the calls agree with (`ExtInv`, which also admits a
 memory where a compatible definition is already fixed; at the actual
 startup none is), the blocks of `print_uint` and `putchar` (`PBlocks`)
-and of `sift` (`SiftBlock`) alive, `heap`'s block holding 5000 records
-of zeros (`HeapHolds`), and the next block id past the symbols'. -/
+and of `sift` (`SiftBlock`) alive, and `heap`'s block holding 5000
+records of zeros (`HeapHolds`). -/
 def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
-  ExtInv (linked o) (Common.env A) 0 pcFty m ∧ PBlocks 0 3 1 m ∧ SiftBlock 0 2 m ∧ HeapHolds 0 m zeroA ∧
-    5 ≤ m.next
+  ExtInv (linked o) (Common.env A) 0 pcFty m ∧ PBlocks 0 3 1 m ∧ SiftBlock 0 2 m ∧ HeapHolds 0 m zeroA
 
 /-- **`heap`'s block at `main`'s entry** holds 5000 records of zeros:
 the proof shows the block is the startup one (`init_heap`), kept by
@@ -421,7 +420,6 @@ theorem mainPre_start {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List
     ⟨Top.defBlock_after hm hok hops hr (b := 3) (by rw [linked_syms]; rfl) (by rfl) (funDefs_pu o),
       Top.extBlock_after hm hok hops hr (b := 1) (by rw [linked_syms]; rfl) (by rfl) (funDefs_putchar o)⟩,
     Top.defBlock_after hm hok hops hr (b := 2) (by rw [linked_syms]; rfl) (by rfl) (funDefs_sift o),
-    heapHolds_after hm hok hops hr, ?_⟩
-  have := Top.next_after hm hok hops hr; rw [blocks_eq] at this; exact this
+    heapHolds_after hm hok hops hr⟩
 
 end TrackerTheorems.Heapsort
