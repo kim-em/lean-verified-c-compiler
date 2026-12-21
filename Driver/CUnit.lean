@@ -183,9 +183,9 @@ def ldAssignedSymbol (ob : Backend.X64.Obj) : Option String :=
   ob.asm.symbols.findSome? fun s =>
     if s.binding != .local && s.definedHere && VerifiedCC.C.ldAssigned.contains s.name then some s.name else none
 
-/-- The refusal of `ldAssignedSymbol`, for the unit `path`. -/
-def ldAssignedRefusal (path n : String) : String :=
-  s!"lean-cc: {path}: the unit defines the symbol {n}, a name lean-cc reserves because GNU ld may assign it or make it itself (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object may not be the one its references reach, depending on the link (issue #984); give it another name, or internal linkage"
+/-- The refusal of `ldAssignedSymbol`, for the unit `path`
+(`Driver.ldAssignedRefusal`, the intake's). -/
+def ldAssignedRefusal (path n : String) : String := Driver.ldAssignedRefusal path n
 
 /-- `ldAssignedSymbol` as a check. -/
 def ldAssignedGate (path : String) (ob : Backend.X64.Obj) : Except String Unit :=

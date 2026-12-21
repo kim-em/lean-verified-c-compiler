@@ -955,17 +955,24 @@ def hiddenCallTarget (P : Ast.Program) : Option String :=
   let internal : Std.HashSet String :=
     let h := P.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
     P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
-  -- A definition of a name GNU ld assigns or makes is refused after
-  -- emission with its own diagnostic (`CUnit.ldAssignedSymbol`, issue
-  -- #984), which visibility advice would not resolve; a declaration of
-  -- one is still judged here.
-  let ldDefined : Std.HashSet String :=
-    let h := P.functions.foldl (fun h f =>
-      if f.body.isSome && VerifiedCC.C.ldAssigned.contains f.symbol then h.insert f.symbol else h) {}
-    P.globals.foldl (fun h g =>
-      if g.status != .declaration && VerifiedCC.C.ldAssigned.contains g.symbol then h.insert g.symbol else h) h
-  (explicitHidden P).toList.find? fun n =>
-    !internal.contains n && !ldDefined.contains n && VerifiedCC.Target.ImageCheck.libraryName n
+  (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
+
+/-- The refusal of a unit `path` that defines `n`, a name of
+`C.ldAssigned` (issue #984; `ldDefinedName?`, `CUnit.ldAssignedSymbol`). -/
+def ldAssignedRefusal (path n : String) : String :=
+  s!"lean-cc: {path}: the unit defines the symbol {n}, a name lean-cc reserves because GNU ld may assign it or make it itself (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object may not be the one its references reach, depending on the link (issue #984); give it another name, or internal linkage"
+
+/-- A name of `C.ldAssigned` that the unit `P` defines with external
+linkage (a function with a body, an object that is not a declaration):
+refused by the intake (`frontendSliceFull`, before the hidden-library
+check, whose visibility advice would not resolve it), so `-fsyntax-only`
+refuses it too; the emitted object is checked again by
+`CUnit.ldAssignedSymbol`. -/
+def ldDefinedName? (P : Ast.Program) : Option String :=
+  (P.functions.toList.find? fun f => f.linkage == .external && f.body.isSome &&
+      VerifiedCC.C.ldAssigned.contains f.symbol).map (·.symbol) <|>
+  (P.globals.toList.find? fun g => g.linkage == .external && g.status != .declaration &&
+      VerifiedCC.C.ldAssigned.contains g.symbol).map (·.symbol)
 
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
@@ -1180,6 +1187,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
+  -- A definition of a name GNU ld assigns or makes (issue #984).
+  if let some n := ldDefinedName? q then return .error (ldAssignedRefusal path n)
   if let some n := hiddenCallTarget p then
     return .error (subsetRefusal .hiddenLibrary path s!"the visibility(\"hidden\") of {n} is " ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))")
   if let some n := prunedHiddenRef p q then
