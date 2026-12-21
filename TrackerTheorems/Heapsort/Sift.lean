@@ -258,4 +258,49 @@ theorem sift_loop (hL : SiftLink L u bs bh) {m : Mem} (hB : SBase m bh) {n : Nat
     exact ih _ _ A' F' M' (by omega) hcn (hfit.swapA (by omega) (by omega)) (by rw [← siftL_step h2 hk']; exact hR) hA' hF'
 end
 
+/-! ### The specification -/
+
+section
+variable {L : Linked} {u : Nat}
+
+theorem siftArgs_fit (hT : L.target = Target.x86_64_linux) {i n : Nat} (hn : n ≤ 5000) (hi : i < n) :
+    ArgsFit L.target siftBody.params.toList [.int i, .int n] := by
+  obtain ⟨p₁, p₂, he, h₁, h₂⟩ := siftBody_params
+  rw [he, hT]
+  exact .int h₁ (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega)
+    (.int h₂ (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega) .nil)
+
+/-- **`sift`'s entry**: the head of its loop, the parameters `i` and `n`
+holding the arguments, the heap holding `a` (`HeapHolds.heapSet_eq`). -/
+theorem siftEntry_frame (hT : L.target = Target.x86_64_linux) {m : Mem} {bh : BlockId} {a : Arr} (hok : MemOK m)
+    (hH : HeapHolds bh m a) {i n : Nat} (hn : n ≤ 5000) (hi : i < n) :
+    SFrame m bh a i n (siftEntry L u m i n) (siftEntry L u m i n) := by
+  have hf := siftArgs_fit hT hn hi
+  have hok' : MemOK (siftEntry L u m i n) := MemOK.pushArgs hf hok
+  obtain ⟨p₁, p₂, he, h₁, h₂⟩ := siftBody_params
+  have hf' : ArgsFit L.target [p₁, p₂] [.int i, .int n] := he ▸ hf
+  refine ⟨?_, KeepsP.refl hok'.fresh, hok', ?_, ?_⟩
+  · rw [hH.heapSet_eq]; exact pushArgs_pushed hf m
+  · have := pushArgs_cell (dt := L.declTy u) hf' m 0 (by simp) (x := i) rfl (n := 4) (sg := true) (hT ▸ h₁)
+    simp only [siftEntry, he]
+    simpa using this
+  · have := pushArgs_cell (dt := L.declTy u) hf' m 1 (by simp) (x := n) rfl (n := 4) (sg := true) (hT ▸ h₂)
+    simp only [siftEntry, he]
+    simpa using this
+end
+
+/-- **`sift`'s specification holds at every link with `SiftLink`.** -/
+theorem siftSpecOK : SiftSpecOK := by
+  intro L E u bs bh hL Q a i n hin hn5 hfit m log stk hok hH hk
+  have hT := hL.target
+  have hbh : bh < m.next := by
+    obtain ⟨blk, hb, -⟩ := hH
+    exact Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at hb; cases hb
+  have hB : SBase m bh := ⟨hok, ⟨a, hH⟩, hbh⟩
+  obtain ⟨lc, lt, lg, l₁, lr, lr', l₂, l₃, lk, li', lc', la, lh₁, lb, lh₂, lh₃, ld, lh₄, le, hbody⟩ := siftBody_body
+  rw [hbody]
+  refine exec_block_nil (exec_nullSeq ?_)
+  exact sift_loop hL hB hn5 (by simp [Cont.scopes]) hk (n - i) i a _ _ _ (Nat.le_refl _) hin hfit rfl sa_start
+    (siftEntry_frame hT hok hH hn5 hin)
+
 end TrackerTheorems.Heapsort
