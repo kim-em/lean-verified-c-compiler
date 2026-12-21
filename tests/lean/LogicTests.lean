@@ -7,6 +7,8 @@ import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.KeepsPFrame
+import TrackerTheorems.Logic.IncCall1
+import TrackerTheorems.Logic.InitStatic
 import LeanCFrontend.Frontend
 
 /-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
@@ -2086,6 +2088,78 @@ example {X : Ctx} {l r e : Expr} {ty : QualType} {p : Ptr} {fp : Footprint} {r' 
   simpa [RExpr.done] using red_assign_rdone (fun _ _ h => by cases h) (fun _ _ h => by cases h) hred
 
 end RomanRules
+
+/-! ### The rules for `digits`: `do … while`, `*(O + I) = g()`,
+`g(*(O + I))`, and the call in
+
+Each statement applied as the rules state it, so that a change to a
+rule's premises or conclusion fails here. -/
+
+namespace DigitsRules
+
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {Q : State → Prop} {K : Cont}
+  {stk : List Frame}
+
+/-- `do body while (c);`: the body first. -/
+example {body : Stmt} {c : Expr} (h : Exec L E log Q (.stmt body (.loopDo body c K) a stk m)) :
+    Exec L E log Q (.stmt (.doWhile body c) K a stk m) :=
+  exec_doWhile h
+
+/-- The end of the body: the test's value decides, the statement again
+or its end. -/
+example {body : Stmt} {c : Expr} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
+    (ht : x ≠ 0 → Exec L E log Q (.stmt (.doWhile body c) K a stk m))
+    (hf : x = 0 → Exec L E log Q (.stmt .null K a stk m)) :
+    Exec L E log Q (.stmt .null (.loopDo body c K) a stk m) :=
+  exec_nullDo hv ht hf
+
+/-- `buf[len++] = next_digit();`: from a base memory before the call
+(`G₀`), every order of the increment, the call and the store ends in a
+base memory after the call (`G₁`) with the value written; the call made
+before or after the increment's store (`hR₀`, `hR₁`). -/
+example [E.PreTrue] {S : IAS} {g : GC} {I : Mem → Prop} {Rr : Mem → Mem → Prop} {G G₀ G₁ : Mem → Prop}
+    {ec : ExprCont} (hc : NotAsm ec) (hG : G₀ m) (hG₀ : ∀ mb, G₀ mb → G mb) (hG₁ : ∀ mb, G₁ mb → G mb)
+    (hOK : ∀ mb, G mb → S.OK L a mb ∧ MemOK mb ∧ MemOK (S.mS L.target mb))
+    (hI : ∀ mb, G₀ mb → I mb ∧ I (S.mS L.target mb))
+    (hne : ∀ mb, G mb → S.mS L.target mb ≠ mb)
+    (hag : ∀ mb mb', G mb → G mb' →
+      (∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ mb' mb e₀) ∧ ∀ e₀, Sub e₀ S.lv → ValsAgree ⟨L, a⟩ mb' mb e₀)
+    (hb : refBlock ⟨L, a⟩ g.r = some g.bf) (hs : CalleeSpecR L E log a I Rr g.bf #[] g.fty [] S.w)
+    (hR₀ : ∀ mb M, G₀ mb → Rr mb M → MemOK M → G₁ M)
+    (hR₁ : ∀ mb M, G₀ mb → Rr (S.mS L.target mb) M → MemOK M → ∃ mb', G₁ mb' ∧ M = S.mS L.target mb') :
+    Exec L E log (fun st => ∃ mb fp, G₁ mb ∧
+        st = .expr (.val S.w fp) ec K a stk (setMem (S.mS L.target mb) S.bo S.off S.bs))
+      (.expr (.src (S.AC g)) ec K a stk m) :=
+  exec_asgIncCall hc hG hG₀ hG₁ hOK hI hne hag hb hs hR₀ hR₁
+
+/-- `putchar(buf[--len]);`: the call reached ready, its argument the
+byte read and converted, the decrement's store made. -/
+example [E.PreTrue] {S : IAS} {D : LdC} {g : GC} {n : Nat} {sg : Bool} {al : Nat} {c : Int} {kC kA : IntKind}
+    {ec : ExprCont} (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) (hc : NotAsm ec)
+    (hb : refBlock ⟨L, a⟩ g.r = some g.bf) :
+    Exec L E log (fun s => ∃ fpa, WAt S.bx fpa ∧
+        s = .expr (ready1 g.r g.t g.lv g.pT g.lf (D.Ac S) g.fty g.gen g.ty g.bf (convInt L.target kA c) fpa)
+          ec K a stk (S.mS L.target m))
+      (.expr (.src (call1E g.r g.t g.lv g.pT g.lf (D.Ac S) g.fty g.gen g.ty g.cat g.l)) ec K a stk m) :=
+  exec_call1Inc hS hD hc hb _ m .src
+
+/-- The environment's operations that read nothing make no function's
+block. -/
+example {A : Nat → Prop} {m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m') (hr : Libc.NoReads ops)
+    {b : BlockId} {blk' : Block} {k : Option Nat} {f : String} (hb : m'.blocks b = some blk')
+    (hk : blk'.kind = .function k f) :
+    ∃ blk, m.blocks b = some blk ∧ blk.kind = blk'.kind ∧ blk.shared = blk'.shared :=
+  envOps_fn he hr b blk' k f hb hk
+
+/-- A function the environment can call in has external linkage, when no
+unit object's initialiser holds an address. -/
+example {A : Nat → Prop} {m₀ m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm : InitMem L m₀)
+    (hna : noInitAddrs L = true) (he : Mem.EnvOps A { m₀ with constraints := cs } ops m₁) (hr : Libc.NoReads ops)
+    {b : BlockId} {blk : Block} {u : Nat} {f : String} (hb : m₁.blocks b = some blk) (hsh : blk.shared = true)
+    (hk : blk.kind = .function (some u) f) : ⟨none, f⟩ ∈ L.syms :=
+  callIn_shared_fn hm hna he hr hb hsh hk
+
+end DigitsRules
 
 /-! ### Relational pointer comparison, identity pointer casts and `break`
 
