@@ -303,8 +303,10 @@ BOOL_INIT_MSG = (
 EXPECT_HINT_MSG = (
     "this call of __builtin_expect (or __builtin_expect_with_probability), whose expected value "
     "(an argument after the first) is not built only from integer and character constants, "
-    "enumeration constants, parentheses, the arithmetic, bitwise, relational, equality and "
-    "logical operators, ?: and integer type names, is outside the verified subset: the pinned "
+    "enumeration constants whose names the unit declares as nothing else, parentheses, the "
+    "arithmetic operators but division and remainder, the bitwise, relational, equality and "
+    "logical operators, ?: and integer type keywords (or that is not a call), is outside the "
+    "verified subset: the pinned "
     "frontend drops the expected value, where GCC evaluates it, so a side effect it has would be "
     "lost (issue #358; refused until lean-c-frontend fixes it, lean-c-frontend#400) "
     "[driver.expect-hint]")

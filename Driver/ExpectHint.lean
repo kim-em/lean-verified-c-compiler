@@ -21,20 +21,23 @@ Until that fix is pinned, the driver refuses every call of
 pinned frontend rejects, `unsupported.builtin`; covered for a later pin)
 whose arguments after the first are not each built only from integer and
 character constants (and, for the probability, floating constants),
-enumeration constants of the program that it declares as nothing else,
-the parentheses, the unary and binary arithmetic, bitwise, relational,
-equality and logical operators and `?:`, the integer type keywords
-(`char`, `short`, `int`, `long`, `signed`, `unsigned`, `_Bool`, in a
-cast or a type name) and `sizeof` and the alignofs: `hintOk`. Such an
-argument has no side effect, names no object and forms no pointer (a
-`*` is refused before a `)` or another `*`, which a pointer type name
-needs), so it is evaluated by no access; it is an integer constant
-expression but for a floating constant outside a cast (C17 6.6p6). Every
-other argument is refused, also one that is an integer constant
-expression (a cast to a typedef name, `(int64_t)1`; a `sizeof` of an
-array type, `sizeof(int[2])`; a comma or a member access in a `sizeof`'s
-operand). A `__builtin_expect` token not followed, past `)`s (`(__builtin_expect)(x, 1)`), by
-the call's `(` is refused too. The scan covers the preprocessed unit,
+enumeration constants of the program whose name it declares as nothing
+else (`enumsOf`: no object, function, parameter or automatic object of a
+function definition, and no identifier of a `typedef` declaration at any
+depth, as the program records only the file-scope typedef names), the
+parentheses, the unary and binary arithmetic (but `/` and `%`), bitwise,
+relational, equality and logical operators and `?:`, the integer type
+keywords (`char`, `short`, `int`, `long`, `signed`, `unsigned`, `_Bool`,
+in a cast or a type name) and `sizeof` and the alignofs: `hintOk`. Such an
+argument has no side effect, names no object, divides by nothing and
+forms no pointer (a `*` is refused before a `)`, which a pointer type
+name needs, and a `&&` before a name, which could be a label's address),
+so it is evaluated by no access. Every other argument is refused, also
+one that is an integer constant expression (a cast to a typedef name,
+`(int64_t)1`; a `sizeof` of an array type, `sizeof(int[2])`; a comma or a
+member access in a `sizeof`'s operand; a division, `4 / 2`; `E && F` of
+enumeration constants). A `__builtin_expect` token not followed, past
+`)`s (`(__builtin_expect)(x, 1)`), by the call's `(` is refused too. The scan covers the preprocessed unit,
 system headers included, as a call in a header's definition is compiled
 with the unit. It is a temporary refusal, lifted with the frontend's fix.
 -/
@@ -44,15 +47,17 @@ namespace Driver.ExpectHint
 open LeanCFrontend LeanCFrontend.Syntax
 
 /-- The builtins whose arguments after the first the pinned frontend
-drops. -/
+drops (`__builtin_expect`) or a later pin may drop
+(`__builtin_expect_with_probability`, which the pinned frontend
+rejects). -/
 def hinted (n : String) : Bool :=
   n == "__builtin_expect" || n == "__builtin_expect_with_probability"
 
 /-- The punctuators of an argument `hintOk` admits: the parentheses and
 the operators of an integer constant expression but the comma (C17
-6.6p3). -/
+6.6p3) and the divisions (whose right operand could be 0). -/
 def punctOk : Punct → Bool
-  | .lparen | .rparen | .plus | .minus | .star | .slash | .percent | .shl | .shr | .lt | .gt
+  | .lparen | .rparen | .plus | .minus | .star | .shl | .shr | .lt | .gt
   | .le | .ge | .eqeq | .ne | .amp | .pipe | .caret | .tilde | .bang | .ampamp | .pipepipe
   | .question | .colon => true
   | _ => false
@@ -77,7 +82,10 @@ def hintOk (enums : Std.HashSet String) (flt : Bool) (ts : Array Token) : Bool :
       | .kw k => kwOk k
       | .punct .star =>
         -- Not in a pointer type name (`(int *)`, `(int **)`).
-        !(ts[i + 1]?.any fun t => t.kind == .punct .rparen || t.kind == .punct .star)
+        !(ts[i + 1]?.any fun t => t.kind == .punct .rparen)
+      | .punct .ampamp =>
+        -- Not a label's address (`&&L`).
+        !(ts[i + 1]?.any fun t => t.kind matches .ident _)
       | .punct p => punctOk p
       | _ => false
     if !ok then return false
@@ -112,11 +120,24 @@ def argsOf (ts : Array Token) (o c : Nat) : Array (Array Token) := Id.run do
     | _ => cur := cur.push t
   return out.push cur
 
-/-- The enumeration constants of `p` that it declares as nothing else (an
-object, a function, a parameter, a typedef name), which a name of a
-hint may be. -/
-def enumsOf (p : Ast.Program) : Std.HashSet String := Id.run do
+/-- The enumeration constants of `p` whose name it declares as nothing
+else (an object, a function, a parameter or automatic object of a
+function definition, a file-scope typedef name), nor any `typedef`
+declaration of `ts` (from the keyword to its `;` outside brackets, at any
+depth: `p` records only the file-scope typedef names, and a block's may
+hide an enumeration constant), which a name of a hint may be. -/
+def enumsOf (ts : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
   let mut other : Std.HashSet String := {}
+  let mut inTd := false
+  let mut d : Nat := 0
+  for t in ts do
+    match t.kind with
+    | .kw .typedef => if !inTd then inTd := true; d := 0
+    | .ident n => if inTd then other := other.insert n
+    | .punct .semi => if inTd && d == 0 then inTd := false
+    | .punct .lparen | .punct .lbracket | .punct .lbrace => if inTd then d := d + 1
+    | .punct .rparen | .punct .rbracket | .punct .rbrace => if inTd then d := d - 1
+    | _ => pure ()
   for g in p.globals ++ p.sharedGlobals do other := other.insert g.name
   for f in p.functions ++ p.sharedFunctions do
     other := other.insert f.name
@@ -134,7 +155,7 @@ def enumsOf (p : Ast.Program) : Std.HashSet String := Id.run do
 `__builtin_expect_with_probability` tokens of `ts` that the module
 docstring refuses, for the program `p`. -/
 def refusedHints (ts : Array Token) (p : Ast.Program) : List SrcPos := Id.run do
-  let enums := enumsOf p
+  let enums := enumsOf ts p
   let mut out : Array SrcPos := #[]
   for h : i in [0:ts.size] do
     if let .ident n := ts[i].kind then
