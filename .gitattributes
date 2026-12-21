@@ -9,3 +9,6 @@
 # Not VerifiedCCSpec.lean, the specification's root.
 /VerifiedCC.lean merge=union
 /TrackerTheorems.lean merge=union
+# GNU ld's maps recorded byte for byte (docs/design/COMMON-EVIDENCE.md,
+# section 9): its fill lines end in spaces, which the parser reads.
+/tests/link-image/commons/maps/*.map -whitespace

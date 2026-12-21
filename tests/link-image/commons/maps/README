@@ -17,3 +17,7 @@ p5-q.map     P19: s2.o la.a b.o la.a, b.o pulling la.a(m.o): s2.o, b.o, la.a(m.o
              `*(.text .stub .text.* ...)` statement.
 p6-u.map     P21: a.o b.o, unsorted.
 p6-v.map     P21: the same with --sort-section=alignment (SORT_BY_ALIGNMENT selectors).
+
+The maps are kept byte for byte, trailing spaces of the fill lines
+included (the repository's .gitattributes exempts them from the
+whitespace check).
