@@ -218,7 +218,8 @@ theorem isqrtSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target
     refine ⟨?_, ⟨M₃, ?_, Keeps.refl hfr⟩, ?_, ?_, ?_⟩
     · rw [← hM₃, ← hM₂]
       exact (hok₁.storeMem (hpriv (m.next + 1) (by bomega) (by bomega)) 8 _).storeMem (fun blk hb => hpriv (m.next + 2)
-        (by bomega) (by bomega) blk (by rw [storeMem_blocks_ne (show m.next + 2 ≠ m.next + 1 by bomega)] at hb; exact hb)) 8 _
+        (by bomega) (by bomega) blk
+          (by rw [storeMem_blocks_ne (show m.next + 2 ≠ m.next + 1 by bomega)] at hb; exact hb)) 8 _
     · rw [← hM₃, ← hM₂]
       exact (hp₁.store (b := m.next + 1) (by rw [hEn]; bomega) _ _).store (b := m.next + 2) (by rw [hEn]; bomega) _ _
     · rw [← hM₃, cellVal_storeMem_ne (by bomega)]; exact hcn₂

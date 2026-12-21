@@ -58,7 +58,8 @@ theorem isqrtCallee (hL : ILink L u bi) (E : EnvSpec) (log : List Event) {a : Ac
     obtain ⟨blk, hblk, hal, hkd⟩ := hI
     obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hp (.hole ([] :: fps).flatten)
     have hc : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argCompat
-    have hv' : valsOf (RExpr.val (Val.ptr (.blk bi 0)) [] :: kas) = some (.ptr (.blk bi 0) :: [.int (n : Int)], [] :: fps) := by
+    have hv' : valsOf (RExpr.val (Val.ptr (.blk bi 0)) [] :: kas) =
+        some (.ptr (.blk bi 0) :: [.int (n : Int)], [] :: fps) := by
       simp [valsOf, hv]
     refine ⟨_, .internal hp' hv' (noConflict_reads ?_) rfl hblk hal hkd hL.defn iDecl_variadic
       (by rw [ha, iDecl_type]; exact hL.compat) ?_ ?_ iBody_hasVolParam

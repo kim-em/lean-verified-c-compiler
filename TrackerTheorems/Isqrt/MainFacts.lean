@@ -101,8 +101,9 @@ theorem cmpNum_eq_iff (a c : Int) : cmpNum .eq a c = true ↔ a = c := by simp [
 theorem ite_cmp {p : Bool} {q : Prop} [Decidable q] (h : p = true ↔ q) :
     (if p = true then (1 : Int) else 0) = if q then 1 else 0 := by
   by_cases hq : q
-  · rw [if_pos (h.2 hq), if_pos hq]
-  · rw [if_neg (fun e => hq (h.1 e)), if_neg hq]
+  · simp only [h.2 hq, hq, ↓reduceIte]
+  · have hp : ¬p = true := fun e => hq (h.1 e)
+    simp only [hp, hq, ↓reduceIte, Bool.false_eq_true]
 
 /-! ### Values -/
 
