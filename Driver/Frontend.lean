@@ -12,6 +12,7 @@ import Driver.VolInit
 import Driver.AlignofComma
 import Driver.CaseRange
 import Driver.PlacementAttr
+import Driver.MayAliasAttr
 import Driver.NoreturnAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
@@ -662,6 +663,15 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: {why}" }
 
+/-- The rejections of `MayAliasAttr.mayAliasAttrsIn`: a `may_alias`
+attribute, which the frontend discards, so that `Slice.typeMayAlias`
+could keep apart two accesses GCC lets meet. -/
+def mayAliasRejections (d : LeanCFrontend.Dialect) (file text : String)
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (MayAliasAttr.mayAliasAttrsIn d file text prov?).toArray.map fun pos =>
+    { id := "slice.may-alias", loc := some pos,
+      message := "the attribute 'may_alias' is outside the slice: GCC lets an access through a type carrying it reach an object of any type (an exemption from C17 6.5p7), and lean-c-frontend discards it, so the intake's effective type rule (slice.call-order) could keep apart two accesses GCC lets meet; outside the slice until the frontend keeps the attribute" }
+
 /-- The rejections of `NoreturnAttr.noreturnAttrsIn` and
 `NoreturnAttr.builtinRefusals`: a `noreturn` that GCC can ignore (after
 a possibly conflicting attribute, in a possible type position, on a
@@ -1133,6 +1143,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- unit returns `pa`'s rejections instead when there are any.
   let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
     queryRejections (← queriesRef.get) ++
+    -- `may_alias`, which the frontend discards (`Driver.MayAliasAttr`).
+    mayAliasRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
     -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
     noreturnRejections fo'.dialect (displayName path) (text?.getD "")
       ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)) (full?.bind (·.2))
