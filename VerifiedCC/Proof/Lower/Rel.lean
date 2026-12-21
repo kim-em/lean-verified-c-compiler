@@ -13,6 +13,7 @@ import VerifiedCC.Proof.Lower.FunBlocks
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
 import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.PathTypedState
 
 /-!
@@ -191,6 +192,11 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   /-- Each symbol's block keeps the declared type the initial memory
   gave it (`GlobalTys`). -/
   globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
+  /-- Every block with a volatile bit is a symbol's, of a declared type
+  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
+  settled item 30), for `VolAccAt`'s aggregate fallback
+  (`Block.VolAggAt`). -/
+  volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
   /-- The blocks of the scopes, of the objects being initialised and of
   the activations' locals have no volatile bit (`StateLocals`,
   `DesigMem.lean`). -/
@@ -236,19 +242,19 @@ theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk 
 
 /-- **The blocks of a statement state's scopes** have no volatile byte. -/
 theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
-    (h : InvAt fl ps (.stmt s k a stk m)) (_ : b ∈ k.scopes) : LocalNoVol m b :=
-  h.novol m rfl b
+    (h : InvAt fl ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_left _ hb))
 
 /-- **The object a statement state's initialisation initialises** has
 no volatile byte. -/
 theorem InvAt.initRestNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
     (h : InvAt fl ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
-  h.novol m rfl b
+  h.locals.1 b (List.mem_append_left _ (List.mem_append_right _ (by simp [contInits])))
 
 /-- **The object an initialiser initialises** has no volatile byte. -/
 theorem InvAt.initNoVol {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
     (h : InvAt fl ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
-  h.novol m rfl b
+  h.locals.1 b (by simp [ecInits])
 
 section
 variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)

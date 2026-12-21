@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Lower.PathTypedStep
 The memory grows by blocks with no volatile bit along every C step
 (`memGrow_step`), so D1 (`VolDeclOK`), the symbols' block types
 (`GlobalTys`) and the scopes' and activations' blocks (`StateLocals`)
-hold along it (`volDeclOK_step`, `globalTys_step`, `stateLocals_step`).
+hold along it (`volDeclOK_step`, `globalTys_step`, `volSyms_step`, `stateLocals_step`).
 `InvAt.step` (`SimEnv.lean`) builds `InvAt`'s fields `vdecl`,
 `globalTys` and `locals` from them.
 
@@ -216,6 +216,13 @@ theorem globalTys_step (hV : ObjsNoVol ps)
     (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, hk, -⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).grow hk
+
+/-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
+theorem volSyms_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s)
+    (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
+  exact (hg m hm).back hk
 
 /-! ### The scopes and activations along every step (`StateLocals`) -/
 

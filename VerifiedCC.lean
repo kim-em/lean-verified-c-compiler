@@ -573,6 +573,7 @@ import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigTyped
 import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.DesigRed
 import VerifiedCC.Proof.Lower.DesigState
 import VerifiedCC.Proof.Lower.DesigStep
