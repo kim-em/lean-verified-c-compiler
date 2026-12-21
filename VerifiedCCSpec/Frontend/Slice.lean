@@ -1940,8 +1940,8 @@ def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) :
   match floats, QualType.slice? q, QualType.flt? q with
   | _, some _, _ => ok
   | true, none, some .double => ok
-  | true, none, _ => reject "slice.type" loc
-      s!"a variadic argument of '{name}' has type '{QualType.show q}', outside the slice (only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
+  | true, none, _ => typeReject loc s!"a variadic argument of '{name}'" q
+      "(only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
   | false, none, _ => checkTy loc s!"a variadic argument of '{name}'" q
 
 /-- The trailing arguments of a call through a variadic function type

@@ -728,6 +728,21 @@ end
 /-- `x` is a variable length array object of the function (`vla`). -/
 def isVlaObj (X : Ctx) (x : String) : Bool := (X.varTy x).any fun q => (Slice.QualType.vlaObject? q).isSome
 
+/-- The view of an object of a variably modified type that is not a
+variable length array, the object a `vmDecl` or `vmStatic` marker
+declares (C17 6.7.6.2p2): a value of `Slice.QualType.vmSlice?`, or a
+fixed, positive array of them (`int (*p[2])[n]`), with the number of
+elements. Its size is fixed at translation. -/
+def vmObjView? : QualType → Option (Ty × Nat)
+  | .mk (.array e (.fixed n)) q _ =>
+    if Slice.sliceQuals q && n > 0 then (Slice.QualType.vmSlice? e).map (·, n) else none
+  | t => (Slice.QualType.vmSlice? t).map (·, 1)
+
+/-- `q` is the type of a marker's object (`vmObjView?`), variably
+modified: a run-time length at some depth. Not a variable length array
+(`isVlaObj`), whose allocation declares it. -/
+def isVmObj (q : QualType) : Bool := (vmObjView? q).any (·.1.hasVla)
+
 /-- A jump statement (C17 6.8.6): what a `vlaExit` wraps. -/
 def isJump : Stmt → Bool
   | .goto _ | .break | .continue | .ret _ => true
@@ -789,15 +804,18 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- object's own alignment (`LocalVar.align`); a block's cleanup and a
   -- jump's, of such objects, the latter around a `goto`, `break`,
   -- `continue` or `return` (`isJump`); and the markers of a variably
-  -- modified declaration, an object of the function, and a global the
-  -- unit declares, of a variably modified type.
+  -- modified declaration that is not of a variable length array
+  -- (`isVmObj`): an object of the function, and a global of no linkage,
+  -- lifted from the block, whose erased type
+  -- (`Slice.QualType.liftedObject?`) is the marker's view (`vmObjView?`).
   | .vlaBound b sz, fl, true => (X.varTy b).any (qIsSizeT X.T) && expr X sz fl true && qIsPromoted sz.ty
   | .vlaAlloc a sz al, fl, true => (X.vars.find? (·.name == a)).any (fun v =>
       (Slice.QualType.vlaObject? v.type).isSome && v.align == al) && expr X sz fl true && qIsSizeT X.T sz.ty
   | .vlaFree xs, _, true => xs.toList.all (isVlaObj X)
   | .vlaExit xs j, fl, true => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true
-  | .vmDecl x, _, true => (X.varTy x).any Slice.QualType.vmHeld
-  | .vmStatic g ty, _, true => (C.declLinkage X.P g).isSome && Slice.QualType.vmHeld ty
+  | .vmDecl x, _, true => (X.varTy x).any isVmObj
+  | .vmStatic g ty, _, true => isVmObj ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
+      v.linkage == .none && Slice.QualType.liftedObject? v.type == vmObjView? ty
   | .vlaBound .., _, _ | .vlaAlloc .., _, _ | .vlaFree _, _, _ | .vlaExit .., _, _ | .vmDecl _, _, _
   | .vmStatic .., _, _ | .asm .., _, _ | .pragma _, _, _ | .computedGoto _, _, _ => false
 

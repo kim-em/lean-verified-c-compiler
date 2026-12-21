@@ -4110,3 +4110,204 @@ private def scopedBody (body : Stmt) : Bool :=
 #guard (elab? "int g(int x) { return x + 1; } int f(int n) { int a[3]; a[0] = g(n); return a[0]; }").any
   VerifiedCC.Frontend.Typed.check
 #guard ids? "long double g(void); int f(void) { return (int)g(); }" == some ["slice.conv", "slice.type"]
+#guard (elab? "long double g(void); int f(void) { return (int)g(); }").map VerifiedCC.Frontend.Typed.check == some false
+
+/-! #### Round 1 of the review (#1100) -/
+
+/-- The rejections of `checkAt floats`: identifier, line and message. -/
+private def rejsAt? (floats : Bool) (src : String) : Option (List (String × Nat × String)) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map fun r => (r.id, (r.loc.map (·.line)).getD 0, r.message)
+
+/-- The identifiers of those of `rejsAt?` on line `line` whose message
+begins with `pre`. -/
+private def idsWith? (floats : Bool) (src pre : String) (line : Nat := 0) : Option (List String) :=
+  (rejsAt? floats src).map fun rs =>
+    (rs.filter fun r => r.2.2.startsWith pre && (line == 0 || r.2.1 == line)).map (·.1)
+
+-- A trailing argument of a variadic call of a VM pointer type is
+-- `slice.vla` in both float modes, from the argument's own refusal
+-- (`checkVaArgTy` through `typeReject`); a `long double` one is
+-- `slice.type` in both.
+private def vaVm : String := "int g(int, ...);\nint f(int n, int (*p)[n]) { return g(0, p); }"
+private def vaLd : String := "int g(int, ...);\nint f(void) { long double x = 0; return g(0, x); }"
+#guard [false, true].all fun fl => idsWith? fl vaVm "a variadic argument of 'g'" == some ["slice.vla"]
+#guard [false, true].all fun fl => idsWith? fl vaLd "a variadic argument of 'g'" == some ["slice.type"]
+
+-- The prototype `int g(int (*)[*])`: its parameter is refused at the
+-- declaration (line 1), apart from the call's signature and its null
+-- pointer constant (line 2), each `slice.vla`; and `checkFunType`
+-- refuses the parameter itself, in both float modes.
+private def protoVm : String := "int g(int (*)[*]);\nint f(void) { return g(0); }"
+#guard [false, true].all fun fl => idsWith? fl protoVm "a parameter of 'g'" 1 == some ["slice.vla"]
+#guard [false, true].all fun fl => idsWith? fl protoVm "a parameter of 'g'" 2 == some ["slice.vla"]
+#guard [false, true].all fun fl => idsWith? fl protoVm "the null pointer constant" 2 == some ["slice.vla"]
+#guard [false, true].all fun fl => idsWith? fl protoVm "" 1 == some ["slice.vla"]
+#guard [false, true].all fun fl =>
+  idsOf (checkFunType (at_ "t.c") "g" (.mk intQ [ptrTo vlaStar] false true) fl).rejections == ["slice.vla"] &&
+  idsOf (checkFunType (at_ "t.c") "g" (.mk intQ [iptrQ] false true) fl).rejections == []
+
+-- The direct holdback, in both float modes, in `checkTy` and
+-- `checkObjTy`: the VLA object and the pointer to one (`[n]` and `[*]`)
+-- are `slice.vla`; `long double` and a pointer to an incomplete array
+-- `int (*)[]` (no `vmHeld`) are `slice.type`.
+#guard [false, true].all fun fl => [ptrTo vlaN, ptrTo vlaStar, vlaN].all fun q =>
+  idsOf (checkTy (at_ "t.c") "x" q fl).rejections == ["slice.vla"] &&
+  idsOf (checkObjTy (at_ "t.c") "x" q fl).rejections == ["slice.vla"]
+#guard [false, true].all fun fl => [ldQ, aupQ].all fun q =>
+  idsOf (checkTy (at_ "t.c") "x" q fl).rejections == ["slice.type"] &&
+  idsOf (checkObjTy (at_ "t.c") "x" q fl).rejections == ["slice.type"]
+
+-- The projections' boundaries: a fixed dimension is positive (C17
+-- 6.7.6.2p1); `vlaArr?` sizes no `[*]` nor `[]` at any depth (p4); the
+-- VM views keep the slice's qualifiers, refusing `volatile` and an
+-- explicit alignment on the pointer, the array or its element; and a
+-- lifted `[*][*]` backing type is a pointer to rows of run-time
+-- lengths, held back (`slice.vla`, not the `slice.type` of `int (*)[]`).
+#guard QualType.vmSlice? (ptrTo (arrOf vlaN 0)) == none && QualType.vlaObject? (arrOf vlaN 0) == none &&
+  QualType.liftedObject? (arrOf (ptrTo vlaN) 0) == none
+#guard QualType.vlaObject? (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
+  QualType.liftedObject? (arrOf (ptrTo vlaN) 2) == some (.ptr (.vla (.int .int)), 2)
+#guard QualType.vlaObject? (.mk (.array vlaStar (.variable "b")) {} none) == none &&
+  QualType.vlaObject? (.mk (.array (incomplete intQ) (.variable "b")) {} none) == none &&
+  QualType.vlaObject? (.mk (.array vlaN (.variable "b")) {} none) == some (.vla (.vla (.int .int)))
+private def volQ : Quals := { volatile := true }
+private def alQ : Quals := { align := 16 }
+#guard [volQ, alQ].all fun q =>
+  QualType.vmSlice? (.mk (.pointer vlaN) q none) == none &&
+  QualType.vmSlice? (ptrTo (.mk (.array intQ (.variable "b")) q none)) == none &&
+  QualType.vmSlice? (ptrTo (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none)) == none &&
+  QualType.vlaObject? (.mk (.array intQ (.variable "b")) q none) == none &&
+  QualType.vlaObject? (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none) == none
+private def starStar : QualType := ptrTo (.mk (.array vlaStar .unspecified) {} none)
+#guard QualType.liftedSlice? starStar == some (.ptr (.vla (.vla (.int .int)))) && QualType.vmHeld starStar
+#guard (elab? "int f(int n) { static int (*p)[n][n]; return 0; }").any fun p => p.globals.map (·.type) == #[starStar]
+
+-- Typed positives for each VLA node, with `vla`, each unit having the
+-- node: `vlaSizeof` and `vlaBoundExpr` (a type name's bound), a VLA's
+-- `sizeof`, `vmPtrDiff`, `vmPtrCompoundAssign`, `vmPtrIncDec`, and a VM
+-- pointer's initialiser by `vmPtrAdd`; and a floating conversion of a
+-- type name's `sizeof` (`nodeF`, with floats only).
+private def hasNode (src n : String) : Bool :=
+  (elab? src).any fun p => (toString (repr p.functions)).contains ("ExprNode." ++ n)
+private def vmPos : List (String × List String) :=
+  [("int f(int n) { return sizeof(int[n]); }", ["vlaSizeof", "vlaBoundExpr"]),
+   ("int f(int n) { int a[n]; return sizeof a; }", ["vlaSizeof"]),
+   ("int f(int n, int (*p)[n], int (*q)[n]) { return p - q; }", ["vmPtrDiff"]),
+   ("int f(int n, int (*p)[n]) { p += 1; return 0; }", ["vmPtrCompoundAssign"]),
+   ("int f(int n, int (*p)[n]) { p++; return 0; }", ["vmPtrIncDec"]),
+   ("int f(int n, int (*p)[n]) { int (*q)[n] = p + 1; return q[0][0]; }", ["vmPtrAdd"])]
+#guard vmPos.all fun (src, ns) => ns.all (hasNode src) && vlaTyped? src == some (false, true, true, true)
+private def fltSizeof : String := "int f(int n) { double d = (double)sizeof(int[n]); return d > 0; }"
+#guard hasNode fltSizeof "vlaBoundExpr" && vlaTyped? fltSizeof == some (false, true, false, true)
+
+/-- `Typed.checkAt` with `vla`, at both float flags. -/
+private def vmOk (p : Program) : Bool × Bool :=
+  (VerifiedCC.Frontend.Typed.checkAt true p (vla := true), VerifiedCC.Frontend.Typed.checkAt false p (vla := true))
+
+/-- `p` with the statements of each function body's block rewritten. -/
+private def mapTop (g : Array Stmt → Array Stmt) (p : Program) : Program :=
+  { p with functions := p.functions.map fun f => { f with body := f.body.map fun b =>
+      { b with body := match b.body with | .block xs ss => .block xs (g ss) | s => s } } }
+
+-- A lifted declaration's marker (`vmStatic`) names a global of no
+-- linkage whose erased type is the marker's view, and declares a
+-- variably modified object of a fixed size: retargeted to the function
+-- `f` with the backing global removed, or with the global of external
+-- linkage, or of another type, or with a VLA as the marker's type, the
+-- unit is refused; the original is accepted.
+private def rowStatic : String := "int f(int n) { typedef int Row[n]; static Row *p; return 0; }"
+private def setMarker (sym : Option String) (ty : Option QualType) : Array Stmt → Array Stmt :=
+  Array.map fun
+    | .vmStatic g t => .vmStatic (sym.getD g) (ty.getD t)
+    | s => s
+private def hasMarker (p : Program) : Bool :=
+  p.functions.any fun f => f.body.any fun b => match b.body with
+    | .block _ ss => ss.any (· matches .vmStatic ..)
+    | _ => false
+#guard (elab? rowStatic).map (fun p => (hasMarker p, vmOk p)) == some (true, true, true)
+#guard (elab? rowStatic).map (fun p => vmOk { mapTop (setMarker (some "f") none) p with globals := #[] }) ==
+  some (false, false)
+#guard (elab? rowStatic).map (fun p => vmOk { p with globals := p.globals.map ({ · with linkage := .external }) }) ==
+  some (false, false)
+#guard (elab? rowStatic).map (fun p => vmOk { p with globals := p.globals.map ({ · with type := iptrQ }) }) ==
+  some (false, false)
+#guard (elab? rowStatic).map (fun p => vmOk (mapTop (setMarker none (some vlaN)) p)) == some (false, false)
+
+-- A `vmDecl` declares a variably modified object that is not a VLA (a
+-- VLA's allocation declares it): one after the allocation of `a` is
+-- refused; one for a VM pointer is accepted.
+private def afterAlloc : Array Stmt → Array Stmt := fun ss =>
+  ss.foldl (fun acc s => match s with
+    | .vlaAlloc a .. => (acc.push s).push (.vmDecl a)
+    | _ => acc.push s) #[]
+#guard (elab? "int f(int n) { int a[n]; return 0; }").map (fun p => (vmOk p, vmOk (mapTop afterAlloc p))) ==
+  some ((true, true), (false, false))
+#guard hasNode "int f(int n) { int (*p)[n] = 0; return p == 0; }" "conv" &&
+  vlaTyped? "int f(int n) { int (*p)[n] = 0; return p == 0; }" == some (false, true, true, true)
+
+-- Typed negatives, each beside its accepted control: a declarator's
+-- bound of an unpromoted type (`char`, C17 6.3.1.1p2); a stride of type
+-- `int`, not `size_t`; an allocation at another alignment than its
+-- object's; differing fixed dimensions in a parameter's two views
+-- (6.7.6.3p15); and a `vlaExit` around a statement that is not a jump
+-- (6.8.6).
+private def lv (x : String) (q : QualType := intQ) : LocalVar :=
+  { name := x, source := x, type := q, align := 8, loc := at_ "t.c" }
+/-- `int f(void)` with `locals` (in the block list `xs`) and `body`. -/
+private def vmFn (locals : Array LocalVar) (xs : Array String) (body : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] locals (.block xs (body.push (.ret (some i0))))]
+private def c0 : Expr := .mk (.intConst 0) chQ .rvalue (at_ "t.c")
+#guard vmOk (vmFn #[lv "b" ulQ] #["b"] #[.vlaBound "b" i0]) == (true, true)
+#guard vmOk (vmFn #[lv "b" ulQ] #["b"] #[.vlaBound "b" c0]) == (false, false)
+private def pAdd (sz : Expr) : Stmt := .expr (ex (.vmPtrAdd (rd "p" (ptrTo vlaN)) i0 sz false) (ptrTo vlaN))
+#guard vmOk (vmFn #[lv "p" (ptrTo vlaN)] #["p"] #[pAdd (ulc 4)]) == (true, true)
+#guard vmOk (vmFn #[lv "p" (ptrTo vlaN)] #["p"] #[pAdd i0]) == (false, false)
+private def allocA (al : Nat) : Array Stmt := #[.vlaAlloc "a" (ulc 4) al, .vlaFree #["a"]]
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (allocA 4)) == (true, true)
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (allocA 8)) == (false, false)
+private def rowsP : String := "int g(int n, int (*p)[n][2]) { return p[0][0][0]; }"
+private def sigRow (k : Nat) : Program → Program := fun p =>
+  { p with functions := p.functions.map fun f =>
+      { f with type := .mk intQ [intQ, ptrTo (.mk (.array (arrOf intQ k) .unspecified) {} none)] false true } }
+#guard (elab? rowsP).map (fun p => (vmOk (sigRow 2 p), vmOk (sigRow 3 p))) == some ((true, true), (false, false))
+private def exitA (j : Stmt) : Array Stmt := #[.vlaAlloc "a" (ulc 4) 4, .vlaExit #["a"] j, .vlaFree #["a"]]
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (exitA (.ret (some i0)))) == (true, true)
+#guard vmOk (vmFn #[{ lv "a" vlaN with align := 4 }] #[] (exitA (.expr i0))) == (false, false)
+
+/-- Both scope walkers, `Scoped.check` and `Typed.stmtScoped` with `vla`,
+of `int f(void) { s }`. -/
+private def bothScoped (s : Stmt) : Bool × Bool :=
+  (scopedBody s, VerifiedCC.Frontend.Typed.stmtScoped [] s true)
+
+/-- `e` reading `x` after `x`'s block has ended, and inside it. -/
+private def outIn (e : Expr) : (Bool × Bool) × (Bool × Bool) :=
+  (bothScoped (.block #["b"] #[.block #["x"] #[.expr i0], .expr e]),
+   bothScoped (.block #["b"] #[.block #["x"] #[.expr e]]))
+
+-- Each VLA node's operands are scoped, each position alone (the bound
+-- `b` and the other operands in scope): `vlaBoundExpr`'s rest,
+-- `vlaSizeof`'s size, and each operand of the VM pointer arithmetic.
+private def xLv : Expr := .mk (.var (.local "x")) intQ .lvalue (at_ "t.c")
+private def bLv : Expr := .mk (.var (.local "b")) intQ .lvalue (at_ "t.c")
+private def scopedNodes : List ExprNode :=
+  [.vlaBoundExpr "b" i0 (rd "x"), .vlaSizeof intQ (rd "x"),
+   .vmPtrAdd (rd "x") i0 i0 false, .vmPtrAdd i0 (rd "x") i0 false, .vmPtrAdd i0 i0 (rd "x") false,
+   .vmPtrDiff (rd "x") i0 i0, .vmPtrDiff i0 (rd "x") i0, .vmPtrDiff i0 i0 (rd "x"),
+   .vmPtrCompoundAssign xLv i0 i0 false, .vmPtrCompoundAssign bLv (rd "x") i0 false,
+   .vmPtrCompoundAssign bLv i0 (rd "x") false,
+   .vmPtrIncDec false true xLv i0, .vmPtrIncDec false true bLv (rd "x")]
+#guard scopedNodes.all fun n => outIn (ex n intQ) == ((false, false), (true, true))
+
+-- Each VLA statement's names are scoped, alone: an expired local in a
+-- `vlaBound` operand, in a `vlaAlloc` size, or in a `vlaExit`'s return;
+-- a `vmDecl` of an expired local; and a `vlaExit` freeing an array not
+-- allocated. Each beside its control.
+private def outInS (s : Array Stmt) : (Bool × Bool) × (Bool × Bool) :=
+  (bothScoped (.block #["b"] (#[.block #["x"] #[.expr i0]] ++ s)), bothScoped (.block #["b"] #[.block #["x"] s]))
+#guard outInS #[.vlaBound "b" (rd "x")] == ((false, false), (true, true))
+#guard outInS #[.vlaAlloc "a" (rd "x") 4, .vlaFree #["a"]] == ((false, false), (true, true))
+#guard outInS #[.vmDecl "x"] == ((false, false), (true, true))
+#guard outInS #[.vlaAlloc "a" i0 4, .vlaExit #["a"] (.ret (some (rd "x"))), .vlaFree #["a"]] ==
+  ((false, false), (true, true))
+#guard bothScoped (.block #[] #[.vlaExit #["a"] (.ret (some i0))]) == (false, false)
+#guard bothScoped (.block #[] #[.vlaAlloc "a" i0 4, .vlaExit #["a"] (.ret (some i0)), .vlaFree #["a"]]) == (true, true)
