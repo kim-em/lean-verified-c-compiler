@@ -1803,7 +1803,9 @@ try:
     check("trim_doc: a deleted mutation named under *Mutations and results* is reported",
           ("## Mutations and results", ["gone-a"]) in mixed)
     check("trusted: a path with .. is not trusted",
-          not mc.trusted("VerifiedCCSpec/../VerifiedCC/IR/Lc/Lower.lean") and not mc.trusted("Driver/../tests/lean/DriverTests.lean") and not mc.trusted("/VerifiedCCSpec/X.lean"))
+          not mc.trusted("VerifiedCCSpec/../VerifiedCC/IR/Lc/Lower.lean") and not mc.trusted("Driver/../tests/lean/DriverTests.lean") and not mc.trusted("/VerifiedCCSpec/X.lean")
+          and not mc.trusted("Driver/../Driver/Build.lean") and not mc.trusted("Driver/./Build.lean")
+          and not mc.trusted("Driver//Build.lean"))
     check("mutation_trim: an unknown option is refused before anything is read or written",
           mt.main(["--dryrun"]) == 2 and mt.main(["--help"]) == 0)
     nested = "\n".join([

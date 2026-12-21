@@ -6401,6 +6401,14 @@ def fnAddrAt : Option (String × LeanCFrontend.SrcPos) → Option (String × Nat
   | some (s, p) => some (s, p.line)
   | none => none
 
+/-- The refusal `r` is one with the code `code` (`[driver.CODE]`), naming
+the function `sym`, at line `line` of `test.c`. -/
+def fnAddrRefusalIs (r : Option String) (code sym : String) (line : Nat) : Bool :=
+  let has (m n : String) : Bool := (m.splitOn n).length > 1
+  match r with
+  | some m => has m s!"[driver.{code}]" && has m s!"'{sym}'" && has m s!"lean-cc: test.c:{line}:"
+  | none => false
+
 /-- The scans find a function designator wherever it is converted to an
 address (C17 6.3.2.1p4), except as the plain callee of a direct call,
 which lowering emits as a direct call: in a call's argument, at the
@@ -6422,6 +6430,7 @@ theorem fn_addr_scans : True := by
     let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
     let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
     let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
+    let some mixed := fnAddrUnit "int g(void) { return 0; }\nint k(void);\nint (*p)(void) =\n  g;\nint (*q)(void) =\n  k;" | throwError "mixed"
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
     expectEq (fnAddrAt (FnAddr.firstDeclaredAddr decl), fnAddrAt (FnAddr.firstExternalAddr decl)) (some ("g", 2), some ("g", 2))
@@ -6432,4 +6441,13 @@ theorem fn_addr_scans : True := by
     expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
     expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
     expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
+    -- The first address of a declared-only function, after a defined one's.
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
+    -- A later unit's address is found too.
+    expectEq ((FnAddr.linkNoPieRefusal [statDef, decl]).isSome, (FnAddr.sharedRefusal [stat, defn]).isSome) (true, true)
+    -- Each refusal's code, function and line.
+    expectEq (fnAddrRefusalIs (FnAddr.picRefusal true defn) "fn-addr-pic" "g" 4,
+      fnAddrRefusalIs (FnAddr.noPieRefusal true decl) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true, true)
   trivial

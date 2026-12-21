@@ -8512,7 +8512,7 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
 | `drv-alignof-comma-group` | Driver/AlignofComma | AlignofComma.group: a comma inside the operand's parentheses is not found | tests/lean/DriverTests `alignof_comma_scan` | not measured |
-| `drv-overflow-incomplete` | Driver/Overflow | Overflow.overflowIn: an error the first pass did not report counts as clean, not incomplete | tests/lean/DriverTests `overflow_fail_closed` | not measured |
+| `drv-overflow-incomplete` | Driver/Overflow | Overflow.overflowIn: when the second pass reports no `const.overflow`, an error the first pass did not report counts as clean, not incomplete | tests/lean/DriverTests `overflow_fail_closed` | not measured |
 | `drv-vol-designator-comma` | Driver/VolInit | VolInit.designatorAt: a designator after a `,` is not found, only one after a `{` | tests/lean/DriverTests `vol_designators` | not measured |
 | `drv-placement-noinit` | Driver/PlacementAttr | PlacementAttr.refused?: a written `noinit` attribute is not refused (the table, and so the query refusal, unchanged) | tests/lean/DriverTests `placement_attrs` | not measured |
 | `drv-noreturn-conflict-pure` | Driver/NoreturnAttr | NoreturnAttr.scan: a written `pure` attribute is not taken to conflict with `noreturn` (`conflicting`, and so the feature-query answers, unchanged) | tests/lean/DriverTests `noreturn_attrs` | not measured |
@@ -8520,6 +8520,6 @@ change in flight there has landed. Registered and run once on the PR.
 | `drv-vis-gnu-spelling` | Driver/VisAttr | VisAttr.visEntry: the `__visibility__` spelling is not a visibility attribute | tests/lean/DriverTests `visibility_attr_guard` | not measured |
 | `drv-fnaddr-direct-callee` | Driver/FnAddr | FnAddr.nodeAddrs: the callee of a direct call counts as an address taken | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-static` | Driver/FnAddr | FnAddr.externalFns: a static function counts as one with external linkage | tests/lean/DriverTests `fn_addr_scans` | not measured |
-| `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
+| `drv-fnaddr-declared-only` | Driver/FnAddr | FnAddr.externalFns: a function with external linkage that the unit defines counts as one it only declares | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-data` | Driver/FnAddr | FnAddr.addrSites: the address items of a defined global's flattened initialiser are not found (an automatic object's are, by the body walk) | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
