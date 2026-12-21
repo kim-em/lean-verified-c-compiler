@@ -30,11 +30,19 @@ theorem word_iff_piece (L : String) (h : Piece '\n' 1 L heapsortOut) (s : String
     rwa [String.toList_inj.mp this] at hw
   · exact fun hw => ⟨L, h, hw⟩
 
-/-- On a one-line text, word `w` of line 0 and `Piece ' ' w` agree, for
-the words before the newline. -/
-theorem word_piece_agree :
-    Word '\n' 0 ' ' 7 "703" heapsortOut ∧ Piece ' ' 7 "703" heapsortOut :=
-  ⟨⟨"0 105 204 310 408 508 603 703 802 896", rfl, rfl⟩, rfl⟩
+/-- Word 7 of line 0 is exactly `Piece ' ' 7` of the first line, for
+every `s`: only `703` is accepted. -/
+theorem word_piece_agree (s : String) :
+    Word '\n' 0 ' ' 7 s heapsortOut ↔ Piece ' ' 7 s "0 105 204 310 408 508 603 703 802 896".toList := by
+  constructor
+  · rintro ⟨L, hL, hw⟩
+    have : L.toList = "0 105 204 310 408 508 603 703 802 896".toList := (Option.some.inj hL).symm
+    rwa [this] at hw
+  · exact fun hw => ⟨"0 105 204 310 408 508 603 703 802 896", rfl, hw⟩
+
+/-- So word 7 of line 0 is `703` and nothing else. -/
+theorem word_703 : Word '\n' 0 ' ' 7 "703" heapsortOut ∧ ¬ Word '\n' 0 ' ' 7 "704" heapsortOut :=
+  ⟨(word_piece_agree _).2 rfl, fun h => absurd ((word_piece_agree _).1 h) (by unfold Piece; decide)⟩
 
 /-- A word of the wrong line is not selected: word 0 of line 0 is `0`, not
 the serial sum. -/
@@ -75,5 +83,21 @@ theorem word_out_of_range (s : String) : ¬ Word '|' 1 ',' 3 s "skip|a,,b".toLis
   unfold Piece at hw
   rw [h3] at hw
   cases hw
+
+/-- An empty text has one empty line with one empty word, as for `Piece`:
+word 0 of line 0 is empty, and there is no line 1 and no word 1. -/
+theorem word_empty :
+    Word '\n' 0 ' ' 0 "" [] ∧ (∀ s, ¬ Word '\n' 1 ' ' 0 s []) ∧ (∀ s, ¬ Word '\n' 0 ' ' 1 s []) := by
+  refine ⟨⟨"", rfl, rfl⟩, ?_, ?_⟩
+  · rintro s ⟨L, hL, -⟩
+    unfold Piece at hL
+    have h1 : (([] : List Char).splitOn '\n')[1]? = none := by decide
+    rw [h1] at hL; cases hL
+  · rintro s ⟨L, hL, hw⟩
+    have : L.toList = [] := (Option.some.inj hL).symm
+    rw [this] at hw
+    unfold Piece at hw
+    have h1 : (([] : List Char).splitOn ' ')[1]? = none := by decide
+    rw [h1] at hw; cases hw
 
 end TrackerTheorems.CommonTests
