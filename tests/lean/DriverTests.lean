@@ -1096,6 +1096,11 @@ theorem fortify_refused : True := by
     match frontendOptions o with
     | .error e => (e.splitOn "unterminated comment").length == 2
     | .ok _ => false) (some true)
+  -- So does a `-U` with an invalid universal character name (`badUcn`).
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO \\u0041", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "a universal character name no identifier may hold").length == 2
+    | .ok _ => false) (some true)
   trivial
 
 /-- The replay of a unit record (`CUnit.compileRecorded`) skips the

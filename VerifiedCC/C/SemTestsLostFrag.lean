@@ -611,11 +611,12 @@ theorem live_snap_any (v : BitVec 8) : liveU.SnapOK (fun a => if a = 0x1010 then
     rw [this] at hw; cases hw
   · simp at hadr
 
-/-- `saved` as an eight-byte shared object (`unsigned char saved[8]`,
-the memcpy of one byte into it), so that a candidate word exists: its
-first byte is `&x`'s first fragment, the other seven are integers. -/
+/-- `saved` as an eight-byte shared object (`static unsigned char
+saved[8]`, the memcpy of one byte into it), so that a candidate word
+exists: its first byte is `&x`'s first fragment, the other seven its
+zero initialisation (C17 6.7.9p10). -/
 def saved8 : Block :=
-  { objN (fixTy (fxQ .uchar)) 8 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+  { objN (fixTy (fxArr (fxQ .uchar) 8)) 8 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
     addr := some 0x1010, exposed := true, shared := true }
 
 /-- `liveU` with the eight-byte `saved`. -/
