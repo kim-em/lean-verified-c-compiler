@@ -8050,8 +8050,10 @@ on the PR.
 `QualType.flt?`, `elem?` and `object?` take the slice's qualifiers
 (`sliceQuals`) for `float` and `double` (docs/design/FLOATS.md, section
 18). The mutations revert one arm each to `plainQuals` (so a `const`
-form is refused), or weaken one to the alignment alone (so a `volatile`
-form is admitted). Registered on #1016; not yet run.
+form is refused), weaken one to the alignment check alone (so a
+`volatile` form is admitted), or weaken one to the volatile check alone
+(the `-align` mutations, so a form with an aligned typedef's alignment is
+admitted). Registered on #1016; not yet run.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -8062,3 +8064,14 @@ form is admitted). Registered on #1016; not yet run.
 | `fl870-elem-plain` | Frontend/Slice | QualType.elem?: a `const double` is no element, so a pointer to `const double` is refused | tests/lean/IntakeTests `flt_quals_slice` | the qualified-pointee `#guard`s |
 | `fl870-object-plain` | Frontend/Slice | QualType.object?: an array of `const float` is no object type | tests/lean/IntakeTests `flt_quals_slice` | the qualified-array `#guard`s |
 | `fl870-flt-float-plain` | Frontend/Slice | QualType.flt?: a `const float` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-float-plain` | Frontend/Slice | QualType.elem?: a `const float` is no element, so a pointer to `const float` is refused | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-double-plain` | Frontend/Slice | QualType.object?: an array of `const double` is no object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-double-vol` | Frontend/Slice | QualType.flt?: a `volatile double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-double-vol` | Frontend/Slice | QualType.elem?: a `volatile double` is an element, so a pointer to `volatile double` is admitted | tests/lean/IntakeTests `flt_ptr_slice` | not measured |
+| `fl870-object-float-vol` | Frontend/Slice | QualType.object?: an array of `volatile float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-d-align` | Frontend/Slice | QualType.flt?: an aligned `double` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-flt-f-align` | Frontend/Slice | QualType.flt?: a `const` aligned `float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-d-align` | Frontend/Slice | QualType.elem?: an aligned `double` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-elem-f-align` | Frontend/Slice | QualType.elem?: an aligned `float` is an element, so a pointer to one is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-d-align` | Frontend/Slice | QualType.object?: an array of aligned `double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-f-align` | Frontend/Slice | QualType.object?: an array of aligned `float` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |

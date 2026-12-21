@@ -2757,6 +2757,14 @@ theorem range_float_op_rejected : True := by
 #guard idsAt? false "const double *f(void) { static const double a[2]; return &a[1]; }" == some ["slice.type"]
 -- `&*p` of a pointer to `const double`, null included (C17 6.5.3.2p3).
 #guard idsAt? true "const double *f(const double *p) { return &*p; } const double *g(void) { return f(0); }" == some []
+-- Rows of a qualified floating array (Codex #1016 round 3): the decay to
+-- `const double (*)[3]` and row arithmetic are admitted at either flag; an
+-- element read needs the floats slice (C17 6.3.2.1p3, 6.7.6.2p3).
+#guard idsAt? false "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
+#guard idsAt? true "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }" == some []
+#guard idsAt? true "static const double a[2][3]; double f(void) { const double (*p)[3] = a; return p[1][2]; }" == some []
+#guard (idsAt? false "static const double a[2][3]; double f(void) { const double (*p)[3] = a; return p[1][2]; }").map
+  (!·.isEmpty) == some true
 -- A zero-length innermost dimension (GNU C), of either format.
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true

@@ -13273,6 +13273,13 @@ justified*):
    from an allocation (an `EnvOp` that gives a block to bytes of the
    footprint that no block of the units holds, matched at the target by
    the object symbol's extent; FOLLOWUP-6).
+   Since #870 the pointers handed out include pointers to `const float`
+   and `const double` storage of the foreign `.rodata`, passed into a
+   callback (`unit_head(t + 1)` for a foreign `static const double t[]`)
+   or returned (`const double *get(void)` returning the address of a
+   foreign private `static const double`, then `*get()` in the unit):
+   the bytes cannot be announced, so the pointer is rebuilt as above
+   and can lose its provenance (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 9. **The placement of unrevealed internal blocks** (no longer a
    restriction: PR 21's fourth review, issue #29, ledger decision 49:d).
    An unspecified comparison (`&a + 1 == &b` of two `static int`s,
@@ -14234,6 +14241,10 @@ profile refusal):
   where they rewrite pointer storage a later relational comparison of
   distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is
   defined as under TS 6010, at the model's block granularity.
+  Since #870 the pointers include pointers to qualified floating members:
+  `int f(const float *p, unsigned *q) { return ((*q = 0x3f800000U) != 0)
+  + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
+  unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -14241,6 +14252,9 @@ profile refusal):
   trap representation read through a non-character type (6.2.6.1p5),
   which are undefined in C17 too. Keeping it out means refusing every argument and return
   value whose value can be indeterminate.
+  Since #870 the values include dangling pointers to qualified floating
+  objects: `const double *f(void) { const double *p; { const double x =
+  1.0; p = &x; } return p; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
 * *Using an indeterminate value* (*Bytes and the uninitialised-read
   rule*): any use other than a copy is undefined in the semantics, where
   for a type with no trap representation (every integer type here other than `_Bool`, whose bytes other than 0 and 1 the model treats as traps, and
