@@ -1076,7 +1076,7 @@ theorem profile_macros : True := by
 separate, in either order and whatever the values, is refused
 (`fortifyArg?`): glibc's `<features.h>` would fortify the library calls,
 whose checks abort some calls C17 defines (docs/C-SEMANTICS.md,
-`c17-NNNN-1`). Either alone, or a `-U`, is not. -/
+`c17-1137-1`). Either alone, or a `-U`, is not. -/
 theorem fortify_refused : True := by
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "x.c"]) (some true)
   run_tac expectEq (macroRefused ["-D", "_FORTIFY_SOURCE", "-D", "__OPTIMIZE__", "x.c"]) (some true)

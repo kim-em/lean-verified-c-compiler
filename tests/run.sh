@@ -4732,7 +4732,7 @@ for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_V
     && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
 done
 # A -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused with C input:
-# glibc would fortify the library calls (c17-NNNN-1, Frontend.fortifyArg?).
+# glibc would fortify the library calls (c17-1137-1, Frontend.fortifyArg?).
 if "$cc" -fsyntax-only -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
   fail "intake: -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 must be refused"
 else grep -q "'-D_FORTIFY_SOURCE=2' with '-D__OPTIMIZE__' is not supported with C input" "$out/s1.err" \
