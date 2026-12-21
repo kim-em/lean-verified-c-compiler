@@ -886,6 +886,12 @@ class Program:
             if bad:
                 raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
                                  "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
+            # A level in defs comes after the column's and overrides it: the
+            # results would be shown under a level they were not built at.
+            lv = [d for d in self.defs if re.fullmatch(r"-O.*", d)]
+            if lv:
+                raise SystemExit(f"collect: {self.name}: defs give the optimisation level '{lv[0]}', which would"
+                                 " override the level each result is shown under")
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
@@ -1135,6 +1141,27 @@ def read_name(path):
     return FRONTEND_PREFIX + m.group(1) if m else path
 
 
+# The absolute paths theorem evidence may name (published, and compared
+# across hosts): the system's own directories. Any other absolute path (a
+# home directory, the checkout reached by an absolute include path) is
+# private or host-specific, and the record gives no evidence.
+SYSTEM_PREFIXES = ("/usr/",)
+
+
+def evidence_name(name):
+    """Whether NAME (read_name's) is of a class theorem evidence may
+    publish: a path relative to the repository's root inside it (a fetched
+    record's under `.cache/bench/`), the frontend's own header, or a file
+    under the system's directories (SYSTEM_PREFIXES)."""
+    if name.startswith(FRONTEND_PREFIX):
+        return True
+    if os.path.isabs(name):
+        return os.path.normpath(name) == name and name.startswith(SYSTEM_PREFIXES)
+    parts = name.split("/")
+    return (os.path.normpath(name) == name and ".." not in parts
+            and (parts[0] != ".cache" or parts[:2] == [".cache", "bench"]))
+
+
 class Sampler:
     """The digests of files a row's evidence depends on, sampled again at
     each check(): a file whose digest at a sample is not its first makes
@@ -1152,10 +1179,26 @@ class Sampler:
                 if self.first[q] is None:
                     self.stable = False
 
+    def add_known(self, digests):
+        """Files whose digests were just sampled ({path: sha256}): the
+        first sample of a new file, compared with an earlier one's; so the
+        published digests are the sampler's own."""
+        for q, h in digests.items():
+            if q not in self.first:
+                self.first[q] = h
+            if h is None or self.first[q] != h:
+                self.stable = False
+
     def check(self):
         for q, h in self.first.items():
             if h is None or file_sha256(q) != h:
                 self.stable = False
+
+
+# The effective settings a theorem's recording must have: the statements
+# quantify over C17 (Common.UnitOpts) and are about the -O1 column.
+RECORD_STD = "c17"
+RECORD_OPT = "O1"
 
 
 def unit_record(j, src):
@@ -1163,36 +1206,58 @@ def unit_record(j, src):
     source `src` (relative to the repository's root), the unit's evidence:
     {"document_sha256", "reads", "headers"}, each read and system header
     as "SHA-256  NAME" (read_name), sorted by name, with the absolute paths
-    read (`paths`, not published). ValueError, and why, if the record does
-    not give them."""
+    read and the digests published (`digests`, {path: sha256}, not
+    published; the sampler's first samples). ValueError, and why, if the
+    record does not give them: its effective profile is not C17's
+    (`config.profile.std`, RECORD_STD) or its level not -O1's
+    (`config.codegen.optLevel`, RECORD_OPT), `CPATH` or `C_INCLUDE_PATH`
+    reached its preprocessing (`source.cpath`, `source.cIncludePath`), or a
+    file it names is not of a class the evidence may publish
+    (evidence_name; the reason names no path, since it is published). A
+    later read of the source itself (a source that includes itself, C17
+    6.10.2) is the source's own evidence, not a read."""
     try:
         doc, dsha = j["unit"]["document"], j["unit"]["sha256"]
         reads, sysf = j["source"]["reads"], j["intakeInputs"]["systemFiles"]
+        prof, cg = j["config"]["profile"], j["config"]["codegen"]
+        cpath, cinc = j["source"]["cpath"], j["source"]["cIncludePath"]
     except (KeyError, TypeError) as e:
         raise ValueError(f"the record has no {e}") from e
     if not isinstance(doc, str) or hashlib.sha256(doc.encode("utf-8")).hexdigest() != dsha:
         raise ValueError("the record's unit document does not have the record's digest")
+    if not isinstance(prof, dict) or prof.get("std") != RECORD_STD:
+        raise ValueError(f"the record's effective profile is not {RECORD_STD}'s (config.profile.std)")
+    if not isinstance(cg, dict) or cg.get("optLevel") != RECORD_OPT:
+        raise ValueError(f"the record's effective level is not -{RECORD_OPT} (config.codegen.optLevel)")
+    if cpath != "" or cinc != "":
+        raise ValueError("CPATH or C_INCLUDE_PATH reached the preprocessing (source.cpath, source.cIncludePath)")
     if not isinstance(reads, list) or not all(isinstance(x, str) for x in reads):
         raise ValueError("the record does not name the files its preprocessing read")
-    paths, named = [], {}
+    own = os.path.realpath(os.path.join(REPO, src))
+    named, digests = {}, {}
     for x in reads:
         q = x if os.path.isabs(x) else os.path.join(REPO, x)
+        if not evidence_name(read_name(x)):
+            raise ValueError("the record names a read file outside the repository, the bench cache, the"
+                             " frontend's headers and the system's directories (not published)")
         if not os.path.isfile(q):
-            raise ValueError(f"the record names a read file {x!r} that is no existing file")
-        paths.append(q)
+            raise ValueError("the record names a read file that is no existing file")
+        if os.path.realpath(q) == own:
+            continue
         named[read_name(x)] = q
-    if os.path.normpath(src) in {os.path.normpath(x) for x in reads}:
-        raise ValueError("the record names the unit's own source among the files it read")
     hdrs = []
     for h in sysf if isinstance(sysf, list) else [None]:
         q = h if isinstance(h, str) and os.path.isabs(h) else named.get(h)
-        if q is None or not os.path.isfile(q):
-            raise ValueError(f"the record names a system file {h!r} that is neither absolute nor read")
+        if q is None or not os.path.isfile(q) or not evidence_name(read_name(h)):
+            raise ValueError("the record names a system file that is neither an absolute system file nor read")
         hdrs.append((read_name(h), q))
+    for q in list(named.values()) + [q for _, q in hdrs]:
+        if q not in digests:
+            digests[q] = file_sha256(q)
     return dict(document_sha256=dsha,
-                reads=[f"{file_sha256(named[n])}  {n}" for n in sorted(named)],
-                headers=[f"{file_sha256(q)}  {n}" for n, q in sorted(set(hdrs))],
-                paths=paths + [q for _, q in hdrs])
+                reads=[f"{digests[named[n]]}  {n}" for n in sorted(named)],
+                headers=[f"{digests[q]}  {n}" for n, q in sorted(set(hdrs))],
+                digests=digests)
 
 
 def recording_compile(lean_cc, argv, tmp):
@@ -1223,10 +1288,15 @@ def record_unit(prog, lean_cc, src, bdir, sampler):
     THEOREMS.md section 3.6, requirements 1 and 4): the recording compile,
     with the timed compile's arguments at -O1 through fixed paths
     (Program.fixed_compile_cmd), gives the unit document's digest, the files
-    its preprocessing read and its system headers, each with its digest,
-    the command as the manifest records it, and the recording's object's
-    digest (`object`, compared with the timed attempts' by build). Its read
-    files are added to SAMPLER. {"none": why} if there is no evidence."""
+    its preprocessing read and its system headers, each with its digest
+    (unit_record), the record's validated profile and level (`profile`,
+    `opt_level`), the SHA-256 of the command as the manifest records it
+    (`command_sha256`: the command holds the row's defines as given, which
+    may name a private path, so only its digest is published), and the
+    recording's object's digest (`object`, compared with the timed
+    attempts' by build). The digests of its read files are SAMPLER's
+    samples of them (Sampler.add_known). {"none": why} if there is no
+    evidence."""
     rdir = os.path.join(bdir, "record")
     os.makedirs(rdir, exist_ok=True)
     cmd = prog.fixed_compile_cmd("lean-cc", DIAG_LEVEL, src, os.path.join(rdir, "unit.o"))
@@ -1234,14 +1304,15 @@ def record_unit(prog, lean_cc, src, bdir, sampler):
         return {"none": "a path of the unit has no fixed spelling (a generated unit, or a cache that is not "
                         "the repository's .cache/bench)"}
     rc, out, j, obj = recording_compile(lean_cc, cmd[1:], rdir)
-    if rc != 0 or j is None or failure_in(join_refusals(lines_of(out), src)):
+    if rc != 0 or j is None or failure_in(join_refusals(lines_of(out), cmd[-3])):
         return {"none": "the recording compile did not compile the unit with a record"}
     try:
         ev = unit_record(j, cmd[-3])
     except ValueError as e:
         return {"none": str(e)}
-    sampler.add(ev.pop("paths"))
-    ev["command"] = shlex.join(cmd[:-2])
+    sampler.add_known(ev.pop("digests"))
+    ev["profile"], ev["opt_level"] = RECORD_STD, RECORD_OPT
+    ev["command_sha256"] = hashlib.sha256(shlex.join(cmd[:-2]).encode("utf-8")).hexdigest()
     ev["object"] = file_sha256(obj)
     return ev
 
@@ -1275,26 +1346,32 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     (Sampler): for lean-cc at -O1, each unit's recording compile comes
     first (record_unit), its evidence appended to EVIDENCE["units"] with
     `object_same`, whether every timed attempt wrote the recording's
-    object; for any other compiler or level, the files its own
-    preprocessing reads (dep_files)."""
+    object, and a second recording after the last attempt must give the
+    same evidence (the inventory at both ends: a header newly selected in
+    between, by `__has_include` say, makes the evidence unstable); for any
+    other compiler or level, the files its own preprocessing reads
+    (dep_files), learnt before each attempt and after the last."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
+    recording = evidence is not None and lean and level == DIAG_LEVEL
+
+    def inventory(src):
+        fs = dep_files(cc, prog, level, src, bdir, cc_flags)
+        if fs is None:
+            evidence["sampler"].stable = False
+        else:
+            evidence["sampler"].add(fs)
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
         ev, objects = None, []
-        if evidence is not None:
-            if lean and level == DIAG_LEVEL:
-                around()
-                ev = record_unit(prog, cc, src, bdir, evidence["sampler"])
-                around()
-                evidence["units"].append(ev)
-            elif not lean:
-                fs = dep_files(cc, prog, level, src, bdir, cc_flags)
-                if fs is None:
-                    evidence["sampler"].stable = False
-                else:
-                    evidence["sampler"].add(fs)
+        if recording:
+            around()
+            ev = record_unit(prog, cc, src, bdir, evidence["sampler"])
+            around()
+            evidence["units"].append(ev)
+        # The attempts' objects are hashed only when a recording can use them.
+        hashing = ev is not None and "none" not in ev
         best, rc, err = None, None, ""
         # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
         # only the last, makes the unit an error, whatever its exit status
@@ -1328,10 +1405,17 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             return join_refusals(ls, said), opt
 
         for _ in range(max(1, reps)):
+            if evidence is not None and not recording:
+                inventory(src)
+            # Each attempt writes its own object: a successful attempt that
+            # wrote none does not inherit the one before.
+            if os.path.lexists(obj):
+                os.unlink(obj)
             around()
             rc, sec, _, err = run_timed(cmd, cwd)
             around()
-            objects.append(file_sha256(obj) if rc == 0 else None)
+            if hashing:
+                objects.append(file_sha256(obj) if rc == 0 else None)
             best = sec if best is None else min(best, sec)
             if lean and failure_in(split(err)[0]):
                 failed = True
@@ -1360,8 +1444,16 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
-        if ev is not None and "none" not in ev:
-            # The recording's object is every timed attempt's (requirement 2).
+        if evidence is not None and not recording:
+            inventory(src)
+        if hashing:
+            # The recording's object is every timed attempt's (requirement 2),
+            # and a recording after the last attempt gives the same evidence.
+            around()
+            again = record_unit(prog, cc, src, bdir, evidence["sampler"])
+            around()
+            if again != ev:
+                evidence["sampler"].stable = False
             ev["object_same"] = (rc == 0 and not failed and ev["object"] is not None
                                  and all(h == ev["object"] for h in objects))
         if lean:
@@ -1519,15 +1611,19 @@ def run_verdict(ref, got):
     return "same" if got == ref else "differs"
 
 
-def time_runs(exe, args, cwd, stdin_path, reps, expect, unset=()):
+def time_runs(exe, args, cwd, stdin_path, reps, expect, unset=(), around=lambda: None):
     """The median wall-clock seconds of REPS runs of EXE (after the checked
     run, which serves as the warm-up), with every sample; None as the median,
     and why, if any run's (status, output) is not EXPECT, the checked run's.
-    These are timings on the collection host, not the benchmark protocol
-    (docs/BENCHMARKS.md)."""
+    AROUND is called immediately before and after each launch (the inputs
+    sampled at each use, docs/design/TRACKER-THEOREMS.md section 3.6,
+    requirement 4). These are timings on the collection host, not the
+    benchmark protocol (docs/BENCHMARKS.md)."""
     samples = []
     for _ in range(reps):
+        around()
         rc, out, sec = run_exe(exe, args, cwd, stdin_path, unset)
+        around()
         if (rc, out) != tuple(expect):
             why = run_failure(rc) or "differs"
             return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
@@ -1844,8 +1940,8 @@ def _collect(argv):
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
-                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env)
-                            around()
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env,
+                                                       around=around)
                             if res["run"] == "reference" and res["runtime"]["median"] is None:
                                 # gcc -O1 disagreed with itself: no reference.
                                 ref_out = None

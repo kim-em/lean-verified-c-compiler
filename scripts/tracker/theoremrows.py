@@ -48,10 +48,15 @@ def names(v, n):
     return isinstance(v, list) and len(v) == n and all(isinstance(x, str) and LEAN_NAME.fullmatch(x) for x in v)
 
 
-def load(path, programs_path):
+def load(path, programs_path, text=None):
+    """The rows of the table at PATH; with TEXT, of the table TEXT, the
+    bytes a caller read from PATH once (generate.py compares the same
+    bytes with a revision)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = tomlsubset.loads(f.read())
+        if text is None:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        doc = tomlsubset.loads(text)
         with open(programs_path, encoding="utf-8") as f:
             progs = {p.get("name") for p in tomlsubset.loads(f.read()).get("program", [])
                      if isinstance(p, dict) and isinstance(p.get("name"), str)}

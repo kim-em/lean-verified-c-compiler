@@ -20,9 +20,11 @@ whose program modules are generated: theoremunits.py), that:
 - the world's start is `.main`, the only start so far, and the row's
   programs.toml row is run (`run = true`, since its measured run starts at
   `main`);
-- the world's `libc` is the row's resolved `libc` (whether the world fits
-  the units, `Common.WorldFits`, is a conjunct of `CSpecOf`, which the
-  row's proof proves);
+- the world's `libc` is the row's resolved `libc`, every function of it
+  one with a contract in this revision (`putchar`), and the world has no
+  `stdin`: the parts of `Common.WorldFits` decidable without the units,
+  checked on drafts too (that the whole world fits the units is a
+  conjunct of `CSpecOf`, which the row's proof proves);
 - FACT is `Common.Says W (Common.Piece SEP K S)` or
   `Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments
   and a non-empty S;
@@ -41,8 +43,10 @@ whose program modules are generated: theoremunits.py), that:
 The result is one line per statement: PASS, FAIL (the reason is
 printed), or SKIP, for a row whose proofs are not named yet (its
 statement checks) or, but with --gate, whose generated program modules are
-not written on this host (requirement 5: a fetched record is absent); with
---gate a missing prerequisite is a FAIL, reported as such.
+not written on this host (requirement 5: a fetched record is absent; the
+row's own fields, its math and fact, its programs.toml row and its libc,
+are checked first); with --gate a missing prerequisite is a FAIL,
+reported as such.
 
   theorem-proofs.py [--toml PATH] [--gate]
 
@@ -73,6 +77,11 @@ MONOS = [f"{C}.CSpecOf.mono", f"{C}.MachineSpecOf.mono"]
 WORLD = f"{C}.World"
 WORLD_START = f"{C}.World.start"
 WORLD_LIBC = f"{C}.World.libc"
+WORLD_STDIN = f"{C}.World.stdin"
+# The library functions with a contract in this revision: `WorldFits`
+# refuses a world listing any other, and one with a `stdin`. Checked on
+# drafts too, where a false `WorldFits` has no proof to fail.
+SUPPORTED_LIBC = ["putchar"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.
 STARTS = [f"{C}.Start.main"]
@@ -149,6 +158,15 @@ def factOK (says : Name) (pieces : List Name) (W fact : Expr) : Bool :=
   fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W &&
     (pieceOK pieces fact.appArg! || wordOK fact.appArg!)
 
+end TheoremProbe
+"""
+
+# The closure probe's one helper: it imports only the math module, which
+# need not import TrackerTheorems.Text (HELPERS names its `Word`).
+IMPURE = r"""
+namespace TheoremProbe
+open Lean
+
 def impure (roots prefixes : List Name) (m : Name) : Bool :=
   roots.contains m.getRoot || prefixes.any (·.isPrefixOf m)
 
@@ -187,6 +205,10 @@ def probe_text(row, k, ast_modules, imports, first, world_module, libc, fact, ch
   let want ← liftTermElabM do instantiateMVars (← Term.elabTermAndSynthesize (← `(([{libc_list}] : List {LIBFN}))) none)
   unless (← liftTermElabM (withTransparency .all (isDefEq (mkApp (mkConst `{WORLD_LIBC}) W) want))) do
     throwError "PROBE-FAIL the world's libc is not the row's ({', '.join(libc)})"
+  -- No stdin: no function of this revision reads one (WorldFits).
+  let sd ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_STDIN}) W)
+  unless sd.isAppOf ``Option.none do
+    throwError "PROBE-FAIL the world has a stdin, which no function of this revision reads (WorldFits)"
 """
     units_part = "".join(
         f"""  unless us[{i}]!.isConst && us[{i}]!.constName!.getString! == "program"
@@ -251,7 +273,7 @@ def closure_text(math_module):
     """A Lean file that checks the math module's import closure (section 10.1)."""
     return f"""import Lean
 import {math_module}
-{HELPERS}
+{IMPURE}
 open Lean Elab Command in
 run_cmd do
   let bad := (← getEnv).header.moduleNames.filter (TheoremProbe.impure {lean_names(IMPURE_ROOTS)} {lean_names(IMPURE_PREFIXES)})
@@ -307,16 +329,22 @@ def row_verdicts(r, q, gate):
 
     def all_(kind, why):
         return [(kind, stmts[i], proofs[i] if proofs else None, why) for i in range(n)]
-    gen = [a for a in r["asts"] if a.startswith(theoremunits.GENERATED)]
-    absent = [a for a in gen if not os.path.isfile(os.path.join(REPO, a))]
-    if absent:
-        why = (f"its generated program modules are not written on this host ({', '.join(absent)}): fetch the"
-               " record and run scripts/tracker/theorem-ast.py")
-        return all_("FAIL" if gate else "SKIP", ("a missing prerequisite: " if gate else "") + why)
+    # What needs no Lean, checked before a missing prerequisite can make the
+    # row a SKIP: the row's own fields and its programs.toml row.
     if proofs and "math" not in r:
         return all_("FAIL", "a row with proofs names its math module and fact (math, fact)")
     if q is None or not q.get("run"):
         return all_("FAIL", "the program's programs.toml row is not run (run = true), as a hosted start's must be")
+    unsupported = [x for x in r["libc"] if x not in SUPPORTED_LIBC]
+    if unsupported:
+        return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
+                            f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    gen = theoremunits.is_generated(r, q)
+    absent = [a for a in r["asts"] if gen and not os.path.isfile(os.path.join(REPO, a))]
+    if absent:
+        why = (f"its generated program modules are not written on this host ({', '.join(absent)}): fetch the"
+               " record and run scripts/tracker/theorem-ast.py --replay")
+        return all_("FAIL" if gate else "SKIP", ("a missing prerequisite: " if gate else "") + why)
     if "math" in r:
         _, why = run_probe(closure_text(module_of(r["math"])))
         if why:

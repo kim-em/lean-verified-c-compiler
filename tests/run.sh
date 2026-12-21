@@ -24,7 +24,7 @@ area_list=(
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
-  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --replay: committed modules checked, generated rows replayed against TrackerTheorems/Generated.toml, built and audited; TRACKER_THEOREM_GATE=1 for the merge gate's host), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -6530,14 +6530,33 @@ fi # tracker
 
 if area theorems; then
 # --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
-# program module is the unit lean-cc compiles now (SKIP on a host whose
-# system headers are not those the module lists), and each proof that
-# scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only; with each row's proofs rotated (swapped, for
-# two), each is refused, for the reason that its type is another
-# statement.
+# committed program module is the unit lean-cc compiles now (SKIP on a
+# host whose system headers are not those the module lists); each row
+# whose program modules are generated is replayed against the committed
+# TrackerTheorems/Generated.toml (theorem-ast.py --replay: its fetched
+# record verified, every field compared, and only the modules it
+# validated written; SKIP for a missing prerequisite); those modules'
+# library TrackerTheoremsGen is then built and audited; and each proof
+# that scripts/tracker/theorems.toml names proves its statement with the
+# standard axioms only. With TRACKER_THEOREM_GATE=1 (the merge gate's
+# replay host, the tracker collection job's environment) a missing
+# prerequisite is a FAIL of both checkers, reported as such.
+gate=(); [ "${TRACKER_THEOREM_GATE:-}" = 1 ] && gate=(--gate)
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --replay "${gate[@]}"); else targs=("${gate[@]}"); fi
+  if [ "$tn" = theorem-proofs ] && compgen -G "$root/TrackerTheorems/Generated/*/*.lean" > /dev/null; then
+    # The replayed modules, and the library of the rows built on them,
+    # built and audited (scripts/audit.sh audits the tracked files only).
+    if (cd "$root" && lake build TrackerTheoremsGen > "$out/theorems-gen-build.log" 2>&1); then
+      pass "theorems: the replayed rows' library TrackerTheoremsGen builds"
+      mapfile -t genf < <(cd "$root" && ls TrackerTheorems/Generated/*/*.lean)
+      genm=(TrackerTheoremsGen); for f in "${genf[@]}"; do m=${f%.lean}; genm+=("${m//\//.}"); done
+      if (cd "$root" && python3 -I scripts/audit_source.py "${genf[@]}" TrackerTheoremsGen.lean \
+            && lake env lean --run scripts/Audit.lean "${genm[@]}") > "$out/theorems-gen-audit.log" 2>&1; then
+        pass "theorems: the replayed modules and TrackerTheoremsGen pass the audit"
+      else fail "theorems: the replayed modules and TrackerTheoremsGen pass the audit ($(tail -3 "$out/theorems-gen-audit.log"))"; fi
+    else fail "theorems: the replayed rows' library TrackerTheoremsGen builds ($(tail -3 "$out/theorems-gen-build.log"))"; fi
+  fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
@@ -6548,21 +6567,30 @@ done
 # The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
 # table's rows, independent tables, one per rule of theorem-proofs.py
 # that a change of the table can break, each with the verdicts it owes.
-# A case with no row to perturb (a table of drafts only) is a SKIP.
+# A Lean-dependent case takes only the rows whose program modules are
+# present (a generated row not replayed on this host would be a valid
+# SKIP); a case with no such row to perturb is a SKIP. A missing
+# prerequisite has its own case (missing, missinggate).
 negs=(swapped:"a proof of another statement is refused"
       otherast:"a proof about another module's program is refused"
       otherstmt:"a statement other than its place's generic statement is refused"
       nomath:"a proved row without its math module and fact is refused"
-      factelsewhere:"a fact not declared in the math module is refused"
-      impuremath:"a math module that imports the semantics is refused")
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" <<'PY'
-import json, os, sys
+      factowner:"a fact not declared in the row's math module is refused"
+      bypass:"a proof that does not use the row's named fact is refused"
+      impuremath:"a math module that imports the semantics is refused"
+      otherworld:"a statement whose world is not the row's world module's is refused"
+      libc:"a world listing a library function with no contract in this revision is refused"
+      missing:"a generated row whose modules are not written is a SKIP"
+      missinggate:"with --gate, a generated row whose modules are not written is a FAIL, as a missing prerequisite")
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" <<'PY'
+import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
 with open(sys.argv[2], encoding="utf-8") as f:
     rows = tomlsubset.loads(f.read()).get("theorem", [])
-out_dir = sys.argv[3]
+out_dir, root = sys.argv[3], sys.argv[5]
 templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
+GENERATED = "TrackerTheorems/Generated/"
 
 
 def mod(path):
@@ -6581,24 +6609,35 @@ def write(name, table, expect):
         f.write("".join(expect))
 
 
-def fails(r, why):
+def verdicts(r, why, kind="FAIL"):
     ns = r["namespace"]
-    return [f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
+    return [f"{kind} {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
             for i, (st, p) in enumerate(zip(r["statements"], r["proofs"]))]
 
 
-proved = [r for r in rows if len(r.get("proofs", [])) == 2]
+def fails(r, why):
+    return verdicts(r, why)
+
+
+def present(r):
+    return all(os.path.isfile(os.path.join(root, a)) for a in asts(r))
+
+
+# The proved rows whose modules are on this host: a generated row not
+# replayed here would owe a SKIP, not the case's FAIL.
+proved = [r for r in rows if len(r.get("proofs", [])) == 2 and present(r)]
+committed = [r for r in proved if len(asts(r)) == 1 and not asts(r)[0].startswith(GENERATED)]
 # Each proved row's proofs swapped: each is refused, its type the other statement.
 write("swapped", [dict(r, proofs=r["proofs"][::-1]) for r in proved],
       [x for r in proved for x in fails(dict(r, proofs=r["proofs"][::-1]),
                                         lambda i: "the proof's declared type is not the statement")])
-# Each proved row's first unit said to be another module: the next proved
-# row's first unit (rotated, so no module is named twice), or, for a single
-# proved row, a shared module of the library. Each proof is refused, as
-# about another module's program.
-wrong = ([asts(proved[(i + 1) % len(proved)])[0] for i in range(len(proved))] if len(proved) >= 2
-         else ["TrackerTheorems/Common.lean"] * len(proved))
-oa = [dict(r, ast=[w] + asts(r)[1:]) for r, w in zip(proved, wrong)]
+# Each proved row's first unit said to be another committed module: the
+# next committed row's unit (rotated, so no module is named twice), or,
+# for a single one, a shared module of the library. Each proof is
+# refused, as about another module's program.
+wrong = ([asts(committed[(i + 1) % len(committed)])[0] for i in range(len(committed))] if len(committed) >= 2
+         else ["TrackerTheorems/Common.lean"] * len(committed))
+oa = [dict(r, ast=[w] + asts(r)[1:]) for r, w in zip(committed, wrong)]
 write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
                        fails(r, lambda i, w=w: f"unit 1 of the statement is not a program declared in {mod(w)}")])
 # Each proved row's statements (and proofs) in the other order: each
@@ -6610,18 +6649,52 @@ write("otherstmt", os_, [x for r in os_ for x in
 nm = [{k: v for k, v in r.items() if k not in ("math", "fact")} for r in proved]
 write("nomath", nm, [x for r in nm for x in
                      fails(r, lambda i: "a row with proofs names its math module and fact (math, fact)")])
-# Each proved row with math, its fact said to be its C proof, a theorem of
-# the proof module: refused, as not declared in the math module.
 withmath = [r for r in proved if "math" in r]
-fe = [dict(r, fact=r["proofs"][0]) for r in withmath]
-write("factelsewhere", fe, [x for r in fe for x in
-                            fails(r, lambda i, r=r: f"{r['namespace']}.{r['fact']} is not declared in {mod(r['math'])}")])
+# The first proved row with math, its math module said to be its model
+# (Model.lean beside it, which imports no semantics), its fact named as
+# before: refused, as not declared in the module the row names.
+def model(r):
+    m = os.path.join(os.path.dirname(r["math"]), "Model.lean")
+    return m if os.path.isfile(os.path.join(root, m)) else None
+fo = [dict(r, math=model(r)) for r in withmath if model(r)][:1]
+write("factowner", fo, [x for r in fo for x in
+                        fails(r, lambda i, r=r: f"{r['namespace']}.{r['fact']} is not declared in {mod(r['math'])}")])
+# The first proved row whose math module declares another theorem, its
+# fact said to be that one: a theorem of the math module, which neither
+# proof uses, as written. Refused, as bypassing the row's fact.
+def other_fact(r):
+    with open(os.path.join(root, r["math"]), encoding="utf-8") as f:
+        names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)\s", f.read(), re.M)
+    return next((n for n in names if n != r["fact"] and n == "output_bytes"), None)
+bp = [dict(r, fact=other_fact(r)) for r in withmath if other_fact(r)][:1]
+write("bypass", bp, [x for r in bp for x in fails(r, lambda i, r=r: "the proof is not, as written, RUN.mono"
+                                                  f" (TrackerTheorems.Common.says_of_outcome _ {r['namespace']}.{r['fact']})")])
 # The first proved row with math, its math module said to be Common
 # (which imports the semantics), alone in its table so no module is named
 # twice: refused, as its math module imports the semantics.
 im = [dict(withmath[0], math="TrackerTheorems/Common.lean")] if withmath else []
 write("impuremath", im, [x for r in im for x in
                          fails(r, lambda i: "the math module TrackerTheorems.Common imports the semantics")])
+# The first proved row without a world, said to have one (a module of the
+# library that is none of the table's): its statements' world `{}` is not
+# that module's `world`. Refused, for each statement.
+ow = [dict(r, world="TrackerTheorems/Text.lean") for r in proved if "world" not in r][:1]
+write("otherworld", ow, [x for r in ow for x in
+                         fails(r, lambda i, r=r: f"the statement's world is not {r['namespace']}.world")])
+# The first proved row, its world's libc said to list memset too: no
+# contract in this revision (WorldFits), refused before any Lean.
+lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
+write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
+                                                 " revision (WorldFits: putchar only)")])
+# The first row, its units said to be two generated modules no host has:
+# a SKIP (a missing prerequisite) of each statement, or with --gate a FAIL.
+first = [r for r in rows if len(r.get("proofs", [])) == 2][:1]
+ms = [dict(r, ast=["TrackerTheorems/Generated/NoSuch/A.lean", "TrackerTheorems/Generated/NoSuch/B.lean"])
+      for r in first]
+why = ("its generated program modules are not written on this host (TrackerTheorems/Generated/NoSuch/A.lean,"
+       " TrackerTheorems/Generated/NoSuch/B.lean): fetch the record and run scripts/tracker/theorem-ast.py --replay")
+write("missing", ms, [x for r in ms for x in verdicts(r, lambda i: why, "SKIP")])
+write("missinggate", ms, [x for r in ms for x in verdicts(r, lambda i: "a missing prerequisite: " + why)])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
 with open(sys.argv[4], "w", encoding="utf-8") as f:
@@ -6638,13 +6711,18 @@ for neg in "${negs[@]}"; do
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     # No proved row to perturb (a table of draft rows only): nothing to refuse.
     echo "SKIP theorems: $nd (no row of theorems.toml to perturb)"; continue; fi
+  # The SKIP case owes exit status 0 and SKIP lines only; every other a FAIL
+  # of each listed verdict, and exit status 1.
+  if [ "$nn" = missing ]; then nargs=(); want_rc=0; kind=SKIP; else want_rc=1; kind=FAIL; nargs=(); fi
+  [ "$nn" = missinggate ] && nargs=(--gate)
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
-    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+    "${nargs[@]}" > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
   while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
     < "$out/theorems-$nn.expect"
-  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
-      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
+  if [ "$src" = "$want_rc" ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+      && [ "$(grep -cE '^(FAIL|SKIP) ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ] \
+      && [ "$(grep -c "^$kind " "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done

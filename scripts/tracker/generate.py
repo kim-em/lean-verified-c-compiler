@@ -1931,32 +1931,32 @@ def load_theorems(path=THEOREMS, root=REPO):
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
-    try:
-        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
-    except ValueError as e:
-        raise DataError(str(e)) from e
+    # The table is read once: the rows are parsed from, and the revision
+    # checked against, the same bytes.
     with open(path, encoding="utf-8") as f:
         table = f.read()
+    try:
+        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"), text=table)
+    except ValueError as e:
+        raise DataError(str(e)) from e
     with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
         programs = {q.get("name"): q for q in tomlsubset.loads(f.read()).get("program", []) if isinstance(q, dict)}
     programs_bench = {n: q.get("bench") for n, q in programs.items()}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     # The generated rows' manifest (theoremunits.py), and whether it is
     # the table's revision's.
+    # Read once: parsed from, and revision-checked against, the same bytes.
     man_path = os.path.join(root, theoremunits.MANIFEST)
     try:
-        man_programs, man_units = theoremunits.read_manifest(tomlsubset, man_path)
-        with open(man_path, encoding="utf-8") as f:
-            man_rev = checkout_rev(root, theoremunits.MANIFEST, f.read())
-    except FileNotFoundError:
-        man_programs, man_units, man_rev = [], [], None
+        man_programs, man_units, man_text = theoremunits.read_manifest(tomlsubset, man_path)
     except (OSError, UnicodeDecodeError, ValueError, theoremunits.UnitsError) as e:
         raise DataError(f"{theoremunits.MANIFEST}: {e}") from e
+    man_rev = checkout_rev(root, theoremunits.MANIFEST, man_text) if man_text is not None else None
     out = {}
     for r in rows:
         prog, file, names, ns, proofs = r["program"], r["file"], r["statements"], r["namespace"], r["proofs"]
         q = programs.get(prog)
-        if q is not None and (theoremunits.is_units_row(q) or len(r["asts"]) != 1):
+        if theoremunits.is_generated(r, q):
             # A generated row (docs/design/TRACKER-THEOREMS.md section 3.6):
             # attached by the manifest's evidence (theorem_of, units_match).
             with open(os.path.join(root, file), encoding="utf-8") as f:
@@ -1964,8 +1964,10 @@ def load_theorems(path=THEOREMS, root=REPO):
             spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
             mp = [e for e in man_programs if e["program"] == prog]
             mu = [e for e in man_units if e["program"] == prog]
+            # Linked at a revision only if the manifest records this row's
+            # units, its modules in the row's order (units_match).
             rev = (table_rev if table_rev and checkout_rev(root, file, text) == table_rev
-                   and man_rev == table_rev and mp else None)
+                   and man_rev == table_rev and mp and [u["module"] for u in mu] == list(r["asts"]) else None)
             out[prog] = {"file": file, "ast": ", ".join(r["asts"]), "proofs": list(proofs), "rev": rev,
                          "summary": r["summary"], "statements": [(n, lo, hi) for n, lo, hi, _ in spans],
                          "fact": statement_body(text, spans[0][3], spans[0][2]), "bench": None,
@@ -2026,20 +2028,32 @@ def repo_recipe(b, t):
             and "driver_calls" in b and b["driver_calls"] is None)
 
 
+# The verdicts of a run that was launched (collect.py's run_verdict):
+# "not started" (the executable could not be launched) and a missing run
+# are not a run reached.
+LAUNCHED = ("reference", "same", "differs", "no reference", "timeout", "crashed")
+
+
 def units_match(g, p):
     """Whether the result program `p` is the build a generated row's
     manifest records (`g`, load_theorems' `generated`;
     docs/design/TRACKER-THEOREMS.md section 3.6, requirements 1 to 4): no
-    workload, the row's record; its build mode the manifest's (`link`,
-    `run`), and for a runnable row lean-cc's -O1 run reached; its units in
+    workload, the row's record; the manifest's units are the row's `ast`
+    modules, in order; its build mode the manifest's (`link`, `run`), and
+    for a runnable row lean-cc's -O1 run launched (LAUNCHED); its units in
     order with the manifest's source digests; lean-cc -O1's evidence of
-    each (collect.py's `theorem_inputs`) the manifest's unit document,
-    command, read files and system headers, with the recording's object
-    every timed attempt's; every sampled input stable; and its defines,
-    arguments (absent apart from empty), link arguments and stdin those the
-    manifest records, as given."""
+    each (collect.py's `theorem_inputs`) the manifest's unit document, the
+    SHA-256 of its command, read files and system headers, recorded with
+    the C17 profile at -O1 (the record's own `config`, validated by
+    collect.py's unit_record), with the recording's object every timed
+    attempt's; every sampled input stable; and its defines, arguments
+    (absent apart from empty), link arguments and stdin those the manifest
+    records, as given. The manifest's fields are typed (theoremunits'
+    parse_manifest)."""
     m, us = g.get("program"), g.get("units") or []
     if m is None or len(us) != len(g.get("asts", [])) or [u["index"] for u in us] != list(range(len(us))):
+        return False
+    if [u["module"] for u in us] != list(g.get("asts", [])):
         return False
     b, ti = p.get("build"), p.get("theorem_inputs")
     res = ((p.get("results") or {}).get("lean-cc") or {}).get("-O1")
@@ -2047,7 +2061,7 @@ def units_match(g, p):
         return False
     if p.get("bench") != [] or p.get("record") != g.get("record") or res.get("status") != "ok":
         return False
-    if b.get("link") is not m["link"] or b.get("run") is not m["run"] or (m["run"] and "run" not in res):
+    if b.get("link") is not m["link"] or b.get("run") is not m["run"] or (m["run"] and res.get("run") not in LAUNCHED):
         return False
     if p.get("unit_sha256") != [u["source_sha256"] for u in us]:
         return False
@@ -2057,7 +2071,11 @@ def units_match(g, p):
     for ev, u in zip(evs, us):
         if not isinstance(ev, dict) or ev.get("object_same") is not True:
             return False
-        if any(ev.get(k) != u[k] for k in ("document_sha256", "command", "reads", "headers")):
+        if ev.get("profile") != "c17" or ev.get("opt_level") != "O1":
+            return False
+        if ev.get("command_sha256") != hashlib.sha256(u["command"].encode("utf-8")).hexdigest():
+            return False
+        if any(ev.get(k) != u[k] for k in ("document_sha256", "reads", "headers")):
             return False
     want = dict(defs_sha256=theoremunits.value_sha256(m["defs"]),
                 args_sha256=theoremunits.value_sha256(m["args"] if m["args_given"] else None),
