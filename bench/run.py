@@ -970,6 +970,12 @@ UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
 # interpreter's startup code (LUA_INIT_5_4, else LUA_INIT, a chunk or an
 # @file it runs first). Removed and recorded the same way.
 RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]
+# GCC's variables that add to its search paths (headers, libraries, its own
+# programs) or make it write dependency files: inputs and effects a
+# results file does not record (C17 6.10.2's search is the
+# implementation's). Removed and recorded the same way.
+SEARCH_UNSET_ENV = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH",
+                    "GCC_EXEC_PREFIX", "COMPILER_PATH", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
 
 def source_info():
@@ -998,7 +1004,7 @@ def source_info():
 
 
 def main():
-    for v in UNSET_ENV + RUN_UNSET_ENV:
+    for v in UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     ap = argparse.ArgumentParser(
         prog="bench/run.sh", allow_abbrev=False,
@@ -1145,7 +1151,7 @@ def main():
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       inputs=input_fingerprints(),
-                      unset_env=UNSET_ENV + RUN_UNSET_ENV,
+                      unset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV,
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     try:

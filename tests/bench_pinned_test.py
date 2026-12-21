@@ -338,7 +338,7 @@ check("pinned complete_results: a whole file is complete; one without every outc
       and not cr("gcc-O1", size_b)
       and not cr("gcc-O1", dict(good_b, workloads=dict(good_b["workloads"], fib=None)))
       and not cr("lean-cc-O1", dict(failed_b, failures=["x"]), 1)
-      and not cr("lean-cc-O1", dict(failed_b, failures={"x": 1}), 1)
+      and not cr("lean-cc-O1", dict(failed_b, failures=dict(failed_b["failures"], **{ALL_W[0]: 1})), 1)
       and not cr("lean-cc-O1", dict(good_b, failures={}), 1)
       and not cr("gcc-O1", failed_b, 1) and not cr("clang-O1", failed_b, 1) and not cr("gcc-O1", failed_b, 0))
 check("pinned complete_results: a lean-cc file whose compiler did not answer its version probe (a binary the "

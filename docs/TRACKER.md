@@ -376,7 +376,10 @@ recorded load averages break the protocol's idle rule (docs/BENCHMARKS.md,
 ratio it gives, on the index and on the program page, is marked †, as is
 every runtime ratio from a file with a noisy workload (a spread over 5%;
 a protocol-grade result has none, docs/BENCHMARKS.md, *Variance*), the
-noisy workloads named in the mark's title. A Lua runtime is compared only
+noisy workloads named in the mark's title, and every runtime ratio from a
+file that does not record GCC's search-path variables removed
+(`protocol.unset_env`, docs/BENCHMARKS.md; the committed sample predates
+that record). A Lua runtime is compared only
 when both files record Lua's startup variables removed (below).
 
 ## What the runtimes measure

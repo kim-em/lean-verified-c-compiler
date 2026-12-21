@@ -776,12 +776,24 @@ printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 # behind its command line; the last two in CL mode) never reach the
 # compiler: not its version probe, not a compile, not the link; and the
 # results record that run.py cleared them.
-printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}${CL+x}${_CL_+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
+# Each variable run.py removes (bench/run.py UNSET_ENV, RUN_UNSET_ENV and
+# SEARCH_UNSET_ENV), set in the parent; the wrapper, a child of run.py
+# like every compile, link and benchmark run, notes any it still sees.
+envvars="CCC_OVERRIDE_OPTIONS CL _CL_ LUA_INIT LUA_INIT_5_4 CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH GCC_EXEC_PREFIX COMPILER_PATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES"
+mkdir -p "$t/cpath-poison"
+printf '#error "a header from CPATH was read"\n' > "$t/cpath-poison/stdio.h"
+printf '#!/bin/sh\nfor v in %s; do eval "[ -z \\"\\${$v+x}\\" ]" || echo "$v: $*" >> "%s/envcc.seen"; done\nexec gcc "$@"\n' \
+  "$envvars" "$t" > "$t/bin/envcc"
 chmod +x "$t/bin/envcc"; rm -f "$t/envcc.seen"
-if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 LUA_INIT="error('x')" LUA_INIT_5_4="error('x')" bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
+if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 LUA_INIT="error('x')" LUA_INIT_5_4="error('x')" \
+     CPATH="$t/cpath-poison" C_INCLUDE_PATH="$t/cpath-poison" CPLUS_INCLUDE_PATH="$t/cpath-poison" \
+     OBJC_INCLUDE_PATH="$t/cpath-poison" LIBRARY_PATH="$t/cpath-poison" GCC_EXEC_PREFIX="$t/cpath-poison/" \
+     COMPILER_PATH="$t/cpath-poison" DEPENDENCIES_OUTPUT="$t/cpath-poison/deps" SUNPRO_DEPENDENCIES="$t/cpath-poison/deps2" \
+     bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
      --warmup 0 --out "$rel/envcc.json" > "$t/envcc.log" 2>&1 && [ ! -e "$t/envcc.seen" ] \
-   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"] and d["workloads"]["coremark"]'; then
-  pass "run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and Lua's startup variables, and records them"
+   && [ ! -e "$t/cpath-poison/deps" ] && [ ! -e "$t/cpath-poison/deps2" ] \
+   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH", "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"] and d["workloads"]["coremark"]'; then
+  pass "run.sh removes Clang's override variables, Lua's startup variables and GCC's search-path variables (a poisoning CPATH set in the parent) from every child, and records them"
 else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
 
 # A Clang 16+ whose default configuration file changes what --version

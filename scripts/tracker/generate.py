@@ -574,9 +574,11 @@ PROGRAM_FILES_ID = "results-files"
 def ratio_grade(bench, new_key, base_key, workload, timed):
     """Why the ratio of WORKLOAD's measurements under NEW_KEY and BASE_KEY
     is not protocol-grade: for a runtime, a file whose host was not quiet
-    (grade_problem) or with a noisy runtime of any workload (a
-    protocol-grade result has none: docs/BENCHMARKS.md, Variance); [] if
-    it is (a size does not depend on the host's load)."""
+    (grade_problem), with a noisy runtime of any workload (a
+    protocol-grade result has none: docs/BENCHMARKS.md, Variance), or
+    that does not record GCC's search-path variables removed
+    (bench/run.py SEARCH_UNSET_ENV); [] if it is (a size does not depend
+    on the host's load)."""
     if not timed:
         return []
     out = []
@@ -587,6 +589,11 @@ def ratio_grade(bench, new_key, base_key, workload, timed):
         g = grade_problem(f)
         if g:
             out.append(f"{' '.join(k)}: {g}")
+        ue = (f.get("protocol") or {}).get("unset_env") if isinstance(f.get("protocol"), dict) else None
+        if not (isinstance(ue, list) and set(bench_run().SEARCH_UNSET_ENV) <= {v for v in ue if isinstance(v, str)}):
+            # (a file of an older bench/run.py: its builds may have read
+            # headers or libraries through CPATH and the like)
+            out.append(f"{' '.join(k)}: compiler search-path environment not recorded as removed")
         for wn in sorted(f.get("workloads") or {}, key=lambda n: (n != workload, n)):
             sp = ((measured(f, wn) or {}).get("runtime") or {}).get("rel_spread")
             if isinstance(sp, (int, float)) and not isinstance(sp, bool) and sp > NOISY_SPREAD:
@@ -1805,10 +1812,12 @@ def index_bench_files_html(progs, bench, repo):
                          f"{origin_html(f, repo)}.</li>")
     if not items:
         return ""
-    return (f'<p id="{BENCH_FILES_ID}">The runtime columns compare the latest results file of each configuration '
-            "(the nightly pinned run's, where the tracker could read one, else the committed sample set's); a ratio "
-            "from a file that is not protocol-grade, or of a runtime that is noisy in either file (spread over "
-            f"{NOISY_SPREAD:.0%}), is marked †:</p><ul class=\"small\">" + "".join(items) + "</ul>")
+    return (f'<p id="{BENCH_FILES_ID}">For each workload, the runtime columns compare the last results file of '
+            "each configuration that attempted it: the newest nightly pinned run's, else the newest nightly full "
+            "set's, else the committed sample set's. A ratio from a file that is not protocol-grade (a host that was "
+            f"not quiet, a noisy runtime of any workload, spread over {NOISY_SPREAD:.0%}, or GCC's search-path "
+            "variables not recorded as removed) is marked †. The files read:</p><ul class=\"small\">"
+            + "".join(items) + "</ul>")
 
 
 def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):

@@ -2236,8 +2236,11 @@ try:
         b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
         return b_
     def quiet_(b_):
-        # No noisy workload (the committed clang-O1.json's hanoi is).
+        # No noisy workload (the committed clang-O1.json's hanoi is), and
+        # GCC's search-path variables recorded removed (the committed files
+        # predate that record).
         b_ = json.loads(json.dumps(b_))
+        b_["protocol"]["unset_env"] = br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV
         for w_ in b_["workloads"].values():
             if isinstance(w_.get("runtime"), dict):
                 w_["runtime"]["rel_spread"] = 0.01
@@ -2251,7 +2254,8 @@ try:
     dg_cases_ = {t_: dict(dg_base_, **v_) for t_, v_ in {
         "ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1q_)}, "gcc busy": {"gcc-O1": busy_host_(g1q_)},
         "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1q_)},
-        "clang noisy hanoi": {"clang-O1": c1_hanoi_}}.items()}
+        "clang noisy hanoi": {"clang-O1": c1_hanoi_},
+        "gcc search env": {"gcc-O1": dict(g1q_, protocol=dict(g1q_["protocol"], unset_env=br.UNSET_ENV))}}.items()}
     dg_ = {}
     for tag_, repl_ in dg_cases_.items():
         d_ = os.path.join(work, "busy", tag_.replace(" ", "-"))
@@ -2282,6 +2286,8 @@ try:
           and dg_["ok"][1] == [False, False] and dg_["lean-cc busy"][1] == [True, True]
           and dg_["gcc busy"][1] == [True, False] and dg_["clang busy"][1] == [False, True]
           and dg_["gcc noisy"][1] == [True, False] and dg_["clang noisy hanoi"][1] == [False, True]
+          and dg_["gcc search env"][1] == [True, False]
+          and "gcc -O1: compiler search-path environment not recorded as removed" in dg_["gcc search env"][0]
           and "clang -O1: noisy hanoi (spread 8.0%, limit 5%)" in dg_["clang noisy hanoi"][0]
           and '<a href="#runtime-files">†</a>' in dg_["gcc busy"][0]
           and "gcc -O1: noisy (spread 7.0%, limit 5%)" in dg_["gcc noisy"][0]
@@ -2612,14 +2618,20 @@ try:
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
         cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
     cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
-    # (The committed clang -O1 file has a noisy hanoi, so its ratios are
-    # marked †: a protocol-grade file has no noisy workload.)
+    # (The committed files predate the record of GCC's search-path
+    # variables removed, and the committed clang -O1 file has a noisy
+    # hanoi: every ratio is marked †, with its reasons.)
+    sup_ = r'<sup title="not protocol-grade: ([^"]*)"><a href="#runtime-files">†</a></sup></td>'
+    m4_ = re.search(r'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">1\.00×</a>' + sup_, row)
+    m5_ = re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}</a>'
+                    + sup_, row)
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_ + "†"
-          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
-          and re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}'
-                        r'</a><sup title="not protocol-grade: clang -O1: noisy hanoi \(spread [^"]*">'
-                        r'<a href="#runtime-files">†</a></sup></td>', row))
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×†" and cells[5] == cm_vs_clang_ + "†"
+          and m4_ and m5_
+          and "lean-cc -O1: compiler search-path environment not recorded as removed" in m4_.group(1)
+          and "gcc -O1: compiler search-path environment not recorded as removed" in m4_.group(1)
+          and "noisy" not in m4_.group(1)
+          and "clang -O1: noisy hanoi (spread " in m5_.group(1))
     rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
@@ -2672,7 +2684,9 @@ try:
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
-          and rows2["gcc runtime"][1] == "1.00×" and rows2["gcc size"][1] == "1.00×"
+          # (runtime ratios from the committed files are marked †: they
+          # predate the record of GCC's search-path variables removed)
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -5543,8 +5557,9 @@ try:
           "(protocol.unset_env)",
           'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_
           and 'RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]' in runpy_
-          and "unset_env=UNSET_ENV + RUN_UNSET_ENV," in runpy_
-          and re.search(r"def main\(\):\n    for v in UNSET_ENV \+ RUN_UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n",
+          and "unset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV," in runpy_
+          and re.search(r"def main\(\):\n    for v in UNSET_ENV \+ RUN_UNSET_ENV \+ SEARCH_UNSET_ENV:\n"
+                        r"        os\.environ\.pop\(v, None\)\n",
                         runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
@@ -7206,15 +7221,28 @@ def fp_top_(name_, **top_):
 
 def fp_rt_(name_, **rt_):
     """Configuration NAME_'s valid results file with only these fields of
-    its first workload's runtime changed (None: removed)."""
+    its first workload's runtime changed (None: removed; a function: of
+    the field's value)."""
     b_ = json.loads(fp_res_(name_, "g"))
     rt0_ = b_["workloads"][next(iter(b_["workloads"]))]["runtime"]
     for k_, v_ in rt_.items():
         if v_ is None:
             rt0_.pop(k_, None)
         else:
-            rt0_[k_] = v_
+            rt0_[k_] = v_(rt0_[k_]) if callable(v_) else v_
     return json.dumps(b_)
+
+
+def fp_size_(name_, **exe_):
+    """Configuration NAME_'s valid results file with only these executable
+    sizes of its first workload changed."""
+    b_ = json.loads(fp_res_(name_, "g"))
+    b_["workloads"][next(iter(b_["workloads"]))]["size"]["exe"].update(exe_)
+    return json.dumps(b_)
+
+
+# The committed lean-cc -O1 file's recorded failures (its refusals).
+FP_L1F_ = json.loads(fp_res_("lean-cc-O1", "g"))["failures"]
 
 
 def fp_wl_(name_, **wl_):
@@ -7244,17 +7272,17 @@ fp_bad_ = {
     "an extra flag": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", cflags=["-O1", "-march=native"])}),
     "extra link flags": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", ldflags=["-static"])}),
     "a runtime that is null": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime=None)}),
-    "a runtime median that is a string": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime={"median": "1"})}),
-    "samples that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", runtime={"median": 1.0,
-                                                                                               "samples": ["x"]})}),
-    "sizes that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_wl_("gcc-O1", size={"exe": {"text": "x"}})}),
+    "a runtime median that is a string": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", median="1")}),
+    "samples that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_rt_("gcc-O1", samples=lambda xs_: xs_[:-1] + ["x"])}),
+    "sizes that are not numbers": dict(fp_good_, **{"gcc-O1.json": fp_size_("gcc-O1", text="x")}),
     "sizes that are not a record": dict(fp_good_, **{"gcc-Os-size.json": fp_wl_("gcc-Os-size", size=[1])}),
     "a workload entry that is not a record": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", workloads=dict(json.loads(fp_res_("gcc-O1", "g"))["workloads"], fib=1))}),
     "no outcomes": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", workloads={}, failures={})}),
-    "a workload both measured and failed": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", failures={
-        next(iter(json.loads(fp_res_("gcc-O1", "g"))["workloads"])): "compile failed (1)"})}),
-    "a failure that is not text": dict(fp_good_, **{"lean-cc-O1.json": fp_top_("lean-cc-O1", failures={"fib": 1})}),
+    "a workload both measured and failed": dict(fp_good_, **{"lean-cc-O1.json": fp_top_("lean-cc-O1", failures=dict(
+        FP_L1F_, **{next(iter(json.loads(fp_res_("lean-cc-O1", "g"))["workloads"])): "compile failed (1)"}))}),
+    "a failure that is not text": dict(fp_good_, **{"lean-cc-O1.json": fp_top_("lean-cc-O1", failures=dict(
+        FP_L1F_, **{next(iter(FP_L1F_)): 1}))}),
     "a results file without a date": dict(fp_good_, **{"gcc-O1.json": fp_top_("gcc-O1", date=None)}),
     "a results file of another run": dict(fp_good_, **{"gcc-O1.json": fp_top_(
         "gcc-O1", source={"commit": FP_C_, "clean": True, "run": "https://github.com/o/r/actions/runs/9"})}),
