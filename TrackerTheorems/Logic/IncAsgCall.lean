@@ -79,40 +79,53 @@ theorem GC.N.touched {k : RExpr} (h : g.N X m k) : k.touched = [] := by
     | val => simp [RExpr.touched, touchedList]
 
 /-- The right operand: `g()` before the call, or its value `w`. -/
-inductive RF (X : Ctx) (g : GC) (w : Val) : RExpr → Prop
-  | call {m k} : g.N X m k → RF X g w k
-  | val : RF X g w (.val w [])
+inductive RF (X : Ctx) (g : GC) (w : Val) : Bool → RExpr → Prop
+  | call {m k} : g.N X m k → RF X g w false k
+  | val : RF X g w true (.val w [])
 
-variable {w : Val} {k : RExpr}
+variable {w : Val} {k : RExpr} {b : Bool}
 
-theorem RF.touched (h : RF X g w k) : k.touched = [] := by
+theorem RF.touched (h : RF X g w b k) : k.touched = [] := by
   cases h with
   | call hc => exact hc.touched
   | val => rfl
 
-theorem RF.reads (h : RF X g w k) : Reads k.touched := by rw [h.touched]; exact reads_nil
+theorem RF.reads (h : RF X g w b k) : Reads k.touched := by rw [h.touched]; exact reads_nil
 
-theorem RF.avoid {bx : BlockId} (h : RF X g w k) : TAvoid bx k := fun t ht => by
+theorem RF.avoid {bx : BlockId} (h : RF X g w b k) : TAvoid bx k := fun t ht => by
   rw [h.touched] at ht; cases ht
 
-theorem RF.nc (h : RF X g w k) : ¬ ExprConflict k := not_exprConflict_of_reads h.reads
+theorem RF.nc (h : RF X g w b k) : ¬ ExprConflict k := not_exprConflict_of_reads h.reads
 
-theorem RF.done (h : RF X g w k) (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .val w fp := by
+theorem RF.done (h : RF X g w b k) (hd : k.done.isSome) : ∃ fp, Reads fp ∧ k = .val w fp := by
   cases h with
   | call hc => simp [hc.done] at hd
   | val => exact ⟨[], reads_nil, rfl⟩
 
-theorem RF.not_pend (h : RF X g w k) {st : PendStore} {e : RExpr} : k ≠ .pend st e := by
+theorem RF.val_b (h : RF X g w b k) (hd : k.done.isSome) : b = true := by
+  cases h with
+  | call hc => simp [hc.done] at hd
+  | val => rfl
+
+/-- At `g()` ready, the call is still to be made. -/
+theorem RF.ready_b (h : RF X g w b g.ready) : b = false := by
+  cases b
+  · rfl
+  · generalize hk : g.ready = k at h
+    cases h
+    simp at hk
+
+theorem RF.not_pend (h : RF X g w b k) {st : PendStore} {e : RExpr} : k ≠ .pend st e := by
   cases h with
   | call hc => cases hc <;> simp
   | val => simp
 
-theorem RF.redexes {L : Linked} {a : Act} (h : RF ⟨L, a⟩ g w k) : Redexes L a M k := by
+theorem RF.redexes {L : Linked} {a : Act} (h : RF ⟨L, a⟩ g w b k) : Redexes L a M k := by
   cases h with
   | call hc => exact (hc.mem (M := M)).redexes
   | val => exact .val
 
-theorem RF.not_plugRet_hole {fp : Footprint} {y k' : RExpr} (h : RF X g w k) (hp : PlugRet k (.hole fp) y k') :
+theorem RF.not_plugRet_hole {fp : Footprint} {y k' : RExpr} (h : RF X g w b k) (hp : PlugRet k (.hole fp) y k') :
     False := by
   cases h with
   | call hc => exact hc.not_plugRet_hole hp
@@ -241,15 +254,15 @@ abbrev IAS.AC : Ast.Expr := .mk (.assign S.Lx g.E) S.ty S.cat S.loc
 
 /-- The forms of `*(O + I) = g()`, for the base memory `mb`: `IncAsg`'s
 (`AF`), the right operand one of `RF`. -/
-inductive CF (mb : Mem) : RExpr → Mem → Prop
-  | src : CF mb (.src (S.AC g)) mb
-  | node {kL kR M} : DF L a mb S kL M → RF ⟨L, a⟩ g S.w kR → CF mb (.op (.assign S.Lx g.E) S.ty [kL, kR]) M
-  | vp {kL kR} : LV L a mb S kL → RF ⟨L, a⟩ g S.w kR →
-      CF mb (.pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, kR])) mb
-  | done {fp} : CF mb (.val S.w fp) (setMem (S.mS L.target mb) S.bo S.off S.bs)
-  | pA {fp} : CF mb (.pend S.aP (.val S.w fp)) (S.mS L.target mb)
-  | pI {fp} : CF mb (.pend (S.iP L.target) (.val S.w fp)) (setMem mb S.bo S.off S.bs)
-  | pIA {fp} : CF mb (.pend (S.iP L.target) (.pend S.aP (.val S.w fp))) mb
+inductive CF (mb : Mem) : Bool → RExpr → Mem → Prop
+  | src : CF mb false (.src (S.AC g)) mb
+  | node {b kL kR M} : DF L a mb S kL M → RF ⟨L, a⟩ g S.w b kR → CF mb b (.op (.assign S.Lx g.E) S.ty [kL, kR]) M
+  | vp {b kL kR} : LV L a mb S kL → RF ⟨L, a⟩ g S.w b kR →
+      CF mb b (.pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, kR])) mb
+  | done {fp} : CF mb true (.val S.w fp) (setMem (S.mS L.target mb) S.bo S.off S.bs)
+  | pA {fp} : CF mb true (.pend S.aP (.val S.w fp)) (S.mS L.target mb)
+  | pI {fp} : CF mb true (.pend (S.iP L.target) (.val S.w fp)) (setMem mb S.bo S.off S.bs)
+  | pIA {fp} : CF mb true (.pend (S.iP L.target) (.pend S.aP (.val S.w fp))) mb
 end
 
 /-- The work left in `*(O + I) = g()`. -/
@@ -260,9 +273,9 @@ def cW (O lv Rc : Ast.Expr) : RExpr → Nat
   | _ => 0
 
 section
-variable {L : Linked} {a : Act} {mb : Mem} {S : IAS} {g : GC}
+variable {L : Linked} {a : Act} {mb : Mem} {S : IAS} {g : GC} {b : Bool}
 
-theorem CF.nc {k : RExpr} {M : Mem} (h : CF L a S g mb k M) : ¬ ExprConflict k := by
+theorem CF.nc {k : RExpr} {M : Mem} (h : CF L a S g mb b k M) : ¬ ExprConflict k := by
   cases h with
   | src => exact not_exprConflict_src
   | node hL hR =>
@@ -279,7 +292,7 @@ theorem CF.nc {k : RExpr} {M : Mem} (h : CF L a S g mb k M) : ¬ ExprConflict k 
 variable (hS : S.OK L a mb)
 include hS
 
-theorem CF.plug {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb k M) (hp : Plug k r₀ x k') :
+theorem CF.plug {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb b k M) (hp : Plug k r₀ x k') :
     InertOrCall L a M r₀ := by
   cases h with
   | src => obtain ⟨rfl, -⟩ := plug_src hp; exact .inl (inert_src (by intros; simp))
@@ -314,7 +327,7 @@ theorem CF.plug {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb k M) (hp : Pl
       | here => exact .inl (inert_pendA hS.slot)
       | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; exact .inl inert_val
 
-theorem CF.plugRet {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb k M) (hp : PlugRet k r₀ x k') :
+theorem CF.plugRet {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb b k M) (hp : PlugRet k r₀ x k') :
     InertOrCall L a M r₀ := by
   cases h with
   | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact .inl (inert_src (by intros; simp))
@@ -351,8 +364,8 @@ theorem CF.plugRet {k r₀ x k' : RExpr} {M : Mem} (h : CF L a S g mb k M) (hp :
 
 /-- **The steps of `*(O + I) = g()`** other than the call. -/
 theorem CF.step (hb : refBlock ⟨L, a⟩ g.r = some g.bf) {k r₀ x k' : RExpr} {M M' : Mem}
-    (h : CF L a S g mb k M) (hp : Plug k r₀ x k') (hi : Inert L a M r₀) (hred : Red ⟨L, a⟩ r₀ M x M') :
-    CF L a S g mb k' M' ∧ cW S.O S.lv g.E k' < cW S.O S.lv g.E k := by
+    (h : CF L a S g mb b k M) (hp : Plug k r₀ x k') (hi : Inert L a M r₀) (hred : Red ⟨L, a⟩ r₀ M x M') :
+    CF L a S g mb b k' M' ∧ cW S.O S.lv g.E k' < cW S.O S.lv g.E k := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
@@ -361,10 +374,11 @@ theorem CF.step (hb : refBlock ⟨L, a⟩ g.r = some g.bf) {k r₀ x k' : RExpr}
       simp [kidsOf] at hk'; subst hk'
       exact ⟨.node .src (.call (m := mb) .src), by simp [cW, dW, μ]⟩
     | vmUnfold hk' => simp [vmKids] at hk'
-  | @node kL kR _ hL hR =>
+  | @node _ kL kR _ hL hR =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
     · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
       · obtain ⟨f₁, rfl, hf₁, rfl⟩ := hL.done_q hdone.1
+        obtain rfl := hR.val_b hdone.2
         obtain ⟨f₂, hf₂, rfl⟩ := hR.done hdone.2
         rcases hS.red_asg (hS.slotM (.inr rfl)) rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
         · exact ⟨.done, by simp [cW]⟩
@@ -389,7 +403,7 @@ theorem CF.step (hb : refBlock ⟨L, a⟩ g.r = some g.bf) {k r₀ x k' : RExpr}
         obtain ⟨rfl, hc', hw⟩ := (hc.mem (M := M)).step hb rfl hp' hi hred
         exact ⟨.node hL (.call hc'), by simp [cW]; omega⟩
       | val => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
-  | @vp kL kR hL hR =>
+  | @vp _ kL kR hL hR =>
     cases hp with
     | here =>
       obtain ⟨rfl, rfl⟩ := hS.inc.red_pend hred
@@ -398,6 +412,7 @@ theorem CF.step (hb : refBlock ⟨L, a⟩ g.r = some g.bf) {k r₀ x k' : RExpr}
       rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
       · by_cases hdone : kL.done.isSome ∧ kR.done.isSome
         · obtain ⟨f₁, rfl, hf₁⟩ := hL.done_q hdone.1
+          obtain rfl := hR.val_b hdone.2
           obtain ⟨f₂, hf₂, rfl⟩ := hR.done hdone.2
           rcases hS.red_asg hS.slot rfl hred with ⟨fp, rfl, rfl⟩ | ⟨fp, rfl, rfl⟩
           · exact ⟨.pI, by simp [cW]⟩
@@ -447,16 +462,16 @@ theorem CF.step (hb : refBlock ⟨L, a⟩ g.r = some g.bf) {k r₀ x k' : RExpr}
 /-- **The call's position**: a ready call in a form is `g()`'s, the
 right operand, under `I`'s pending store or not. -/
 theorem CF.call_pos {k x e' : RExpr} {M : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
-    {ty : QualType} {kids : List RExpr} (h : CF L a S g mb k M) (hp : Plug k (.op (.call fn args fty gen) ty kids) x e')
+    {ty : QualType} {kids : List RExpr} (h : CF L a S g mb b k M) (hp : Plug k (.op (.call fn args fty gen) ty kids) x e')
     (hd : ∀ kd ∈ kids, kd.done.isSome) :
     RExpr.op (.call fn args fty gen) ty kids = g.ready ∧ ∃ kL,
       (DF L a mb S kL M ∧ k = .op (.assign S.Lx g.E) S.ty [kL, g.ready] ∧
         e' = .op (.assign S.Lx g.E) S.ty [kL, x]) ∨
       (LV L a mb S kL ∧ M = mb ∧ k = .pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, g.ready]) ∧
         e' = .pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, x])) := by
-  have hR : ∀ {kR k'}, RF ⟨L, a⟩ g S.w kR → Plug kR (.op (.call fn args fty gen) ty kids) x k' →
+  have hR : ∀ {b kR k'}, RF ⟨L, a⟩ g S.w b kR → Plug kR (.op (.call fn args fty gen) ty kids) x k' →
       RExpr.op (.call fn args fty gen) ty kids = g.ready ∧ kR = g.ready ∧ k' = x := by
-    intro kR k' hR hp'
+    intro b kR k' hR hp'
     cases hR with
     | call hc =>
       obtain ⟨rfl, kas, hav, rfl⟩ := (hc.mem (M := mb)).call_pos rfl hp' hd
@@ -491,13 +506,13 @@ theorem CF.call_pos {k x e' : RExpr} {M : Mem} {fn : Ast.Expr} {args : Array Ast
       | pend hp'' => cases (plug_val hp'').1
 
 /-- **A step of a form not done**: a step of a redex, or the call ready. -/
-theorem CF.progress {k : RExpr} {M : Mem} (h : CF L a S g mb k M) (hd : k.done = none) :
+theorem CF.progress {k : RExpr} {M : Mem} (h : CF L a S g mb b k M) (hd : k.done = none) :
     (∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false) ∨
       ∃ kL fp, k = .op (.assign S.Lx g.E) S.ty [.loc S.q fp, g.ready] ∧ DF L a mb S kL M := by
   obtain ⟨blk, hb, hok⟩ := cellAt_of_cellVal hS.inc.cell
   cases h with
   | src => exact .inl ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
-  | @node kL kR _ hL hR =>
+  | @node _ kL kR _ hL hR =>
     cases hdL : kL.done with
     | none =>
       obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := hL.exists hS hdL
@@ -577,34 +592,38 @@ end
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {S : IAS} {g : GC}
-  {I : Mem → Prop} {Rr : Mem → Mem → Prop} {G : Mem → Prop}
+  {I : Mem → Prop} {Rr : Mem → Mem → Prop} {G G₀ G₁ : Mem → Prop}
 
 /-- **`*(O + I) = g()` evaluates silently** to `g`'s value `w`, with
 `I`'s store made and `w`'s bytes written at `q`, over a base memory: from
-`m₀`, one of the base memories `G`, each meeting `IncAsg`'s premises
-(`IAS.OK`, the right operand `R` there standing for the call's value),
-sound before and after `I`'s store and meeting `g`'s precondition `I`
-there, `I`'s store changing it (`hne`), with `O` and `I`'s variable of the
-same values in all (`hag`); `g` (`hs`) returns `w` in a memory that is
-again a base memory, or `I`'s store over one, as the call was made
-before `I`'s store or after it (`hR₀`, `hR₁`). -/
+`m₀`, one of the base memories before the call (`G₀`), all among the
+base memories `G`, each meeting `IncAsg`'s premises (`IAS.OK`, the right
+operand `R` there standing for the call's value) and sound before and
+after `I`'s store, `I`'s store changing it (`hne`), with `O` and `I`'s
+variable of the same values in all (`hag`); before the call, `g`'s
+precondition `I` holds before and after `I`'s store (`hI`); `g` (`hs`)
+returns `w` in a memory that is again a base memory, one after the call
+(`G₁`), or `I`'s store over one, as the call was made before `I`'s store
+or after it (`hR₀`, `hR₁`); the value written over a base memory after
+the call. -/
 theorem exec_asgIncCall [E.PreTrue] {m₀ : Mem} {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec)
-    (hG : G m₀)
-    (hOK : ∀ mb, G mb → S.OK L a mb ∧ MemOK mb ∧ MemOK (S.mS L.target mb) ∧ I mb ∧ I (S.mS L.target mb))
+    (hG : G₀ m₀) (hG₀ : ∀ mb, G₀ mb → G mb) (hG₁ : ∀ mb, G₁ mb → G mb)
+    (hOK : ∀ mb, G mb → S.OK L a mb ∧ MemOK mb ∧ MemOK (S.mS L.target mb))
+    (hI : ∀ mb, G₀ mb → I mb ∧ I (S.mS L.target mb))
     (hne : ∀ mb, G mb → S.mS L.target mb ≠ mb)
     (hag : ∀ mb mb', G mb → G mb' →
       (∀ e₀, Sub e₀ S.O → ValsAgree ⟨L, a⟩ mb' mb e₀) ∧ ∀ e₀, Sub e₀ S.lv → ValsAgree ⟨L, a⟩ mb' mb e₀)
     (hb : refBlock ⟨L, a⟩ g.r = some g.bf) (hs : CalleeSpecR L E log a I Rr g.bf #[] g.fty [] S.w)
-    (hR₀ : ∀ mb M, G mb → Rr mb M → MemOK M → G M)
-    (hR₁ : ∀ mb M, G mb → Rr (S.mS L.target mb) M → MemOK M → ∃ mb', G mb' ∧ M = S.mS L.target mb') :
-    Exec L E log (fun st => ∃ mb fp, G mb ∧
+    (hR₀ : ∀ mb M, G₀ mb → Rr mb M → MemOK M → G₁ M)
+    (hR₁ : ∀ mb M, G₀ mb → Rr (S.mS L.target mb) M → MemOK M → ∃ mb', G₁ mb' ∧ M = S.mS L.target mb') :
+    Exec L E log (fun st => ∃ mb fp, G₁ mb ∧
         st = .expr (.val S.w fp) ec k a stk (setMem (S.mS L.target mb) S.bo S.off S.bs))
       (.expr (.src (S.AC g)) ec k a stk m₀) := by
-  have hmem : ∀ mb M, G mb → S.InM L.target mb M → MemOK M ∧ I M := by
+  have hmem : ∀ mb M, G₀ mb → S.InM L.target mb M → MemOK M ∧ I M := by
     rintro mb M hg (rfl | rfl)
-    · exact ⟨(hOK _ hg).2.1, (hOK _ hg).2.2.2.1⟩
-    · exact ⟨(hOK _ hg).2.2.1, (hOK _ hg).2.2.2.2⟩
-  have hmemK : ∀ {mb M : Mem} {r kL x e' : RExpr}, G mb → CF L a S g mb r M →
+    · exact ⟨(hOK _ (hG₀ _ hg)).2.1, (hI _ hg).1⟩
+    · exact ⟨(hOK _ (hG₀ _ hg)).2.2, (hI _ hg).2⟩
+  have hmemK : ∀ {mb M : Mem} {r kL x e' : RExpr}, G₀ mb → CF L a S g mb false r M →
       ((DF L a mb S kL M ∧ r = .op (.assign S.Lx g.E) S.ty [kL, g.ready] ∧
         e' = .op (.assign S.Lx g.E) S.ty [kL, x]) ∨
       (LV L a mb S kL ∧ M = mb ∧ r = .pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, g.ready]) ∧
@@ -613,37 +632,53 @@ theorem exec_asgIncCall [E.PreTrue] {m₀ : Mem} {ec : ExprCont} {k : Cont} {stk
     rcases hk with ⟨hL, -⟩ | ⟨-, rfl, -⟩
     · exact hmem mb M hg hL.inM
     · exact hmem _ _ hg (.inl rfl)
-  refine exec_calls (fun M r => ∃ mb, G mb ∧ CF L a S g mb r M) (cW S.O S.lv g.E) hc ?_ ?_ ?_ ?_ ?_ m₀ _
-    ⟨m₀, hG, .src⟩
-  · rintro M r ⟨mb, hg, h⟩ hd
+  -- The call made at a ready call: `b = false`, so the base memory is before the call.
+  have hready : ∀ {mb M : Mem} {b : Bool} {r kL : RExpr}, CF L a S g mb b r M →
+      (r = .op (.assign S.Lx g.E) S.ty [kL, g.ready] ∨
+        r = .pend (S.iP L.target) (.op (.assign S.Lx g.E) S.ty [kL, g.ready])) → b = false := by
+    intro mb M b r kL h hk
     cases h with
-    | done => exact .done ⟨mb, _, hg, rfl⟩
+    | node _ hR => simp only [RExpr.op.injEq, reduceCtorEq, or_false, List.cons.injEq] at hk; rw [hk.2.2.2.1] at hR; exact hR.ready_b
+    | vp _ hR => simp only [RExpr.pend.injEq, RExpr.op.injEq, reduceCtorEq, false_or, List.cons.injEq] at hk; rw [hk.2.2.2.2.1] at hR; exact hR.ready_b
+    | _ => simp at hk
+  refine exec_calls (fun M r => ∃ mb b, G mb ∧ CF L a S g mb b r M ∧ (b = false → G₀ mb) ∧ (b = true → G₁ mb))
+    (cW S.O S.lv g.E) hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨m₀, false, hG₀ _ hG, .src, fun _ => hG, fun h => nomatch h⟩
+  · rintro M r ⟨mb, b, hg, h, -, hb₁⟩ hd
+    cases h with
+    | done => exact .done ⟨mb, _, hb₁ rfl, rfl⟩
     | _ => simp [RExpr.done] at hd
-  · rintro M r ⟨mb, hg, h⟩ hd
+  · rintro M r ⟨mb, b, hg, h, hb₀, hb₁⟩ hd
     have hS := (hOK mb hg).1
     refine ⟨fun _ _ _ hp => h.plug hS hp, fun _ _ _ hp => h.plugRet hS hp, h.nc, ?_⟩
     intro fn args fty' gen' ty' kids y e' hp hkd _
     obtain ⟨he, kL, hk⟩ := h.call_pos hS hp hkd
-    have hM := hmemK hg h hk
+    have hbf : b = false := hready h (hk.imp (·.2.1) (·.2.2.1))
+    subst hbf
+    have hM := hmemK (hb₀ rfl) h hk
     rw [he] at hp
     obtain ⟨s, hs'⟩ := hs.step hM.1 hM.2 hp .nil
     exact ⟨none, s, hs'⟩
-  · rintro M r ⟨mb, hg, h⟩ hd
+  · rintro M r ⟨mb, b, hg, h, hb₀, hb₁⟩ hd
     have hS := (hOK mb hg).1
     rcases h.progress hS hd with ⟨r₀, x, k', M', hp, hred, hbi⟩ | ⟨kL, fp, rfl, hL⟩
     · exact step_of_red h.nc hbi hp hred
-    · have hM := hmem mb M hg hL.inM
+    · have hbf : b = false := hready (kL := .loc S.q fp) h (.inl rfl)
+      subst hbf
+      have hM := hmem mb M (hb₀ rfl) hL.inM
       obtain ⟨s, hs'⟩ := hs.step hM.1 hM.2 (Plug.kid (n := .assign S.Lx g.E) (ty := S.ty)
         (kids := [.loc S.q fp, g.ready]) (i := 1) (r' := .hole []) rfl .here) .nil
       exact ⟨s, .call h.nc hs' (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])⟩
-  · rintro M r ⟨mb, hg, h⟩ hd r₀ x r' m' hp hi hred
+  · rintro M r ⟨mb, b, hg, h, hb₀, hb₁⟩ hd r₀ x r' m' hp hi hred
     obtain ⟨h', hw⟩ := h.step (hOK mb hg).1 hb hp hi hred
-    exact ⟨⟨mb, hg, h'⟩, hw⟩
-  · rintro M r ⟨mb, hg, h⟩ hd l s hcs
+    exact ⟨⟨mb, b, hg, h', hb₀, hb₁⟩, hw⟩
+  · rintro M r ⟨mb, b, hg, h, hb₀, hb₁⟩ hd l s hcs
     have hS := (hOK mb hg).1
     obtain ⟨fn₀, args₀, fty₀, gen₀, ty₀, kids₀, y₀, e₀, hp₀, hkd₀, -⟩ := callStep_plug hcs
     obtain ⟨-, kL₀, hk₀⟩ := h.call_pos hS hp₀ hkd₀
-    have hM := hmemK hg h hk₀
+    have hbf : b = false := hready h (hk₀.imp (·.2.1) (·.2.2.1))
+    subst hbf
+    have hg₀ := hb₀ rfl
+    have hM := hmemK hg₀ h hk₀
     refine hs.exec0 hM.1 hM.2 (fun fn args fty' gen ty kids x e' hp hkd => ?_) (fun fn gen ty e' hp => ?_) hcs
     · obtain ⟨he, -⟩ := h.call_pos hS hp hkd
       exact ⟨_, _, _, he⟩
@@ -657,12 +692,12 @@ theorem exec_asgIncCall [E.PreTrue] {m₀ : Mem} {ec : ExprCont} {k : Cont} {stk
         cases he
         refine .done (.inr ⟨M', _, rfl, ?_, by simp [cW, μ, μl]⟩)
         rcases hL.inM with rfl | rfl
-        · have hg' := hR₀ _ _ hg hR hok'
-          obtain ⟨hO, hlv⟩ := hag _ _ hg hg'
-          exact ⟨M', hg', .node (hL.rebase0 hO hlv (hne _ hg) rfl) .val⟩
-        · obtain ⟨mb', hg', rfl⟩ := hR₁ _ _ hg hR hok'
-          obtain ⟨hO, -⟩ := hag _ _ hg hg'
-          exact ⟨mb', hg', .node (hL.rebase1 hO (hne _ hg) rfl) .val⟩
+        · have hg₁ := hR₀ _ _ hg₀ hR hok'
+          obtain ⟨hO, hlv⟩ := hag _ _ hg (hG₁ _ hg₁)
+          exact ⟨M', true, hG₁ _ hg₁, .node (hL.rebase0 hO hlv (hne _ hg) rfl) .val, (fun h => nomatch h), fun _ => hg₁⟩
+        · obtain ⟨mb', hg₁, rfl⟩ := hR₁ _ _ hg₀ hR hok'
+          obtain ⟨hO, -⟩ := hag _ _ hg (hG₁ _ hg₁)
+          exact ⟨mb', true, hG₁ _ hg₁, .node (hL.rebase1 hO (hne _ hg) rfl) .val, (fun h => nomatch h), fun _ => hg₁⟩
       · refine ⟨⟨_, .pend (.kid (i := 1) rfl .here)⟩, fun M' fp e'' hR hok' hpr => ?_⟩
         cases hpr with
         | pend hpr =>
@@ -671,9 +706,10 @@ theorem exec_asgIncCall [E.PreTrue] {m₀ : Mem} {ec : ExprCont} {k : Cont} {stk
           · exact (hL.not_plugRet_hole hpr₁).elim
           obtain ⟨he, rfl⟩ := plugRet_hole hpr₂
           cases he
-          have hg' := hR₀ _ _ hg hR hok'
-          obtain ⟨hO, -⟩ := hag _ _ hg hg'
-          exact .done (.inr ⟨M', _, rfl, ⟨M', hg', .vp (hL.rebase hO) .val⟩, by simp [cW, μ, μl]⟩)
+          have hg₁ := hR₀ _ _ hg₀ hR hok'
+          obtain ⟨hO, -⟩ := hag _ _ hg (hG₁ _ hg₁)
+          exact .done (.inr ⟨M', _, rfl, ⟨M', true, hG₁ _ hg₁, .vp (hL.rebase hO) .val, (fun h => nomatch h), fun _ => hg₁⟩,
+            by simp [cW, μ, μl]⟩)
 end
 
 end VerifiedCC.Logic
