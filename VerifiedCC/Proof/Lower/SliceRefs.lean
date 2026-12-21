@@ -346,9 +346,11 @@ def addrRefs : DataItem → List String
   | .addr s _ => [s]
   | _ => []
 
+/-- The symbols the initialiser of an object definition refers to: the
+addresses of its flattened form and the names of its typed form. -/
 def initRefs (g : GlobalVar) : List String :=
   if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.flatMap addrRefs
+    | some i => i.flat.toList.flatMap addrRefs ++ C.staticInitRefs i.typed
     | none => []
 
 theorem filterMap_addr : ∀ l : List DataItem, (l.filterMap fun
@@ -367,7 +369,7 @@ theorem usedSyms_eq (p : Program) :
   · simp only [h, if_false]
     cases g.init with
     | none => rfl
-    | some i => exact filterMap_addr _
+    | some i => exact congrArg (· ++ C.staticInitRefs i.typed) (filterMap_addr _)
 
 theorem function_rc (f : FunctionDecl) {fl : Bool} : RC (checkFunction f fl) (bodyRefs f) := by
   unfold checkFunction bodyRefs
@@ -378,6 +380,25 @@ theorem function_rc (f : FunctionDecl) {fl : Bool} : RC (checkFunction f fl) (bo
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _
 
+mutual
+/-- The slice's check of a typed static initialiser refers to its names. -/
+theorem staticInit_rc (loc : SrcPos) {fl : Bool} : ∀ i : StaticInit, RC (checkStaticInit loc i fl) (C.staticInitRefs i)
+  | .scalar e => by unfold checkStaticInit C.staticInitRefs; exact RC.skipR (expr_rc e)
+  | .array ⟨is⟩ => by
+    unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
+  | .struct ⟨is⟩ => by
+    unfold checkStaticInit C.staticInitRefs C.staticArrRefs; exact staticInits_rc loc is
+  | .union _ i => by unfold checkStaticInit C.staticInitRefs; exact staticInit_rc loc i
+  | .zero => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
+  | .string _ => by unfold checkStaticInit C.staticInitRefs; exact RC.nil _
+
+theorem staticInits_rc (loc : SrcPos) {fl : Bool} :
+    ∀ is : List StaticInit, RC (checkStaticInits loc is fl) (C.staticListRefs is)
+  | [] => by unfold checkStaticInits C.staticListRefs; exact RC.nil _
+  | i :: is => by
+    unfold checkStaticInits C.staticListRefs; exact RC.app (staticInit_rc loc i) (staticInits_rc loc is)
+end
+
 theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) = false) :
     RC (checkGlobal g fl) (initRefs g) := by
   have hd' : g.status ≠ .declaration := by intro h; rw [h] at hd; cases hd
@@ -386,10 +407,16 @@ theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) =
   cases g.init with
   | none => exact RC.nil _
   | some i =>
-    refine RC.skip (RC.skip ?_)
+    refine RC.skip ?_
+    dsimp only
     rw [← Array.foldl_toList]
-    have := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
-    simpa using this
+    have hf := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
+    simp only [List.nil_append] at hf
+    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed)))) hf) ?_
+    intro s hs
+    rcases List.mem_append.1 hs with hs | hs
+    · exact List.mem_append_right _ hs
+    · exact List.mem_append_left _ hs
 
 /-- The definitions' part of `Slice.checkAt fl`. -/
 def defsOf (fl : Bool) (p : Program) : Result :=

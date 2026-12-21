@@ -3612,8 +3612,10 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-no-bounds` | C/LinkAttrs | ResolveOK.noBounds: the units may refer to their sections' __start_/__stop_ bounds | C/SemTestsLinkAttrs `section_bounds_refused` | not measured |
 | `la-vis-def` | C/LinkAttrs | Linked.visOK: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
 | `la-inline-knr` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have a K&R body | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
-| `la-typed-refs` | C/LinkAttrs | ResolveOK.weakRefs: a strong reference kept only by a typed initialiser may stay undefined | C/SemTestsLinkAttrs `typed_ref_undef_refused` | not measured |
-| `la-typed-bounds` | C/LinkAttrs | Linked.boundsFree: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
+| `la-typed-refs` | C/LinkAttrs | retired (issue #922): `C.usedSyms` counts typed initialisers' references, so `liveTypedRefs P` adds nothing to `liveUsedSyms P` in `ResolveOK.weakRefs` and removing it is an equivalent mutant; `prog-used-typed` reverts the append itself | — | — |
+| `la-typed-bounds` | C/LinkAttrs | retired (issue #922): as `la-typed-refs`, for `Linked.boundsFree` | — | — |
+| `prog-used-typed` | C/Program | C.usedSyms: a name only a typed static initialiser keeps is not used (no block) | C/SemTestsR2 `typed_only_ref_block` | not measured |
+| `slice-prune-typed` | Frontend/Slice | Slice.globalRefs: the pruning removes a system object only a typed initialiser names | DriverTests `prune_keeps_typed_only` | not measured |
 | `la-vis-ext` | C/LinkAttrs | Linked.visOK: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_used_ok` | not measured |
 | `la-section-kinds` | C/LinkAttrs | ResolveOK.sectionKinds: one section of a unit may hold code and data | C/SemTestsLinkAttrs `section_conflict_refused` | not measured |
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
@@ -3632,7 +3634,7 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-null-items` | C/LinkAttrs | ResolveOK.nullItems: a null symbol may be in a static initialiser with a nonzero offset | C/SemTestsLinkAttrs `weak_null_offset_refused` | not measured |
 | `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
 | `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
-| `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
+| `la-typed-kept` | C/LinkAttrs | retired (issue #922): `C.usedSyms` counts typed initialisers' references, so the links `typed_kept_refused` and `typed_dropped_refused` refused now keep the reference's block (`typed_kept_resolves`, `typed_dropped_resolves`) and no known link breaks `ResolveOK.typedKept`; proving it redundant, and removing it, is a follow-up | — | — |
 | `la-gone-decls` | C/LinkAttrs | ResolveOK.goneDecls: the declarations of a symbol resolution removes may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
 | `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
 | `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |

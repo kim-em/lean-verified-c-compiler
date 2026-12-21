@@ -11186,21 +11186,20 @@ and nothing after: an external symbol a unit declares hidden and refers
 to must be defined by a unit (`Linked.WF.visDef`, so `openInit`, which
 takes `Linked.WF`, has no start state for a link that breaks it; a
 hidden declaration its unit does not refer to does not count), and
-resolution states the same (`ResolveOK.visDef`). The two read a unit's
-references differently: `WF.visDef` reads those the elaborated AST
-retains (`usedSyms`: the global references of function bodies, a call,
-a load or an address, and the addresses of flattened initialisers; an
-operand the frontend drops, as `_Generic`'s controlling expression,
-C17 6.5.1.1p3, is none of them), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
+resolution states the same (`ResolveOK.visDef`). `WF.visDef` reads the
+references the elaborated AST retains (`usedSyms`: the global
+references of function bodies, a call, a load or an address, the
+addresses of flattened initialisers, and the names of typed
+initialisers, #922; an operand the frontend drops, as `_Generic`'s
+controlling expression, C17 6.5.1.1p3, is none of them), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
 for an external definition somewhere in the program of an identifier
 with external linkage used in an expression, other than as part of the
 operand of a `sizeof` or `_Alignof` operator whose result is an integer
 constant), which GCC and the compiler emit no
-relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.visDef` also reads typed initialisers
-(`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
-flattened form is the byte 1) needs a definition for resolution and
-not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
-resolution. The driver refuses every initialiser of an integer,
+relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.visDef` reads typed initialisers too
+(`liveTypedRefs`, of the definitions GCC emits), so a hidden reference
+only there (`_Bool b = s;`, whose flattened form is the byte 1) needs a
+definition for both (`DriverTests.visibility_typed_only`). The driver refuses every initialiser of an integer,
 structure or union object that could convert a pointer to `_Bool` and
 so retain a typed-only reference (`Driver.BoolInit`), the only source
 of one among the forms the slice admits (a GNU builtin in a constant
@@ -12078,25 +12077,46 @@ too (`typedRefs`, `typed_ref_undef_refused`). This holds even for a GNU `gnu_inl
 GCC without an external definition (**model restriction**).
 
 A reference of a typed initialiser that resolves in the units must
-still resolve after resolution (`ResolveOK.typedKept`). A typed-only
-reference does not make its symbol a symbol of the link (`unitSyms`
-counts `usedSyms`), so resolution could take the symbol's block away:
-when every definition of it in the units is dropped for the
-environment's (`typed_dropped_refused`: a weak `a` overridden, and
-`_Bool b = a;`), or when a dropped weak body was the unit's only other
-reference to it (`typed_kept_refused`). A reference that still resolves
-is allowed. `int *p = &w;` for an overridden weak `w` is, since the
-flat relocation keeps `w` a symbol. So is `_Bool b = sq;` beside an
-inline-only `sq` whose external definition is in another unit, where
-calling the copy leaves `b`'s reference typed-only but `sq` keeps its
-block (`typed_kept_inline_resolves`). When the external definition is
-the environment's instead, and the unit calls `sq` directly, every
-choice is refused (`inlineExt`; **model restriction**, *Known
-imprecisions*).
-This restriction, and the rule, would go if `unitSyms` counted typed
-references, a change to a shared definition that is left open (the
-semantics without attributes has the same gap: `extern int a[2];
-_Bool b = a;` alone gives `a` no block).
+still resolve after resolution (`ResolveOK.typedKept`). Since #922 a
+typed initialiser's reference is a use (`usedSyms` counts it, so
+`unitSyms` does), and the symbol keeps its block: when every definition
+of it in the units is dropped for the environment's
+(`typed_dropped_resolves`: a weak `a` overridden, and `_Bool b = a;`),
+and when a dropped weak body was the unit's only other reference to it
+(`typed_kept_resolves`). So is `_Bool b = sq;` beside an inline-only
+`sq` whose external definition is in another unit, where calling the
+copy leaves `b`'s reference the unit's only one to `sq`
+(`typed_kept_inline_resolves`). When the external definition is the
+environment's instead, and the unit calls `sq` directly, every choice
+is refused (`inlineExt`; **model restriction**, *Known imprecisions*).
+No known link breaks `typedKept` now; proving it redundant, and
+removing it, is a follow-up.
+
+**Names only a typed initialiser keeps** (#922). A symbol named only in
+a typed static initialiser is a symbol of the link: `extern int a[2];
+int b; int *p = (int *)((char *)a + 1) ? &b : 0;` keeps the condition
+in the typed form, which names `a`, while the flattened form is the
+address of `b` alone (lean-c-frontend#367), and so does a structure's
+pointer member, `struct { int *p; } s = { (int *)((char *)a + 1) ? &b
+: 0 };`, and `_Bool f = a + 1;` (which `Driver.BoolInit` refuses).
+Before #922 such a name, declared and defined only by foreign code, had
+no block, the evaluation of the typed initialiser stopped at it
+(`Red.globalVar`) with no undefined behaviour, and `InitExprsOK` held:
+the semantics was more defined than C17 there (6.3.2.3p7 for the
+misaligned conversion, 6.9p5 when nothing defines `a`), with the
+flattened value the compiled image also holds. Now the name has a
+block, `InitExprsOK` evaluates the operations on it, and the program is
+undefined from startup, as C17 has it (`SemTestsR2.typed_only_misaligned_ub`;
+the aligned control `(int *)((char *)a + 4)` steps,
+`typed_only_aligned_steps`; `DriverTests.typed_only_refs_used`). The
+trade: the foreign interface must now define and place such a symbol
+(`Correctness.foreignSyms`, `Open.objsOf`; the object `lean-cc` emits
+has an undefined reference to it, which GCC's does not have), so the
+`foreignSyms` conjunct of the main theorems, which asks the foreign
+components for every symbol the units use and do not define, asks for
+one more definition and is slightly weaker, as its docstring says of
+asking for more. `Slice.prune` keeps a system header's definition that
+only a typed initialiser names (`Slice.globalRefs`).
 
 A unit declaring a function with the C name `main` `inline` or `_Noreturn`, whatever its linkage, has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
@@ -12280,7 +12300,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | an inline-only definition declared `_Noreturn`, or whose function (directly, through its alias target, or through another alias of that target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused` |
 | a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |
-| a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
+| a typed initialiser's reference that resolution stops resolving (none known since #922) | `typedKept` | `typed_dropped_resolves`, `typed_kept_resolves` (now resolved) |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
 Also outside the semantics: GCC's other symbol-related attributes, which
@@ -14998,12 +15018,11 @@ own; it does not check an unselected arm (`_Bool f = 1 ? 1 :
 (_Bool)(a + 100);`), which the driver's scan refuses, and an overflow
 of the index is its `const.overflow`, which the driver refuses first
 (`driver.overflow`). A kept operand is
-checked only where its symbols have blocks: `C.usedSyms` counts the
-flattened addresses, not the typed initialisers, so with `extern int
-a[2];` defined only by foreign code and named nowhere else the typed
-form keeps `a + 100`, but its evaluation stops at `a`
-(`Red.globalVar`) and `InitExprsOK` holds (TODO: count the typed
-initialisers' references; tests/run.sh's `ri-922` is that case, which the driver's scan refuses). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do for an operation the fold erased, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
+checked where its symbols have blocks, and since #922 every name of a
+typed initialiser has one (`C.usedSyms` counts the typed initialisers'
+references, *Names only a typed initialiser keeps*), so with `extern
+int a[2];` defined only by foreign code `InitExprsOK` evaluates the
+kept `a + 100` on `a`'s block. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do for an operation the fold erased, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`

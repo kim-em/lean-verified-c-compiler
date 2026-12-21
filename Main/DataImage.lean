@@ -600,7 +600,7 @@ theorem used_of_addr {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toL
   unfold C.usedSyms
   refine List.mem_append_right _ (List.mem_flatMap.2 ⟨g, hg, ?_⟩)
   simp only [hst, ite_false, hini]
-  exact List.mem_filterMap.2 ⟨_, hm, rfl⟩
+  exact List.mem_append_left _ (List.mem_filterMap.2 ⟨_, hm, rfl⟩)
 
 end
 

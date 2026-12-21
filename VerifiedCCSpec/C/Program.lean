@@ -214,16 +214,21 @@ def staticListRefs : List StaticInit → List String
 end
 
 /-- The global symbols the definitions of `P` refer to: in the bodies of
-its function definitions, and as addresses in the initialisers of its
-object definitions. -/
+its function definitions, and in the initialisers of its object
+definitions, as addresses of the flattened form and as the names of the
+typed form (`staticInitRefs`). A name only the typed form keeps, as `a`
+in `int *p = (int *)((char *)a + 1) ? &b : 0;`, whose flattened form is
+the address of `b`, is used (C17 6.9p5: used in an expression), so it
+has a block and `InitExprsOK` evaluates the initialiser's operations on
+it (issue #922). -/
 def usedSyms (P : Program) : List String :=
   P.functions.toList.flatMap (fun f => match f.body with
     | some b => stmtRefs b.body
     | none => []) ++
   P.globals.toList.flatMap (fun g => if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.filterMap fun
+    | some i => i.flat.toList.filterMap (fun
       | .addr s _ => some s
-      | _ => none
+      | _ => none) ++ staticInitRefs i.typed
     | none => [])
 
 /-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
