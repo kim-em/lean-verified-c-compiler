@@ -1113,7 +1113,7 @@ done
 # And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
 rm -f "$shd/fa-apply-pie"
 if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
-   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | grep -q "Type: *DYN" && "$shd/fa-apply-pie"; then
+   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
