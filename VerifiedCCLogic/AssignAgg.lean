@@ -593,4 +593,189 @@ theorem AsgAgg.inertA_node (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al b
 
 end
 
+/-! ### The evaluation -/
+
+/-- The forms of the evaluation of `lhs = src` (the right operand the
+lvalue conversion of `src`): the source, the node with its operands
+partly evaluated in any interleaving (`PE`, `AggR`), and its value, the
+bytes copied, with the memory holding them at the destination. -/
+inductive AGS (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (cst fe : Bool) (ty : QualType) (rc : ValueCat)
+    (rl : SrcPos) (ty' : QualType) (cat : ValueCat) (loc : SrcPos) (b off b' off' n : Nat) (bs : List AByte) :
+    RExpr → Mem → Prop
+  | src : AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs
+      (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) m
+  | node {kl kr} : PE X m lhs kl → AggR X m src cst fe ty rc rl b' off' n bs kr →
+      AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs
+        (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) m
+  | done {fp} : AGS X m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs (.val (.agg bs) fp) (setMem m b off bs)
+
+/-- The work left in the evaluation. -/
+def agsW (lhs src : Ast.Expr) : RExpr → Nat
+  | .src _ => ew lhs + ew src + 4
+  | r => W r
+
+section
+variable {L : Linked} {a : Act} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
+  {cst fe : Bool} {ty ty' : QualType} {rc cat : ValueCat} {rl loc : SrcPos}
+
+theorem not_exprConflict_AGSnode {kl kr : RExpr} (hl : PE ⟨L, a⟩ m lhs kl)
+    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {rhs : Ast.Expr} :
+    ¬ ExprConflict (.op (.assign lhs rhs) ty' [kl, kr]) :=
+  not_exprConflict_two hl.not_exprConflict hr.not_exprConflict
+    (not_kidsConflict_pair (conflict_reads hl.reads hr.reads) (conflict_reads hr.reads hl.reads))
+
+theorem AggR.inertA_plug (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kr : RExpr}
+    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : Plug kr r₀ x r') :
+    InertA L a m r₀ := by
+  cases hr with
+  | src => obtain ⟨rfl, -⟩ := plug_src hp; exact (inert_src (by intros; simp)).toA
+  | node hk =>
+    rcases plug_single hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩
+    · exact ha.inertA_conv hk
+    · obtain ⟨_, he₀, -⟩ := plug_PE hp' hk; exact he₀.inert.toA
+  | val => obtain ⟨rfl, -⟩ := plug_val hp; exact inert_val.toA
+
+theorem AggR.inertA_plugRet (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs) {kr : RExpr}
+    (hr : AggR ⟨L, a⟩ m src cst fe ty rc rl b' off' n bs kr) {r₀ x r' : RExpr} (hp : PlugRet kr r₀ x r') :
+    InertA L a m r₀ := by
+  cases hr with
+  | src => obtain ⟨rfl, -⟩ := plugRet_src hp; exact (inert_src (by intros; simp)).toA
+  | node hk =>
+    rcases plugRet_single hp with rfl | ⟨_, hp'⟩
+    · exact ha.inertA_conv hk
+    · obtain ⟨_, he₀⟩ := plugRet_PE hp' hk; exact he₀.inert.toA
+  | val => obtain ⟨rfl, -⟩ := plugRet_val hp; exact inert_val.toA
+
+/-- **The steps of the evaluation.** -/
+theorem step_AGS {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
+    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m')
+    (hd : r.done = none) {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) {l : Option Event}
+    {st : State} (hs : Step L E log (.expr r ec k a stk m') l st) :
+    l = none ∧ ∃ r' m'', st = .expr r' ec k a stk m'' ∧
+      AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r' m'' ∧ agsW lhs src r' < agsW lhs src r := by
+  cases h with
+  | src =>
+    have hin : InertA L a m (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) :=
+      (inert_src (by intros; simp)).toA
+    obtain ⟨rfl, r₀, x, r', m'', hp, hred, rfl⟩ := step_inertA
+      (fun r₀ x r' hp => by obtain ⟨rfl, -⟩ := plug_src hp; exact hin)
+      (fun r₀ x r' hp => by obtain ⟨rfl, -⟩ := plugRet_src hp; exact hin)
+      not_exprConflict_src hd hc hs
+    obtain ⟨rfl, rfl⟩ := plug_src hp
+    refine ⟨rfl, _, _, rfl, ?_⟩
+    cases hred with
+    | unfold hk =>
+      simp [kidsOf] at hk; subst hk
+      exact ⟨.node (.src (good_of_locVal ha.loc)) .src, by simp [agsW, W, Wl, ew]; omega⟩
+    | vmUnfold hk => simp [vmKids] at hk
+  | @node kl kr hl hr =>
+    have hpos : ∀ r₀ x r', Plug (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) r₀ x r' →
+        InertA L a m r₀ := by
+      intro r₀ x r' hp
+      rcases plug_pair hp with ⟨rfl, -⟩ | ⟨_, hp', -⟩ | ⟨_, hp', -⟩
+      · exact ha.inertA_node hl hr
+      · obtain ⟨_, he₀, -⟩ := plug_PE hp' hl; exact he₀.inert.toA
+      · exact hr.inertA_plug ha hp'
+    have hposr : ∀ r₀ x r', PlugRet (.op (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' [kl, kr]) r₀ x r' →
+        InertA L a m r₀ := by
+      intro r₀ x r' hp
+      rcases plugRet_pair hp with rfl | ⟨_, hp'⟩ | ⟨_, hp'⟩
+      · exact ha.inertA_node hl hr
+      · obtain ⟨_, he₀⟩ := plugRet_PE hp' hl; exact he₀.inert.toA
+      · exact hr.inertA_plugRet ha hp'
+    obtain ⟨rfl, r₀, x, r', m'', hp, hred, rfl⟩ := step_inertA hpos hposr (not_exprConflict_AGSnode hl hr) hd hc hs
+    refine ⟨rfl, _, _, rfl, ?_⟩
+    rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kl', hp', rfl⟩ | ⟨kr', hp', rfl⟩
+    · obtain ⟨fp, rfl, rfl⟩ := ha.red_node hl hr hred
+      exact ⟨.done, by simp [agsW, W]⟩
+    · obtain ⟨e₀, he₀, back⟩ := plug_PE hp' hl
+      obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+      have := plug_W hp' hw
+      exact ⟨.node (back hx) hr, by simp [agsW, W, Wl]; omega⟩
+    · cases hr with
+      | src =>
+        obtain ⟨rfl, rfl⟩ := plug_src hp'
+        cases hred with
+        | unfold hk =>
+          simp [kidsOf] at hk; subst hk
+          exact ⟨.node hl (.node (.src (good_of_locVal ha.srcLoc))), by simp [agsW, W, Wl, ew]⟩
+        | vmUnfold hk => simp [vmKids] at hk
+      | node hk =>
+        rcases plug_single hp' with ⟨rfl, rfl⟩ | ⟨ks', hp'', rfl⟩
+        · obtain ⟨fp, hf, rfl, rfl⟩ := ha.red_conv hk hred
+          exact ⟨.node hl (.val hf), by simp [agsW, W, Wl]⟩
+        · obtain ⟨e₀, he₀, back⟩ := plug_PE hp'' hk
+          obtain ⟨rfl, hx, hw⟩ := red_PE he₀ hred
+          have := plug_W hp'' hw
+          exact ⟨.node hl (.node (back hx)), by simp [agsW, W, Wl]; omega⟩
+      | val => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
+  | done => simp [RExpr.done] at hd
+
+theorem step_AGS_exists {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
+    {r : RExpr} {m' : Mem} (h : AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m')
+    (hd : r.done = none) {ec : ExprCont} {k : Cont} {stk : List Frame} :
+    ∃ st, Step L E log (.expr r ec k a stk m') none st := by
+  cases h with
+  | src => exact step_of_red not_exprConflict_src rfl .here (.unfold rfl)
+  | @node kl kr hl hr =>
+    have hnc := not_exprConflict_AGSnode (ty' := ty') (rhs := .mk (.conv .lvalue src cst fe) ty rc rl) hl hr
+    cases hdl : kl.done with
+    | none =>
+      obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hl hdl
+      exact step_of_red hnc he₀.not_builtin (.kid (i := 0) rfl hp) hred
+    | some _ =>
+      obtain ⟨f₁, hf₁, rfl⟩ := ha.lhs_done hl (by simp [hdl])
+      cases hr with
+      | src => exact step_of_red hnc rfl (.kid (i := 1) rfl .here) (.unfold rfl)
+      | @node ks hk =>
+        cases hdk : ks.done with
+        | none =>
+          obtain ⟨r₀, x, r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red hk hdk
+          exact step_of_red hnc he₀.not_builtin (.kid (i := 1) rfl (.kid (i := 0) rfl hp)) hred
+        | some _ =>
+          obtain ⟨fp, hf, rfl⟩ := ha.src_done hk (by simp [hdk])
+          obtain ⟨r', m'', hred⟩ := ha.red_conv_exists (cst := cst) (fe := fe) (ty := ty) hf ha.read
+          exact step_of_red hnc rfl (.kid (i := 1) rfl .here) hred
+      | val hf =>
+        obtain ⟨r', m'', hred⟩ := ha.red_node_exists (rhs := .mk (.conv .lvalue src cst fe) ty rc rl) (ty' := ty')
+          hf₁ hf ha.slot
+        exact step_of_red hnc rfl .here hred
+  | done => simp [RExpr.done] at hd
+
+/-- **A structure assignment `lhs = src` evaluates silently to the bytes
+`bs` copied**, in the memory with them written at the destination
+(`setMem m b off bs`, C17 6.5.16.1p2). -/
+theorem exec_assignAgg {E : EnvSpec} {log : List Event} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
+    {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
+    Exec L E log (fun st => ∃ fp, st = .expr (.val (.agg bs) fp) ec k a stk (setMem m b off bs))
+      (.expr (.src (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) ec k a stk m) := by
+  suffices key : ∀ r m', AGS ⟨L, a⟩ m lhs src cst fe ty rc rl ty' cat loc b off b' off' n bs r m' →
+      Exec L E log (fun st => ∃ fp, st = .expr (.val (.agg bs) fp) ec k a stk (setMem m b off bs))
+        (.expr r ec k a stk m') from key _ _ .src
+  intro r
+  induction hw : agsW lhs src r using Nat.strongRecOn generalizing r with
+  | ind w ih =>
+    intro m' h
+    cases hd : r.done with
+    | some _ =>
+      cases h with
+      | done => exact .done ⟨_, rfl⟩
+      | _ => simp [RExpr.done] at hd
+    | none =>
+      refine .step (step_AGS_exists ha h hd) (fun l st hs => (step_AGS ha h hd hc hs).1) ?_
+      intro st hs
+      obtain ⟨-, r', m'', rfl, h', hw'⟩ := step_AGS ha h hd hc hs
+      exact ih _ (hw ▸ hw') r' rfl m'' h'
+
+variable {E : EnvSpec} {log : List Event} {Q : State → Prop}
+
+/-- **A structure assignment statement** `lhs = src;` (`t = heap[i];`,
+`heap[c] = t;`). -/
+theorem exec_assignAggStmt {k : Cont} {stk : List Frame} (ha : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al bs)
+    (h : Exec L E log Q (.stmt .null k a stk (setMem m b off bs))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.conv .lvalue src cst fe) ty rc rl)) ty' cat loc)) k a stk m) :=
+  only_exprS.exec <| (exec_assignAgg ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
+
+end
+
 end VerifiedCC.Logic
