@@ -15,7 +15,8 @@ agreement of every unit's declaration. Fixtures:
 * the glibc library checked against its header unit, and its
   `struct _IO_FILE` (an index of glibc's table) rebased into a unit in
   which it is entry 0, incomplete;
-* refusals: a used type that no unit has, a home where a by-value
+* refusals: a unit's own definition of a library symbol (function or
+  object), a used type that no unit has, a home where a by-value
   structure is incomplete, a disagreeing declaration in
   either link order, libraries that are not disjoint, an entry whose type
   is not the header's, and an entry that sets `Contract.type`;
@@ -135,6 +136,21 @@ example : libV.check = true := by decide
 example : installed [libV] (link [prog #[compInc "S"] #[decl "fv" (valFun 0)]]) "fv" = none := by decide
 example : installed [libV] (link [prog #[compInc "S"] #[decl "fv" (valFun 0)], prog #[compInt "S"] #[decl "fv" (valFun 0)]])
     "fv" = some (some (1, valFun 0)) := by decide
+
+-- A unit that defines a library symbol with external linkage (C17 7.1.3p2) is refused,
+-- whether or not its type agrees.
+def body0 : FunctionBody := { params := #[], locals := #[], knr := false, body := .block #[] #[] }
+def defn (name : String) (t : FunType) : FunctionDecl := { decl name t with definition := .external, body := some body0 }
+example : installed [libA] (link [prog #[compInt "S"] #[defn "fa" (ptrFun 0)]]) "fa" = none := by decide
+example : installed [libA] (link [unitU, prog #[compInt "S"] #[defn "fa" (ptrFun 0)]]) "fa" = none := by decide
+example : installed [Glibc.lib] (link [prog #[] #[defn "putchar" putcharTy]]) "putchar" = none := by decide
+-- An object of that name, defined, is refused too; declared only, it installs nothing (no call designates an object).
+def objG (name : String) (defined : Bool) : GlobalVar :=
+  { name := name, symbol := name, type := intT, linkage := .external,
+    status := if defined then .definition else .declaration, threadLocal := false, align := 4,
+    readOnly := false, loc := pos }
+example : installed [Glibc.lib] (link [{ prog #[] #[] with globals := #[objG "putchar" true] }]) "putchar" = none := by decide
+example : installed [Glibc.lib] (link [{ prog #[] #[] with globals := #[objG "putchar" false] }]) "putchar" = some none := by decide
 
 /-! ### Entries no unit declares are not installed -/
 

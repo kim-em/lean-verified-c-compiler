@@ -69,6 +69,19 @@ type no unit has, is #1123; until it lands, such a program is refused.
 An entry whose function no unit declares is not installed (its symbol
 gets `Contract.any`): no call can reach it.
 
+**A unit that defines a library symbol.** If a unit defines, with
+external linkage, a function or an object whose name is an entry's
+symbol (a program with its own `strlen` or `putchar`), the build fails.
+The library's entries are the standard library's functions, whose names
+are reserved for use as identifiers with external linkage (C17
+7.1.3p1), and defining one is undefined (7.1.3p2), which the semantics
+does not otherwise detect: its calls of the symbol would resolve to the
+unit's definition (`Linked.resolve`, not `CallStep.external`), and no
+contract would be consulted. Refusing is the stricter choice and keeps
+the environment from claiming a library function the program replaced
+(with glibc linked statically, the link has two definitions; dynamically,
+the unit's interposes on the library's).
+
 **Unions.** A union's members correspond in any order
 (`MembersCorrespond`); the check tries every assignment (`matchUnion`),
 which is exact.
@@ -405,11 +418,15 @@ theorem Library.declsAgree_sound {lib : Library} {L : Linked} {e : Entry} (ha : 
 
 /-! ### Building an environment's contracts -/
 
-/-- The installed contract of each entry of `lib` whose function a unit
-declares (module documentation), or `none` if such an entry has no home
-or a declaration disagrees. -/
+/-- The installed contract of each entry of `lib` whose symbol a unit
+declares (module documentation), or `none` if such an entry has no home,
+a declaration disagrees, or a unit defines the symbol (as a function or
+an object). An object that a unit only declares (`extern int strlen;`)
+does not make the entry installed: no call can designate an object. -/
 def Library.installFor (lib : Library) (L : Linked) : Option (List (String × Contract)) :=
-  (lib.entries.filter fun e => !(L.funDecls ⟨none, e.sym⟩).isEmpty).mapM fun e => do
+  (lib.entries.filter fun e => !(L.funDecls ⟨none, e.sym⟩).isEmpty || !(L.objDefs ⟨none, e.sym⟩).isEmpty).mapM fun e => do
+    -- A unit's own external definition of a library symbol (C17 7.1.3p2).
+    if !(L.funDefs ⟨none, e.sym⟩).isEmpty || !(L.objDefs ⟨none, e.sym⟩).isEmpty then none else
     let (h, t) ← lib.rebase L e
     if lib.declsAgree L e then some (e.sym, e.install h t) else none
 
