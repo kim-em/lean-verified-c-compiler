@@ -26,10 +26,10 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Main Ver
   LeanCFrontend.Ast TrackerTheorems.Run TrackerTheorems.Common
 
 /-- `output` as a string, the form `Top.Facts` takes. -/
-def outputS : String := "desserts stressed level reward\n"
+def outputS : String := String.ofList output
 
 /-- `outputS`'s characters are `output`'s. -/
-theorem outputS_toList : outputS.toList = output := by decide
+theorem outputS_toList : outputS.toList = output := String.toList_ofList
 
 /-- **The program's facts**, from which its full descriptions follow
 (`Top.Facts`). -/
