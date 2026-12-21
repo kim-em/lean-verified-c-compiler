@@ -15,9 +15,9 @@ field's type, by definition), over source units (ASTs) and foreign
 components:
 
 * **`providersApart`**: one foreign `.data` piece labels `x` at `a` and
-  `y` at `a + 4`. Against `extern int x; extern int y;` (two four-byte
+  `y` at `a + 4`. Against `EXT int x; EXT int y;` (two four-byte
   needs) the extents are apart (`apart_two_ints`); against
-  `extern int x[2]; extern int y;` (an eight-byte need at `a`) they
+  `EXT int x[2]; EXT int y;` (an eight-byte need at `a`) they
   overlap, and the field refuses the foreign components
   (`apart_eight_refused`, so `not_foreignFor_eight`);
 * **`commonValid`**: a foreign common request that is weak, of size
@@ -34,6 +34,9 @@ components:
 The inherited-size case (an unsized input definition fits no storage
 need; an explicitly sized one does) is `ProviderFitTests.unsized` and
 `ProviderFitTests.sized`.
+
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
 -/
 
 namespace VerifiedCC.Main.ForeignForTests
@@ -84,11 +87,11 @@ def reader (name v : String) : FunctionDecl := fnOf name (retScalar v)
 /-- `int name(void) { return v[0]; }`: a function that reads the array `v`. -/
 def readerElem (name v : String) : FunctionDecl := fnOf name (retElem0 v)
 
-/-- `extern int x; extern int y;`, both read. -/
+/-- `EXT int x; EXT int y;`, both read. -/
 def uInts : List (Compile.Opts × Ast.Program) :=
   [(o, unitOf #[gv "x" .external .declaration, gv "y" .external .declaration] #[reader "g" "x", reader "h" "y"])]
 
-/-- `extern int x[2]; extern int y;`, both read. -/
+/-- `EXT int x[2]; EXT int y;`, both read. -/
 def uEight : List (Compile.Opts × Ast.Program) :=
   [(o, unitOf #[{ gv "x" .external .declaration with type := fxArr intTy 2 }, gv "y" .external .declaration]
     #[readerElem "g" "x", reader "h" "y"])]
@@ -207,7 +210,7 @@ def DefsApartOf (units : List (Compile.Opts × Ast.Program)) (foreign : List Lin
 example {units foreign commons envRet prof} (h : ForeignFor units foreign commons envRet prof) :
     DefsApartOf units foreign := h.defsApart
 
-/-- `extern int x;`, read, in unit `u1`. -/
+/-- `EXT int x;`, read, in unit `u1`. -/
 def uX : List (Compile.Opts × Ast.Program) := [(o, unitOf #[gv "x" .external .declaration] #[reader "g" "x"])]
 
 theorem reserved_tag : Reserved uX "u1.slot" :=

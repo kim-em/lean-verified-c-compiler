@@ -18,7 +18,7 @@ units and foreign components, the intake still refusing commons (the
 checked C replays are PR 4's):
 
 * **the retained entity with no direct use**: unit A defines the common
-  `x` and never names it, declares `extern int *p;` and reads `*p`;
+  `x` and never names it, declares `EXT int *p;` and reads `*p`;
   foreign code has `int x = 7;` (and `int *p = &x;`). The foreign
   regular `x` overrides A's common (`retained_overridden`), and `x`
   survives as a symbol of `srcAt` (`retained_syms`) and as an object of
@@ -69,6 +69,9 @@ checked C replays are PR 4's):
   control passes (`default_srcAt_wf`). `wfCheck` is sound
   (`Driver.CLinkCheck.wfCheck_sound`), so `default_srcAt_WF` is the
   statements' premise itself.
+
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
 -/
 
 namespace VerifiedCC.Main.SrcAtTests
@@ -101,10 +104,10 @@ def gBody : FunctionBody := { mainRet0 with body := .ret (some retE) }
 /-- `int g(void) { return *p; }` -/
 def readP : FunctionDecl := { fd "g" .external .external (some gBody) with type := mainTy }
 
-/-- `extern int *p;` -/
+/-- `EXT int *p;` -/
 def gpDecl : GlobalVar := { gv "p" .external .declaration with type := ptrTy, align := 8 }
 
-/-- Unit A: the common `int x;`, never named, and `extern int *p;`, read through. -/
+/-- Unit A: the common `int x;`, never named, and `EXT int *p;`, read through. -/
 def uR : List (Compile.Opts × Ast.Program) := [(o "u1", unitOf #[gx, gpDecl] #[readP])]
 
 /-- Foreign `int x = 7;` and `int *p = &x;`, in `.data` pieces at
@@ -799,7 +802,7 @@ def loadXV : Ast.Expr := .mk (.conv .lvalue xV false false []) intTy .rvalue def
 def readX : FunctionDecl :=
   { fd "h" .external .external (some { mainRet0 with body := .ret (some loadXV) }) with type := mainTy }
 
-/-- Unit A: `int x;` (common); unit B: `extern int x;` with the
+/-- Unit A: `int x;` (common); unit B: `EXT int x;` with the
 visibility `vis`, read by `h`. -/
 def uH (vis : Option Visibility) : List (Compile.Opts × Ast.Program) :=
   [(o "u1", unitOf #[gx] #[]),

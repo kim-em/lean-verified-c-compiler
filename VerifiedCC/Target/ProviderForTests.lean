@@ -15,12 +15,12 @@ source units (ASTs) and foreign components:
 * **the exact winning row of a component**: one foreign component
   defines `y` twice, a weak row then a strong row. The strong row wins
   (`InputDefId` with `nth = 1`, `res_strong_row`, `winner_strong_row`),
-  so against `extern int y;` (a four-byte need, `need_y`) a weak
+  so against `EXT int y;` (a four-byte need, `need_y`) a weak
   four-byte row before a strong two-byte one does not fit
   (`fit_strong_short`), and the swapped sizes do (`fit_strong_ok`).
   Choosing the first row of the component by name would accept the
   first case and refuse the second;
-* **the common-storage branch**: against `extern int a[2];` (an
+* **the common-storage branch**: against `EXT int a[2];` (an
   eight-byte, four-aligned need, `need_a`), foreign-only common requests
   merged to too few bytes (`common_short`) or too small an alignment
   (`common_underaligned`) do not fit; a declared function does not fit
@@ -34,6 +34,9 @@ source units (ASTs) and foreign components:
   only in `commonPieces` realises nothing (`common_not_in_link`), nor
   does an allocation whose suffix is only there (`common_suffix_not_in_link`,
   with the accepting control `common_both_in_link`).
+
+`EXT` in these comments stands for the C storage-class keyword for external
+linkage, which may not be spelt in Lean source.
 -/
 
 namespace VerifiedCC.Main.ProviderForTests
@@ -48,7 +51,7 @@ def o : Compile.Opts :=
 
 /-! ## The exact winning row -/
 
-/-- `extern int y;` -/
+/-- `EXT int y;` -/
 def uY : List (Compile.Opts × Ast.Program) := [(o, unitOf #[gv "y" .external .declaration] #[])]
 
 /-- A foreign component defining `y` by a weak row of size `a`, then a
@@ -100,7 +103,7 @@ theorem fit_strong_ok : ProviderFor uY [fY 2 4] "y" := by
 
 /-! ## The common-storage branch -/
 
-/-- `extern int a[2];` -/
+/-- `EXT int a[2];` -/
 def uA : List (Compile.Opts × Ast.Program) :=
   [(o, unitOf #[{ gv "a" .external .declaration with type := fxArr intTy 2 }] #[])]
 
