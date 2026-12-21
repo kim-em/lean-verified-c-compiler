@@ -12,7 +12,11 @@
 #               repo_source)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
-#               (scripts/tracker/theorem-ast.py writes it)
+#               (scripts/tracker/theorem-ast.py writes it), or a list of
+#               them, the program's units in link order; a fetched
+#               record's units are generated into the git-ignored
+#               TrackerTheorems/Generated/, and TrackerTheorems/Generated.toml
+#               records them (scripts/tracker/theoremunits.py)
 #   file        the Lean file with the theorem statements
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code
@@ -26,6 +30,14 @@
 #               statement, in order; omitted until they are proved (the page
 #               says no proof is named yet). tests/run.sh's theorems area
 #               checks each (scripts/tracker/theorem-proofs.py)
+#   world       optional: the module defining `NAMESPACE.world`, the
+#               statements' world; without it, the world is `{}`
+#   libc        optional: the library functions the world installs
+#               (theoremrows.py's LIBFNS; default and, without `world`,
+#               only ["putchar"]), compared with the world's `libc`
+#   math, fact  the module of the featured fact, and its theorem's name in
+#               `namespace`, which both proofs use (required with
+#               `proofs`; docs/design/TRACKER-THEOREMS.md section 10.1)
 #
 # The page's Theorem column shows the summary, linked to the C
 # statement's lines of `file` at the revision published (when the

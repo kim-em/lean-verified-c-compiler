@@ -32,6 +32,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -43,6 +44,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import procgroup  # noqa: E402
+import theoremunits  # noqa: E402
 import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1067,22 +1069,232 @@ class Program:
                     # (so not runnable as shown).
                     redacted=changed)
 
-    def compile_cmd(self, cc, level, src, obj, cc_flags=()):
-        cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
+    def compile_cmd(self, cc, level, src, obj, cc_flags=(), incs=None):
+        cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in (self.incs if incs is None else incs)] + self.defs
         if self.flags_str:
             cmd.append(f'-DFLAGS_STR="{level}"')
         return cmd + ["-c", "-x", "c", src, "-o", obj]
 
+    def fixed_path(self, path):
+        """PATH spelled relative to the repository's root, as the recording
+        compile gives it (docs/design/TRACKER-THEOREMS.md section 3.6,
+        requirement 1): this repository's file by its path in it, a fetched
+        record's file as `.cache/bench/RECORD/...`, which only a cache that
+        is (or is linked from) the repository's `.cache/bench` can spell;
+        else None (a generated unit, a cache elsewhere)."""
+        p = os.path.normpath(path)
+        fixed_cache = os.path.join(REPO, ".cache", "bench")
+        cache = os.path.normpath(self.cache) if self.cache else None
+        if cache and (p == cache or p.startswith(cache + os.sep)):
+            if os.path.realpath(cache) != os.path.realpath(fixed_cache):
+                return None
+            return os.path.join(".cache", "bench", os.path.relpath(p, cache))
+        if self.gendir and p.startswith(os.path.normpath(self.gendir) + os.sep):
+            return None
+        if p.startswith(os.path.normpath(REPO) + os.sep):
+            rel = os.path.relpath(p, REPO)
+            # The cache's own spelling only (a record's file reached
+            # through the repository is no fixed path of its own).
+            return None if rel.split(os.sep)[0] == ".cache" else rel
+        return None
 
-def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None):
+    def unfixed(self, path):
+        """The file a path relative to the repository's root names, as the
+        build names it: under the cache for `.cache/bench/...` (fixed_path)."""
+        if os.path.isabs(path):
+            return path
+        parts = os.path.normpath(path).split(os.sep)
+        if parts[:2] == [".cache", "bench"] and self.cache:
+            return os.path.join(self.cache, *parts[2:])
+        return os.path.join(REPO, path)
+
+    def fixed_compile_cmd(self, cc, level, src, obj):
+        """compile_cmd for SRC with every path fixed (fixed_path), to be
+        run from the repository's root; None if one has no fixed spelling."""
+        s = self.fixed_path(src)
+        incs = [self.fixed_path(i) for i in self.incs]
+        if s is None or None in incs:
+            return None
+        return self.compile_cmd(cc, level, s, obj, incs=incs)
+
+
+# The frontend's own header cache (lean-c-frontend's `include-VERSION-HASH`
+# under `$XDG_CACHE_HOME/cfrontend` or `$HOME/.cache/cfrontend`), whose
+# directory depends on the host: a file in it is named
+# `<cfrontend-include>/NAME`, as the frontend's own records name it.
+FRONTEND_INCLUDE = re.compile(r"^/.*/cfrontend/include-[^/]+/(.+)$")
+FRONTEND_PREFIX = "<cfrontend-include>/"
+
+
+def read_name(path):
+    """A file a unit's preprocessing read, as the theorem evidence names
+    it: as lean-cc's record names it (relative to the repository's root,
+    or an absolute system path), but the frontend's own headers as
+    `<cfrontend-include>/NAME`."""
+    m = FRONTEND_INCLUDE.match(path)
+    return FRONTEND_PREFIX + m.group(1) if m else path
+
+
+class Sampler:
+    """The digests of files a row's evidence depends on, sampled again at
+    each check(): a file whose digest at a sample is not its first makes
+    the evidence unstable (docs/design/TRACKER-THEOREMS.md section 3.6,
+    requirement 4). A change made and undone wholly between two samples is
+    not seen."""
+
+    def __init__(self):
+        self.first, self.stable = {}, True
+
+    def add(self, paths):
+        for q in paths:
+            if q not in self.first:
+                self.first[q] = file_sha256(q)
+                if self.first[q] is None:
+                    self.stable = False
+
+    def check(self):
+        for q, h in self.first.items():
+            if h is None or file_sha256(q) != h:
+                self.stable = False
+
+
+def unit_record(j, src):
+    """From the AST record `j` of a recording compile of the fixed-path
+    source `src` (relative to the repository's root), the unit's evidence:
+    {"document_sha256", "reads", "headers"}, each read and system header
+    as "SHA-256  NAME" (read_name), sorted by name, with the absolute paths
+    read (`paths`, not published). ValueError, and why, if the record does
+    not give them."""
+    try:
+        doc, dsha = j["unit"]["document"], j["unit"]["sha256"]
+        reads, sysf = j["source"]["reads"], j["intakeInputs"]["systemFiles"]
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"the record has no {e}") from e
+    if not isinstance(doc, str) or hashlib.sha256(doc.encode("utf-8")).hexdigest() != dsha:
+        raise ValueError("the record's unit document does not have the record's digest")
+    if not isinstance(reads, list) or not all(isinstance(x, str) for x in reads):
+        raise ValueError("the record does not name the files its preprocessing read")
+    paths, named = [], {}
+    for x in reads:
+        q = x if os.path.isabs(x) else os.path.join(REPO, x)
+        if not os.path.isfile(q):
+            raise ValueError(f"the record names a read file {x!r} that is no existing file")
+        paths.append(q)
+        named[read_name(x)] = q
+    if os.path.normpath(src) in {os.path.normpath(x) for x in reads}:
+        raise ValueError("the record names the unit's own source among the files it read")
+    hdrs = []
+    for h in sysf if isinstance(sysf, list) else [None]:
+        q = h if isinstance(h, str) and os.path.isabs(h) else named.get(h)
+        if q is None or not os.path.isfile(q):
+            raise ValueError(f"the record names a system file {h!r} that is neither absolute nor read")
+        hdrs.append((read_name(h), q))
+    return dict(document_sha256=dsha,
+                reads=[f"{file_sha256(named[n])}  {n}" for n in sorted(named)],
+                headers=[f"{file_sha256(q)}  {n}" for n, q in sorted(set(hdrs))],
+                paths=paths + [q for _, q in hdrs])
+
+
+def recording_compile(lean_cc, argv, tmp):
+    """lean-cc with the fixed-path arguments ARGV (Program.fixed_compile_cmd's,
+    without the compiler) and an AST record, run from the repository's
+    root, untimed: (exit status, output, record or None, object path). The
+    object is written into TMP."""
+    rec = os.path.join(tmp, "unit.rec.json")
+    for q in (rec, argv[-1]):
+        if os.path.lexists(q):
+            os.unlink(q)
+    try:
+        r = subprocess.run([lean_cc, *argv, "-fvcc-ast-record=" + rec], cwd=REPO, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, type(e).__name__, None, argv[-1]
+    out = r.stdout.decode("utf-8", "replace")
+    try:
+        with open(rec, encoding="utf-8") as f:
+            j = json.load(f)
+    except (OSError, ValueError):
+        j = None
+    return r.returncode, out, j, argv[-1]
+
+
+def record_unit(prog, lean_cc, src, bdir, sampler):
+    """The theorem evidence of the unit SRC of PROG (docs/design/TRACKER-
+    THEOREMS.md section 3.6, requirements 1 and 4): the recording compile,
+    with the timed compile's arguments at -O1 through fixed paths
+    (Program.fixed_compile_cmd), gives the unit document's digest, the files
+    its preprocessing read and its system headers, each with its digest,
+    the command as the manifest records it, and the recording's object's
+    digest (`object`, compared with the timed attempts' by build). Its read
+    files are added to SAMPLER. {"none": why} if there is no evidence."""
+    rdir = os.path.join(bdir, "record")
+    os.makedirs(rdir, exist_ok=True)
+    cmd = prog.fixed_compile_cmd("lean-cc", DIAG_LEVEL, src, os.path.join(rdir, "unit.o"))
+    if cmd is None:
+        return {"none": "a path of the unit has no fixed spelling (a generated unit, or a cache that is not "
+                        "the repository's .cache/bench)"}
+    rc, out, j, obj = recording_compile(lean_cc, cmd[1:], rdir)
+    if rc != 0 or j is None or failure_in(join_refusals(lines_of(out), src)):
+        return {"none": "the recording compile did not compile the unit with a record"}
+    try:
+        ev = unit_record(j, cmd[-3])
+    except ValueError as e:
+        return {"none": str(e)}
+    sampler.add(ev.pop("paths"))
+    ev["command"] = shlex.join(cmd[:-2])
+    ev["object"] = file_sha256(obj)
+    return ev
+
+
+def dep_files(cc, prog, level, src, bdir, cc_flags=()):
+    """The files CC's own preprocessing of SRC reads (`-M`, untimed, with
+    the timed compile's arguments), or None if it does not say."""
+    dep = os.path.join(bdir, "deps.d")
+    cmd = prog.compile_cmd(cc, level, src, os.devnull, cc_flags)[:-6] + ["-M", "-MF", dep, "-x", "c", src]
+    try:
+        r = subprocess.run(cmd, cwd=bdir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=TIMEOUT)
+        with open(dep, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    # Make's syntax: the target, a colon, then the prerequisites, lines
+    # continued by a backslash, a space in a name escaped by one.
+    body = text.replace("\\\n", " ").partition(":")[2]
+    names = [n.replace("\\ ", " ") for n in re.findall(r"(?:\\ |[^\s])+", body)]
+    return [n if os.path.isabs(n) else os.path.join(bdir, n) for n in names]
+
+
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None, evidence=None):
     """Compile (and link) PROG with CC at LEVEL in BDIR, calling AROUND
     immediately before and after each compiler invocation (each compile
-    attempt and the link)."""
+    attempt and the link). With EVIDENCE (a theorem row's: {"sampler":
+    Sampler, "units": list}), each unit's input files are sampled
+    (Sampler): for lean-cc at -O1, each unit's recording compile comes
+    first (record_unit), its evidence appended to EVIDENCE["units"] with
+    `object_same`, whether every timed attempt wrote the recording's
+    object; for any other compiler or level, the files its own
+    preprocessing reads (dep_files)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
+        ev, objects = None, []
+        if evidence is not None:
+            if lean and level == DIAG_LEVEL:
+                around()
+                ev = record_unit(prog, cc, src, bdir, evidence["sampler"])
+                around()
+                evidence["units"].append(ev)
+            elif not lean:
+                fs = dep_files(cc, prog, level, src, bdir, cc_flags)
+                if fs is None:
+                    evidence["sampler"].stable = False
+                else:
+                    evidence["sampler"].add(fs)
         best, rc, err = None, None, ""
         # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
         # only the last, makes the unit an error, whatever its exit status
@@ -1092,6 +1304,15 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         # together, so that a fragment of a `#line` name in a refusal
         # split over lines is not taken for a failure line.
         cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
+        # A theorem row's lean-cc compiles are run from the repository's
+        # root through the recording compile's fixed paths, since lean-cc
+        # records the source and the command line in the object: so its
+        # object can be the recording's (requirement 2). Its diagnostics'
+        # relative locations are taken from the repository's root.
+        cwd, said = bdir, src
+        fixed = prog.fixed_compile_cmd(cc, level, src, obj) if evidence is not None and lean else None
+        if fixed is not None:
+            cmd, cwd, said = fixed, REPO, fixed[-3]
 
         def split(text):
             """lean-cc's lines with its refusals put back together, a
@@ -1104,12 +1325,13 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 while ls and not ls[-1].strip():
                     ls = ls[:-1]
                 ls = ls[:-len(opt[1])]
-            return join_refusals(ls, src), opt
+            return join_refusals(ls, said), opt
 
         for _ in range(max(1, reps)):
             around()
-            rc, sec, _, err = run_timed(cmd, bdir)
+            rc, sec, _, err = run_timed(cmd, cwd)
             around()
+            objects.append(file_sha256(obj) if rc == 0 else None)
             best = sec if best is None else min(best, sec)
             if lean and failure_in(split(err)[0]):
                 failed = True
@@ -1133,11 +1355,15 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         if lean:
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
-                    d.append(driver_refusal(x, src))
+                    d.append(driver_refusal(x, said))
             if opt:
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if ev is not None and "none" not in ev:
+            # The recording's object is every timed attempt's (requirement 2).
+            ev["object_same"] = (rc == 0 and not failed and ev["object"] is not None
+                                 and all(h == ev["object"] for h in objects))
         if lean:
             # Whether one of the unit's own reasons has a code, recorded
             # before the program's diagnostics are deduplicated: a unit
@@ -1152,7 +1378,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 if BUG.search(f": error: {x['message']} [{x['code']}]"):
                     x["failure"] = True
                 if "file" in x:
-                    x["file"] = display_path(x["file"], prog.roots)
+                    x["file"] = display_path(x["file"] if fixed is None else prog.unfixed(x["file"]), prog.roots)
                 x["message"] = strip_paths(x["message"], prog.roots)
                 x["unit"] = unit
             diags += d
@@ -1369,6 +1595,8 @@ def _collect(argv):
                     help="timed runs of each row with run = true that runs correctly; the median is kept (0: none)")
     ap.add_argument("--only", help="comma-separated program names")
     ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
+    ap.add_argument("--theorems", default=os.path.join(HERE, "theorems.toml"),
+                    help="the sample theorems' table: its rows' programs get theorem evidence")
     ap.add_argument("--no-verify", action="store_true",
                     help="testing only: do not run bench/fetch.sh --verify-only")
     ap.add_argument("--out", required=True)
@@ -1428,6 +1656,14 @@ def _collect(argv):
             ap.error(f"unknown programs: {', '.join(sorted(unknown))}")
         specs = [s for s in specs if s["name"] in names]
     progs = [Program(s, br, cache) for s in specs]
+    # The programs a sample theorem is about, whose builds record the
+    # evidence the page attaches it by (docs/design/TRACKER-THEOREMS.md
+    # section 3.6); a table that cannot be read names none.
+    try:
+        theorem_names = {r.get("program") for r in tomlsubset.load(a.theorems).get("theorem", [])
+                         if isinstance(r, dict)}
+    except (OSError, UnicodeDecodeError, ValueError):
+        theorem_names = set()
     # The manifest the inputs are verified against and fingerprinted (its
     # fingerprint now, before it is read, checked again after the checks).
     manifest_sha = input_fingerprints(br)["manifest_sha256"]
@@ -1549,7 +1785,15 @@ def _collect(argv):
                 print(f"  generation failed: {why}", flush=True)
                 continue
             entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
+            # The generated units' digests too, before the first build
+            # (requirement 7): the digest list follows the units.
+            entry["unit_sha256"] += [file_sha256(s) for s in prog.srcs[len(entry["unit_sha256"]):]]
             entry["build"] = prog.describe()
+            evidence = None
+            if prog.name in theorem_names:
+                evidence = dict(sampler=Sampler(), units=[])
+                if prog.stdin:
+                    evidence["sampler"].add([prog.stdin])
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
@@ -1571,9 +1815,11 @@ def _collect(argv):
                         # run is not seen).
                         entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
                                                 for s, h in zip(prog.srcs, entry["unit_sha256"])]
+                        if evidence is not None:
+                            evidence["sampler"].check()
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
                                                    lean=cname == "lean-cc", cc_flags=c.get("flags", ()),
-                                                   around=around)
+                                                   around=around, evidence=evidence)
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
@@ -1585,7 +1831,9 @@ def _collect(argv):
                         other.sort(key=lambda x: not x[0])
                         entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
+                        around()  # the stdin file, sampled at each use (requirement 4)
                         got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]
+                        around()
                         if cname == "gcc" and lv == "-O1":
                             # Only a run that exits 0 is a reference (every
                             # program run exits 0 on success): two launches
@@ -1597,6 +1845,7 @@ def _collect(argv):
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
                             res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env)
+                            around()
                             if res["run"] == "reference" and res["runtime"]["median"] is None:
                                 # gcc -O1 disagreed with itself: no reference.
                                 ref_out = None
@@ -1605,6 +1854,8 @@ def _collect(argv):
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
             entry["build"]["verified"] = sorted(before & clean_at(commit, repo_paths(entry["build"]) + row_paths))
+            if evidence is not None:
+                entry["theorem_inputs"] = theorem_inputs(prog, entry, evidence)
             out["programs"].append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1625,6 +1876,27 @@ def _collect(argv):
         f.write("\n")
     print(f"collect: wrote {a.out}")
     return 0
+
+
+def theorem_inputs(prog, entry, evidence):
+    """What a theorem row's build was made from, as the page attaches its
+    theorem by (docs/design/TRACKER-THEOREMS.md section 3.6, requirements
+    1 to 4): lean-cc -O1's evidence of each unit (record_unit; none without
+    a lean-cc -O1 build), whether every sampled input kept its digest
+    (`stable`: the units, the files each compiler's preprocessing read, the
+    stdin file), and the SHA-256s (theoremunits.value_sha256) of the row's
+    defines, its arguments (absent kept apart from empty) and its resolved
+    link arguments, as given, before any redaction, and of its stdin file
+    (None for none)."""
+    units = []
+    for ev in evidence["units"]:
+        units.append({k: v for k, v in ev.items() if k != "object"})
+    return dict(units=units if len(units) == len(prog.srcs) else None,
+                stable=evidence["sampler"].stable and None not in entry["unit_sha256"],
+                defs_sha256=theoremunits.value_sha256(prog.defs),
+                args_sha256=theoremunits.value_sha256(prog.spec.get("args")),
+                libs_sha256=theoremunits.value_sha256(prog.libs),
+                stdin_sha256=evidence["sampler"].first.get(prog.stdin) if prog.stdin else None)
 
 
 def dedupe(diags):

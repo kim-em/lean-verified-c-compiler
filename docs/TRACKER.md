@@ -40,7 +40,8 @@ own page.
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
-| `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theoremunits.py` | the generated program modules of rows of several units or of fetched sources, and their manifest `TrackerTheorems/Generated.toml` (see *Theorems*) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
@@ -1028,19 +1029,44 @@ program has:
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
 system headers are not those the module lists; once they match, any
 other unit fails; a module or source that changed during the check, from
-the bytes it validated, fails instead of either verdict), and that each statement is a definition of a
-proposition in the row's `file` whose value is, as written, the generic
-statement of its place applied to the row's program and a fact, the
-same for both (`Common.CSpecOf program FACT`, then
-`Common.MachineSpecOf program FACT`, `TrackerTheorems/Statements.lean`:
-those, `Common`, the contracts and the fact are what a reader trusts),
-with `program` the row's `ast` module's (checked
-for a row with no proofs named too), and each proof a theorem whose declared type is that
-statement, with the standard axioms only (`theorem-proofs.py`, which
-also refuses each row's proofs swapped, for that reason); the audit
-(`scripts/audit.sh`) covers the library as it covers every Lean file.
-When lean-cc's unit for a program changes, regenerate its module with
-`theorem-ast.py` and fix the proofs.
+the bytes it validated, fails instead of either verdict). A program of
+several units, or of a fetched record's source, has its modules generated
+into the git-ignored `TrackerTheorems/Generated/` (third-party code is not
+committed), and `TrackerTheorems/Generated.toml` records each unit (its
+source and command, its document's SHA-256, the files its preprocessing
+read and its system headers, each with its SHA-256) and the row's build
+(defines, arguments, link arguments, stdin, build mode); `--check`
+compares all of them, SKIP where the record is not fetched
+(`theoremunits.py`; docs/design/TRACKER-THEOREMS.md section 3.6). The area
+also checks that each statement is a definition of a proposition in the
+row's `file` whose value is, as written, the generic statement of its
+place applied to the row's units, its world and a fact, the same for both
+(`Common.CSpecOf [M₁.program, …] W FACT`, then `Common.MachineSpecOf …`
+with the same arguments, `TrackerTheorems/Statements.lean`: those,
+`Common`, the contracts, the world and the fact are what a reader
+trusts), with each `program` its `ast` module's and `W` the row's `world`
+module's `world` (or `{}`), whose start is `.main` and whose `libc` is
+the row's (that it fits the units, `Common.WorldFits`, is a conjunct the
+proof proves); FACT is `Common.Says W (Common.Piece SEP K S)` with literal
+arguments and a non-empty S; a proved row names its `math` module, whose import
+closure has none of the semantics, and its `fact`, a theorem declared
+there that both proofs use, as written (`RUN.mono (Common.says_of_outcome
+_ fact)`); and each proof a theorem whose declared type is that
+statement, with the standard axioms only (`theorem-proofs.py`, checked
+for a row with no proofs named too; the area also runs it on tables
+broken one rule at a time, each refused for that rule's reason); the
+audit (`scripts/audit.sh`) covers the library as it covers every Lean
+file. When lean-cc's unit for a program changes, regenerate its module
+with `theorem-ast.py` and fix the proofs.
+
+The page attaches a generated row's theorem to a collected program only
+if its build is the one the manifest records: collect.py's recording
+compile (lean-cc -O1 with an AST record, from the repository's root
+through fixed paths, as its timed compiles of a theorem's program are
+made) gives the same unit documents, read files and system headers, its
+object is every timed attempt's, every input it sampled kept its digest,
+and its units, defines, arguments, link arguments, stdin and build mode
+are the manifest's.
 
 ## Deployment and security
 

@@ -34,6 +34,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
+import theoremunits  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -1937,15 +1938,40 @@ def load_theorems(path=THEOREMS, root=REPO):
     with open(path, encoding="utf-8") as f:
         table = f.read()
     with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
-        programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
-                          if isinstance(q, dict)}
+        programs = {q.get("name"): q for q in tomlsubset.loads(f.read()).get("program", []) if isinstance(q, dict)}
+    programs_bench = {n: q.get("bench") for n, q in programs.items()}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
+    # The generated rows' manifest (theoremunits.py), and whether it is
+    # the table's revision's.
+    man_path = os.path.join(root, theoremunits.MANIFEST)
+    try:
+        man_programs, man_units = theoremunits.read_manifest(tomlsubset, man_path)
+        with open(man_path, encoding="utf-8") as f:
+            man_rev = checkout_rev(root, theoremunits.MANIFEST, f.read())
+    except FileNotFoundError:
+        man_programs, man_units, man_rev = [], [], None
+    except (OSError, UnicodeDecodeError, ValueError, theoremunits.UnitsError) as e:
+        raise DataError(f"{theoremunits.MANIFEST}: {e}") from e
     out = {}
     for r in rows:
         prog, file, names, ns, proofs = r["program"], r["file"], r["statements"], r["namespace"], r["proofs"]
-        # A program of several units records no one source here: until its
-        # generated-row evidence is read (docs/design/TRACKER-THEOREMS.md
-        # section 3.6), it attaches to no result (theorem_of: no `src`).
+        q = programs.get(prog)
+        if q is not None and (theoremunits.is_units_row(q) or len(r["asts"]) != 1):
+            # A generated row (docs/design/TRACKER-THEOREMS.md section 3.6):
+            # attached by the manifest's evidence (theorem_of, units_match).
+            with open(os.path.join(root, file), encoding="utf-8") as f:
+                text = f.read()
+            spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
+            mp = [e for e in man_programs if e["program"] == prog]
+            mu = [e for e in man_units if e["program"] == prog]
+            rev = (table_rev if table_rev and checkout_rev(root, file, text) == table_rev
+                   and man_rev == table_rev and mp else None)
+            out[prog] = {"file": file, "ast": ", ".join(r["asts"]), "proofs": list(proofs), "rev": rev,
+                         "summary": r["summary"], "statements": [(n, lo, hi) for n, lo, hi, _ in spans],
+                         "fact": statement_body(text, spans[0][3], spans[0][2]), "bench": None,
+                         "generated": dict(program=mp[0] if mp else None, units=mu, record=q.get("record"),
+                                           asts=list(r["asts"]))}
+            continue
         ast = r["asts"][0] if len(r["asts"]) == 1 else None
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
@@ -2000,8 +2026,50 @@ def repo_recipe(b, t):
             and "driver_calls" in b and b["driver_calls"] is None)
 
 
+def units_match(g, p):
+    """Whether the result program `p` is the build a generated row's
+    manifest records (`g`, load_theorems' `generated`;
+    docs/design/TRACKER-THEOREMS.md section 3.6, requirements 1 to 4): no
+    workload, the row's record; its build mode the manifest's (`link`,
+    `run`), and for a runnable row lean-cc's -O1 run reached; its units in
+    order with the manifest's source digests; lean-cc -O1's evidence of
+    each (collect.py's `theorem_inputs`) the manifest's unit document,
+    command, read files and system headers, with the recording's object
+    every timed attempt's; every sampled input stable; and its defines,
+    arguments (absent apart from empty), link arguments and stdin those the
+    manifest records, as given."""
+    m, us = g.get("program"), g.get("units") or []
+    if m is None or len(us) != len(g.get("asts", [])) or [u["index"] for u in us] != list(range(len(us))):
+        return False
+    b, ti = p.get("build"), p.get("theorem_inputs")
+    res = ((p.get("results") or {}).get("lean-cc") or {}).get("-O1")
+    if not (isinstance(b, dict) and isinstance(ti, dict) and isinstance(res, dict)):
+        return False
+    if p.get("bench") != [] or p.get("record") != g.get("record") or res.get("status") != "ok":
+        return False
+    if b.get("link") is not m["link"] or b.get("run") is not m["run"] or (m["run"] and "run" not in res):
+        return False
+    if p.get("unit_sha256") != [u["source_sha256"] for u in us]:
+        return False
+    evs = ti.get("units")
+    if not isinstance(evs, list) or len(evs) != len(us) or ti.get("stable") is not True:
+        return False
+    for ev, u in zip(evs, us):
+        if not isinstance(ev, dict) or ev.get("object_same") is not True:
+            return False
+        if any(ev.get(k) != u[k] for k in ("document_sha256", "command", "reads", "headers")):
+            return False
+    want = dict(defs_sha256=theoremunits.value_sha256(m["defs"]),
+                args_sha256=theoremunits.value_sha256(m["args"] if m["args_given"] else None),
+                libs_sha256=theoremunits.value_sha256(m["libs"]),
+                stdin_sha256=m["stdin_sha256"] or None)
+    return all(ti.get(k) == v for k, v in want.items())
+
+
 def theorem_of(thms, p):
-    """The theorem of the result program `p`: its name's row, if `p` was
+    """The theorem of the result program `p`: for a generated row, its
+    name's row if `p` is the build its manifest records (units_match);
+    otherwise its name's row, if `p` was
     built from that program's workloads (programs.toml's `bench`), or, for
     program that is no workload, a classic built from this repository's
     file (`record` "repo", no workloads) by the plain recipe
@@ -2010,6 +2078,8 @@ def theorem_of(thms, p):
     another source: the result's source digest and defines (collect.py
     records them) are the module's. A result without them shows none."""
     t = thms.get(p.get("name"))
+    if t is not None and "generated" in t:
+        return t if units_match(t["generated"], p) else None
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
     # classic) matches a result built from this repository's files with no
@@ -2061,8 +2131,12 @@ def theorem_cell(t, results, repo, page=False):
         mark = ' <span class="tag">proofs named: ' + ", ".join(esc(n) for n in t["proofs"]) + "</span>"
     else:
         mark = ' <span class="tag">no proof named yet</span>'
-    about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
-             " headers it lists), not this page's binaries.")
+    if "generated" in t:
+        about = (f'<br>About the units <code>{esc(theoremunits.MANIFEST)}</code> records for'
+                 f' <code>{esc(t["ast"])}</code> (lean-cc -O1, the build of this page\'s lean-cc -O1 column).')
+    else:
+        about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
+                 " headers it lists), not this page's binaries.")
     return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}</td>'
 
 

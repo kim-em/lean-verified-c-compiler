@@ -136,7 +136,8 @@ def load_rows():
         # generated, not committed (theoremunits.py).
         if p is not None and (theoremunits.is_units_row(p) or len(r["asts"]) != 1):
             try:
-                out.append(dict(r, kind="units", units=theoremunits.plan(r, p)))
+                units, program = theoremunits.plan(r, p)
+                out.append(dict(r, kind="units", units=units, program_table=program))
             except theoremunits.UnitsError as e:
                 raise InputError(str(e)) from e
             continue
@@ -511,14 +512,15 @@ def units_main(rows, a):
     the manifest are written."""
     status = 0
     try:
-        man = theoremunits.read_manifest(tomlsubset)
+        man_programs, man = theoremunits.read_manifest(tomlsubset)
     except (theoremunits.UnitsError, ValueError, OSError) as e:
         print(f"theorem-ast: {e}", file=sys.stderr)
         return 2
-    new = {}
+    new, new_programs = {}, {}
     for r in rows:
         prog = r["program"]
         recorded = [e for e in man if e["program"] == prog]
+        recorded_program = [e for e in man_programs if e["program"] == prog]
         try:
             got = [theoremunits.elaborate(u, a.lean_cc) for u in r["units"]]
         except theoremunits.Missing as e:
@@ -532,6 +534,11 @@ def units_main(rows, a):
         entries = [dict(program=prog, index=k, **e) for k, (e, _) in enumerate(got)]
         texts = [theoremunits.module_text(e, doc, lean_string, prog, k, n) for k, (e, doc) in enumerate(got)]
         if a.check:
+            if recorded_program != [r["program_table"]]:
+                print(f"FAIL {prog}: its build (defines, arguments, link arguments, stdin, build mode) is not"
+                      f" the one {theoremunits.MANIFEST} records (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = max(status, 1)
+                continue
             if entries != recorded:
                 stale = sorted({h for e in recorded for h in theoremunits.headers_here(e)})
                 if recorded and stale:
@@ -568,17 +575,19 @@ def units_main(rows, a):
                 raise
             print(f"wrote {e['module']}")
         new[prog] = entries
+        new_programs[prog] = r["program_table"]
     if not a.check and new:
         # The manifest: the rows of theorems.toml in order, each with its
-        # new entries or those already recorded; no other row's kept.
+        # new tables or those already recorded; no other row's kept.
         order = [r["program"] for r in load_rows() if r.get("kind") == "units"]
-        out = []
+        out, progs = [], []
         for prog in order:
             out += new.get(prog, [e for e in man if e["program"] == prog])
+            progs += [new_programs[prog]] if prog in new_programs else [e for e in man_programs if e["program"] == prog]
         path = os.path.join(REPO, theoremunits.MANIFEST)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".theorem-ast-", suffix=".toml")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(theoremunits.manifest_text(out))
+            f.write(theoremunits.manifest_text(progs, out))
         os.replace(tmp, path)
         print(f"wrote {theoremunits.MANIFEST}")
     return status
