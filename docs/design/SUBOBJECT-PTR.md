@@ -178,10 +178,7 @@ pointer was converted to a character type since it was last bounded, so
 no later conversion bounds it again (ruling R1). `top`: the bound of the
 root view itself, which a conversion back to the root's type restores
 (section 3); `none` is the whole block. `part`: the pointer was formed
-by `__real__` or `__imag__` (`Red.complexPartLoc`, section 3.2).
-`origin`: the path of the object the pointer designated before an
-upward rebase (section 3.5, case 4), read only by S3's character
-classification (section 5.1). -/
+by `__real__` or `__imag__` (`Red.complexPartLoc`, section 3.2). -/
 structure Des where
   at : Nat
   lim : Nat
@@ -192,7 +189,6 @@ structure Des where
   chr : Bool
   top : Option Bound
   part : Bool
-  origin : Option (List SubobjectStep) := none
 
 /-- The subobject part of a pointer's provenance. `bound = none`: the
 bound is the whole block. `des = none`: no designation is known. -/
@@ -409,10 +405,12 @@ Several matches (`(struct S *)&u` for `union U { struct S a, b; } u`)
 give no result, as does an offset where `d` designates no object (one
 past, or outside the root view). Three special cases follow: the
 access case, the conversion case and the qualifier case.
-- for an access of character type, only `B` itself is a candidate:
-  `*(unsigned char *)&u` for `union { unsigned i; unsigned char c; } u`
-  is a byte of `u`'s representation (6.3.2.3p7), not the member `c`,
-  while `*(unsigned char *)(void *)&u.c` is `c` (section 5.1);
+- for an access of character type, only `B` itself is a candidate for
+  `Des.resolve`; S3's classification then also considers the character
+  members a pointer to `B`'s start can designate (6.7.2.1p15, p16;
+  section 5.1), so `*(unsigned char *)&u` for `union { unsigned i;
+  unsigned char c; } u` is the member `c` there, as is `*(unsigned char
+  *)(void *)&u.c`;
 - one exception, used only by conversions (section 3.5), never by member
   selection, decay or an access. It has two cases:
   - at the one-past position of an elements-mode array, `T` compatible
@@ -914,12 +912,20 @@ separately. Both routes are in S2b's obligations and corpus list.
   `int[4]` view, and an `int [][2]` view at the start of a 4-byte bound
   (no whole row: an empty bound): `des' = ⟨off, hi, u, T[k], [],
   true, false, some r, false⟩`, `k` the elements of the span, and `bound' =
-  [off, off + k * size T)`;
+  [off, off + k * size T)`.
+  When `T` has an unevaluated run-time dimension (`none` in the
+  dimension vector, section 3), there is no `ext`, and for `T[]` no row
+  size `e`: case (b) then checks no fit and the result is `s`
+  unchanged (the incoming bound, and a designation that does not
+  resolve), so the decay narrows nothing it cannot compute; the probe is still `decayExtent`'s. S2b pins a
+  complete `int[2][n]` and an incomplete `int[][n]` constructed view
+  with no saved `n`, in C and the IR, with the legacy probe succeeding;
 - (c) otherwise (`s.bound = none`: a whole or widened pointer): #885's
   rule, and a pointer at the end of its block is allowed. The result has
   `bound' = none` and, if `s.des = some d`, `des'` a fresh root as in (b)
   with the span `[off, block end)` and `top = none`, otherwise
-  `des' = none`.
+  `des' = none`. With an unevaluated run-time dimension, the result is
+  `s` unchanged, as in (b).
 
 Both constructors set `chr := false` and `part := false` in every designation they build,
 the variants for an ambiguous base's upper interpretation included. So
@@ -948,7 +954,7 @@ section 10.2 gives the stage before S2c):
 
 | Case | Bytes asked |
 |---|---|
-| (a) | 0 |
+| (a) | 0 for a bounded designation; for an unbounded one (`top = none`, Q-K), case (c)'s request, so a synthetic designation from a whole base (`int (*)[][n]` of `&p->rows` for a reconstructed `struct F *p` over a four-byte `int backing[1]`) asks what main asks and is refused at the block end. S2b pins it beside D6 and the no-designation control |
 | (b) | `total`: `decayExtent`'s request after #885, classified by `runtimeArray`: 0 for a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` asks 0, its element being a pointer, while case (b)'s structural fit still needs its two pointer widths; S2b's fixture asserts the probe and the fit separately); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, #885's rule (0 bytes). So case (b) asks exactly what main asks after #885. The dimension vector is used to resolve (case (a)) and for case (b)'s structural extent, never for the probe's byte count, which comes from `decayExtent`. S2b pins both shapes, and the direct-member and indirect designators separately |
 | (c) | #885's, as main asks it, discriminated by `runtimeArray` as in (b): for a run-time array, `decayExtent`'s run-time size (for an incomplete array of run-time rows, `int [][n]`, one row's run-time size); 0 for any other type, a variably modified one with a fixed extent included (an array of two pointers to `int[n]`, 6.7.6p3). S2b pins case (c) as well as case (b) for that array-of-pointers shape |
 | an unresolved ambiguous base | 0, fixed or variably modified, judged by `ZeroPick` (below; ruling R4.A) |
@@ -1115,12 +1121,7 @@ storing `&__imag__ u.z` and loading it back.
 `off + k` must lie within `[lo, hi]` of `bound s`, one past the end
 included (6.5.6p8). The block checks (alive, an object, within the
 block) stay as a separate premise. `s` is kept, and the
-designated element follows the offset, except that a nonzero `k` sets
-`origin := none` (section 3.5), in the ambiguous variants too. So for
-`union U { unsigned char c; unsigned f:1; } a[2]`, `*(unsigned char
-*)(((union U *)&a[0].c + 1) - 1)` is a representation byte of `a[0]`
-and conflicts with `a[0].f = 1` (N10), as main classifies it; S3 pins
-this away-and-back case beside the zero-offset control.
+designated element follows the offset.
 
 An ambiguous pointer `.amb b₁ b₂ i sub`:
 - `ambZero` keeps `sub`;
@@ -1259,37 +1260,7 @@ beside a named function pointer as the whole control):
      int larger[8]; } u` under the default `flexArrays = 0`, `&u.s.a`
      ranges through the union's storage (section 3.8), while `(struct S
      *)&u.s.a` is bounded by `sizeof(struct S)`; member selection of `a`
-     through it recovers the extent. S2b pins both. The rebase records
-     the object it left: `origin := some q`, with `q` the existing
-     `d.origin` if set, otherwise `B`'s path. The same holds in the `chr`
-     branch above. Every designation a constructor builds anew (member
-     selection, decay, a root, a fresh root) has `origin = none`. It
-     covers exactly the cast chain main's `ptrConvQualOnly` follows, by
-     an allowlist: `origin` is kept only by `PtrSub.conv`, by arithmetic
-     by zero, and by the operators that forward an operand's value
-     within the expression (an assignment expression's value, which is
-     its converted right operand, and the selected operand of `?:` and
-     `,`, D2's forms). Every other producer of a pointer value gives
-     `origin = none`: arithmetic by a nonzero offset (section 3.3); the
-     value a store writes (the stored bytes); every decode, so
-     `PtrSub.reload` clears it last, after any case-4 rebase it applies;
-     a function's returned value (`Step.retInternal` and the contract's
-     return); a builtin's result (`__builtin_memcpy`'s returned `d`,
-     `va_arg`); an atomic, CAS or asm result. So
-     `*(unsigned char *)get()` for `union U *get(void) { return (union U
-     *)&u.c; }` is a representation byte of `u`, as main's classifier,
-     which stops at the call, makes it. S3 pins the return and a reload
-     whose rebase would set `origin` beside the saved-ancestor control. Arithmetic
-     by zero keeps it, so `((u.i = 1) != 0) + *(unsigned char *)((union U
-     *)&u.c + 0)` stays a member read, as main's literal-`+ 0` case makes
-     it, and a computed zero offset gets the same verdict (D2's
-     `*(&g.c + (1 - 1))` case). S3 pins the literal zero beside the
-     saved-ancestor load. So a stored `union U *p =
-     (union U *)&u.c` gives `*(unsigned char *)p` the union's
-     representation byte, as for `&u` (S3 pins this stored-ancestor
-     control). Only S3 reads it (section 5.1). Bounds, resolution and S4's
-     anchors ignore it. `PtrSub.conv` computes it in C and in `ConvSub`
-     alike;
+     through it recovers the extent. S2b pins both;
    - otherwise (a downward match, no match, or no designation): `⟨none,
      s.des⟩`, the bounds widen and the designation is unchanged *(rulings
      Q1, Q2)*.
@@ -1749,6 +1720,7 @@ restores the old premise, and the anchor updates, body and summary row
 | D1 | a byte member, or a byte element of a member array, reached through a pointer with a declared designation, unsequenced with an overlapping wider member | 6.5p2, 6.2.5p20 | *A byte member reached through a pointer*: the syntactic routes are refused by `slice.union-addr`; a pointer from foreign code or a form outside the refusal reaches today's conflict and is fixed by S3 only where both touches carry declared paths (section 5.1) | S3 |
 | D2 | the syntactic forms `lvRepr` flags conservatively: `*(k ? &g.c : q)` when both arms designate `g.c`, `*(&g.c + (1 - 1))`, and the conversion back to an enclosing union `((union u *)&g.i)->c`; fixed in an execution only where both touches carry declared paths, so the selected arm must carry one (a foreign `q` to `g.c` keeps today's classification) | 6.5.15p4, 6.5.6p8, 6.7.2.1p16 | *The classification is syntactic and conservative*, `Slice.checkBackCast` | S3 |
 | D3 | distinct members of a union with the same size and offset, both with declared designations; and an aggregate access of one alternative against an access of a member of another, of any sizes (a read of a larger `u.a` and a write to `u.b.f`, which today match through the aggregate's bit touches) | 6.2.5p20, 6.5p2 | *Union members of the same size at the same offset*: the syntactic routes are refused by `slice.union-unseq`; other routes reach today's conflict and are fixed by S3 only with declared paths on both touches; S3 adds the aggregate-against-member route of other sizes to that entry's body and summary row | S3 |
+| D7 | a character access through a pointer to a structure or union whose byte lies in a character member that pointer can designate, unsequenced with an access of another member: `((u.i = 1) != 0) + *(unsigned char *)&u` and `(u.f = 1) + *(unsigned char *)&u` for `union U { unsigned i; unsigned char c; unsigned f:1; } u`, by any route to the pointer | 6.7.2.1p15, p16 (the converted pointer points to the member), 6.3.2.3p7, 6.5p2 under D3's reading | `lvRepr` makes the byte a representation access, which conflicts | S3 |
 | D5 | a representation byte of one union member, unsequenced with an access of another member, both declared and their paths diverging at the union's member step: `(u.a = 1) + *(unsigned char *)&u.b` for `union { unsigned a, b; } u` | 6.2.5p20, 6.5p2, 6.3.2.3p7, under D3's reading that distinct members are distinct objects. Whether a representation byte of `u.b` is the same scalar object as `u.a` is open, so S3 names the case as a more-defined entry in any case, which is safe under either reading *(ruling R3.2)* | `lvRepr` makes the byte a representation access, which conflicts | S3 |
 | D6 | the designated decay of an empty incomplete array of run-time rows: `*p != 0` for `int (*p)[][n] = (void *)&s.rows`, `n == 2`, `struct S { int n; int rows[][2]; } s` with the block ending at `rows`. The address carries an object-mode designation of `s.rows`, its evaluated row type matches, and case (a) asks 0 bytes, where post-#885 `decayExtent` asks one run-time row and refuses at the block end | 6.7.2.1p18, 6.3.2.1p3: the pointer is formed, and no element is accessed | refused by #885's VLA entry | S2b |
 
@@ -1882,21 +1854,22 @@ shared by ordinary accesses and the asm items' accesses:
    `T`'s type (for a character `T`, only `B` itself is a candidate,
    section 3): `decl path₀`, with `path₀ = Des.declPath blk d R.path`,
    if `Des.Decl blk d` holds, otherwise `named`.
-   For a character `T` with `d.origin = some q` and the access inside
-   both the object at `q` and the `sizeof` bytes of the object at
-   `d.path`, in `d`'s root view, cases 1 and 2 use `{d with
-   path := q, elems := false}` in place of `d`. This is the pointer's
-   original object after an upward rebase. So for `union U { unsigned
-   i; unsigned char c; } u`, `*(unsigned char *)(union U *)&u.c` is
-   `decl u.c`, as today's `ptrConvQualOnly` chain makes it a member
-   read. It does not conflict with `u.i = 1` (paths diverging at the
-   union's step), nor with `u.f = 1` for a bit-field `f` in place of
-   `i` (N10's owner test sees no `repr`), in either the read or the
-   write direction. `*(unsigned char *)&u` has no `origin` and stays
-   `repr (some u)`, which conflicts. An access outside the object at
-   `d.path`, through a flexible-like origin whose extent passes that
-   object's end, keeps Q-L's rule. S3 pins the four member pairs
-   beside that representation read and that out-of-object control, as semantics fixtures, since the
+   For a character `T`, a byte that lies in a character-typed scalar
+   `C` that a character pointer to `B`'s start can designate is `C`'s:
+   `C` is reached from `B` by steps to an initial member of a structure
+   (6.7.2.1p15), to any member of a union (6.7.2.1p16), or to an element
+   of a character array so reached (6.5.6p8 from its first element),
+   and case 1 applies with `R = C`. So for `union U { unsigned i;
+   unsigned char c; } u`, both `*(unsigned char *)&u` and `*(unsigned
+   char *)(union U *)&u.c` are `decl u.c`, however the pointer was
+   stored, returned or computed. Neither conflicts with `u.i = 1` (paths
+   diverging at the union's step), nor with `u.f = 1` for a bit-field
+   `f` in place of `i` (N10's owner test sees no `repr`), in either
+   direction (D7). A byte in no such `C` falls to case 2. S3 pins the
+   pairs, routed directly, through a stored pointer and through a
+   return, beside `((u.i = 1) != 0) + ((unsigned char *)&u)[1]`, a byte
+   no character member covers, which stays `repr (some u)` and
+   conflicts. These are semantics fixtures (section 8.2), since the
    intake refuses the member-address routes.
 2. `T` is a character type, `s.des = some d`, case 1 does not apply, and
    `Des.holder d off`, the character-containment query, gives an object
@@ -1907,14 +1880,15 @@ shared by ordinary accesses and the asm items' accesses:
    path (or `none` if `d` is not declared). This
    is a byte of the representation of a larger or differently typed
    object (`*(unsigned char *)&u.i`; `*(unsigned char *)&u` for `union {
-   unsigned i; unsigned char c; } u`, whose owner is `u`; a character
+   unsigned i; unsigned j; } u`, whose owner is `u`; a character
    read of a `_Bool`). No ancestor of `B` is searched *(ruling Q-L)*: a
    byte outside `B`, such as `((const unsigned char *)u.c)[1]` for
    `union U { unsigned i; unsigned char c[1]; } u`, which has left `c`,
    falls to case 4 and keeps main's classification. Its owner is
    #1095's. S3 pins today's verdict for `((u.i = 1) != 0) + ((const
    unsigned char *)u.c)[1]`, beside a representation access formed from
-   `&u` itself, which does conflict.
+   `&u` itself at the same byte, `((unsigned char *)&u)[1]`, which does
+   conflict.
 3. A typed aggregate access (an aggregate load or store, `aggTouches` and
    `aggBits`) through a declared designation: the aggregate of the
    access type is first resolved at the access (`Des.resolve d off T`,
@@ -2058,7 +2032,10 @@ producer:
      `u.f`, stays defined.
 
    S3 pins three bytes: one of the enclosing union, one of the field's
-   containing structure, and one of a separate alternative.
+   containing structure, and one of a separate alternative. The
+   enclosing union's byte uses a union with no character member at that
+   byte (`union { unsigned i; unsigned f:1; } u`), since a character
+   member there would make the byte that member's (D7).
 
 `aggSrc` and `AggSrcOverlap`, the inexact-overlap check of 6.5.16.1p3,
 compare the existing footprint with only `TObj` projected out. Their
@@ -2225,33 +2202,20 @@ Then, in this order:
 
    C and the IR apply the same split.
    The bytes of a flexible tail are judged by their own leaves
-   (`famElem`, `trailElem`). In this designated query, at a bit that an
-   element of an actual flexible array member occupies (a `[]` member of
-   the definition's type, 6.7.2.1p18, known only for a block a unit
-   defines, `InitBlock.objUnit`; for an `objEnv` block, `Block.ty` is a
-   startup choice among compatible declarations and is no evidence of
-   the definition, so no filter applies), a `Leaf.pad` witness
-   whose path is a proper prefix of the element's path (padding of an
-   enclosing structure) is discarded. The element's own descendant
-   leaves are all kept, scalars, bit-fields and its own padding, so a
-   `const` bit-field `a[0].b` of `struct E { const unsigned b:1;
-   unsigned w:1; } a[]` refuses a write of its bit and the `w` bit stays
-   writable (S4 pins both). An array that is flexible-like only by the
-   profile level or by the foreign-definition rule (`[1]`, `[0]`) gets
-   no filter: its extra elements are a bounds possibility, and the
-   padding witness stays. So does every bit of the fallback queries,
-   which pass the empty policy. So for a
-   declared `struct F { long n; char tag; const char a[]; } s`, `a` at
-   byte 9 of 16, `((unsigned char *)&s)[offsetof(struct F, a)] = 0` is
-   undefined (N7, 6.7.3p6), and so is the same write anchored at the
-   member structure of a flexible member under a union. A write to
-   genuine padding of a fixed declaration, byte 10 of `struct G { long
-   n; char tag; const char a[1]; } g = {0}`, is defined at level 0 and
-   at level 3, and so is the same write to an `objEnv` object declared
-   with `[1]` at level 3 (the foreign definition may also have `[1]`),
-   and the same write to an `objEnv` object with compatible `[1]` and
-   `[]` declarations in two units, under both startup choices; S4 pins
-   the controls beside the flexible-member case. A typed aggregate access is judged by the
+   (`famElem`, `trailElem`) when the access designates an element: a
+   character access anchored at an enclosing structure keeps that
+   structure's `Leaf.pad` witnesses at the bits its flexible member's
+   elements may occupy, since 6.7.2.1p18's replacement array applies
+   where `.` or `->` names the member, and such a write modifies a
+   representation byte of the structure (6.3.2.3p7, 6.2.6.1p4), not a
+   `const` element. So for a declared `struct F { long n; char tag;
+   const char a[]; } s`, `a` at byte 9 of 16, `((unsigned char *)&s)[9]
+   = 0` keeps 3c's result, as does the same write anchored at the member
+   structure of a flexible member under a union, while `*(unsigned char
+   *)&s.a[0] = 0`, anchored at the element, is undefined (N7, 6.7.3p6),
+   and so is a write of the byte holding the `const` bit-field `a[0].b`
+   through `(unsigned char *)&s.a[0]` for `struct E { const unsigned
+   b:1; } a[]`. S4 pins the four. A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
@@ -2838,7 +2802,7 @@ consolidates the existing pins and adds no scope. The index:
 | the incomplete `extern int a[]` root completed in another unit | section 6 | the lowering's `objSize` refusal |
 | the padded sole-member `_Alignas(8) char a[1]` foreign object | section 2.2 | the composite-member alignment check (`compOk`) |
 | the character round trips `(unsigned char *)(union U *)&u.c` against `u.i` and `u.f`, and their saved-ancestor and zero-offset controls | section 5.1 | `slice.union-addr` |
-| D1, D2, D3 and D5 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
+| D1, D2, D3, D5 and D7 | section 4.2 | `slice.union-addr`, `slice.union-unseq` |
 
 ## 9. The items this replaces
 
