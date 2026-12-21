@@ -132,3 +132,19 @@ file = "TrackerTheorems/Gcdkr/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "lcm(1..40) is 5342931457063200"
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "isqrt"
+namespace = "TrackerTheorems.Isqrt"
+ast = "TrackerTheorems/Isqrt/Program.lean"
+file = "TrackerTheorems/Isqrt/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "isqrt(10^7) = 3162"
+
+[[theorem]]
+program = "crc32"
+namespace = "TrackerTheorems.Crc32"
+ast = "TrackerTheorems/Crc32/Program.lean"
+file = "TrackerTheorems/Crc32/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "The CRC-32 of 123456789 is cbf43926"

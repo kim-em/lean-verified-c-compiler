@@ -269,3 +269,7 @@ import TrackerTheorems.Gcdkr.Main
 import TrackerTheorems.Gcdkr.Whole
 import TrackerTheorems.Gcdkr.Theorem
 import TrackerTheorems.Gcdkr.Machine
+import TrackerTheorems.Isqrt.Program
+import TrackerTheorems.Isqrt.Spec
+import TrackerTheorems.Crc32.Program
+import TrackerTheorems.Crc32.Spec
