@@ -112,6 +112,16 @@ class Config:
     def runtime_srcs(self):
         return [RT_C] if self.runtime == "gen" else []
 
+    def link_libs(self):
+        """Libraries every link of a corpus program ends with: the math
+        library, a separate archive on glibc, which the hosted library's
+        <math.h> functions (C17 7.12) need. The reference, gcc -O0, folds a
+        call with a constant argument (c-testsuite's 00174.c: `sin(2)`)
+        and links without it; clang -O0, the init guard where gcc has no
+        -ftrivial-auto-var-init, and the compiler under test call `sin`,
+        and do not. The generated programs call no library function."""
+        return ["-lm"] if self.runtime == "none" else []
+
     def runtime_objs(self):
         """rt.c compiled once by gcc -O0 (it is never compiled by the
         compiler under test)."""
@@ -759,7 +769,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, **res}
         return {"class": "compile-only", **res}
-    st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [ref_o] + rt_objs + ["-o", ref_exe], timeout=120)
+    st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [ref_o] + rt_objs + cfg.link_libs() + ["-o", ref_exe],
+                             timeout=120)
     if st != 0:
         return {"class": "invalid", "why": "reference does not link: " + harness.decode(err)}
     ref = observe(ref_exe, cfg.timeout, merge=merge)
@@ -775,7 +786,8 @@ def classify(src, cfg, work, want=None, oracle=None):
     cut = cut_del = None
     if cut_compiled:
         cut_exe = os.path.join(work, "cut")
-        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [cut_o] + rt_objs + ["-o", cut_exe], timeout=120)
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + [cut_o] + rt_objs + cfg.link_libs() + ["-o", cut_exe],
+                                 timeout=120)
         if st != 0:
             res["cut_link"] = {"status": st, "stderr": harness.decode(err)}
             if want not in (None, "cut-link-fail"):
@@ -790,7 +802,7 @@ def classify(src, cfg, work, want=None, oracle=None):
         if cfg.deliver:
             del_exe = os.path.join(work, "cut-delivered")
             st, _, err = harness.run(cfg.cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [src] + rt_objs
-                                     + ["-o", del_exe], timeout=max(120, cfg.timeout))
+                                     + cfg.link_libs() + ["-o", del_exe], timeout=max(120, cfg.timeout))
             if st != 0 or not os.path.exists(del_exe):
                 res["cut_deliver"] = {"status": st, "stderr": harness.decode(err)}
             else:
@@ -836,7 +848,8 @@ def classify(src, cfg, work, want=None, oracle=None):
         for init in ("pattern", "zero"):
             exe = os.path.join(work, "init-" + init)
             st, _, err = harness.run(cfg.init_guard + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD
-                                     + [f"-ftrivial-auto-var-init={init}", "-w", src, "-o", exe], timeout=120)
+                                     + [f"-ftrivial-auto-var-init={init}", "-w", src] + cfg.link_libs() + ["-o", exe],
+                                     timeout=120)
             if st != 0:
                 return {"class": "invalid", "why": f"init guard ({init}) build fails: " + harness.decode(err), **res}
             pair = [observe(exe, cfg.timeout, merge=merge) for _ in range(2)]
@@ -858,7 +871,7 @@ def classify(src, cfg, work, want=None, oracle=None):
     for name, argv in ([] if uninit else cfg.sanitizers):
         exe = os.path.join(work, "san-" + name)
         st, _, err = harness.run(argv + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + ["-w", src]
-                                 + cfg.runtime_srcs() + ["-o", exe], timeout=180)
+                                 + cfg.runtime_srcs() + cfg.link_libs() + ["-o", exe], timeout=180)
         if st != 0:
             return {"class": "invalid", "why": f"{name} build fails: " + harness.decode(err)}
         o = observe(exe, cfg.timeout * 4, env=harness.sanitizer_env(), merge=merge)
