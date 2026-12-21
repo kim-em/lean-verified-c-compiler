@@ -42,7 +42,8 @@ registered units (`ImageUnits.registry`):
 ```
 lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
+        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR]
+        [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
@@ -51,6 +52,15 @@ lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie
 
 The `--foreign` contracts (`parseForeign`) are read by the full model
 check only: `--loader-only` parses them and checks none.
+
+When a unit contributes a common symbol (`ImageCommons.ourCommonNames`),
+the check is the common-aware one (`checkPathWith`,
+docs/design/COMMON-EVIDENCE.md): `--link-map` names the link's GNU ld
+map, and `--link-dir` the directory the link ran in, against which the
+map's relative input paths are read (default: the current directory).
+Without `--link-map` such a check is refused (`commonNoMap`), and with a
+registered `--unit`, which has no source, too (`commonRegistered`,
+first). The driver's own checked links pass their private map.
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
