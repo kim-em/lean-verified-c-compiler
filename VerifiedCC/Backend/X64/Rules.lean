@@ -226,12 +226,14 @@ def ofFTemps (env : FTemps) : TempVals := fun _ x => toW (env.get x)
 
 /-- A flat activation and an `Mx` activation agree on what tiles read:
 the same unit, frame base and frame layout, and the registers holding the
-flat temporaries. -/
+flat temporaries, and the flat slot addresses the frame's (no dynamic
+slot: selection refuses them, `FuncExtra.dyns`). -/
 structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   unit : a.unit = fa.unit
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
+  slots : fa.slotAddr = Cfg.slotAddrAt fa.fl fa.base
 
 end Select
 

@@ -51,7 +51,9 @@ def stkSp (FL : FlatLayout) : List FFrame → Nat
   | fr :: _ => (fframeAct fr).sp
 
 /-- An activation's frame fits on the stack below `hi`, with its stack
-pointer at the frame's floor (no dynamic reservation: `ProgOk.static`). -/
+pointer at the frame's floor and no live dynamic block (`FAct.SpStatic`,
+which the entry rules establish and which no step of a program with no
+dynamic form, `ProgOk.static`, changes). -/
 structure Fits (FL : FlatLayout) (a : FAct) (hi : Nat) : Prop where
   sp : a.SpStatic
   base16 : a.base % 16 = 0
@@ -59,7 +61,9 @@ structure Fits (FL : FlatLayout) (a : FAct) (hi : Nat) : Prop where
   caller : a.base ≤ a.callerSp
   hi : a.callerSp ≤ hi
 
-theorem Fits.sp_eq {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : a.sp = a.base - a.fl.size := h.sp
+theorem Fits.sp_eq {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : a.sp = a.base - a.fl.size := h.sp.1
+
+theorem Fits.dyn_nil {FL : FlatLayout} {a : FAct} {hi : Nat} (h : Fits FL a hi) : a.dyn = [] := h.sp.2
 
 /-- The suspended activations are nested. -/
 def Nested (FL : FlatLayout) : List FFrame → Prop
@@ -261,9 +265,8 @@ def StaticInst : Inst → Prop
   | .dynAlloc .. | .alloca .. => False
   | _ => True
 
-/-- A return's `first` list is empty (interim, as `StaticInst`). The
-flat machine has no step at a return whose `first` is nonempty (stuck),
-whether or not its slots have live instances. -/
+/-- A return's `first` list is empty (interim, as `StaticInst`): the
+dynamic slots it names are milestone 9's PR 4b. -/
 def StaticTerm : Term → Prop
   | .ret _ first => first = []
   | _ => True
@@ -304,16 +307,17 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
 /-- The code of a running activation has no dynamic allocation form
 (`ProgOk.static`). -/
 theorem static_of_code {gs : List Cfg.Unit} (hs : StaticProg gs) {u : Nat} {fn : Func} {body : List Inst} {term : Term}
-    (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term := by
+    (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term ∧ fn.dyns = [] := by
   obtain ⟨hmem, l, blk, hlb, hsuf, rfl⟩ := hc
   have h := (hs _ _ hmem).2 l blk hlb
-  exact ⟨fun i hi => h.1 i (hsuf.subset hi), h.2⟩
+  exact ⟨fun i hi => h.1 i (hsuf.subset hi), h.2, (hs _ _ hmem).1⟩
 
 /-- What flat progress needs of the code (milestone 9, interim): no
-dynamic allocation and no return with a nonempty `first`, which the
-bridge does not cover until PR 4b. -/
+dynamic allocation and no declared dynamic slot (whose release has no
+step unless it pops the newest segment), which the bridge does not cover
+until PR 4b. -/
 def NoStuckCode (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ StaticTerm term
+  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ fn.dyns = []
 
 /-- What the simulation of an instruction needs of the code: a running
 instruction is no atomic operation (until docs/design/ATOMICS.md's PR
@@ -323,8 +327,8 @@ def OpsStatic (gs : List Cfg.Unit) : Prop :=
 
 theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
   intro u fn body term hc
-  obtain ⟨hi, ht⟩ := static_of_code hs hc
-  refine ⟨fun i hm => ?_, ht⟩
+  obtain ⟨hi, -, hd⟩ := static_of_code hs hc
+  refine ⟨fun i hm => ?_, hd⟩
   have := hi i hm
   cases i <;> first | rfl | exact this.elim
 

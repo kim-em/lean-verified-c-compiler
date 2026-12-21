@@ -644,6 +644,13 @@ theorem StkEq.topSome {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') {r : Op
     cases hf with
     | internal h => rw [setDst_isSome _ _]; exact H _ _ _ _ _ rfl
 
+theorem dynSize_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : Cfg.Inst}
+    (hS : ∀ v ∈ i.uses, v ∈ S) : ({ fa with temps := e₂ } : FAct).dynSize FL i = fa.dynSize FL i := by
+  cases i with
+  | dynAlloc s n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]; rfl
+  | alloca x n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]
+  | _ => rfl
+
 /-- `SEq` is a simulation: related states have the same steps, to
 related states. -/
 theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s₁ s₂) (h : Cfg.FStep gs FL s₁ l s₁') :
@@ -652,9 +659,38 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
   | alloc =>
     cases hS with
     | run hA hk => exact ⟨_, .alloc, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
-  | free =>
+  | free hd =>
     cases hS with
-    | run hA hk => exact ⟨_, .free, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .free hd, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | freeDyn h1 h2 h3 hm =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .freeDyn h1 h2 h3 hm, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | @dynAlloc a sl n body term stk m v hs he hdom hfit =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n) hx).trans he) hdom hfit,
+        .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | @alloca a x n body term stk m v he hdom hfit =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .alloca ((eval_live hAg fun y hy => uses_liveAt (i := .alloca x n) hy).trans he) hdom hfit,
+        .run ⟨_, rfl, (hAg.set_self x _).mono fun _ => liveAt_tail (i := .alloca x n)⟩ hk⟩
+  | @dynFault a i body term stk m v hd hdom hlt =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynFault ((dynSize_live hAg fun x hx => uses_liveAt hx).trans hd) hdom hlt, .fault⟩
+  | @dynWrong a i body term stk m hd =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynWrong (by rw [dynSize_live hAg fun x hx => uses_liveAt hx]; exact hd), .wrong⟩
   | @instr a i body term stk m temps m' hi =>
     cases hS with
     | run hA hk =>
@@ -786,7 +822,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved, hk.pendSps]; exact hsn), .wait hk⟩
-  | @retWrong a v stk m h1 h2 =>
+  | @retWrong a v stk m _ h1 h2 =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
@@ -846,8 +882,8 @@ entry (`entryTemps`) and anything in the others is related to the flat
 semantics' new activation, every temporary zero. -/
 theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp sp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
     (hblk : fn.blocks.lookup fn.entry = some blk) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
-    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp, sp⟩ blk.body blk.term stk m)
-      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp, sp⟩ blk.body blk.term stk m) := by
+    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp, sp, []⟩ blk.body blk.term stk m)
+      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp, sp, []⟩ blk.body blk.term stk m) := by
   refine .run ⟨FTemps.zero, rfl, fun v hv => ?_⟩ (.refl _)
   have hin : v ∈ Cfg.liveIn fn fn.entry := Cfg.liveIn_fix (l := fn.entry) hblk v hv
   have he : (v.2.idx, v.1) ∈ entryTemps fn := List.mem_map_of_mem (Cfg.mem_dedup.mpr hin)

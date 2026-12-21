@@ -59,7 +59,7 @@ theorem act_live {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat} (ha : 
   rw [hblk] at hb₁; cases hb₁
   obtain ⟨blk₂, x', hb₂, hta', hx'⟩ := ha.slots s b hs
   rw [hta] at hta'; cases hta'
-  obtain ⟨o, -, rfl, h1, h2⟩ := slotAddr_in ha.frame.2 hd hx'
+  obtain ⟨o, -, rfl, h1, h2⟩ := slotAddr_in ha.frame.2 hd (FAct.slotAddr_decl (ha.fn ▸ hd) ▸ hx')
   have := hf.lo; have := hf.sp_eq
   omega
 
@@ -102,7 +102,7 @@ theorem act_live_room {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat} (
   rw [hblk] at hb₁; cases hb₁
   obtain ⟨blk₂, x', hb₂, hta', hx'⟩ := ha.slots s b hs
   rw [hta] at hta'; cases hta'
-  obtain ⟨o, ho, rfl, -, -⟩ := slotAddr_in ha.frame.2 hd hx'
+  obtain ⟨o, ho, rfl, -, -⟩ := slotAddr_in ha.frame.2 hd (FAct.slotAddr_decl (ha.fn ▸ hd) ▸ hx')
   obtain ⟨hm, rfl⟩ := slotDecl_mem hd
   have h1 := hr.2 d (by rw [ha.fn]; exact hm) o ho
   have := hf.lo; have := hf.sp_eq
@@ -1541,7 +1541,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params vs = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops FL.stackLo sp')) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops FL.stackLo sp'))
-      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size⟩ blk.body blk.term fstk f') := by
+      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, []⟩ blk.body blk.term fstk f') := by
   have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
@@ -1621,9 +1621,10 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     rw [hid, ho] at ho'; cases ho'
     exact ⟨hdm, hid, h1, h2⟩
   -- the new activation
-  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs) ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size⟩ := by
-    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h), trivial⟩, hσ₃,
-      fun b hb => ?_, hnd, fun s b hsb => ?_⟩
+  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs) ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, []⟩ := by
+    have hdyn : fn.dyns = [] := (hok.static u fn (findByAddr_spec hfind).1).1
+    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h), trivial⟩,
+      fun g b h => by simpa [FAct.slotAddr, FAct.isDynSlot, hdyn] using hσ₃ g b h, fun b hb => ?_, hnd, fun s b hsb => ?_⟩
     · obtain ⟨s, -, hσs, d, blk', o, hd, hb', hal, hk, -, hsz, -, -⟩ := hns b hb
       exact ⟨s, d, blk', hσs, hd, hb', hal, by unfold Block.isObject; rw [hk], hsz⟩
     · rcases hσo s b hsb with h | hb
@@ -1632,7 +1633,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         exact ⟨blk', hb', fun _ => hb⟩
   have hs' : StackRel FL ta₃ m₃ (recordEv stk (.callIn fname args ops FL.stackLo sp')) fstk :=
     stackRel_recordEv (hk₁₃.stackRel he₁₃ hsr₁)
-  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size⟩ (stkSp FL fstk) := ⟨rfl, hsp.1, hlo, hsp'sp, hg.1⟩
+  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, []⟩ (stkSp FL fstk) := ⟨⟨rfl, rfl⟩, hsp.1, hlo, hsp'sp, hg.1⟩
   -- the calls in progress: the call in starts one
   have hcin : callsOf FL none sp' fstk = ⟨FL.stackLo, sp', none⟩ :: waitCalls FL fstk :=
     callsOf_none_of_notInternal hni
@@ -1681,7 +1682,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       stkCode_recordEv _ hI.code⟩, hmap₃, hH₃, ?_, hI.room.1⟩
   · -- the frame invariant
     refine ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown' ha' hs'
-      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size⟩) hH₃ hf' hg.2 hI.room.1),
+      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, []⟩) hH₃ hf' hg.2 hI.room.1),
       fun b blk a i hb hal ho hw hta hi => ?_, fun b blk a hb hal hadd hta i hi => ?_,
       fun b blk a i hb hal ho hta hi hv => ?_⟩
     · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩

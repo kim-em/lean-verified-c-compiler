@@ -508,7 +508,7 @@ theorem ret_sim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
       rcases ret_rel ha hsr hf hv with ⟨-, h, -⟩ | ⟨t, e, y, -, h, hr⟩
       · exact .inl h
       · exact .inr ⟨t, y, h, hr⟩
-  | @retOutMissing _ t x _ _ f' _ hni hret hfm hsn =>
+  | @retOutMissing _ t x _ _ f' _ _ hni hret hfm hsn =>
     exact retOut_goal (res := some ⟨t, x⟩) hI hni (by simp [hret]) hfm hsn (hvoid _ _)
   | retWrong hw hm =>
     cases hv : retVal instrSem gs a r with
@@ -608,7 +608,13 @@ theorem termSim (hlo : FL.stackLo % 16 = 0) (hok : ProgOk gs) (hdt : RetDstTyped
   | ret r first =>
     cases first with
     | nil => exact ret_sim hlo hok hdt hI hst
-    | cons => cases hst
+    | cons =>
+      -- `StaticTerm`: a running return's `first` is empty.
+      have hr := hI.rel
+      have hc := hI.code
+      cases s <;> try exact hr.elim
+      obtain ⟨rfl, rfl, -⟩ := hr
+      exact absurd (static_of_code hok.static hc.1).2.1 (by simp [StaticTerm])
   | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

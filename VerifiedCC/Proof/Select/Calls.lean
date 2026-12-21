@@ -95,7 +95,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     (htypes : vs.map (·.1) = fn.params.map (·.2)) (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) ρ)
     (hout : Cfg.NotInternal fstk → outSP = csp) (hh : hp = hp') :
     ∃ m' blk, Cfg.bindParams (Cfg.slotAddrAt fr B) m fn.params vs = some m' ∧ fn.blocks.lookup fn.entry = some blk ∧
-      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp', B - fr.size⟩ →
+      ∀ fa : Cfg.FAct, fa = ⟨u, fn, fr, B, csp, FTemps.zero, hp', B - fr.size, []⟩ →
       RS gs O FL ((entryBlock fn).body.length + 1 +
           (selBlock opt blk (blockK opt fn.blocks 0 fn.entry)).1.body.length)
         (.run (enter u (selFunc opt fn) fr B outSP ρ hp) (entryBlock fn).body (.jmp ⟨fn.entry, []⟩) stk m)
@@ -124,12 +124,12 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
   have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) FTemps.zero ρ')) ρ' :=
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk ρ' fstk m', ?_⟩
-  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ', hp', B - fr.size⟩) he rfl hblk hpar
+  refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ', hp', B - fr.size, []⟩) he rfl hblk hpar
     (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
   exact {
     code := rfl
     term := rfl
-    act := ⟨⟨rfl, rfl, rfl, hon'⟩, rfl, hmem, hfr, htop, hlo, hh, rfl⟩
+    act := ⟨⟨rfl, rfl, rfl, hon', Cfg.FAct.slotAddr_static hx.dyns⟩, rfl, hmem, hfr, htop, hlo, hh, rfl, rfl⟩
     body := ⟨fn.entry, blk, [], lookup_pair hblk, rfl, rfl⟩
     srel := hsrel
     sinv := hsinv
