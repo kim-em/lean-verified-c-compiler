@@ -42,11 +42,11 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx Ve
 
 theorem ActRel.addrs {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) :
     actAddrs FL a = ⟨fa.slotAddr, fa.symAddr FL⟩ := by
-  simp only [actAddrs, h.unit, h.base, h.frame]; rfl
+  simp only [actAddrs, h.unit, h.base, h.frame, h.slots]; rfl
 
 theorem ActRel.regs_set {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (ρ : Regs) (temps : FTemps)
     (hρ : RegsHold (ofFTemps temps) ρ) : ActRel { fa with temps } { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, hρ⟩
+  ⟨h.unit, h.base, h.frame, hρ, h.slots⟩
 
 theorem eval_flatVal {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {e : Expr t}
     {v : BitVec t.width} (he : fa.eval FL e = some v) :
@@ -70,7 +70,7 @@ theorem RegsHold.setFlat {env : FTemps} {ρ : Regs} (h : RegsHold (ofFTemps env)
 
 theorem ActRel.withRegs {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {ρ : Regs}
     (hρ : RegsHold (ofFTemps fa.temps) ρ) : ActRel fa { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, hρ⟩
+  ⟨h.unit, h.base, h.frame, hρ, h.slots⟩
 
 theorem low_b64 (v : BitVec 64) : low .b64 v = v := by simp [low, Bits.n]
 

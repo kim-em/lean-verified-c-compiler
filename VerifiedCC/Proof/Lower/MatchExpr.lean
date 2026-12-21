@@ -255,36 +255,36 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | valSet {fl v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       MRAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   -- Nodes with one operand.
-  | load {fl e ty k n code a n₁ t al cf fe} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
+  | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
-      MRAt fl (.op (.conv .lvalue e cf fe) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
+      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | arrayDecay {fl e ty k n code a n₁ cf fe} : MLAt fl k n code a n₁ →
-      MRAt fl (.op (.conv .arrayDecay e cf fe) ty [k]) n code (some ⟨.ptr, a⟩) n₁
-  | funDecay {fl e ty k n code a n₁ cf fe} : MLAt fl k n code a n₁ →
-      MRAt fl (.op (.conv .functionDecay e cf fe) ty [k]) n code (some ⟨.ptr, a⟩) n₁
-  | toVoid {fl e ty k n code r n₁ cf fe} : MRAt fl k n code r n₁ → MRAt fl (.op (.conv .toVoid e cf fe) ty [k]) n code none n₁
-  | nullPtr {fl e ty k n code r n₁ cf fe} : MRAt fl k n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
-      MRAt fl (.op (.conv .nullToPointer e cf fe) ty [k]) n code (some ⟨.ptr, .null⟩) n₁
-  | nullKeep {fl e ty k n code p n₁ cf fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
-      MRAt fl (.op (.conv .nullToPointer e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
-  | ptrPtr {fl e ty k n code p n₁ cf fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
-      MRAt fl (.op (.conv .pointerToPointer e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {fl e ty k n code p n₁ w s cf fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
-      MRAt fl (.op (.conv .pointerToInt e cf fe) ty [k]) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+  | arrayDecay {fl e ty k n code a n₁ cf fe rp} : MLAt fl k n code a n₁ →
+      MRAt fl (.op (.conv .arrayDecay e cf fe rp) ty [k]) n code (some ⟨.ptr, a⟩) n₁
+  | funDecay {fl e ty k n code a n₁ cf fe rp} : MLAt fl k n code a n₁ →
+      MRAt fl (.op (.conv .functionDecay e cf fe rp) ty [k]) n code (some ⟨.ptr, a⟩) n₁
+  | toVoid {fl e ty k n code r n₁ cf fe rp} : MRAt fl k n code r n₁ → MRAt fl (.op (.conv .toVoid e cf fe rp) ty [k]) n code none n₁
+  | nullPtr {fl e ty k n code r n₁ cf fe rp} : MRAt fl k n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
+      MRAt fl (.op (.conv .nullToPointer e cf fe rp) ty [k]) n code (some ⟨.ptr, .null⟩) n₁
+  | nullKeep {fl e ty k n code p n₁ cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
+      MRAt fl (.op (.conv .nullToPointer e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+  | ptrPtr {fl e ty k n code p n₁ cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
+      MRAt fl (.op (.conv .pointerToPointer e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+  | ptrToInt {fl e ty k n code p n₁ w s cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
+      MRAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | intToPtr {fl e ty k n code w s v n₁ cf fe} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ →
-      MRAt fl (.op (.conv .intToPointer e cf fe) ty [k]) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+  | intToPtr {fl e ty k n code w s v n₁ cf fe rp} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ →
+      MRAt fl (.op (.conv .intToPointer e cf fe rp) ty [k]) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | convInt {fl ck e ty k n code w s v n₁ w' s' cf fe} :
+  | convInt {fl ck e ty k n code w s v n₁ w' s' cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty fl = some (.int w' s') →
-      MRAt fl (.op (.conv ck e cf fe) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      MRAt fl (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | convPtr {fl ck e ty k n code p n₁ cf fe} :
+  | convPtr {fl ck e ty k n code p n₁ cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some .ptr →
-      MRAt fl (.op (.conv ck e cf fe) ty [k]) n code (some ⟨.ptr, p⟩) n₁
+      MRAt fl (.op (.conv ck e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
   | unary {fl op ak e ty k n code w s v n₁} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → KindR ak (.int w s) →
       MRAt fl (.op (.unary op ak e) ty [k]) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
@@ -300,11 +300,11 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | logNotReady {fl e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
       MRAt fl (.op (.logNot e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | toBool {fl e ty k n code v n₁ cc cv n₂ cf fe} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
-      MRAt fl (.op (.conv .toBool e cf fe) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+  | toBool {fl e ty k n code v n₁ cc cv n₂ cf fe rp} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
+      MRAt fl (.op (.conv .toBool e cf fe rp) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
-  | toBoolReady {fl e ty w fp n cv n₂ cf fe} : Ready G ρ m w cv → n ≤ n₂ →
-      MRAt fl (.op (.conv .toBool e cf fe) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
+  | toBoolReady {fl e ty w fp n cv n₂ cf fe rp} : Ready G ρ m w cv → n ≤ n₂ →
+      MRAt fl (.op (.conv .toBool e cf fe rp) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   -- Nodes with two operands, left to right.
   | arith {fl op ak a b ty ka kb n ca va n₁ cb vb n₂ r fe} : MRAt fl ka n ca (some va) n₁ → MRAt fl kb n₁ cb (some vb) n₂ →
@@ -398,17 +398,17 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   /-- A structure assignment `lv = e` (`LowRAt.assignAgg`), its right
   operand not yet unfolded: the left designator, then the right one's
   code, then the `copy`. -/
-  | assignAgg {fl lv e cf fe rty c' l' ty kl n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+  | assignAgg {fl lv e cf fe rp rty c' l' ty kl n cl a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt fl kl n cl a n₁ → LowLAt X fl e n₁ ce b n₂ → AggCopy X k sz →
-      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe) rty c' l')])
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
         n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
   /-- A structure assignment whose left designator's lowered code is
   exhausted (its C expression may still be unevaluated, as a named
   global's `.src x`, which C catches up on) and whose right operand's
   lvalue conversion is unfolded (`Red.unfold`). -/
-  | assignAggOp {fl lv e cf fe rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
+  | assignAggOp {fl lv e cf fe rp rty c' l' ty kl ke n a n₁ ce b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt fl kl n [] a n₁ → MLAt fl ke n₁ ce b n₂ → AggCopy X k sz →
-      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe) rty [ke]])
+      MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
         n (ce ++ [.instr (.copy a b sz)]) none n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
@@ -472,11 +472,11 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.ptr, pd⟩) n₁
   -- The floats slice (`fl = true`; `LowRAt`'s floating constructors,
   -- docs/design/FLOATS.md, *Status (floats PR 3b-2c)*).
-  | fltConv {ck e ty k n code v n₁ t st cf fe} :
+  | fltConv {ck e ty k n code v n₁ t st cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
       FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
-      MRAt true (.op (.conv ck e cf fe) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      MRAt true (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]) (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1)

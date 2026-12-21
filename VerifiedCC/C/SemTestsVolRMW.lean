@@ -586,8 +586,12 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
-  | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | alloca _ _ _ hp _ =>
+    -- `first`: `Plug` instead of `PlugRet` is the `vla-alloca-plugret` mutant.
+    have hp' := by first | exact plugRet_plug hp | exact plug_ex hp
+    obtain ⟨_, hp⟩ := hp'
+    rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | allocaUB _ hp _ _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
   | atomicUB hp har | atomicVolUB hp har =>
@@ -666,7 +670,7 @@ theorem vol_add_indet_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 GCC does, so the trace is the read of `w`, then the read and the write
 of `v`. -/
 
-def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 0) []]
+def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false []) intTy [.loc (.blk 0 0) []]
 
 def vaddW : RExpr := .op addN intTy [.loc (.blk 0 4) [], wload]
 
@@ -1710,7 +1714,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkPR 0 8)) []]) memR :=
-  .compoundRead (blk := blkPR) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
+  .compoundRead (blk := blkPR) rfl rfl rfl rfl rfl (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp) (.ofLoad memR_load (by simp)) rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/
@@ -1743,7 +1747,35 @@ def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true) false)
 theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
     Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
-  .vmCompoundDrop ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+  .vmCompoundDrop (.inl ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩)
+
+/-- `__builtin_alloca(1)` with its operand evaluated: the frontend's
+native node (`IsAlloca`), a call ready (`CallReadyIn`). -/
+def readyA : RExpr :=
+  .op (.builtin (.alloca none none) #[rv (.mk (.int .ulong) {} none)] "__builtin_alloca" false)
+    (.mk (.pointer (.mk .void {} none)) {} none) [.val (.int 1) []]
+
+/-- `p -= 1` with its read held, and with the held read given up, its
+element size a ready `alloca`. -/
+def heldA : RExpr := .op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyA]
+def droppedA : RExpr := .op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyA]
+
+/-- **A ready `alloca` in the element size gives the held read up**
+(`Red.vmCompoundDrop`, by `CallReadyIn`'s `alloca` case), and the
+allocation comes after: while the read is held the read-modify-write is
+open (`RExpr.rmwOpen`, which `Step.alloca` asks to be false); once it is
+given up, `alloca` allocates its block, added to the function's
+outermost block (`Step.alloca`), wherever a placement holds it (C17
+6.5.16.2p3, 6.5.2.2p10: the read comes after the call). -/
+theorem vm_rmw_held_drop_alloca (L' : Linked) (E : EnvSpec) (log : List Event) (a : Act) (stk : List Frame) (m : Mem)
+    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl) :
+    RExpr.rmwOpen heldA = true ∧ Red ⟨L', a⟩ heldA m droppedA m ∧ RExpr.rmwOpen droppedA = false ∧
+      Step L' E log (.expr droppedA .discard (.endBlock [0] .stop) a stk m) none
+        (.expr (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.ptr (.blk m.next 0)) []])
+          .discard (.endBlock [0, m.next] .stop) a stk
+          (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1) :=
+  ⟨rfl, .vmCompoundDrop (.inr ⟨_, _, _, _, _, _, .hole [], .hole [], rfl, .here, by simp [RExpr.done]⟩), rfl,
+    .alloca (noConflict_le1 _ (by simp [droppedA, readyA, RExpr.touched, touchedList])) rfl rfl (.kid (i := 2) rfl .here) hpl⟩
 
 /-- The held read is a read-modify-write in progress, with its element
 size started too (`heldRead`): no call starts then. -/

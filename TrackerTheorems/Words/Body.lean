@@ -120,7 +120,7 @@ theorem boBody_param : ∃ p₁, boBody.params.toList = [p₁] ∧ PtrParam Targ
 
 /-- The rvalue of the local `x` of type `t`. -/
 abbrev rdV (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂
 
 /-- The local `x` of type `t`, an lvalue. -/
 abbrev lvV (x : String) (t : QualType) (l : SrcPos) : Expr := .mk (.var (.local x)) t .lvalue l
@@ -148,7 +148,7 @@ abbrev callBo (bT bP : QualType) (l : List SrcPos) : Expr :=
 
 /-- `(const unsigned *)b`. -/
 abbrev castB (l : List SrcPos) (f₁ f₂ : Bool) : Expr :=
-  .mk (.conv .pointerToPointer (rdV "b" tPcUC l[0]! l[1]!) f₁ f₂) tPcU .rvalue l[2]!
+  .mk (.conv .pointerToPointer (rdV "b" tPcUC l[0]! l[1]!) f₁ f₂ []) tPcU .rvalue l[2]!
 
 /-- An `unsigned` operation. -/
 abbrev opU (o : ArithOp) (a b : Expr) (l : SrcPos) : Expr := .mk (.arith o (.unsigned 32) a b false) tU .rvalue l
@@ -160,7 +160,7 @@ abbrev cI (v : Int) (l : SrcPos) : Expr := .mk (.intConst v) tI .rvalue l
 
 /-- `*w`, read. -/
 abbrev starW (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (rdV "w" tPcU l[0]! l[1]!) false) tcU .lvalue l[2]!) false false) tU .rvalue l[3]!
+  .mk (.conv .lvalue (.mk (.deref (rdV "w" tPcU l[0]! l[1]!) false) tcU .lvalue l[2]!) false false []) tU .rvalue l[3]!
 
 /-- `(s << 5 | s >> 27) ^ *w`. -/
 abbrev stepE (l lw : List SrcPos) : Expr :=
@@ -183,7 +183,7 @@ return of `s`. -/
 theorem ckBody_body : ∃ (l₀ l₁ : SrcPos) (lz lc li : List SrcPos) (bT bP : QualType) (lb lw lx lxw : List SrcPos)
     (f₁ f₂ : Bool) (a c r₁ r₂ : SrcPos),
     ckBody.body = .block #["s", "i"] #[
-      .init "s" #[.store #[] (.mk (.conv .assign (cI 0 l₀) false false) tU .rvalue l₁)],
+      .init "s" #[.store #[] (.mk (.conv .assign (cI 0 l₀) false false []) tU .rvalue l₁)],
       .init "i" #[],
       .block #[] #[setI 0 lz, ckLoop lc li bT bP lb lw lx lxw f₁ f₂ a c],
       .ret (some (rdV "s" tU r₁ r₂))] :=
@@ -204,11 +204,11 @@ theorem ckBody_incoming : ckBody.params.toList.map (·.incoming.ty.nonAtomic) = 
 /-- `data[i] = 0x9e3779b9u * (unsigned)(i + 1)`, the fill loop's body. -/
 abbrev fillS (l : List SrcPos) : Stmt :=
   .expr (.mk (.assign
-    (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false) tPU .rvalue l[1]!)
+    (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false []) tPU .rvalue l[1]!)
       (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!)
     (opU .mul (.mk (.intConst 2654435769) tU .rvalue l[6]!)
       (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!) (cI 1 l[9]!) false) tI .rvalue l[10]!)
-        true false) tU .rvalue l[11]!) l[12]!)) tU .rvalue l[13]!)
+        true false []) tU .rvalue l[11]!) l[12]!)) tU .rvalue l[13]!)
 
 /-- The fill loop. -/
 abbrev fillLoop (lc li lf : List SrcPos) : Stmt :=
@@ -217,8 +217,8 @@ abbrev fillLoop (lc li lf : List SrcPos) : Stmt :=
 /-- `data`, decayed and converted to `const unsigned *`: `checksum`'s
 first argument. -/
 abbrev dataArg (l : List SrcPos) : Expr :=
-  .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false) tPU .rvalue l[1]!)
-    false false) tPcU .rvalue l[2]!
+  .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false []) tPU .rvalue l[1]!)
+    false false []) tPcU .rvalue l[2]!
 
 /-- `checksum(data, 8)`. -/
 abbrev callCk (cT cP : QualType) (l : List SrcPos) : Expr :=

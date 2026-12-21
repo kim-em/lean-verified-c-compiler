@@ -81,7 +81,7 @@ def incNode : ExprNode := .incDec false true gI kInt intTy false
 def incR : RExpr := .op incNode intTy [.loc (.blk 0 0) []]
 
 /-- `g.b[_]`'s load, with the designator's footprint `fp`. -/
-def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) fp]
+def loadB (fp : Footprint) : RExpr := .op (.conv .lvalue gB1 false false []) intTy [.loc (.blk 0 0) fp]
 
 /-- Integer bytes, decoded. -/
 theorem decode_ints {m : Mem} {n : Nat} {bs : List AByte} (l : List (BitVec 8)) (h : bs = l.map .int) :
@@ -170,13 +170,13 @@ theorem order_postfix_new :
 load of `g.b[g.i++]` with its designator's store pending waits (its
 operand is no `.loc`), and the store is lifted out of it. -/
 theorem pend_lift_load :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
+    Red X (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) deferMem
       (.pend st1 (loadB [rI, wI])) deferMem :=
   .pendLift (i := 0) rfl rfl
 
 /-- No conflict in an expression whose nodes have one operand each. -/
 theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
-    ¬ ExprConflict (.op (.conv .lvalue gB1 false false) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
+    ¬ ExprConflict (.op (.conv .lvalue gB1 false false []) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
       ¬ ExprConflict (.pend st (loadB fp)) ∧ ¬ ExprConflict (.pend st (.val (.int 0) (fp ++ [rB]))) := by
   refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩
   · cases hp with
@@ -197,7 +197,7 @@ theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
 (`pend_lift_load`), reads `g.b[0]` as 0 under it (`Plug.pend`), and
 then makes the store (`Red.pendFire`). -/
 theorem order_postfix_old_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
+    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false []) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
         X.act stk deferMem) none (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) ∧
       Step X.L E log (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) none
         (.expr (.pend st1 (.val (.int 0) [rI, wI, rB])) c k X.act stk (deferMem.commit (.blk 0 0) true)) ∧
@@ -319,7 +319,7 @@ theorem order_compound_early :
       (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) (uMem 0) ∧
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
-  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+  ⟨.compoundRead rfl rfl rfl rfl rfl (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
       (.ofLoad (uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl, _, cN_held_step⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
@@ -345,7 +345,7 @@ def readyAdd : RExpr :=
   .op SemTestsR1.callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
 
 theorem readyAdd_ready : CallReadyIn readyAdd :=
-  ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp [RExpr.done]⟩
+  .inl ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp [RExpr.done]⟩
 
 /-- **The read comes after a call in the right operand that is made**
 (C17 6.5.16.2p3, 6.5.2.2p10): `g.c += add(40, 2)` may read `g.c` before
@@ -486,7 +486,7 @@ theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
     intro r' m' h hnp
     cases h with
     | compoundHeld _ _ _ _ h₂ => exact dN_no_step _ _ _ h₂
-    | compoundDrop _ hr => obtain ⟨_, _, _, _, _, _, _, _, hp, _⟩ := hr; cases hp
+    | compoundDrop _ hr => rcases hr with ⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩ <;> cases hp
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | defer => exact hnp _ _ rfl
   refine .exprUB (r' := .val (.int 0) []) .here ⟨by simp [RExpr.done], by simp only [NodeInSlice, dN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩⟩ ?_

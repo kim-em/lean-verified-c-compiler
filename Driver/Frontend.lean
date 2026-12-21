@@ -11,7 +11,6 @@ import Driver.VisAttr
 import Driver.VolInit
 import Driver.AlignofComma
 import Driver.CaseRange
-import Driver.FrontendDefect
 import Driver.PlacementAttr
 import Driver.NoreturnAttr
 import Driver.Overflow
@@ -226,8 +225,9 @@ preprocessing pass predefines the same (`profileCppArgs`).
 
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
-  GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9. With the class selected, the frontend's preprocessor
+  GCC's `alloca` spelling of it, which the compiler does not admit
+  until milestone 9 (the semantics has rules for the plain node since
+  its 7c-1, none for the aligned variants). With the class selected, the frontend's preprocessor
   gives `__has_builtin` 0 for the three builtins, so a program's
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);
@@ -1129,14 +1129,6 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   | some (.stmtExprAttr, pos) =>
     return .error (subsetRefusal .stmtExprAttr (toString pos) "this statement expression, whose last block item, past null statements, static assertions and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend may take the attribute statement for a null statement and give the statement expression the type of that expression, where GCC 14 gives it the type void after a fallthrough or assume attribute statement, and the scan cannot rule that out here (issue #997; refused until lean-c-frontend fixes it)")
   | none => pure ()
-  -- GNU `__alignof__` of an expression that may convert a pointer, which
-  -- the pinned frontend can fold to another alignment than GCC's through
-  -- a cast of a cast pointer offset (`Driver.FrontendDefect`, issue #899,
-  -- lean-c-frontend#462; docs/TRUST.md, *Known frontend defects*),
-  -- refused by a scan of the preprocessed unit's tokens after the alignof
-  -- checks above: temporary, until the pin that fixes it.
-  if let some pos := FrontendDefect.alignofExprIn fo'.dialect (displayName path) (text?.getD "") p then
-    return .error (subsetRefusal .alignofExpr (toString pos) "this GNU __alignof__ (or __alignof), whose expression operand has a cast, a parenthesised type name, a ?, an assignment or a call, is " ": the pinned lean-c-frontend can fold __alignof__ of an indirection through a cast pointer to another alignment than GCC's (__alignof__(*(char *)(long *)((char *)p + 8)) with long *p is 8 in GCC, 1 here; issue #899, lean-c-frontend#462); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); write the type name, or _Alignof of a type")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.

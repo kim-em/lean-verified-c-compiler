@@ -649,6 +649,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
+        | vla => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
 

@@ -529,7 +529,7 @@ def addOvfNode : ExprNode := .builtin (.overflow .add) ⟨[ex (.intConst 1), ex 
 /-- The integer promotion of a `_Bool` operand to `int`, as the frontend
 gives the right operand of `y += (y = 3, b)` with `b` a `_Bool` (only
 the operand's type matters to the rules). -/
-def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false
+def boolToIntNode : ExprNode := .conv .intPromotion (.mk (.intConst 0) bTy .rvalue default) false false []
 
 /-- `x += (x = 3, __builtin_add_overflow(1, 2, &y))` (`Red.overflow`), in
 the frontend's shape: the builtin and the comma are `_Bool`, converted
@@ -736,7 +736,11 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
-  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
+  | alloca _ hb _ hp _ =>
+    -- `first`: `Plug` instead of `PlugRet` is the `vla-alloca-plugret` mutant.
+    have hp' := by first | exact plugRet_plug hp | exact plug_ex hp
+    obtain ⟨_, hp⟩ := hp'
+    rcases popSeqE_pos hp with h | h | h | h | h <;> cases h <;> simp [IsAlloca] at hb
   | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
