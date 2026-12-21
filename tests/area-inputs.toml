@@ -56,6 +56,13 @@
 #             FILE`, by hand and in the pull request (never in a gate);
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
+# An area's skip is sound only in the gate's fixed environment
+# (scripts/regate_plan.py's docstring, "The environment contract"):
+# `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and VCC_GATE_ENV=1, running
+# `tests/run.sh --gate --only AREAS`, which runs every area outside it;
+# the planner needs --gate-env to skip any area. Files under HOME (elan,
+# git configuration, the Lake and header caches) are the gate host's.
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a
 # .gitattributes change counts for every entry (it decides a checkout's

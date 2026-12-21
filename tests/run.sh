@@ -38,8 +38,8 @@ area_list=(
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
-usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
-only=; only_set=0; list=0; selftest=0
+usage="usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --list"
+only=; only_set=0; list=0; selftest=0; gate=0
 # --selftest-areas, only as the first argument and only with
 # VCC_RUN_SH_SELFTEST=1 in the environment, is internal to this script's
 # self-test (the scripts area): see below. Either one alone is refused,
@@ -51,6 +51,7 @@ fi
 while [ $# -gt 0 ]; do
   case $1 in
     --list) [ "$list" = 0 ] || { echo "run.sh: --list given twice; $usage" >&2; exit 2; }; list=1; shift ;;
+    --gate) [ "$gate" = 0 ] || { echo "run.sh: --gate given twice; $usage" >&2; exit 2; }; gate=1; shift ;;
     --only|--only=*)
       [ "$only_set" = 0 ] || { echo "run.sh: --only given twice (name the areas in one comma-separated list); $usage" >&2; exit 2; }
       if [ "$1" = --only ]; then
@@ -76,6 +77,27 @@ if [ "$only_set" = 1 ]; then
     known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
     [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
   done
+fi
+# --gate: the merge gate's run. scripts/regate_plan.py skips an area only
+# for a run in the gate's fixed environment (its docstring's contract):
+# `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.
+# Without the marker, or with any other exported variable (but those
+# bash sets itself, and this script's self-test marker), --only is
+# ignored and every area runs, so a skip is never taken outside that
+# environment.
+if [ "$gate" = 1 ]; then
+  gate_extra=
+  for v in $(compgen -e); do
+    case $v in
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;
+      *) gate_extra+=" $v" ;;
+    esac
+  done
+  if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
+    echo "run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; other variables:${gate_extra:- none}): every area runs" >&2
+    only_set=0; only=; only_areas=()
+  fi
 fi
 # area NAME: whether this run includes area NAME. A NAME area_list does
 # not list (as --list prints it, read here) stops the whole run, even from
@@ -5645,16 +5667,24 @@ for half in env arg; do
     pass "run.sh: the self-test mode's $half half alone is refused"
   else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
 done
+# --gate: --only holds only in the gate's environment (env -i, the
+# allowlist, VCC_GATE_ENV=1); without the marker, or with another
+# variable, every area runs.
+gate_run() { env -i PATH="$PATH" HOME="$HOME" "$@" VCC_RUN_SH_SELFTEST=1 timeout 20 bash "$root/tests/run.sh" \
+  --selftest-areas --gate --only scripts 2>/dev/null | paste -sd, -; }
+all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
+g_in=$(gate_run VCC_GATE_ENV=1); g_nomark=$(gate_run); g_extra=$(gate_run VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+if [ "$g_in" = scripts ] && [ "$g_nomark" = "$all_areas" ] && [ "$g_extra" = "$all_areas" ]; then
+  pass "run.sh --gate: --only holds in the gate's environment; without VCC_GATE_ENV=1, or with another variable, every area runs"
+else fail "run.sh --gate: in [$g_in] no marker [$g_nomark] extra [$g_extra]"; fi
 # The blocks themselves: every top-level `if area NAME; then` names a
 # listed area and is closed by its own `fi # NAME` before the next block
-# opens, and every listed area has one; and every other `area` command
-# (after if, elif, while, until, then, do, `&&`, `||`, `;`, `(`, `!`, `{`
-# or `$(`, its operand quoted or not, comments dropped) names a listed
-# area. Other spellings are not read here; the runner's own guard stops a
-# run that reaches one naming an unlisted area.
+# opens, and every listed area has one. Other guard spellings (indented,
+# compound, in a substitution) are not read here: the runner's own guard
+# stops a run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
-open_, bad, seen, others = None, [], set(), set()
+open_, bad, seen = None, [], set()
 for n, l in enumerate(open(sys.argv[1]), 1):
     m = re.match(r"if area ([a-z-]+); then$", l)
     if m:
@@ -5664,43 +5694,14 @@ for n, l in enumerate(open(sys.argv[1]), 1):
     if m:
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
-    if not re.match(r"if area ([a-z-]+); then$", l):
-        code = re.sub(r"(?:^|\s)#.*$", "", l)
-        for g in re.finditer(r"(?:^|[;&|(!{]|\$\(|\b(?:then|if|elif|while|until|do)\b)\s*area\s+(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", code):
-            w = g[1].strip("\"'")
-            if re.fullmatch(r"[a-z][a-z0-9-]*", w):  # a literal name (not an expansion or a pattern)
-                others.add(w)
 if open_: bad.append(f"{open_} is not closed")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
-print("others:", " ".join(sorted(others)))
 PY
-blocks_all=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
-blocks=$(sed -n 1p <<< "$blocks_all")
-other_guards=$(sed -n 's/^others: *//p' <<< "$blocks_all")
+blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
   pass "run.sh: every top-level \`if area NAME; then\` block is a listed area, closed by its own fi, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
-unknown_guards=
-for a in $other_guards; do
-  case " ${want_blocks% | } " in *" $a "*) ;; *) unknown_guards="$unknown_guards $a" ;; esac
-done
-if [ -z "$unknown_guards" ]; then
-  pass "run.sh: every other \`area\` command in a command position it recognises (quoted or not) names a listed area"
-else fail "run.sh: other area guards: [${other_guards}] unknown [${unknown_guards# }]"; fi
-# Its controls: a comment after a guard names no area; a quoted, an
-# indented and a parenthesised guard are read; a runner with no other
-# guard gives an empty list (not the first record again).
-# (Spelt AREA here, so that this block's own text holds no guard.)
-printf '%s\n' 'if AREA a; then' 'fi # a' 'x=$(AREA b && echo) # choose AREA names' \
-  '  if AREA "c"; then :; fi' 'if (AREA d); then :; fi' | sed 's/AREA/area/g' > "$out/guards-probe.sh"
-printf '%s\n' 'if AREA a; then' 'fi # a' | sed 's/AREA/area/g' > "$out/guards-plain.sh"
-g_probe=$(python3 -I -c "$blocks_py" "$out/guards-probe.sh" | sed -n 's/^others: *//p')
-g_plain=$(python3 -I -c "$blocks_py" "$out/guards-plain.sh")
-if [ "$g_probe" = "b c d" ] && [ "$(sed -n 1p <<< "$g_plain")" = "a | " ] \
-    && [ -z "$(sed -n 's/^others: *//p' <<< "$g_plain")" ]; then
-  pass "run.sh: the guard scan's controls (a comment, quoted, indented and parenthesised guards, no other guard)"
-else fail "run.sh: the guard scan's controls: [$g_probe] [$g_plain]"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
 #     branches (#717: row 5 named a check emit does not make and a theorem

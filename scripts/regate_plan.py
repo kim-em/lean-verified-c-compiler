@@ -3,8 +3,8 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """regate_plan.py: which merge-gate checks and test areas a merge must re-run.
 
-Usage: python3 -I scripts/regate_plan.py changed CHECK BASE HEAD [--repo DIR] [--manifest FILE]
-       python3 -I scripts/regate_plan.py plan BASE HEAD MAIN [--merge MERGE] [--repo DIR] [--manifest FILE]
+Usage: python3 -I scripts/regate_plan.py changed CHECK BASE HEAD [--gate-env] [--repo DIR] [--manifest FILE]
+       python3 -I scripts/regate_plan.py plan BASE HEAD MAIN [--merge MERGE] [--gate-env] [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py refresh-lines FILE... [--repo DIR]
        python3 -I scripts/regate_plan.py --selftest
 (Python 3.8 or later; Git 2.43 or later, for `git merge-tree --write-tree`
@@ -88,6 +88,26 @@ merge as well as the tips). That
 is the point to trust and to review. A gate that skips a
 step should keep this script's output as its evidence.
 
+The environment contract. An area's verdict is also a function of the
+environment it runs in, which no manifest lists. So a skip is sound only
+for an area run as the gate runs it:
+  env -i PATH=... HOME=... TMPDIR=... LANG=... LEAN_NUM_THREADS=...
+         LAKE_ARTIFACT_CACHE=... LAKE_CACHE_DIR=... VCC_GATE_ENV=1 \
+    tests/run.sh --gate --only AREAS
+(each allowlisted variable passed only if set). tests/run.sh --gate
+checks that: without VCC_GATE_ENV=1, or with any other exported
+variable, it ignores --only and runs every area. `plan` and `changed`
+take --gate-env to say the areas will run so; without it, plan names
+every area and `changed AREA` exits 0. Under the contract, a variable a
+script reads that is not on the allowlist is unset, and edges are
+reviewed for that. What still enters is the allowlist's values and the
+files read under HOME: elan's toolchains and settings (~/.elan), git's
+configuration (~/.gitconfig, ~/.config/git/), Lake's artifact cache
+(~/.cache/lake, or LAKE_CACHE_DIR), the C frontend's header cache
+(~/.cache, LeanCFrontend.Headers.directory), and, for a python3 run
+without -I, the user site directory (~/.local/lib/python*/). These are
+the gate host's, the same on both sides of a merge.
+
 What counts as a changed input of an entry:
   - tests/run.sh, for an area: any change (its blocks share setup,
     files and state, so this script does not split it by block). The
@@ -150,6 +170,7 @@ import posixpath
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -740,12 +761,10 @@ LINES = "tests/area-lines.json"
 # LAKE_BIN, lean_prefix count; a hyphen does not: lean-cc is the
 # compiler, whose root every closure_auto area takes), a .lean, .olean or
 # .ilean name, import, LEAN_PATH, and a script name built by an expansion
-# or a glob ("$t.sh", bench/*-helper.py), and the harnesses' documented
-# overrides that name a program to run (CC_UNDER_TEST, SLICE_CHECK,
-# INTERP_UNDER_TEST, ACTIONLINT, SHELLCHECK; docs/TESTING.md): a line reading one says `all`, as
-# its meaning is the caller's environment.
+# or a glob ("$t.sh", bench/*-helper.py). Environment variables are not
+# triggers: an area's run has the gate's fixed environment (the contract
+# in the docstring), so a variable outside it reads as unset.
 TRIGGER = re.compile(r"(?<![A-Za-z0-9-])(?:lake|LAKE|lean|lakefile)(?![A-Za-z0-9-])|\.[io]?lean\b|\bimport\b|LEAN_PATH"
-                     r"|\b(?:CC_UNDER_TEST|SLICE_CHECK|INTERP_UNDER_TEST|ACTIONLINT|SHELLCHECK)\b"
                      r"|(?:[*?\]}]|\$\{?\w+\}?)[\w.-]*\.(?:sh|py)\b")
 EDGE = re.compile(r"(none|all|default)|(target|module|lean|script):(\S+)")
 AREA_IF = re.compile(r"^[ \t]*if (area [a-z-]+(?: \|\| area [a-z-]+)*); then[ \t]*(?:#[^\n]*)?$", re.M)
@@ -1132,10 +1151,14 @@ def all_areas(mans):
     return list(dict.fromkeys(a for man in mans for a in man["area"]))
 
 
-def cmd_changed(repo, man_path, name, base, head, out=sys.stdout):
+def cmd_changed(repo, man_path, name, base, head, out=sys.stdout, gate_env=False):
     b, h = repo.rev(base), repo.rev(head)
     mans = manifests(repo, [b, h], man_path)
     kind = kind_of(mans, name)
+    if kind == "area" and not gate_env:
+        print(f"every input: {name} is an area, and without --gate-env its run's environment is not the gate's "
+              "(an input this cannot see)", file=out)
+        return 0
     hits = Side(repo, b, h, Graph(repo, [b, h]), all_areas(mans)).inputs(mans, kind, name)
     print("\n".join(hits) if hits else "none", file=out)
     return 0 if hits else 1
@@ -1180,7 +1203,7 @@ def git_version(repo):
     return (int(v.group(1)), int(v.group(2))) if v else (0, 0)
 
 
-def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
+def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout, gate_env=False):
     if git_version(repo) < GIT_MIN:
         raise PlanError(f"git {'.'.join(map(str, GIT_MIN))} or later is needed (for merge-tree --write-tree "
                         "and --attr-source)")
@@ -1223,8 +1246,11 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
             lines.append(f"{c}=skip (no input changed on either side)")
     unlisted = [a for a in dict.fromkeys(runner) if a not in known]
     need = [a for a in dict.fromkeys(runner)
-            if full or a in unlisted or (sh.inputs(mans, "area", a) and sm.inputs(mans, "area", a))]
+            if not gate_env or full or a in unlisted or (sh.inputs(mans, "area", a) and sm.inputs(mans, "area", a))]
     lines.append(f"areas={','.join(need) if need else 'none'}")
+    if not gate_env:
+        lines.append("every area: without --gate-env the areas' environment is not the gate's (the contract in "
+                     "this script's docstring), so no area is skipped")
     if unlisted:
         lines.append(f"areas without a manifest entry (run): {short(unlisted)}")
     if conflicted is None:
@@ -1249,6 +1275,14 @@ def cmd_refresh(repo, files, out=sys.stdout):
     lp = os.path.join(top, LINES)
     if os.path.islink(lp):
         raise PlanError(f"{LINES} is a symbolic link")
+    import fcntl
+    lock = os.path.join(top, text(git(top, "rev-parse", "--git-path", "regate-refresh.lock").stdout).strip())
+    with open(lock, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)  # one refresh at a time; released when lk closes
+        return refresh_locked(top, lp, files, out)
+
+
+def refresh_locked(top, lp, files, out):
     with open(lp, encoding="utf-8") as f:
         raw = f.read()
     listed, _ = load_lines(raw, LINES)
@@ -1271,10 +1305,12 @@ def cmd_refresh(repo, files, out=sys.stdout):
                 if not nm & auto:
                     lines[a - 1:b] = [""] * (b - a + 1)
             tt = "\n".join(lines)
-        have = {k for _, k in units(rel, tt) if TRIGGER.search(k) or (names is not None and names.search(k))}
+        every = {k for _, k in units(rel, tt)}
+        have = {k for k in every if TRIGGER.search(k) or (names is not None and names.search(k))}
         mine = listed.get(rel, {})
         new = [k for k in sorted(have) if k not in mine]
-        gone = [k for k in mine if k not in have]
+        gone = [k for k in mine if k not in every]
+        quiet = [k for k in mine if k in every and k not in have]
         bad += len(new) + len(gone)
         grp = {k: v for k, v in d.get(rel, {}).items() if k != "digest"}
         d[rel] = dict({"digest": digest(t)}, **grp)
@@ -1284,11 +1320,16 @@ def cmd_refresh(repo, files, out=sys.stdout):
             print(f"  not listed: {k!r}", file=out)
         for k in gone:
             print(f"  gone: {k!r}", file=out)
+        for k in quiet:
+            print(f"  listed, no trigger word now (its edges still apply; review them): {k!r}", file=out)
     fd, tmp = tempfile.mkstemp(prefix=".area-lines-", dir=os.path.dirname(lp))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(d, indent=1) + "\n")
         os.chmod(tmp, os.stat(lp).st_mode & 0o7777)
+        with open(lp, encoding="utf-8") as f:
+            if f.read() != raw:  # edited while this ran (by hand): keep that edit, write nothing
+                raise PlanError(f"{LINES} changed while refresh-lines ran; nothing written, run it again")
         os.replace(tmp, lp)  # the old file stays whole until the new one is complete
     except BaseException as e:
         if os.path.exists(tmp):
@@ -1314,10 +1355,21 @@ def worktree_texts(top):
         else:
             p = ent
         fp = os.path.join(top, p)
-        if p.endswith(".lean") or p in texts or os.path.islink(fp) or not os.path.isfile(fp):
+        if p.endswith(".lean") or p in texts:
             continue
-        with open(fp, "rb") as f:
-            texts[p] = text(f.read())
+        try:
+            st = os.lstat(fp)
+        except FileNotFoundError:
+            continue  # deleted in the working tree
+        except OSError as e:
+            raise PlanError(f"{p}: {e}")
+        if not stat.S_ISREG(st.st_mode):
+            continue  # a link, a directory (a submodule) or another kind: not a script's text
+        try:
+            with open(fp, "rb") as f:
+                texts[p] = text(f.read())
+        except OSError as e:
+            raise PlanError(f"{p}: {e}")
     return texts
 
 
@@ -1338,8 +1390,8 @@ def raises(f):
 
 def reviewed_problems(repo, r):
     """(stale, unnamed) for tests/area-lines.json at R: the files whose
-    digest is not their text's, the listed lines that are not a trigger
-    unit of their file there, and the Python
+    digest is not their text's, the listed lines that are not a unit of
+    their file there, and the Python
     imports listed with no edge that name a module beside their file."""
     tree = repo.tree(r)
     listed, digests = load_lines(repo.show(r, LINES) or "{}", LINES)
@@ -1349,17 +1401,40 @@ def reviewed_problems(repo, r):
         t = repo.show(r, p) if p in tree else None
         if t is None or digests.get(p) != digest(t):
             stale.append(f"{p}: its digest (run refresh-lines {p} after reviewing its lines)")
-        have = set() if t is None else {k for _, k in units(p, t)
-                                         if TRIGGER.search(k) or (names is not None and names.search(k))}
+        have = set() if t is None else {k for _, k in units(p, t)}
+        imps = py_unit_imports(p, t) if t is not None and is_python(p, t) else {}
         for x, es in ls.items():
             if x not in have:
                 stale.append(f"{p}: {x!r}")
-            if es == ["none"] and is_python(p, t or ""):
+            if es == ["none"] and x in imps:
                 d = posixpath.dirname(p)
-                for top in py_imports(x):
+                for top in imps[x]:
                     if posixpath.join(d, top + ".py") in tree or posixpath.join(d, top, "__init__.py") in tree:
                         unnamed.append(f"{p}: {x!r} ({posixpath.join(d, top)})")
     return stale, unnamed
+
+
+def py_unit_imports(p, t):
+    """{unit key: the first components of what it imports} for the Python
+    file P (text T), from a parse of the whole file (so an import in an
+    inline suite, `try: import a`, is its unit's); a file that does not
+    parse is read unit by unit (py_imports)."""
+    import ast
+    us = units(p, t)
+    try:
+        tree = ast.parse(t)
+    except (SyntaxError, ValueError):
+        return {k: py_imports(k) for _, k in us}
+    spans = [(a, a + k.count("\n"), k) for a, k in us]
+    out = {}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            names = ([a.name.split(".")[0] for a in n.names] if isinstance(n, ast.Import)
+                     else [n.module.split(".")[0]] if n.module else [a.name for a in n.names])
+            for a, b, k in spans:
+                if a <= n.lineno <= b:
+                    out.setdefault(k, []).extend(names)
+    return out
 
 
 def py_imports(x):
@@ -1723,7 +1798,7 @@ def selftest_repo(scratch, check):
 
     def plan(h, m, merge=None, manifest=man, b=None):
         buf = Buf()
-        cmd_plan(repo, manifest, b or base, h, m, merge=merge, out=buf)
+        cmd_plan(repo, manifest, b or base, h, m, merge=merge, out=buf, gate_env=True)
         return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in buf.text.splitlines() if re.match(r"[a-z]+=", l)}
 
     def step(p, k):
@@ -1894,11 +1969,6 @@ def selftest_repo(scratch, check):
     m_hd = auto("m-hd", {RUNSH: hd_rs}, {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}})
     check("area blocks: `if area` inside a here-document is not a block, so its text is not blanked (round 10 F04)",
           not any(n == {"lint"} and a < 12 for n, a, _ in area_bodies(hd_rs)) and at(m_hd, "driver")[3] == ["$(lake build Xtra)"])
-    ov = {"tests/tool.py": 'spec = os.environ.get("CC_UNDER_TEST")\n', "tests/tool.sh": 'python3 "$root/tests/tool.py"\n'}
-    m_ov = auto("m-ov", ov, {"tests/tool.sh": {"script:tests/tool.py": ['python3 "$root/tests/tool.py"']}})
-    check("plan: closure_auto: a line reading CC_UNDER_TEST, SLICE_CHECK or INTERP_UNDER_TEST is a trigger line (round 10 F05-F07)",
-          at(m_ov)[0] and at(m_ov)[3] == ['spec = os.environ.get("CC_UNDER_TEST")']
-          and all(TRIGGER.search(x) for x in ("${SLICE_CHECK:-x}", 'os.environ.get("INTERP_UNDER_TEST")')))
     # A listed unit's edges apply even when it no longer holds a trigger word (round 11 F01).
     cal = {"tests/tool.sh": 'bash "$root/tests/help.sh"\n', "tests/help.sh": "lake build Xtra\n"}
     cal_ent = {"tests/tool.sh": {"script:tests/help.sh": ['bash "$root/tests/help.sh"']},
@@ -1909,6 +1979,12 @@ def selftest_repo(scratch, check):
     g("checkout", "-q", "-B", "m-cal3", m_cal)
     m_cal3 = commit({"tests/help.sh": None}, "gone")
     pcheck("plan: closure_auto: a caller whose only trigger is its callee's name keeps the callee's edges", not at(m_cal)[0])
+    g("checkout", "-q", "-B", "m-cal4", m_cal)
+    write({"tests/help.sh": "gcc --version\n"})
+    rrc6, rout6 = cli("refresh-lines", os.path.join(repo_dir, "tests/tool.sh"))
+    g("checkout", "-q", "--", ".")
+    check("refresh-lines: a listed unit that lost its trigger word is reported as such, not as gone (round 12 F05)",
+          rrc6 == 0 and "trigger word now" in " ".join(rout6) and "gone:" not in " ".join(rout6))
     check("plan: closure_auto: the callee losing its last trigger word still widens (its digest), and so does its deletion "
           "(a script edge to a missing file) (round 11 F01)",
           at(m_cal2)[0] and at(m_cal2)[4] == ["tests/help.sh"] and at(m_cal3)[0])
@@ -1918,8 +1994,14 @@ def selftest_repo(scratch, check):
                   "tests/tool.py": {"none": ["if on: import sib"]}})
     check("reviewed lines: an import inside an inline conditional, listed with no edge, is reported (round 11 F07)",
           reviewed_problems(repo, m_ifi)[1] == ["tests/tool.py: 'if on: import sib' (tests/sib)"])
-    check("trigger words: the workflow checker's program overrides (ACTIONLINT, SHELLCHECK) count (round 11 F05, F06)",
-          bool(TRIGGER.search('al = os.environ.get("ACTIONLINT")')) and bool(TRIGGER.search("sc=$SHELLCHECK")))
+    m_try = auto("m-try", {"tests/tool.sh": 'python3 "$root/tests/tool.py"\n',
+                           "tests/tool.py": "try: import sib\nexcept ImportError: pass\n", "tests/sib.py": "x = 1\n"},
+                 {"tests/tool.sh": {"script:tests/tool.py": ['python3 "$root/tests/tool.py"']},
+                  "tests/tool.py": {"none": ["try: import sib"]}})
+    check("reviewed lines: an import in an inline suite (`try: import sib`), listed with no edge, is reported (round 12 F07)",
+          reviewed_problems(repo, m_try)[1] == ["tests/tool.py: 'try: import sib' (tests/sib)"])
+    check("trigger words: an environment variable is not one (the gate's fixed environment; settled 20)",
+          not TRIGGER.search('al = os.environ.get("ACTIONLINT")') and not TRIGGER.search('spec = os.environ.get("CC_UNDER_TEST")'))
     m_st = auto("m-st", *tool("lake build Xtra\n", "target:Xtra"))
     g("checkout", "-q", "-B", "m-st2", m_st)
     m_st2 = commit({LINES: reviewed(dict(tool("lake build Xtra\n", "target:Xtra")[1],
@@ -1967,6 +2049,35 @@ def selftest_repo(scratch, check):
     leftovers = [f for f in os.listdir(os.path.join(repo_dir, "tests")) if f.startswith(".area-lines-")]
     g("checkout", "-q", "--", ".")
     g("clean", "-q", "-f", "--", "tests")
+    # Round 12: a read error in the inventory stops the refresh (F04); a unit that lost its trigger word is
+    # reported apart, not as gone (F05); a hand edit made while it ran is kept, and nothing written (F06).
+    saved_lstat = os.lstat
+
+    def denied(fp, *a, **k):
+        if fp.endswith("tool.sh"):
+            raise PermissionError(13, "denied", fp)
+        return saved_lstat(fp, *a, **k)
+    os.lstat = denied
+    try:
+        f04 = raises(lambda: worktree_texts(repo_dir))
+    finally:
+        os.lstat = saved_lstat
+    lp_ = os.path.join(repo_dir, LINES)
+    saved_inv = globals()["inventory_of"]
+
+    def editing(texts):
+        with open(lp_, "a", encoding="utf-8") as f:
+            f.write(" ")
+        return saved_inv(texts)
+    globals()["inventory_of"] = editing
+    try:
+        f06 = raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests/tool.sh")], out=Buf()))
+    finally:
+        globals()["inventory_of"] = saved_inv
+    f06 = f06 and open(lp_, encoding="utf-8").read().endswith(" ")
+    g("checkout", "-q", "--", LINES)
+    check("refresh-lines: a working-tree file it cannot read stops it (round 12 F04); an edit made while it ran is "
+          "kept and nothing is written (round 12 F06)", f04 and f06)
     check("refresh-lines: an untracked helper in the working tree counts in the inventory (round 11 F02)",
           rrc5 == 1 and "'./plain-tool'" in " ".join(rout5))
     check("refresh-lines: a failed write leaves tests/area-lines.json as it was, and no scratch file (round 11 F04)",
@@ -2085,8 +2196,8 @@ def selftest_repo(scratch, check):
     m_mi = branch("m-mi", {MANIFEST: mi, "Tool/U.lean": "def u := 3\n"})
     rc, mg = merged(h_mi, m_mi, {MANIFEST: mi.replace('name = "intake"', 'name = "intake-old"')})
     p0, p1 = Buf(), Buf()
-    cmd_plan(repo, None, base, h_mi, m_mi, out=p0)
-    cmd_plan(repo, None, base, h_mi, m_mi, merge=mg, out=p1)
+    cmd_plan(repo, None, base, h_mi, m_mi, out=p0, gate_env=True)
+    cmd_plan(repo, None, base, h_mi, m_mi, merge=mg, out=p1, gate_env=True)
     check("plan: an area whose entry the merge's manifest drops runs, whatever the tips' manifests say",
           "intake" not in re.search(r"^areas=(.*)$", p0.text, re.M).group(1).split(",")
           and "intake" in re.search(r"^areas=(.*)$", p1.text, re.M).group(1).split(","))
@@ -2142,7 +2253,7 @@ def selftest_repo(scratch, check):
     h_man = branch("h-man", {MANIFEST: PLANT_MANIFEST})
     m_area = branch("m-area", {"tests/run.sh": runsh('  "lint: lint"', '  "lint: lint"\n  "extra: extra"') + "if area extra; then\n:\nfi # extra\n"})
     buf = Buf()
-    cmd_plan(repo, None, base, h_man, m_area, out=buf)
+    cmd_plan(repo, None, base, h_man, m_area, out=buf, gate_env=True)
     check("plan: tracked manifests, and an area the merge's run.sh adds without an entry: it runs", "areas=" in buf.text
           and "extra" in re.search(r"^areas=(.*)$", buf.text, re.M).group(1).split(","))
     # R1 and the merge
@@ -2207,6 +2318,17 @@ def selftest_repo(scratch, check):
     rc, mg = merged(h_mc, m_x, {})
     check("plan: a clean merge git made itself adds nothing", rc == 0 and plan(h_mc, m_x, merge=mg) == plan(h_mc, m_x))
     check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", raises(lambda: plan(h_doc, h_d2, merge=h_mc)))
+    # The environment contract: without --gate-env no area is skipped.
+    def cli_areas(*a):
+        rc, words = cli("plan", base, h_doc, m_doc, "--manifest", man, *a)
+        return rc, [w for w in words if w.startswith("areas=")]
+    check("plan: without --gate-env every area is named; with it, the plan's own (the environment contract)",
+          cli_areas() == (0, ["areas=intake,driver,lint"]) and cli_areas("--gate-env") == (0, ["areas=none"])
+          and cli_areas("--gate-env", "--gate-env")[0] == 2)
+    check("changed: an area without --gate-env: exit 0 (every input); with it, its inputs",
+          cli("changed", "driver", base, h_doc, "--manifest", man)[0] == 0
+          and cli("changed", "driver", base, h_doc, "--manifest", man, "--gate-env") == (1, ["none"])
+          and cli("changed", "mct", base, h_doc, "--manifest", man) == (1, ["none"]))
     check("plan: an empty --merge is an error (exit 2)", cli("plan", base, h_doc, m_doc, "--merge", "", "--manifest", man)[0] == 2)
     check("plan: a BASE that is not an ancestor of both tips is an error", raises(lambda: plan(base, h_mc, b=h_doc)))
     # a rename carries the other side's edit
@@ -2234,7 +2356,13 @@ def main(argv):
         return 2
     opts, rest, i = {}, [], 0
     while i < len(argv):
-        if argv[i] in ("--manifest", "--merge", "--repo"):
+        if argv[i] == "--gate-env":
+            if "--gate-env" in opts:
+                print("regate_plan: --gate-env given twice", file=sys.stderr)
+                return 2
+            opts["--gate-env"] = True
+            i += 1
+        elif argv[i] in ("--manifest", "--merge", "--repo"):
             if i + 1 >= len(argv) or argv[i] in opts:
                 print(f"regate_plan: {argv[i]} needs one value, once", file=sys.stderr)
                 return 2
@@ -2254,8 +2382,9 @@ def main(argv):
         if len(rest) == 4 and (rest[0] == "plan" or (rest[0] == "changed" and "--merge" not in opts)):
             repo = Repo(opts.get("--repo", os.getcwd()))
             if rest[0] == "changed":
-                return cmd_changed(repo, opts.get("--manifest"), rest[1], rest[2], rest[3])
-            return cmd_plan(repo, opts.get("--manifest"), rest[1], rest[2], rest[3], merge=opts.get("--merge"))
+                return cmd_changed(repo, opts.get("--manifest"), rest[1], rest[2], rest[3], gate_env="--gate-env" in opts)
+            return cmd_plan(repo, opts.get("--manifest"), rest[1], rest[2], rest[3], merge=opts.get("--merge"),
+                            gate_env="--gate-env" in opts)
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     except PlanError as e:

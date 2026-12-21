@@ -325,9 +325,7 @@
    "print(\"FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)\")",
    "v.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
    "s3.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
-   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")",
-   "r.add_argument(\"--cc\", help=\"compiler under test (default $CC_UNDER_TEST, else lean-cc)\")",
-   "r.add_argument(\"--slice-check\", help=\"slice checker command (default $SLICE_CHECK, else lean-cc)\")"
+   "n.add_argument(\"--cc\", help=\"compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)\")"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -384,8 +382,7 @@
    "gcc -O0 -fno-pie -c \"$nd/narrow.c\" -o \"$no/san-narrow.o\" \\\n&& clang -O0 -fno-pie -no-pie -w -fsanitize=shift,undefined -fno-sanitize-recover=all \"$nd/probe.c\" \"$no/san-narrow.o\" \\\n\"$nd/dirty.S\" \"$nd/ext.S\" \"$root/tests/abi/abi_asm.S\" -o \"$no/san\" 2> \"$no/san.err\" \\\n&& \"$no/san\" > \"$no/san.out\" 2>&1 && grep -q \"^narrow abi ok$\" \"$no/san.out\" \\\n&& pass \"narrow integers: the probe runs clean under the shift and undefined-behaviour sanitizers\" \\\n|| fail \"narrow integers: sanitized probe: $(head -3 \"$no/san.err\" \"$no/san.out\")\"",
    "# Varargs calls (issue #687, ABI-MATCH.md 9): caller.c, compiled by the",
    "# trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).",
-   "# `abi.py s3`): caller.c, compiled by the compiler under test, calls the",
-   "#   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the"
+   "# `abi.py s3`): caller.c, compiled by the compiler under test, calls the"
   ],
   "script:tests/abi/abi.py": [
    "abi() { py \"$here/abi.py\" \"$@\"; }"
@@ -408,10 +405,7 @@
    "fcc=\"python3 -I $root/tests/difftest/fault_cc.py\""
   ],
   "target:lean-cc": [
-   "lc=\"$root/.lake/build/bin/lean-cc\""
-  ],
-  "all": [
-   "if [ \"$lrc\" -eq 0 ] || [ \"$lrc\" -eq 4 ] || [ -n \"${SLICE_CHECK:-}\" ]; then SL=\"--slice on\"; real_slice=1",
+   "lc=\"$root/.lake/build/bin/lean-cc\"",
    "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}",
    "' \"${SLICE_CHECK:-$root/.lake/build/bin/lean-cc}\" > \"$out/rejcc/slice\""
   ]
@@ -1091,9 +1085,7 @@
    "print(f\"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}\")",
    "summary = {\"harness\": \"difftest-corpus\", \"corpora\": by_corpus, \"not_in_slice\": not_in,\n\"counts\": counts, \"failures\": nfail,\n\"three_way\": three, \"interp_coverage\": interp_coverage(cfg, counts, three),\n\"slice_check\": \"frontend\" if sl else \"lexical\", \"config\": cfg.to_json(),\n\"seconds\": round(time.time() - t0, 1), \"init_guard\": guard,\n\"excluded\": {os.path.relpath(p, harness.REPO): w for p, w in excluded.items()},\n# Every selected file with its origin and its exit statuses\n# (`redact`'s), as tests/MANIFEST requires.\n\"selected\": [{**{k: r.get(k) for k in (\"corpus\", \"path\", \"sha256\", \"origin\", \"class\")},\n\"statuses\": r[\"statuses\"]}\nfor _, r, _ in selected]}",
    "print(f\"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing \"\nf\"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, \"\nf\"{counts.get('reference-rejects', 0)} rejected by the reference compiler, \"\nf\"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded by tests/MANIFEST; \"\nf\"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s\")",
-   "k.add_argument(\"--c-testsuite\", action=\"store_true\", help=\"c-testsuite single-exec (bench/fetch.sh c-testsuite)\")",
-   "r.add_argument(\"--cc\", help=\"compiler under test (default $CC_UNDER_TEST, else lean-cc)\")",
-   "r.add_argument(\"--slice-check\", help=\"slice checker command (default $SLICE_CHECK, else lean-cc)\")"
+   "k.add_argument(\"--c-testsuite\", action=\"store_true\", help=\"c-testsuite single-exec (bench/fetch.sh c-testsuite)\")"
   ],
   "script:bench/fetch.sh": [
    "st, out, err = harness.run([os.path.join(harness.REPO, \"bench\", \"fetch.sh\"), \"--verify-only\", \"--kind=tool\",\n\"c-testsuite\"], timeout=600, env=env)"
@@ -1109,10 +1101,6 @@
   ],
   "script:tests/difftest/reduce.py": [
    "import reduce as reducer  # noqa: E402"
-  ],
-  "all": [
-   "if a.slice == \"on\" or st == \"broken\" and (a.slice_check or os.environ.get(\"SLICE_CHECK\")):",
-   "r.add_argument(\"--interp\", default=os.environ.get(\"INTERP_UNDER_TEST\"),\nhelp=\"interpreter hook command (default $INTERP_UNDER_TEST)\")"
   ]
  },
  "tests/difftest/fake_interp.py": {
@@ -1203,16 +1191,10 @@
    "# by their fixed start or end (Driver/Frontend.lean; harness_test.py",
    "FAILURE_ENDS = (\"; this is a bug in lean-c-frontend\", \"; this is a bug in lean-cc's intake\",\n\" (a bug in lean-cc: this error branch is unreachable for units in the slice, \"\n\"docs/COMPLETENESS.md)\")",
    "# The messages, verbatim (harness_test.py checks that Driver/Frontend.lean",
-   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal.",
-   "\"\"\"The compiler under test: --cc, else $CC_UNDER_TEST, else lean-cc.\nA string is split as a shell command line, so it may carry flags.\"\"\"",
-   "\"\"\"The slice checker: --slice-check, else $SLICE_CHECK, else lean-cc.\"\"\""
+   "# Driver/Frontend.lean, `threadsRefusal`): a subset refusal."
   ],
   "target:lean-cc": [
    "LEAN_CC = os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\")"
-  ],
-  "all": [
-   "spec = arg or os.environ.get(\"CC_UNDER_TEST\") or LEAN_CC",
-   "spec = arg or os.environ.get(\"SLICE_CHECK\") or LEAN_CC"
   ]
  },
  "tests/difftest/harness_test.py": {
@@ -1327,11 +1309,7 @@
    "sed 's/^\\(file: \\)d40d691b/\\1e40d691b/' \"$root/tests/MANIFEST\" > \"$out/MANIFEST-fe-bad\"",
    "fail \"corpus --frontend accepts a file whose checksum differs from tests/MANIFEST\"",
    "elif grep -q \"tests/MANIFEST records\" \"$out/fe-bad.log\"; then pass \"corpus --frontend verifies the pin and the recorded checksums\"",
-   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys",
-   "#   - the compiler under test ($CC_UNDER_TEST, else lean-cc) passes the",
-   "# interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it",
-   "else fail \"a configured \\$INTERP_UNDER_TEST leaks into the self-tests\"; fi",
-   "pass \"a configured \\$INTERP_UNDER_TEST stays out of the two-way self-tests\""
+   "if dtc run --seeds \"$SEEDS\" --features +strinit,+loops,+switch --cc \"$cut\" --out \"$d\" --reduce --reduce-max 1 $SL > \"$d.log\" 2>&1 \\\n&& agr=$(py -c 'import json, sys"
   ],
   "script:bench/fetch.sh": [
    "elif BENCH_CACHE=\"$1\" \"$root/bench/fetch.sh\" --verify-only c-testsuite > /dev/null 2>&1; then echo ok"
@@ -1358,8 +1336,7 @@
   ],
   "script:tests/difftest/difftest.py": [
    "dt() { env -u INTERP_UNDER_TEST python3 -I \"$here/difftest.py\" \"$@\"; }",
-   "dtc() { py \"$here/difftest.py\" \"$@\"; }",
-   "if INTERP_UNDER_TEST=\"$icc --mode=wrong-unique\" dt run --seeds 0:3 --size small --cc gcc --out \"$d\" --sanitize off > \"$d.log\" 2>&1 \\\n&& summary \"$d\" \"d['interp_coverage'] == 'pending'\"; then"
+   "dtc() { py \"$here/difftest.py\" \"$@\"; }"
   ],
   "script:tests/difftest/fake_interp.py": [
    "icc=\"python3 -I $here/fake_interp.py\""
@@ -1393,10 +1370,7 @@
    "py \"$here/harness_test.py\" > \"$out/unit.log\" 2>&1; urc=$?"
   ],
   "target:lean-cc": [
-   "lean_probe=$(dt probe --cc \"$root/.lake/build/bin/lean-cc\" 2>&1); lrc=$?"
-  ],
-  "all": [
-   "if [ \"$lrc\" -eq 0 ] || [ \"$lrc\" -eq 4 ] || [ -n \"${SLICE_CHECK:-}\" ]; then SL=\"--slice on\"; real_slice=1",
+   "lean_probe=$(dt probe --cc \"$root/.lake/build/bin/lean-cc\" 2>&1); lrc=$?",
    "cut=${CC_UNDER_TEST:-$root/.lake/build/bin/lean-cc}"
   ]
  },
@@ -1949,7 +1923,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "e3562acf829ffe6a7fed20475b638f269aff3c5495a410996fbd35b8688de203",
+  "digest": "5152c63e88956d0dcc56aa52b0c948340be1e22c0aa8567ef295d31808a52171",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -1966,7 +1940,6 @@
    "\"lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)\"",
    "\"difftest: tests/difftest/quick.sh\"",
    "\"abi: tests/abi/quick.sh\"",
-   "usage=\"usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list\"",
    "echo \"run.sh: --selftest-areas and VCC_RUN_SH_SELFTEST=1 are internal to the self-test, and go together\" >&2; exit 2",
    "--list) [ \"$list\" = 0 ] || { echo \"run.sh: --list given twice; $usage\" >&2; exit 2; }; list=1; shift ;;",
    "[ \"$only_set\" = 0 ] || { echo \"run.sh: --only given twice (name the areas in one comma-separated list); $usage\" >&2; exit 2; }",
@@ -2179,7 +2152,6 @@
    "# Not a default target (lakefile.toml): built here once, for these tests only.",
    "fail \"tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 \"$out/driver-frozen-fixture-build.log\")\"; continue; fi",
    "fail \"tests/driver/$t.sh exited $trc: $(tail -3 \"$out/driver-$t.log\")\"; fi",
-   "printf '#!/usr/bin/env bash\\nset -e\\nreal=%s\\n\"$real\" \"$@\"\\nout=a.out; prev=\\nfor a in \"$@\"; do [ \"$prev\" = -o ] && out=$a; prev=$a; done\\n[ -e \"$out\" ] || exit 0\\npython3 -I %s \"$out\" \"$out.bad\" code main 6 && mv \"$out.bad\" \"$out\" && chmod +x \"$out\"\\n' \\\n\"$(command -v ld)\" \"$root/tests/link-image/corrupt.py\" > \"$out/badld/ld\"; chmod +x \"$out/badld/ld\"",
    "elif PATH=\"$out/badld:$PATH\" \"$cc\" -nostdlib \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/badimg\" 2>\"$out/badimg.err\"; then",
    "if TMPDIR=\"$out/mkt/tmp\" PATH=\"$out/mkt/bin:$PATH\" \"$cc\" -nostdlib -fvcc-require-image-check \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/mkt/free\" 2>\"$out/mkt/err\"; then",
    "if TMPDIR=\"$out/mkt/tmp\" \"$cc\" -nostdlib -fvcc-require-image-check \"$fx/a.c\" \"$fx/b.c\" \"$out/putchar.o\" -o \"$out/mkt/free\" 2>\"$out/mkt/err\" \\\n&& left=$(ls -A \"$out/mkt/tmp\") && [ -z \"$left\" ]; then",
@@ -2428,12 +2400,12 @@
    "else lake_area \"$lake_dir\"; fi",
    "lake_clean",
    "fi # lake",
-   "else fail \"workflows: SHELLCHECK: exit $wc_rc, $(tr '\\n' ' ' < \"$out/al.args\" 2>&1)\"; fi",
-   "else fail \"workflows: a SHELLCHECK directory: exit $wc_rc\"; fi",
-   "else fail \"workflows: a relative SHELLCHECK: exit $wc_rc, $(tr '\\n' ' ' < \"$out/al.args\" 2>&1)\"; fi",
-   "if [ \"$wc_rc\" -eq 1 ] && [ ! -e \"$out/al.args\" ]; then pass \"workflows: a SHELLCHECK that is a directory is refused\"",
-   "then pass \"workflows: SHELLCHECK is the shellcheck actionlint runs\"",
-   "then pass \"workflows: a relative SHELLCHECK is passed to actionlint as an absolute path\""
+   "# --gate: the merge gate's run. scripts/regate_plan.py skips an area only",
+   "# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.",
+   "--gate) [ \"$gate\" = 0 ] || { echo \"run.sh: --gate given twice; $usage\" >&2; exit 2; }; gate=1; shift ;;",
+   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;",
+   "echo \"run.sh --gate: not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; other variables:${gate_extra:- none}): every area runs\" >&2",
+   "usage=\"usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --list\""
   ],
   "script:scripts/dep_pins.py": [
    "pins=$(cd \"$root\" && python3 -I scripts/dep_pins.py 2>&1); r=$?"
@@ -2505,6 +2477,9 @@
   "target:vcc-frozen-fixture": [
    "fixture_tool=\"$root/.lake/build/bin/vcc-frozen-fixture\"",
    "if (cd \"$root\" && lake build vcc-frozen-fixture > \"$out/driver-frozen-fixture-build.log\" 2>&1) && [ -x \"$fixture_tool\" ]; then"
+  ],
+  "script:tests/link-image/corrupt.py": [
+   "printf '#!/usr/bin/env bash\\nset -e\\nreal=%s\\n\"$real\" \"$@\"\\nout=a.out; prev=\\nfor a in \"$@\"; do [ \"$prev\" = -o ] && out=$a; prev=$a; done\\n[ -e \"$out\" ] || exit 0\\npython3 -I %s \"$out\" \"$out.bad\" code main 6 && mv \"$out.bad\" \"$out\" && chmod +x \"$out\"\\n' \\\n\"$(command -v ld)\" \"$root/tests/link-image/corrupt.py\" > \"$out/badld/ld\"; chmod +x \"$out/badld/ld\""
   ]
  },
  "tests/visibility/run.sh": {
@@ -2532,14 +2507,7 @@
    "\"\"\"Check GitHub workflow files for expressions in contexts GitHub rejects.\n\nGitHub refuses a workflow, starting none of its jobs, if workflow-level or\njob-level `env:` uses a context that is not available there (for example\n`runner`, which exists only once a job is on a runner). This is a\ndependency-free check of that rule, with each scope's own allowlist;\n`actionlint` ($ACTIONLINT, else on PATH) is run as well, with\n.github/actionlint.yaml. With --require-actionlint (or\nREQUIRE_ACTIONLINT=1, which CI sets, with the release pinned in\ntests/MANIFEST [actionlint]) a missing actionlint is an error.\n\nactionlint checks each `run:` script with shellcheck when it can find one,\nso its verdict used to depend on whether the host had shellcheck: the\nhosted runner has it, a dev host may not, and the same workflow passed\nlocally and failed in CI. Shellcheck is therefore passed explicitly\n($SHELLCHECK, else on PATH): when it is found it is used, when it is not,\nthe integration is turned off and that is said on stderr, and in the\nrequired mode a missing shellcheck is an error like a missing actionlint.\nactionlint's pyflakes integration (for `shell: python` steps, which no\nworkflow here has) is always off, so nothing else depends on the host.\n\nUsage: workflow_check.py [--no-actionlint | --require-actionlint] FILE.yml...\"\"\"",
    "import os, re, shutil, subprocess, sys",
    "cfg = os.path.join(root, \".github\", \"actionlint.yaml\")",
-   "print(\"workflow_check: actionlint is required (REQUIRE_ACTIONLINT=1) but not found: \"\n\"run bench/fetch.sh actionlint and set ACTIONLINT\", file=sys.stderr)",
-   "print(\"workflow_check: shellcheck is required with actionlint (REQUIRE_ACTIONLINT=1) but not found: \"\n\"install it or set SHELLCHECK\", file=sys.stderr)",
-   "print(f\"workflow_check: ACTIONLINT={al} is not executable\", file=sys.stderr)",
-   "print(f\"workflow_check: SHELLCHECK={sc} is not an executable file\", file=sys.stderr)"
-  ],
-  "all": [
-   "al = os.environ.get(\"ACTIONLINT\") or shutil.which(\"actionlint\")",
-   "sc = os.environ.get(\"SHELLCHECK\") or shutil.which(\"shellcheck\")"
+   "print(\"workflow_check: actionlint is required (REQUIRE_ACTIONLINT=1) but not found: \"\n\"run bench/fetch.sh actionlint and set ACTIONLINT\", file=sys.stderr)"
   ]
  }
 }
