@@ -16131,7 +16131,7 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[('          blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) mask\n',
                  '          True\n')],
-         test=(VOL_CASES, "named_block_mask")),
+         test=(VOL_TESTS, "nested_member_not_touch")),
     dict(id="m4vc1-ptrobj-add-first",
          what="ptrObj: *(int *)(u.a + 1), for an array of structures u.a, loses the designation of u.a[1]",
          file=C_EXPR,
