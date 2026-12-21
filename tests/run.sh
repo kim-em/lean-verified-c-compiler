@@ -4757,6 +4757,10 @@ done
 if "$cc" --emit-c-unit="$out/ldassign/d.c" -o "$out/ldassign/d.s" 2>"$out/s1.err"; then fail "ldassign: --emit-c-unit of d.c must be refused"
 else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
   && pass "ldassign: --emit-c-unit of d.c is refused" || fail "ldassign: --emit-c-unit: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) int _DYNAMIC = 5;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/h.c"
+if "$cc" -c "$out/ldassign/h.c" -o "$out/ldassign/h.o" 2>"$out/s1.err"; then fail "ldassign: a hidden definition of _DYNAMIC must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "hidden-library" "$out/s1.err" \
+  && pass "ldassign: a hidden definition of _DYNAMIC gets the ld diagnostic, not visibility advice" || fail "ldassign: h.c: $(head -3 "$out/s1.err")"; fi
 printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
 if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
   pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"

@@ -390,8 +390,6 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
     throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor reads the operand as lines and lean-c-frontend does not, so the two can read it differently)"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
     throw (badUndef v)
-  if let some a := fortifyArg? o.cppArgs.toList then
-    throw s!"lean-cc: '{a}' with a -D of __OPTIMIZE__ is not supported with C input, whatever their values: with both positive, glibc's <features.h> fortifies the library calls, and its checks abort some calls C17 defines (at level 2, a '%n' in a writable format, C17 7.21.6.1p8; docs/design/HARDENING.md), so lean-cc refuses the pair"
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
   -- C23's digit separators by the dialect (#187's twenty-seventh review;
@@ -403,6 +401,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   -- twenty-third and twenty-sixth reviews).
   if let some v := (undefOperands o.cppArgs.toList).find? (badUcn c23) then
     throw s!"lean-cc: -U '{v}': a universal character name no identifier may hold (C17 6.4.3p2 forbids it, or Annex D does not list it), which gcc refuses"
+  if let some a := fortifyArg? o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' with a -D of __OPTIMIZE__ is not supported with C input, whatever their values: the pair can make glibc's <features.h> fortify the library calls, whose checks abort some calls C17 defines (at level 2, a '%n' in a writable format, C17 7.21.6.1p8; docs/design/HARDENING.md), so lean-cc refuses it"
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
@@ -955,7 +955,17 @@ def hiddenCallTarget (P : Ast.Program) : Option String :=
   let internal : Std.HashSet String :=
     let h := P.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
     P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
-  (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
+  -- A definition of a name GNU ld assigns or makes is refused after
+  -- emission with its own diagnostic (`CUnit.ldAssignedSymbol`, issue
+  -- #984), which visibility advice would not resolve; a declaration of
+  -- one is still judged here.
+  let ldDefined : Std.HashSet String :=
+    let h := P.functions.foldl (fun h f =>
+      if f.body.isSome && VerifiedCC.C.ldAssigned.contains f.symbol then h.insert f.symbol else h) {}
+    P.globals.foldl (fun h g =>
+      if g.status != .declaration && VerifiedCC.C.ldAssigned.contains g.symbol then h.insert g.symbol else h) h
+  (explicitHidden P).toList.find? fun n =>
+    !internal.contains n && !ldDefined.contains n && VerifiedCC.Target.ImageCheck.libraryName n
 
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
