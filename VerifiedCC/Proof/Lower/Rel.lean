@@ -15,6 +15,7 @@ import VerifiedCC.Proof.Lower.VolAccess
 import VerifiedCC.Proof.Lower.DesigMem
 import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.PathTypedState
+import VerifiedCC.Proof.Lower.DesigAcc
 
 /-!
 # The overall relation of `Lower.correct`
@@ -237,8 +238,12 @@ theorem noVolMem_rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem
 
 /-- **The access-level fact at a state's expression.** -/
 theorem InvAt.volAcc {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
-    (h : InvAt fl ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m :=
-  fun _ _ _ _ hs b off n _ _ => (noVolMem_rstar hs (h.novol m rfl)).hit b off n
+    (h : InvAt fl ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+  refine volAccAt_of (fl := fl) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl) h.locals.2.1 h.desig.1 h.paths.1 ?_
+  rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
+  · exact .inl ⟨P, hP, ht⟩
+  · exact .inr (.inl ⟨E, body, hp, hv⟩)
+  · exact .inr (.inr (.inl hp))
 
 /-- **The blocks of a statement state's scopes** have no volatile byte. -/
 theorem InvAt.scopeNoVol {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
