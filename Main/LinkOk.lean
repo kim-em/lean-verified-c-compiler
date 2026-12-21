@@ -9,12 +9,13 @@ import VerifiedCC.Target.LinkWithOut
 /-!
 # The link succeeds (`link_ok`)
 
-The model's linker (`Link.link`) succeeds on our components `ours`
-followed by foreign components fit for the units (`ForeignFor`), placed
-apart (`Placed`'s layout half), when our components satisfy `OursOk`:
+The model's linker (`Link.linkWith`, with the common bases `commons`)
+succeeds on our components `ours` followed by foreign components fit for
+the units (`ForeignFor`), placed apart with the common storage at its
+bases (`PlacedW`, `Placed`'s layout half), when our components satisfy `OursOk`:
 what the compiled objects of linked C units satisfy (`Main/Links.lean`
 proves it of `compileObj`'s objects). This file is the combinatorics of
-`Link.link`'s checks, one by one; it knows nothing of the compiler.
+`Link.linkWith`'s checks, one by one; it knows nothing of the compiler.
 -/
 
 set_option linter.unusedVariables false
@@ -1703,7 +1704,7 @@ theorem addrsFrom_map (f : Link.SDir → Link.SDir) (hf : ∀ d, (f d).size = d.
   | _, [] => rfl
   | b, d :: ds => by simp only [List.map_cons, addrsFrom, hf, addrsFrom_map f hf _ ds]
 
-/-- A label erasure keeps survives at its address. -/
+/-- A label kept by erasure retains its address. -/
 theorem labelAt_eraseWith {cs : List Link.Component} {i : Nat} {p : Link.Piece} {c : Link.Component} {n : Label}
     {a : Nat} (h : LabelAt p n a) (hk : ErasedW cs i c n = false) : LabelAt (Link.eraseWith cs i p c) n a := by
   obtain ⟨sz, h⟩ := h

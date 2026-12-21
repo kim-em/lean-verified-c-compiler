@@ -7,11 +7,14 @@ import Main.Theorems
 /-!
 # The pinned startup memory has a consistent placement (issue #733)
 
-An initial state of `ImageStart` is undefined behaviour from startup
-(`.wrong`, when a static initialiser is undefined, `C.StartupOK`), or
-starts the source at `pin units (srcOf T units) L m`: a startup memory `m` that matches
-the image (`C.InitMem`, `ImageMem`), with the image's placement of its
-blocks recorded (`pins`). A proof of the safety premise of the
+An initial state of `ImageStart units S L` is undefined behaviour from
+startup (`.wrong`, when a static initialiser is undefined,
+`C.StartupOK`), or starts the linked source `S` it is given at
+`pin units S L m`: a startup memory `m` of `S` that matches the image
+(`C.InitMem`, `ImageMem`), with the image's placement of its blocks
+recorded (`pins`). The statements give it `S := srcAt T units foreign`;
+under `compileObj`'s premises that source is `srcOf T units`
+(`srcAt_of_linkedFrom`), the specialization this file proves of. A proof of the safety premise of the
 safe-program corollary (`compile_safe`) that reasons about placement
 needs this memory to have a consistent placement (`C.Mem.Consistent`).
 Without one, the source's rules that ask for a consistent placement
@@ -157,8 +160,10 @@ theorem imageStart_consistent {units : List (Opts × Ast.Program)} {bases : List
   · exact .inr ⟨_, h, pin_consistent hL hwf hld hm hi⟩
   · exact .inl h
 
-/-- `imageStart_consistent` takes `compile_safe`'s premises as they are,
-so it combines with the corollary directly. A safety argument for the
+/-- `imageStart_consistent` combines with the corollary: `compile_safe`
+is stated of `srcAt T units foreign`, which `srcAt_of_linkedFrom`
+rewrites to `srcOf T units` under `LinkedFrom`, the source this file's
+theorems take; after that transport their premises are the same. A safety argument for the
 initial states of `ImageStart` may assume their disjunction: it still
 has to rule out the `.wrong` starts (an undefined static initialiser),
 and may use a consistent placement for the `.wait [] m` starts. -/

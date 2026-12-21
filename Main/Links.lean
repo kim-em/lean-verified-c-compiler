@@ -20,9 +20,10 @@ schedule whose passes meet the contract (docs/design/OPT.md, section 2.4).
 
 `total_of_compiles`: if every accepted unit compiles (`TotalStatement`'s
 first conjunct), then units that compile, with distinct tags, that link
-as C units (`C.Linked.WF`), compile to objects that the model's linker
-links (`Link.link`) with any foreign components fit for them
-(`ForeignFor`), placed apart (`Placed`): the second conjunct.
+as C units (`C.Linked.WF` of `srcJ`), compile to objects that the
+model's linker links (`Link.linkWith`, with any common bases `commons`)
+with any foreign components fit for them (`ForeignFor`), placed apart
+with the common storage at its bases (`Placed`): the second conjunct.
 
 The work is `Setting.oursOk`, `LinkOk.OursOk` of the compiled objects
 (`Main/LinkOk.lean` does the rest):

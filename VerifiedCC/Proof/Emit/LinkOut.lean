@@ -141,8 +141,8 @@ def ourPieces (cs : List Link.Component) : List Link.Piece :=
   cs.zipIdx.flatMap fun ci => if ci.1.foreign then [] else ci.1.pieces.map fun p => { p with foreign := false }
 
 /-- **What the emission proofs read of a link** of components `cs` into
-`L`: it is well formed; our components' pieces are in it unerased, each
-once (`sub`); every nonforeign piece of it is one of ours (`only`); and
+`L`: it is well formed; every input occurrence of a piece of our
+components is in it unerased, with its multiplicity (`sub`); every nonforeign piece of it is one of ours (`only`); and
 no byte of an object a nonforeign component may modify is read-only in
 the image (`writable`). -/
 structure LinkOut (cs : List Link.Component) (L : Link.Linked) : Prop where
