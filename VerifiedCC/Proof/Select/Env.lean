@@ -149,6 +149,13 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     split at h
     · cases h
     · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact .refl _
+  case ptrDiffDyn =>
+    obtain ⟨_, _, _, _, _, _, h⟩ := h
+    split at h
+    · cases h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact .refl _
+  case ptrAddDyn =>
+    obtain ⟨_, _, _, _, _, _, -, rfl⟩ := h; exact .refl _
   case call => cases h
   case copy =>
     obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h

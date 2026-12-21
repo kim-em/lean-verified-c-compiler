@@ -241,19 +241,20 @@ theorem live_in {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} 
   obtain ⟨blk', x, hblk', hta, hx⟩ := ha.slots s b hs
   rw [hblk] at hblk'; cases hblk'
   obtain ⟨hdm, rfl⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := ha.frame.2.slot d hdm
+  obtain ⟨o, ho, h1, h2, -⟩ := ha.frame.2.slot8 d hdm
   have hx' : fa.base - o = x := by
-    simpa only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] using hx
-  have := hf.lo
-  refine ⟨x, blk, hta, hblk, ?_, ?_⟩ <;> (try simp only [FAct.sp]) <;> omega
+    rw [FAct.slotAddr_decl (ha.fn ▸ hd)] at hx
+    simpa only [slotAddrAt, ho, Option.map_some, Option.some.injEq] using hx
+  have := hf.lo; have := hf.sp_eq
+  refine ⟨x, blk, hta, hblk, ?_, ?_⟩ <;> omega
 
 theorem stkSp_le_top {FL : FlatLayout} : ∀ {fstk : List FFrame}, Nested FL fstk → stkSp FL fstk ≤ FL.top
   | [], _ => Nat.le_refl _
   | fr :: fstk, hN => by
     obtain ⟨hf, hn⟩ := hN
     have := stkSp_le_top hn
-    have := hf.caller; have := hf.hi
-    show (fframeAct fr).base - (fframeAct fr).fl.size ≤ FL.top; omega
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
+    show (fframeAct fr).sp ≤ FL.top; omega
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by simp [stkLive]
@@ -270,8 +271,8 @@ theorem stk_above {FL : FlatLayout} {ta : TA} {m : Mem} : ∀ {stk : List Cfg.Fr
     · obtain ⟨x, blk, hta, -, h1, -⟩ := live_in ha hf hb
       exact ⟨x, hta, h1⟩
     · obtain ⟨x, hta, hx⟩ := stk_above hs hn b hb
-      have := hf.caller; have := hf.hi
-      exact ⟨x, hta, by simp only [stkSp, fframeAct, FAct.sp] at *; omega⟩
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
+      exact ⟨x, hta, by simp only [stkSp, fframeAct] at *; omega⟩
   | _, _, .pending ha hs, hN, b, hb => by
     obtain ⟨hf, hn⟩ := hN
     rw [stkLive_cons] at hb
@@ -279,8 +280,8 @@ theorem stk_above {FL : FlatLayout} {ta : TA} {m : Mem} : ∀ {stk : List Cfg.Fr
     · obtain ⟨x, blk, hta, -, h1, -⟩ := live_in ha hf hb
       exact ⟨x, hta, h1⟩
     · obtain ⟨x, hta, hx⟩ := stk_above hs hn b hb
-      have := hf.caller; have := hf.hi
-      exact ⟨x, hta, by simp only [stkSp, fframeAct, FAct.sp] at *; omega⟩
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
+      exact ⟨x, hta, by simp only [stkSp, fframeAct] at *; omega⟩
 
 theorem live_not_stk {FL : FlatLayout} {ta : TA} {m : Mem} {f : FMem} {a : Cfg.Act} {fa : FAct}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hI : MemInv ta m f) (ha : ActRel FL ta m a fa)
@@ -352,14 +353,14 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   · intro b blk x i hb hal' _ hta hi
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'
     apply (hfm (x + i)).2
-    have hlo := hf.lo; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
+    have hlo := hf.lo; have := hf.sp_eq; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
     rcases hown b blk x hb₀ hal' hta with ho' | hin | ⟨-, -, -, hnh⟩
-    · unfold OutStack at ho'; simp only [FAct.sp]; omega
+    · unfold OutStack at ho'; omega
     · rcases List.mem_append.1 hin with h | h
       · exact absurd h hnot
       · obtain ⟨y, hy, hle⟩ := stk_above hst hn b h
         rw [hta] at hy; cases hy
-        simp only [FAct.sp]; omega
+        omega
     · rintro ⟨h1, h2⟩
       obtain ⟨c, hc, hh⟩ := hC _ h1 h2
       exact hnh i hi c hc hh

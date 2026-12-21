@@ -73,7 +73,7 @@ theorem grows_N : ∀ (n : ExprNode) (acc : List String × List String), Grows a
   | .sizeofType .., acc | .alignofType .., acc | .atomicFence _, acc | .atomicSignalFence _, acc
   | .labelAddr .., acc => by
     simp only [bindersN]; exact Grows.refl acc
-  | .vlaSizeof _ e, acc | .conv _ e _ _, acc | .unary _ _ e, acc | .logNot e, acc | .deref e _, acc
+  | .vlaSizeof _ e, acc | .conv _ e _ _ _, acc | .unary _ _ e, acc | .logNot e, acc | .deref e _, acc
   | .addrOf e, acc | .member e _ _, acc | .bitField e _ _, acc | .complexPart _ e, acc
   | .incDec _ _ e _ _ _, acc | .ptrIncDec _ _ e _, acc | .vaArg e, acc | .atomicLoad e _ _, acc => by
     simp only [bindersN]; exact grows_E e acc

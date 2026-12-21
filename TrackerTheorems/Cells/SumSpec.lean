@@ -90,36 +90,36 @@ abbrev sEntry (L : Linked) (u : Nat) (m : Mem) (p : Ptr) : Mem :=
 
 /-- The rvalue of the parameter `c`. -/
 abbrev rdC (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "c")) tPC .lvalue l₁) false false) tPC .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "c")) tPC .lvalue l₁) false false []) tPC .rvalue l₂
 
 /-- `*c`, the cell `c` points to. -/
 abbrev starC (l : List SrcPos) : Expr := .mk (.deref (rdC l[0]! l[1]!) false) tCell .lvalue l[2]!
 
 /-- `c->is_link`, read: the frontend's `(*c).is_link`. -/
 abbrev isLinkC (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.member (starC l) 10 0) tI .lvalue l[3]!) false false) tI .rvalue l[4]!
+  .mk (.conv .lvalue (.mk (.member (starC l) 10 0) tI .lvalue l[3]!) false false []) tI .rvalue l[4]!
 
 /-- `c->v`. -/
 abbrev vC (l : List SrcPos) : Expr := .mk (.member (starC l) 10 1) tValue .lvalue l[3]!
 
 /-- `c->v.next`, read. -/
 abbrev nextC (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.member (vC l) 11 1) tPC .lvalue l[4]!) false false) tPC .rvalue l[5]!
+  .mk (.conv .lvalue (.mk (.member (vC l) 11 1) tPC .lvalue l[4]!) false false []) tPC .rvalue l[5]!
 
 /-- `c->v.num`, read. -/
 abbrev numC (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.member (vC l) 11 0) tL .lvalue l[4]!) false false) tL .rvalue l[5]!
+  .mk (.conv .lvalue (.mk (.member (vC l) 11 0) tL .lvalue l[4]!) false false []) tL .rvalue l[5]!
 
 /-- The rvalue of the local `s`. -/
 abbrev rdS (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "s")) tL .lvalue l₁) false false) tL .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "s")) tL .lvalue l₁) false false []) tL .rvalue l₂
 
 /-- The `long` variable `s`, an lvalue. -/
 abbrev lvS (l : SrcPos) : Expr := .mk (.var (.local "s")) tL .lvalue l
 
 /-- `long s = 0;`. -/
 abbrev initS (l₁ l₂ : SrcPos) : Stmt :=
-  .init "s" #[.store #[] (.mk (.conv .assign (.mk (.intConst 0) tI .rvalue l₁) false false) tL .rvalue l₂)]
+  .init "s" #[.store #[] (.mk (.conv .assign (.mk (.intConst 0) tI .rvalue l₁) false false []) tL .rvalue l₂)]
 
 /-- `s += 1;`. -/
 abbrev incS (l : List SrcPos) : Stmt :=

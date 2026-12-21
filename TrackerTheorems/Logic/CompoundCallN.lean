@@ -45,7 +45,7 @@ theorem CallN.call_pos' {k x k' : RExpr} {fn args fty' gen' ty' kids}
 /-- A call ready to be made is ready in itself. -/
 theorem callReadyIn_readyN {kas : List RExpr} (hav : ArgVals kas vs) :
     CallReadyIn (readyN r t lv pT lf es fty gen ty bf kas) := by
-  refine ⟨_, _, _, _, _, _, .hole [], _, .here, fun kd hkd => ?_⟩
+  refine .inl ⟨_, _, _, _, _, _, .hole [], _, .here, fun kd hkd => ?_⟩
   simp at hkd; rcases hkd with rfl | hkd
   · simp [RExpr.done]
   · exact hav.done kd hkd
@@ -56,8 +56,7 @@ theorem rv_val {w : Int} {fp : Footprint} (hf : Reads fp) : RV (.val (.int w) fp
   done _ hd := by simp [RExpr.done] at hd; subst hd; exact ⟨rfl, hf⟩
   notPend := by simp
   notReady := by
-    rintro ⟨_, _, _, _, _, _, _, _, hp, -⟩
-    cases (plug_val hp).1
+    rintro (⟨_, _, _, _, _, _, _, _, hp, -⟩ | ⟨_, _, _, _, _, _, _, _, -, hp, -⟩) <;> cases (plug_val hp).1
 
 section
 variable (X : Ctx) (m : Mem) (nd : ExprNode) (lhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos)

@@ -96,8 +96,8 @@ character view of `u.i`.) This syntactic classification is replaced by
 subobject provenance (ledger decision 52, after the C17-profile
 redesign). -/
 def ptrConvQualOnly (dst : QualType) : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => ptrConvQualOnly dst x
-  | .mk (.conv .cast x _ _) .. => ptrConvQualOnly dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. => ptrConvQualOnly dst x
+  | .mk (.conv .cast x _ _ _) .. => ptrConvQualOnly dst x
   | .mk (.comma _ r) .. => ptrConvQualOnly dst r
   | .mk (.assign _ r) .. => ptrConvQualOnly dst r
   | .mk (.cond _ t e) .. => ptrConvQualOnly dst t && ptrConvQualOnly dst e
@@ -118,16 +118,16 @@ lvalue whose structure or union is reached through one
 (`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
 `((struct S *)&x)->a` decayed). -/
 def ptrCast : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || ptrCastBase x
-  | .mk (.conv .cast x _ _) .. => ptrCast x
-  | .mk (.conv .intToPointer _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || ptrCastBase x
+  | .mk (.conv .cast x _ _ _) .. => ptrCast x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.vlaBoundExpr _ _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
   | .mk (.assign _ r) .. => ptrCast r
   | .mk (.addrOf a) .. => memberBaseCast a
-  | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a
+  | .mk (.conv .arrayDecay a _ _ _) .. => memberBaseCast a
   | _ => false
 
 /-- `ptrCast` of the starts of the chain `q` (as `ptrConvQualOnly`
@@ -140,9 +140,9 @@ by `ptrCast`. Whether the chain changes more than qualifiers, its starts
 against its destination type, is `ptrConvQualOnly`'s part of the
 `pointerToPointer` arm of `ptrCast`. -/
 def ptrCastBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => ptrCastBase x'
-  | .mk (.conv .cast x' _ _) .. => ptrCastBase x'
-  | .mk (.conv .intToPointer _ _ _) .. => true  -- as in `ptrCast`
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => ptrCastBase x'
+  | .mk (.conv .cast x' _ _ _) .. => ptrCastBase x'
+  | .mk (.conv .intToPointer _ _ _ _) .. => true  -- as in `ptrCast`
   | .mk (.cond _ t' e') .. => ptrCastBase t' || ptrCastBase e'
   | .mk (.comma _ r') .. => ptrCastBase r'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => ptrCastBase q'
@@ -150,7 +150,7 @@ def ptrCastBase : Ast.Expr → Bool
   | .mk (.assign _ r') .. => ptrCastBase r'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => ptrCastBase q'
   | .mk (.addrOf a') .. => memberBaseCast a'
-  | .mk (.conv .arrayDecay a' _ _) .. => memberBaseCast a'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => memberBaseCast a'
   | _ => false
 
 /-- Whether the lvalue `e`, or the structure or union a member access goes
@@ -203,22 +203,22 @@ def elemRepr : Ast.Expr → Bool
   | .mk (.comma _ r) .. => elemRepr r
   | .mk (.assign _ r) .. => elemRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => elemRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || elemReprBase x
-  | .mk (.conv .cast x _ _) .. => elemRepr x
-  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || elemReprBase x
+  | .mk (.conv .cast x _ _ _) .. => elemRepr x
+  | .mk (.conv .arrayDecay a _ _ _) .. => lvRepr a
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | _ => true
 /-- `elemRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
 def elemReprBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => elemReprBase x'
-  | .mk (.conv .cast x' _ _) .. => elemReprBase x'
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => elemReprBase x'
+  | .mk (.conv .cast x' _ _ _) .. => elemReprBase x'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => elemReprBase q'
   | .mk (.addrOf a') .. => lvRepr a'
   | .mk (.cond _ t' e') .. => elemReprBase t' || elemReprBase e'
   | .mk (.comma _ r') .. => elemReprBase r'
   | .mk (.assign _ r') .. => elemReprBase r'
-  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => lvRepr a'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | _ => true
@@ -230,21 +230,21 @@ conversions and identity casts. An index added to
 the address of a non-array (`&g.c + 1`) is flagged: the result does not
 point into `g.c` (6.5.6p7, p8). -/
 def arrRepr : Ast.Expr → Bool
-  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.conv .arrayDecay a _ _ _) .. => lvRepr a
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
   | .mk (.comma _ r) .. => arrRepr r
   | .mk (.assign _ r) .. => arrRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => arrRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || arrReprBase x
-  | .mk (.conv .cast x _ _) .. => arrRepr x
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || arrReprBase x
+  | .mk (.conv .cast x _ _ _) .. => arrRepr x
   | _ => true
 /-- `arrRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
 def arrReprBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => arrReprBase x'
-  | .mk (.conv .cast x' _ _) .. => arrReprBase x'
-  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => arrReprBase x'
+  | .mk (.conv .cast x' _ _ _) .. => arrReprBase x'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => lvRepr a'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => arrReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => arrReprBase q'
@@ -325,10 +325,10 @@ def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | false, e => base e
   | true, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base true v
   | true, .mk (.addrOf v) _ _ _ => lvThrough base false v
-  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
+  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
   | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
-  | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
-  | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
+  | true, .mk (.conv .pointerToPointer x _ _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
+  | true, .mk (.conv .cast x _ _ _) _ _ _ => lvThrough base true x
   | true, .mk (.comma _ r) _ _ _ => lvThrough base true r
   | true, .mk (.vlaBoundExpr _ _ r) _ _ _ => lvThrough base true r
   | true, .mk (.assign _ r) _ _ _ => lvThrough base true r
@@ -522,8 +522,8 @@ def heldRead (n : ExprNode) : List RExpr → Bool
 mutual
 /-- What remains of the evaluation of `e` evaluates no builtin, and makes
 no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
-unevaluated operand with one, no node that is one but a call (if
-`calls`). A sequenced operator whose first operand is still running is
+unevaluated operand with one, no node that is one but a call or
+`__builtin_alloca` (if `calls`). A sequenced operator whose first operand is still running is
 checked on that operand as it is now and on its later operands
 (`seqRestEarlyOk`). A compound literal under initialisation is checked on
 its status (the store being evaluated, as it is now) and on the stores
@@ -540,6 +540,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .val .. | .loc .. => true
   | .hole _ => false
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  -- `__builtin_alloca` (`IsAlloca`) is a call (`nodeEarlyOk`).
+  | .op (.builtin (.alloca none none) ..) _ kids => calls && earlyOkList calls kids
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
   | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
@@ -648,7 +650,7 @@ def ovfTarget : List Ast.Expr → Option (IntKind × QualType)
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
 def kidsOf : ExprNode → Option (List Ast.Expr)
-  | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => some [e]
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => some [e]
   | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => some [e]
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
@@ -690,13 +692,17 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | pend {st e r r' e'} : Plug e r r' e' → Plug (.pend st e) r r' (.pend st e')
 
 -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
-/-- A call ready to be made in `r`: a call node with its operands
-evaluated, at an evaluable position (`Plug`). A compound assignment's
-early read is given up when its right operand has one
-(`Red.compoundDrop`), and made only when it has none
-(`Red.compoundRead`). -/
+/-- A call ready to be made in `r`: a call node, or a call of
+`__builtin_alloca` (`IsAlloca`: a function call in GCC's manual,
+sequenced as one, `Step.alloca`), with its operands evaluated, at an
+evaluable position (`Plug`). A compound assignment's early read is given
+up when its right operand has one (`Red.compoundDrop`), and made only
+when it has none (`Red.compoundRead`): the read is sequenced after the
+call (C17 6.5.16.2p3, 6.5.2.2p10). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  (∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    ∃ b args nm fe ty kids x e', IsAlloca b ∧ Plug r (.op (.builtin b args nm fe) ty kids) x e' ∧
+      ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -1255,9 +1261,9 @@ format has no rule). -/
   computation of the conversion, and an operand's side effects are not
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
-  | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
+  | load {e cst fe ty p fp m c al b off m' v rp} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
       m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m'
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
@@ -1266,17 +1272,17 @@ format has no rule). -/
   misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
   pointer one past the end is not the operand of an evaluated `*`).
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e cst fe ty p fp m n al b off} : decayExtent X.L X.act m e = (n, al) →
+  | arrayDecay {e cst fe ty p fp m n al b off rp} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
-      Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
+      Red X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
-  | funDecay {e cst fe ty p fp m} : Red X (.op (.conv .functionDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  | funDecay {e cst fe ty p fp m rp} : Red X (.op (.conv .functionDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- A value conversion (`Conv`). Undefined if it has no result: an
   indeterminate operand, a pointer to a dead object converted to an
   integer or tested, a pointer whose address does not fit the integer
   type (C11 6.3.2.3p6). -/
-  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
-      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
+  | conv {k e cst fe ty v fp m m' v' rp} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
+      Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m (.val v' fp) m'
   /-- An implicit (`cst = false`) pointer-to-pointer conversion between
   pointers to the same type with the same GNU alignment (`qualsOnly`)
   keeps the value, aligned or not. One that adds qualifiers also has
@@ -1286,8 +1292,8 @@ format has no rule). -/
   C17 defines with no alignment requirement (6.5.9p2, p6; `p < q`,
   6.5.8p2, p5). A cast takes `Conv.ptrToPtr`'s step, which checks one
   that removes a qualifier (6.3.2.3p7). -/
-  | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →
-      Red X (.op (.conv .pointerToPointer e false fe) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
+  | convQualImplicit {e fe ty p fp m rp} : qualsOnly e.ty.ty ty.ty = true →
+      Red X (.op (.conv .pointerToPointer e false fe rp) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
@@ -2024,10 +2030,10 @@ format has no rule). -/
   conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). An unsettled
   side effect on the object in the designator's evaluation is undefined,
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
-  | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
+  | loadNullptr {e cst fe ty p fp m b off m' rp} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
       ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
         (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
@@ -2063,9 +2069,9 @@ format has no rule). -/
   unsettled write to the field (`BFClash`:
   `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
   6.5p2, 6.5.2.4p2). -/
-  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
+  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v rp} : bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → ¬ BFClash fp bf b o → (m.commit p true).BFRead bf b o m₁ v →
-      Red X (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.op (.bitField x c i) bty [.loc p fp]]) m
         (.val v (fp ++ bfFoot bf false b o)) m₁
   /-- Simple assignment to a non-volatile bit-field (C17 6.5.16.1p2): the
   right operand, already converted to the field's declared type, is
@@ -2354,12 +2360,12 @@ format has no rule). -/
   them. Undefined too if the designator's evaluation has a side effect on
   the object that is not settled (`WriteClash`, C17 6.5p2, as for
   `Red.load`: `s[s[0].x++]`). -/
-  | loadAgg {e cst fe ty p fp m c n al b off m' bs} : e.ty.quals.volatile = false →
+  | loadAgg {e cst fe ty p fp m c n al b off m' bs rp} : e.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) e.ty → e.ty.ty = .composite c →
       objSize X.L.target (X.L.comps X.act.unit) e.ty.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
       (∀ t ∈ aggBits b off n ++ aggTouches false b off n, ¬ WriteClash fp t) →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
         (.val (.agg bs) (fp ++ aggBits b off n ++ aggTouches false b off n)) m'
   /-- Simple assignment of a structure or union (C11 6.5.16.1p2): store
   the right operand's bytes, its padding bytes taking unspecified values
@@ -2411,9 +2417,9 @@ has a volatile member. -/
   `?:` and `,` (`Red.valR`): `u.dst = (struct S)u.src` is defined when the
   two overlap inexactly. The missing value of a call that reached the `}`
   of a non-`void` function has no rule (undefined, 6.9.1p12). -/
-  | castAgg {e cst fe ty bs fp m c g} : e.ty.ty = .composite c → ty.ty = .composite c →
+  | castAgg {e cst fe ty bs fp m c g rp} : e.ty.ty = .composite c → ty.ty = .composite c →
       TmpFp (X.L.comps X.act.unit) (.composite c) g →
-      Red X (.op (.conv .cast e cst fe) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
+      Red X (.op (.conv .cast e cst fe rp) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
   /- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early
   reads*). C17 orders the store of an assignment or of `++`/`--` only
   after the value computations of its operands (6.5.16p3, 6.5.2.4p2) and
@@ -2518,9 +2524,9 @@ has a volatile member. -/
   compatible type's range, and for a NaN or an infinity (no result;
   `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
   `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
-  | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+  | convEnumFlt {k e cst fe ty v fp m m' v' s d rp} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
       enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →
-      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
+      Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m (.val v' fp) m'
 
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
   -- length arrays and `alloca`*).
@@ -2586,12 +2592,12 @@ has a volatile member. -/
   (`frontend_vla_lit_shape`). -/
   | vlaBoundR {x size rest ty fp v fp' m g} : TmpFp (X.L.comps X.act.unit) ty.ty g →
       Red X (.seqd (.vlaBoundExpr x size rest) ty fp (.val v fp')) m (.val v (fp ++ fp' ++ g)) m
-  /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
-  with its declaration (`IsAlloca`): its argument, the size, is
-  evaluated; the allocation is `Step.alloca`. -/
-  | allocaUnfold {args nm fe ty cat loc m P} : X.L.units[X.act.unit]? = some P → IsAlloca P nm →
-      Red X (.src (.mk (.builtin .embedder args nm fe) ty cat loc)) m
-        (.op (.builtin .embedder args nm fe) ty (args.toList.map .src)) m
+  /-- Start evaluating a call of `__builtin_alloca` (`IsAlloca`,
+  lean-c-frontend#365's node): its argument, the size, is evaluated; the
+  allocation is `Step.alloca`. -/
+  | allocaUnfold {b args nm fe ty cat loc m} : IsAlloca b →
+      Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m
+        (.op (.builtin b args nm fe) ty (args.toList.map .src)) m
   /-- `sizeof` of a variable length array type (C11 6.5.3.4p2: the operand
   is evaluated and the result is not an integer constant): the value of
   the frontend's canonical size expression, which reads the saved bounds
@@ -2655,8 +2661,8 @@ bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
 ordinary counterparts, so `FltCompoundInSlice` for a floating
 computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
 inductive BFRedex (T : Target) : RExpr → Prop
-  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
-      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+  | load {e cst fe ty x c i bty p fp k rp} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T (.op (.conv .lvalue e cst fe rp) ty [.op (.bitField x c i) bty [.loc p fp]])
   | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
       BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
   | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
@@ -2670,9 +2676,9 @@ inductive BFRedex (T : Target) : RExpr → Prop
       BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
-  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
+  | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
   | .conv .functionDecay .., _ | .conv .arrayDecay .., _ => True
-  | .conv k e _ _, ty => ConvInSlice T k e.ty.ty ty.ty
+  | .conv k e _ _ _, ty => ConvInSlice T k e.ty.ty ty.ty
   | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome) ∨
       (o = .neg ∧ (cplxArithOf T k).isSome)
   | .arith o k _ b _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome) ∨
@@ -2755,7 +2761,7 @@ dead, out-of-bounds, misaligned or read-only object, conflicting
 operands) is undefined (`RedUB.nullptrAccess`). `NodeInSlice` does not
 cover them: `nullptr_t` has no access chunk (`accessOf`). -/
 def NullptrRedex : RExpr → Prop
-  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = false ∧ e.ty.ty = .nullptr
+  | .op (.conv .lvalue e _ _ _) _ [.loc _ _] => e.ty.quals.volatile = false ∧ e.ty.ty = .nullptr
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = false ∧ l.ty.ty = .nullptr
   | _ => False
 
@@ -2892,12 +2898,12 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
     else addrObjP pd p
   | .mk (.addrOf e) ty _ _ =>
     if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
-  | .mk (.conv .arrayDecay e _ _) ty _ _ =>
+  | .mk (.conv .arrayDecay e _ _ _) ty _ _ =>
     if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
   | .mk (.ptrAdd p _ _ _) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then addrObjP none p else none
-  | .mk (.conv _ e _ _) ty _ _ =>
+  | .mk (.conv _ e _ _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee e.ty T || signPointee e.ty T) then addrObjP none e
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
     else if pd.isSome && samePointee e.ty ty then addrObjP pd e
@@ -2919,7 +2925,7 @@ operand's expression points to, `addrObj`, so `&u.i` stores to `u.i`). The
 access is volatile when that type is (`VolRedex`), and ordinary
 otherwise. -/
 def accessed : RExpr → Option (Ptr × QualType × Option Ast.Expr)
-  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (p, e.ty, some e)
+  | .op (.conv .lvalue e _ _ _) _ [.loc p _] => some (p, e.ty, some e)
   | .op (.assign l _) _ [.loc p _, .val _ _]
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _]
   | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _]
@@ -2939,7 +2945,7 @@ evaluated, as its `Red` rule (`bfLoad`, `bfAssign`, `bfCompound`,
 member `i` of entry `c`, the bit-field lvalue's type and the designator
 of `x`'s object. -/
 def bfAccessed : RExpr → Option (Ast.Expr × CompositeId × Nat × QualType × Ptr)
-  | .op (.conv .lvalue _ _ _) _ [.op (.bitField x c i) bty [.loc p _]]
+  | .op (.conv .lvalue _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _]]
   | .op (.assign _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
   | .op (.compoundAssign _ _ _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
   | .op (.incDec _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _]] => some (x, c, i, bty, p)
@@ -2976,14 +2982,14 @@ def constVal (T : Target) : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
   | .mk (.sizeofType _ n _) _ _ _ => some n
   | .mk (.alignofType _ n _) _ _ _ => some n
-  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
+  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _ _) (.mk (.int ik) _ _) _ _ =>
     match fltFmt T fk with
     | some f =>
       if ik = .bool then (fltConst f n).bind fltTruth |>.map fun t => if t then 1 else 0
       else if 64 < T.intWidth ik && !(ck == .assign || ck == .cast) then none
       else (fltConst f n).bind (fltToInt T ik f)
     | none => none
-  | .mk (.conv _ e _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
+  | .mk (.conv _ e _ _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
   | .mk (.arith o k a b _) _ _ _ =>
     match arithIntOf k, constVal T a, constVal T b with
     | some (sg, w), some x, some y => intArith o sg w x y
@@ -3251,7 +3257,7 @@ pointer, `*(int *)((unsigned char *)&u.i + 0)`. A comma expression
 `*(0, &u.i)` is `u.i`, and a `vlaBoundExpr` where its `rest` does. -/
 def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
-  | .mk (.conv .arrayDecay a _ _) ty _ _ =>
+  | .mk (.conv .arrayDecay a _ _ _) ty _ _ =>
     match pendAcc pd ty acc with
     | some acc => subscriptObj X (natIdx acc) (namedObj X a)
     | none =>
@@ -3283,7 +3289,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
           (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X e) else none).orElse
             fun _ => parentObj X dst e
       else none
-  | .mk (.conv _ p _ _) ty _ _ =>
+  | .mk (.conv _ p _ _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee p.ty T || signPointee p.ty T) then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
     else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
@@ -3396,7 +3402,7 @@ name through its type with `volatile` removed. It is the semantics' own
 read, not the program's, which names a parameter only with its declared
 type. -/
 def EntryRead (X : Ctx) : RExpr → Prop
-  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _) _ [.loc _ _] =>
+  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _ _) _ [.loc _ _] =>
       ∃ p ∈ X.act.body.params.toList, p.var.name = x ∧ p.var.type.quals.volatile = true ∧
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
@@ -3409,7 +3415,7 @@ read that `Mem.LoadV` makes: a lvalue conversion (`Red.load`,
 compound with its read held (`Red.compoundHeld`) reads the bytes it
 holds, not the object's, and is not one. -/
 def readTarget : RExpr → Option (QualType × Ptr)
-  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (e.ty, p)
+  | .op (.conv .lvalue e _ _ _) _ [.loc p _] => some (e.ty, p)
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | .op (.incDec _ _ l _ _ _) _ [.loc p _] => some (l.ty, p)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
@@ -3438,8 +3444,8 @@ constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   /-- The range check of a pointer-to-integer conversion (see
   `Mem.PtrToInt`; C11 6.3.2.3p6). -/
-  | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
-      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
+  | ptrToIntRange {e cst fe ty p fp m k m' a rp} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe rp) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
   revealed are fixed (`Mem.RevealMore`) is undefined: the placement is
   the implementation's choice, not the program's, so a step that reveals
@@ -3479,11 +3485,11 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   accesses*: such a value has no ABI value, explicit restriction 2), or
   that clashes with an unsettled side effect on the object in its
   designator's evaluation (C17 6.5p2, as `Red.load`, `WriteClash`). -/
-  | volCplxLoad {e cst fe ty p fp m m₁ c al} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
+  | volCplxLoad {e cst fe ty p fp m m₁ c al rp} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
       accessOf X.L.target e.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧
         ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩) →
-      RedUB X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+      RedUB X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
   /-- ... and a store that no store can make (also to a read-only
   object, 6.7.3p6), or whose operands conflict (6.5p2), as for
   `Red.assign`, or of an indeterminate value (as a volatile scalar's). -/
@@ -3576,10 +3582,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
   floating type is `toBool`'s), are outside the slice: stuck. The kinds
   are `Red.convEnumFlt`'s. -/
-  | enumFlt {k e cst fe ty v fp m s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+  | enumFlt {k e cst fe ty v fp m s d rp} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
       enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) →
-      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →
-      RedUB X (.op (.conv k e cst fe) ty [.val v fp]) m
+      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m r' m') →
+      RedUB X (.op (.conv k e cst fe rp) ty [.val v fp]) m
   -- Compound literals (docs/C-SEMANTICS.md, *Compound literals*).
   /-- The held value of a compound literal's first pending step, a store,
   that cannot be stored into its subobject (`Red.litStore`: the missing
@@ -3748,7 +3754,7 @@ lvalue
 conversion of an incomplete structure or union, undefined by 6.3.2.1p2,
 is not among them (the frontend does not elaborate one). -/
 def AggNodeIn (T : Target) (cs : Array Composite) : ExprNode → QualType → List RExpr → Prop
-  | .conv .lvalue e _ _, _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧
+  | .conv .lvalue e _ _ _, _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧
       (∃ c, e.ty.ty = .composite c) ∧ (objSize T cs e.ty.ty).isSome
   | .assign l _, _, kids => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
       ((l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty) ∨ ∃ fp, RExpr.val .void fp ∈ kids)

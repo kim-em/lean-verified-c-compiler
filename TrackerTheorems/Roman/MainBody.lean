@@ -68,7 +68,7 @@ abbrev incL (x : String) (l : List SrcPos) : Expr :=
 
 /-- `buf`, decayed. -/
 abbrev bufArg (l : List SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.local "buf")) tBuf .lvalue l[0]!) false false) tPC .rvalue l[1]!
+  .mk (.conv .arrayDecay (.mk (.var (.local "buf")) tBuf .lvalue l[0]!) false false []) tPC .rvalue l[1]!
 
 /-- `roman(n, buf)`. -/
 abbrev callRm (rT rP : QualType) (l : List SrcPos) : Expr :=
@@ -85,21 +85,21 @@ abbrev shownE (l : List SrcPos) : Expr :=
 /-- `buf[i]`, read: `*(buf + i)`, a `char`. -/
 abbrev bufAt (l : List SrcPos) : Expr :=
   .mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (bufArg [l[0]!, l[1]!]) (rdL "i" l[2]! l[3]!) 1 false) tPC .rvalue l[4]!)
-    true) tChar .lvalue l[5]!) false false) tChar .rvalue l[6]!
+    true) tChar .lvalue l[5]!) false false []) tChar .rvalue l[6]!
 
 /-- The rvalue of `sum`. -/
 abbrev rdSum (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "sum")) tULong .lvalue l₁) false false) tULong .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "sum")) tULong .lvalue l₁) false false []) tULong .rvalue l₂
 
 /-- `(sum * 31u + (unsigned char)buf[i]) & 0xffffffffUL`. -/
 abbrev sumE (l lb : List SrcPos) : Expr :=
   .mk (.arith .bitAnd (.unsigned 64)
     (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (rdSum l[0]! l[1]!)
-        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false) tULong .rvalue l[3]!) false)
+        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false []) tULong .rvalue l[3]!) false)
         tULong .rvalue l[4]!)
-      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false) tUChar .rvalue l[5]!)
-        false false) tInt .rvalue l[6]!) false false) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!)
+      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false []) tUChar .rvalue l[5]!)
+        false false []) tInt .rvalue l[6]!) false false []) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!)
     (.mk (.intConst 4294967295) tULong .rvalue l[9]!) false) tULong .rvalue l[10]!
 
 /-- The inner loop's body: `sum = …; if (shown) putchar(buf[i]);`. -/
@@ -107,7 +107,7 @@ abbrev innerS (ls lb : List SrcPos) (a c : SrcPos) (ld : List SrcPos) (gT gP : Q
   .block #[] #[.expr (.mk (.assign (.mk (.var (.local "sum")) tULong .lvalue a) (sumE ls lb)) tULong .rvalue c),
     .ite (rdL "shown" ld[0]! ld[1]!)
       (.expr (call1E (.global "putchar" none) gT lp[0]! gP lp[1]!
-        (.mk (.conv .assign (bufAt lpb) false false) tInt .rvalue lp[2]!) pcFty false tInt .rvalue lp[3]!)) .null]
+        (.mk (.conv .assign (bufAt lpb) false false []) tInt .rvalue lp[2]!) pcFty false tInt .rvalue lp[3]!)) .null]
 
 /-- The outer loop's body. -/
 abbrev outerS (rT rP : QualType) (lr : List SrcPos) (a₁ c₁ : SrcPos) (lsh : List SrcPos) (a₂ c₂ : SrcPos)
@@ -131,7 +131,7 @@ theorem mainBody_body : ∃ (s₀ s₁ : SrcPos) (lz₀ lc₀ li₀ : List SrcPo
     (ld : List SrcPos) (gT gP : QualType) (lp lpb ln : List SrcPos) (nT nP : QualType) (lnc : List SrcPos)
     (pT pP : QualType) (lq : List SrcPos) (mT mP : QualType) (lm : List SrcPos) (r₁ r₂ : SrcPos),
     mainBody.body = .block #["buf", "sum", "n", "i", "len", "shown"] #[.init "buf" #[],
-      .init "sum" #[.store #[] (.mk (.conv .assign (cK 0 s₀) false false) tULong .rvalue s₁)],
+      .init "sum" #[.store #[] (.mk (.conv .assign (cK 0 s₀) false false []) tULong .rvalue s₁)],
       .init "n" #[], .init "i" #[], .init "len" #[], .init "shown" #[],
       .block #[] #[setK "n" 1 lz₀,
         .for (some (cmpK .lt (rdL "n" lc₀[0]! lc₀[1]!) 4000 [lc₀[2]!, lc₀[3]!])) (some (incL "n" li₀))

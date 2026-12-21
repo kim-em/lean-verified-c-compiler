@@ -52,11 +52,11 @@ theorem mainDecl_body : mainDecl.body = some mainBody := by rfl
 /-- The `int` constant `k`. -/
 abbrev cI (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tInt .rvalue l
 /-- `0`, converted to `unsigned int`. -/
-abbrev cU0 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₁) false false) tUInt .rvalue l₂
+abbrev cU0 (l₁ l₂ : SrcPos) : Expr := .mk (.conv .assign (cI 0 l₁) false false []) tUInt .rvalue l₂
 /-- The `unsigned int` constant `k`. -/
 abbrev cU (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tUInt .rvalue l
 /-- The rvalue of `main`'s `i`. -/
-abbrev lvI (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "i")) tInt .lvalue l₁) false false) tInt .rvalue l₂
+abbrev lvI (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (.mk (.var (.local "i")) tInt .lvalue l₁) false false []) tInt .rvalue l₂
 /-- `i = 0`. -/
 abbrev asgI0 (l₁ l₂ l₃ : SrcPos) : Expr := .mk (.assign (.mk (.var (.local "i")) tInt .lvalue l₁) (cI 0 l₂)) tInt .rvalue l₃
 /-- `i < n`. -/
@@ -81,7 +81,7 @@ abbrev sepE (l₁ l₂ l₃ l₄ l₅ l₆ l₇ : SrcPos) : Expr :=
 /-- The lvalue `sum`. -/
 abbrev lvSumL (l : SrcPos) : Expr := .mk (.var (.local "sum")) tULong .lvalue l
 /-- The rvalue of `sum`. -/
-abbrev lvSum (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvSumL l₁) false false) tULong .rvalue l₂
+abbrev lvSum (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvSumL l₁) false false []) tULong .rvalue l₂
 /-- `sum += e`. -/
 abbrev sumAdd (l₁ : SrcPos) (e : Expr) (l₂ : SrcPos) : Expr :=
   .mk (.compoundAssign .add (.unsigned 64) (lvSumL l₁) e tULong .usualArith .assign false) tULong .rvalue l₂
@@ -91,7 +91,7 @@ converted) and `i`, the two loops, each in its own block, the calls
 between and after them, and the two `return 0`s. -/
 theorem mainBody_body : ∃ (rT rP puT puP pcT pcP : QualType) (P : List SrcPos),
     mainBody.body = .block #["sum", "i"] #[
-      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[0]!) false false) tULong .rvalue P[1]!)],
+      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[0]!) false false []) tULong .rvalue P[1]!)],
       .init "i" #[],
       .block #[] #[.expr (asgI0 P[2]! P[3]! P[4]!),
         .for (some (condI 10 P[5]! P[6]! P[7]! P[8]!)) (some (stepI P[9]! P[10]!))

@@ -65,7 +65,7 @@ def src : String :=
 def memcpyDsts (ss : Array Stmt) : List Ast.Expr :=
   ss.toList.filterMap fun
     | .expr (.mk (.builtin .memcpy args _ _) _ _ _) => args.toList[0]?
-    | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _) _ _ _) => args.toList[0]?
+    | .expr (.mk (.conv .toVoid (.mk (.builtin .memcpy args _ _) _ _ _) _ _ _) _ _ _) => args.toList[0]?
     | _ => none
 
 /-- For each copy: the name its destination designates, whether that
@@ -124,11 +124,11 @@ def cvoidPT : QualType := ptrTo (.mk .void { const := true } none)
 /-- `&x` converted to `dst` (explicitly when `cast`), `&` at column `c`. -/
 def addrArg (x : String) (t dst : QualType) (c : Nat) (cast : Bool) : Ast.Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.var (.local x)) t .lvalue (pos (c + 1)))) (ptrTo t) .rvalue (pos c))
-    cast false) dst .rvalue (pos c)
+    cast false []) dst .rvalue (pos c)
 
 /-- The count `4`, converted to `size_t`, at column `c`. -/
 def countArg (c : Nat) : Ast.Expr :=
-  .mk (.conv .assign (.mk (.intConst 4) intT .rvalue (pos c)) false false) (.mk (.int .ulong) {} none) .rvalue (pos c)
+  .mk (.conv .assign (.mk (.intConst 4) intT .rvalue (pos c)) false false []) (.mk (.int .ulong) {} none) .rvalue (pos c)
 
 def nodeV : ExprNode :=
   .builtin .memcpy #[addrArg "v" vintT voidPT 75 true, addrArg "s" intT cvoidPT 79 false, countArg 83]
@@ -266,8 +266,8 @@ def srcP : String :=
 
 /-- The pointer local an operand reads, through conversions. -/
 def readsLocal : Ast.Expr → Option String
-  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _) _ _ _ => some x
-  | .mk (.conv _ e _ _) _ _ _ => readsLocal e
+  | .mk (.conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ _) _ _ _ => some x
+  | .mk (.conv _ e _ _ _) _ _ _ => readsLocal e
   | _ => none
 
 /-- For each copy of `srcP`: whether its destination designates no
@@ -370,9 +370,9 @@ theorem assign_ptrs (rp rq : Ast.Expr) :
 /-- **Reading `p` and `q` gives back the pointers to `v` and `d`**, with
 their provenance (`Decode.ptrWhole`). -/
 theorem load_ptrs :
-    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false) intPT [.loc (.blk 3 0) []]) memPb
+    (∃ fp, Red ctxF (.op (.conv .lvalue (pLv "p") false false []) intPT [.loc (.blk 3 0) []]) memPb
       (.val (.ptr (.blk 1 0)) fp) memPb) ∧
-    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false) intPT [.loc (.blk 4 0) []]) memPb
+    ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false []) intPT [.loc (.blk 4 0) []]) memPb
       (.val (.ptr (.blk 2 0)) fp) memPb :=
   ⟨⟨_, .load rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
