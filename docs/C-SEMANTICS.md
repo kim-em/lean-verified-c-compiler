@@ -5842,6 +5842,21 @@ operand or the intake to refuse it (lean-c-frontend
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
+  A related case is not fixed by #783's design (docs/design/SUBOBJECT-PTR.md,
+  section 2.2). An empty flexible member's hypothetical element lies, at
+  least in part, past its block's end. `Red.member` asks that a structure
+  fit within the block, and `Mem.PtrAdd` asks that a result stay within
+  it. Take a foreign `struct S { int n; struct E { int x, y; } a[]; }`
+  object with no elements, handed to the compiled unit as `struct E *e =
+  p->a` (or as a `void *`). Here `&e->y` and `&e->x + 1` are undefined,
+  though C17 forbids only accessing the element and forming a pointer one
+  past it. *Less defined than C17 (6.7.2.1p18): blocking*
+  [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061).
+  The semantic fix needs addresses inside a hypothetical element that may
+  lie past the block's end without being accessed, and so a wider
+  `PtrTgt` invariant in the bridge (`off ≤ blk.size` today). Until it
+  lands the case stays admitted, since it needs foreign code to hand over
+  the pointer, as c17-153 does.
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
