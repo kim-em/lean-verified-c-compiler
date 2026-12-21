@@ -139,9 +139,10 @@ C17 6.2.2p3), not variadic, inside the ABI relation's domain
 (`DefCovered`), with no parameters and an `int` result (`int main(void)`
 or `int main()`, C17 5.1.2.2.1p1; a qualifier on the result is dropped,
 6.7.6.3p5), and `main` is a symbol of the link; and no unit declares
-`main` `inline` or `_Noreturn` (6.7.4p4) or gives the symbol `main` to a
-function of another C name (`int entry(void) __asm__("main")`):
-`Linked.noInlineMain`, the closed semantics' own condition for a start. -/
+`main` `inline` or `_Noreturn` (6.7.4p4) or gives the symbol `main` to an
+external function of another C name (`int entry(void) __asm__("main")`;
+an internal one is allowed): `Linked.noInlineMain`, the closed
+semantics' own condition for a start. -/
 def MainFits (S : C.Linked) : Prop :=
   ∃ u d body, (List.range S.units.length).filter
       (fun u => (S.funDefIn u "main").any (·.1.linkage == .external)) = [u] ∧

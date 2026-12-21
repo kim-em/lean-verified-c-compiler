@@ -70,6 +70,8 @@ import TrackerTheorems.Top.Program
 import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Top.StartMemTest
 import TrackerTheorems.Top.MainFitsTest
+import TrackerTheorems.Top.StartupClassTest
+import TrackerTheorems.SaysTest
 import TrackerTheorems.Top.Realize
 import TrackerTheorems.Top.Full
 import TrackerTheorems.Fib.Program
