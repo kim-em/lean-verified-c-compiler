@@ -217,10 +217,10 @@ theorem outer_spec (hLp : PLink L E u bp bc) (hL : RmLink L u bl) (hrs : RmSpec 
       refine Exec.reach (exec_call1 notAsm_discard
         (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some bc from hLp.resolvePc) (v := 10) rfl _ .src)
         hPa ?_
-      rintro _ ⟨fpa, hfa, rfl⟩
+      rintro _ ⟨fpa, -, rfl⟩
       have hsplit : line (k + 1) = shownPre (k + 1) (numeral (k + 1)).length ++ (['\n'] ++ []) := by
         simp [line, shownPre, hsh]
-      refine reach_pcReadyR hLp hW hi₄ rfl charArg_nl hfa (seg_pre hPl hsplit hw₁ rfl)
+      refine reach_pcReadyR hLp hW hi₄ rfl charArg_nl (seg_pre hPl hsplit hw₁ rfl)
         fun evs₂ M₅ hw₂ hi₅ hl₅ => ?_
       exact tail evs₂ M₅ (by rw [hsplit, List.append_nil]; exact hw₁.append hw₂) hi₅ hl₅
     · have hpv := pv_mrd (u := u) hT (by simp) (mA_shown u b) hsh₄ ln[0]! ln[1]!
