@@ -5,12 +5,11 @@
  * written into a global buffer by a digit source, least significant
  * first, and read back reversed (software tracker, docs/TRACKER.md).
  *
- * The d72-sequencing demo: its only construct outside lean-cc's intake
- * is buf[len++] = next_digit(), a store, an increment of a global and a
- * call in one full expression, where the call could reach the global
- * (C17 6.5.2.2p10 sequences the call indeterminately with the store's
- * operands; the slice refuses it, slice.call-order). It needs no other
- * unblocker, and prints with putchar.
+ * It was the d72-sequencing demo (buf[len++] = next_digit(), a store, an
+ * increment of a global and a call in one full expression, slice.call-order)
+ * until d72-sequencing S1 let the intake see that an element of the named
+ * array buf and the variable len are different objects; lean-cc now
+ * compiles it. It prints with putchar.
  */
 #include <stdio.h>
 
