@@ -6271,6 +6271,30 @@ check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven uni
       and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
       + DRE_MODE_("Traces") + ["q"]
       and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
+# nauty's dense graph isomorphism: the same build, run on its own committed
+# script, which is its generator's output: in dense mode (An), each family's
+# first graph saved and its relabelled copy and its other graph (same
+# parameters, not isomorphic) compared with it.
+dred_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "dreadnaut-dense.dre")
+dred_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dred_), "dreadnaut-dense.py")],
+                           capture_output=True)
+with open(dred_, "rb") as f:
+    dred_text_ = f.read()
+# (Each graph starts a line; the titles' "(121)" stays.)
+dred_cmds_ = [l_ for l_ in re.sub(r"(?m)^\([^)]*\)", "", dred_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+DRED_GRAPHS_ = [("the Paley graph on GF(121)", "@"), ("the Paley graph, relabelled", "#"),
+                ("the Peisert graph on GF(121)", "#"), ("the 4 x 4 rook's graph", "@"),
+                ("the 4 x 4 rook's graph, relabelled", "#"), ("the Shrikhande graph", "#")]
+check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked and run on its own committed script,"
+      " which its generator writes, testing dense isomorphism in dense mode (An) only",
+      {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense"].items() if k_ not in ("name", "title", "stdin")}
+      == {k_: v_ for k_, v_ in prow_["nauty-dreadnaut"].items() if k_ not in ("name", "title", "stdin")}
+      and prow_["nauty-dreadnaut-dense"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
+      and dred_gen_.returncode == 0 and dred_gen_.stdout == dred_text_
+      and dred_cmds_ == ["An c -a -m M=400"] + [l_ for t_, w_ in DRED_GRAPHS_
+                                                for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
+      + ["q"]
+      and "| `nauty-dreadnaut-dense` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -6289,7 +6313,7 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
                               *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
