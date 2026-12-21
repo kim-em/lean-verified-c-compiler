@@ -36,10 +36,13 @@ source and check that it gives them:
   that cannot affect the result, as in `sizeof(int (*[n++])[m++])`'s
   `m++`, is evaluated by the model's choice, which 6.7.6.2p5 leaves
   open: docs/C-SEMANTICS.md, c17-119); `sizeof *p` for a named pointer
-  `p` to a VLA type evaluates its operand, reading `p` and decaying `*p`
-  (`frontend_sizeof_deref_evaluates`; lean-c-frontend #219), while
-  `sizeof *(0 ? p : 0)` stays a bare `vlaSizeof`
-  (`frontend_sizeof_null_cond_elided`); a compound literal of VLA type is
+  `p` to a VLA type evaluates its operand, reading `p` and decaying `*p`,
+  as does `sizeof p[0][0]` for `int (*p)[2][n]`
+  (`frontend_sizeof_deref_evaluates`; lean-c-frontend #219), while the
+  operands `trivialSizeofOperand` accepts, the null designators such as
+  `*(0 ? p : 0)` and `((Row *)0)[0]` and the designators of a named
+  array, stay a bare `vlaSizeof` (`frontend_sizeof_null_cond_elided`); a
+  compound literal of VLA type is
   rejected, one of pointer-to-VLA type is not
   (`frontend_vla_compound_literal`);
 * a `goto` or `switch` into the scope of a variable length array is
@@ -304,47 +307,109 @@ theorem frontend_sizeof_vla_evaluates : True := by
       check (match e.node with | .sizeofType _ v' _ => v' == v | _ => false) s!"{src}: not the constant {v}"
   trivial
 
+/-- The one expression statement (`ret = false`) or `return` (`ret =
+true`) of `b`'s top-level statements whose expression `pick` accepts. -/
+def stmtExprOf (b : FunctionBody) (ret : Bool) (pick : Ast.Expr → Bool) : Except String Ast.Expr := do
+  let ss : Array Stmt ← blockOf b.body
+  let es := ss.toList.filterMap fun
+    | .expr e => if !ret && pick e then some e else none
+    | .ret (some e) => if ret && pick e then some e else none
+    | _ => none
+  let [e] := es | .error s!"{es.length} statements of the expected kind, want one"
+  pure e
+
+/-- The size of a `vlaSizeof` of type `t`: the saved bound of `t`'s
+outer length times `scale`, of type `size_t` (`isSizeOf`). -/
+def sizeOfRow (t : QualType) (scale : Int) (sz : Ast.Expr) : Bool :=
+  match t.ty with
+  | .array _ (.variable bn) => isSizeOf bn scale sz
+  | _ => false
+
 /-- The operand of `sizeof *p` is evaluated (C17 6.5.3.4p2; lean-c-frontend
 #219's fix, decision 55, in the effective pin since #749, cd0ea7c50):
-for a named pointer `p` to a VLA type, discarded (`sizeof *p;`) or used
-(`return sizeof *p;`), the pinned frontend gives `(void)(*p decayed),
-vlaSizeof`, so `p` is read and `*p`'s designator decays
-(`SemTestsVla.vla_sizeof_deref_live` to `vla_sizeof_deref_short_ub`):
-with a parameter `p`; for `p` one past an inner array (`a[0] + 2` for
-`int a[2][2][n]`); and for the short-backing case of docs/design/VLA.md
-section 3.4 (`char a[2]; char (*p)[n] = (void *)&a;`). -/
+for a named pointer `p` to a VLA type the pinned frontend gives
+`(void)(*p decayed), vlaSizeof`, of type `size_t`, so `p` is read and
+`*p`'s designator decays (`SemTestsVla.vla_sizeof_deref_from_load` to
+`vla_sizeof_deref_short_ub`), and the size is the saved bound of `*p`'s
+type times its element's size: discarded (`sizeof *p;`, an expression
+statement) with a parameter `p`, volatile or not, and for `p` one past an inner array
+(`a[0] + 2` for `int a[2][2][n]`), scale 4; returned (`return sizeof
+*p;`) in the short-backing case of docs/design/VLA.md section 3.4 (`char
+a[2]; char (*p)[n] = (void *)&a;`), scale 1. A subscript reads `p` too:
+`sizeof p[0][0]` for `int (*p)[2][n]`, whose operand is of type
+`int[n]`, is evaluated, its designator decayed, with the read of `p`
+inside (C17 6.5.2.1p2). -/
 theorem frontend_sizeof_deref_evaluates : True := by
   run_tac expectOk do
-    for src in ["int f(int n, int (*p)[n]) { sizeof *p; return 0; }",
-        "int f(int n) { int a[2][2][n]; int (*p)[n] = a[0] + 2; sizeof *p; return 0; }",
-        "unsigned long f(int n) { char a[2]; char (*p)[n] = (void *)&a; return sizeof *p; }"] do
+    for (src, ret, scale) in [("int f(int n, int (*p)[n]) { sizeof *p; return 0; }", false, (4 : Int)),
+        ("int f(int n, int (*volatile p)[n]) { sizeof *p; return 0; }", false, 4),
+        ("int f(int n) { int a[2][2][n]; int (*p)[n] = a[0] + 2; sizeof *p; return 0; }", false, 4),
+        ("unsigned long f(int n) { char a[2]; char (*p)[n] = (void *)&a; return sizeof *p; }", true, 1)] do
       let (_, b) ← fnOf {} "f" src
-      let ss : Array Stmt ← blockOf b.body
-      let es := ss.toList.filterMap fun
-        | .expr e | .ret (some e) => if e.node matches .comma .. then some e else none
-        | _ => none
-      let [e] := es | .error s!"{src}: not one comma statement"
+      let e ← (stmtExprOf b ret fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
       let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .lvalue
-          (.mk (.var (.local "p")) _ _ _) _ _) _ _ _) _) rt _ _) _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t _) _ _ _) :=
+          (.mk (.var (.local "p")) _ _ _) _ _) _ _ _) _) rt _ _) _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t sz) st _ _) :=
           e.node | .error s!"{src}: not (void)(*p decayed), vlaSizeof"
       check (t == rt) s!"{src}: the vlaSizeof's type is not *p's"
       check (rt.ty matches .array _ (.variable _)) s!"{src}: *p is not of a VLA type"
+      check (sizeOfRow t scale sz) s!"{src}: the size is not the saved bound times {scale}"
+      check (st == ulongQ && e.ty == ulongQ) s!"{src}: not of type size_t"
+    let src := "int f(int n, int (*p)[2][n]) { sizeof p[0][0]; return 0; }"
+    let (_, b) ← fnOf {} "f" src
+    let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
+    let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay x _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof t sz) _ _ _) :=
+        e.node | .error s!"{src}: not (void)(x decayed), vlaSizeof"
+    check (x.ty == t && (t.ty matches .array _ (.variable _))) s!"{src}: the operand is not of the VLA type"
+    check ((reprStr x).contains "VarRef.local \"p\"") s!"{src}: p is not read"
+    check (sizeOfRow t 4 sz) s!"{src}: the size is not the saved bound times 4"
   trivial
 
-/-- The retained, more defined elision: `sizeof *(0 ? p : 0)`, a null
-designator (C17 6.5.3.4p2 evaluates it, 6.5.3.2p4 makes the null
-dereference undefined), is still a bare `vlaSizeof` in the pinned
-frontend, with no decay and no read of `p` (`trivialSizeofOperand`), so
-it gives the size (`SemTestsVla.vla_sizeof_null_cond_elided`). -/
+/-- The `sizeof` operands of VLA type the pinned frontend does not
+evaluate (`trivialSizeofOperand`, lean-c-frontend
+`LeanCFrontend/Elab/Body.lean`): a named object, or `*` of a pointer
+that is the decay of such an operand, a literal-zero offset (`e[0]`) of
+such a pointer, the conversion of a literal `0` to a null pointer
+(`nullToPointer`), or a conditional with an integer-constant condition
+whose selected arm is such a pointer (C17 6.5.15p4). Each is an
+expression statement that is a bare `vlaSizeof`, of type `size_t` with
+the saved bound times 4, with no decay and no read of `p`:
+
+* null designators, more defined than C17 (6.5.3.4p2 evaluates them,
+  6.5.3.2p4, 6.5.6p8): `*(0 ? p : 0)`, `(0 ? p : 0)[0]`, `*(1 ? 0 : p)`
+  for `int (*p)[n]`, and `*(Row *)0`, `((Row *)0)[0]` for `typedef int
+  Row[n]` (`SemTestsVla.vla_sizeof_null_cond_elided`);
+* designators of a named array: `sizeof a` for `int a[n]`, and `*b`,
+  `b[0]`, `*(1 ? b : 0)` for `int b[2][n]`, also with `b` `register`
+  (whose decay C17 6.3.2.1p3 makes undefined; docs/C-SEMANTICS.md, the
+  `register` VLA).
+
+Outside the rule, evaluated: `*(int (*)[n])0`, whose type name has a
+bound of its own (a `vlaBoundExpr`), and `*(0 ? p : (void *)0)`, whose
+selected arm is a converted `void *` null pointer, not the literal. -/
 theorem frontend_sizeof_null_cond_elided : True := by
   run_tac expectOk do
-    let src := "int f(int n, int (*p)[n]) { (void)sizeof *(0 ? p : 0); return 0; }"
-    let (_, b) ← fnOf {} "f" src
-    let ss : Array Stmt ← blockOf b.body
-    let some (Stmt.expr e) := ss[1]? | .error "not an expression statement"
-    let .conv .toVoid (.mk (.vlaSizeof _ _) _ _ _) _ _ := e.node | .error "not (void) of a vlaSizeof"
-    check (!(reprStr e).contains "VarRef.local \"p\"") "p is read"
-    check (!(reprStr e).contains "ConvKind.arrayDecay") "a decay is evaluated"
+    for src in ["int f(int n, int (*p)[n]) { sizeof *(0 ? p : 0); return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof ((0 ? p : 0)[0]); return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof *(1 ? 0 : p); return 0; }",
+        "int f(int n) { typedef int Row[n]; sizeof *(Row *)0; return 0; }",
+        "int f(int n) { typedef int Row[n]; sizeof ((Row *)0)[0]; return 0; }",
+        "int f(int n) { int a[n]; sizeof a; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof *b; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof b[0]; return 0; }",
+        "int f(int n) { int b[2][n]; sizeof *(1 ? b : 0); return 0; }",
+        "int f(int n) { register int b[2][n]; sizeof b[0]; return 0; }"] do
+      let (_, b) ← fnOf {} "f" src
+      let e ← (stmtExprOf b false fun e => e.node matches .vlaSizeof ..).mapError (s!"{src}: " ++ ·)
+      let .vlaSizeof t sz := e.node | .error s!"{src}: not a bare vlaSizeof"
+      check (e.ty == ulongQ && sizeOfRow t 4 sz) s!"{src}: the size is not the saved bound times 4, of type size_t"
+      check (!(reprStr e).contains "VarRef.local \"p\"") s!"{src}: p is read"
+      check (!(reprStr e).contains "ConvKind.arrayDecay") s!"{src}: a decay is evaluated"
+    for src in ["int f(int n) { sizeof *(int (*)[n])0; return 0; }",
+        "int f(int n, int (*p)[n]) { sizeof *(0 ? p : (void *)0); return 0; }"] do
+      let (_, b) ← fnOf {} "f" src
+      let e ← (stmtExprOf b false fun e => e.node matches .comma ..).mapError (s!"{src}: " ++ ·)
+      let .comma (.mk (.conv .toVoid (.mk (.conv .arrayDecay _ _ _) _ _ _) _ _) _ _ _) (.mk (.vlaSizeof _ _) _ _ _) :=
+          e.node | .error s!"{src}: not evaluated"
   trivial
 
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
