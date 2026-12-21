@@ -56,11 +56,15 @@ program at startup, at the address `a` it chose: a live, writable object
 of `size` bytes and alignment `align` holding `contents`, owned by the
 environment (static storage, never freed, `Owner.env`), shared with it
 and exposed (the environment placed it and knows its address), with no
-volatile bytes (the arguments are not volatile objects, C17
-5.1.2.2.1p2). Every field is given explicitly. -/
+volatile bytes and no declared type (C17 5.1.2.2.1p2 makes the
+parameters and strings modifiable and says nothing of their declared
+types: modelling them as storage with no declared type, as allocated
+storage, 6.5p6, and not volatile, is a model choice). `regLike` takes
+its default, `false`. -/
 def Mem.allocArg (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) : Mem × BlockId :=
   let blk : Block := { size, align, contents, alive := true, addr := some a, exposed := true, born := m.clock,
-                       died := none, volatile := [], shared := true, kind := .object true, owner := .env }
+                       died := none, volatile := [], shared := true, kind := .object true, owner := .env,
+                       ty := .untyped, eff := fun _ => none }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- The bytes of the object holding the argument string `s`: its

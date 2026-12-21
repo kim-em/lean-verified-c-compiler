@@ -255,8 +255,10 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
     (hb : a.fn.block l = some b) (hterm : b.term = .br w cc x y t f)
     (hbody : BodyAt E s a l b.body.length stk ctl) (hms : MemShape E.I s.data.dmem) :
     SimAt E (.run s ctl h) (.run a [] (.br w cc x y t f) stk m) := by
+  rcases readOp_ord E.FL a stk m w y with hwr | heq
+  · exact simAt_br_wrong hwr
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
-  | wrong => exact simAt_br_wrong (by rw [hP.ord]; exact hr)
+  | wrong => exact simAt_br_wrong (by rw [heq]; exact hr)
   | stuck => exact absurd hr (readOp_ne_stuck _ _ _ _ _ _)
   | ok v =>
   have hrest := hbody.2.2.2
@@ -345,13 +347,13 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
       (.run { a with regs := Mx.assignParams a.regs b'.params.reverse (e.args.map a.regs).reverse } b'.body b'.term
         stk m) := by
     have := Plus.step (L := E.src) (l := none)
-      (show E.src.step _ none _ from Mx.Step.br (stk := stk) (m := m) (by rw [hP.ord]; exact hr) htake) (Star.refl _)
+      (show E.src.step _ none _ from Mx.Step.br (stk := stk) (m := m) (by rw [heq]; exact hr) htake) (Star.refl _)
     simpa using this
   have hcond : Val.cond cc w (a.regs x) v = cnd := cond_eq_eval cc w _ _
   let J : MachineState → Prop := fun t' => ∃ d, RegEffect s.data d [.r11, .r10, .rax, .rcx, .rdx] ∧
         t' = ⟨d, if cnd then @Kraken.label! E.I.base.exe.labels (c.edgeLabel t n)
           else @Kraken.label! E.I.base.exe.labels (c.edgeLabel f (n + 1))⟩
-  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quiet h) hP.good c0 hi0 rest
+  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quiet hP.quietVol h) hP.good c0 hi0 rest
     ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj hpc ?_ ?_ fun t' ht' => ⟨_, hstep, ht'⟩)
   · rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS

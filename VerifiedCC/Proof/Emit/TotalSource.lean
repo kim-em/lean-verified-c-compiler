@@ -140,6 +140,7 @@ theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall 
     | exact esyms_iff.1 h
     | exact fun g hg => hg.elim (esyms_iff.1 h.1 g) (esyms_iff.1 h.2 g)
     | exact fun g hg => hg.elim (fun hg => hg.elim (esyms_iff.1 h.1 g) (esyms_iff.1 h.2.1 g)) (esyms_iff.1 h.2.2 g)
+    | exact fun g hg => absurd hg List.not_mem_nil
     | exact hc.elim
 
 theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) (k : Nat) :
@@ -487,7 +488,7 @@ theorem refs_of_bi (fn : SymRef) {i : IR.Instr} (h : BI p i) : ∀ k ∈ instrRe
   | _ =>
     simp only [ISyms] at hs
     simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn]
-    first | exact hs | exact ⟨hs.1, hs.2⟩ | exact ⟨⟨hs.1, hs.2.1⟩, hs.2.2⟩
+    first | exact hs | exact ⟨hs.1, hs.2⟩ | exact ⟨⟨hs.1, hs.2.1⟩, hs.2.2⟩ | exact fun _ h => absurd h List.not_mem_nil
 
 /-- An instruction whose references are good and that agrees with its
 signature (`Bridge.CallTyped`): `BI`. -/
@@ -511,7 +512,7 @@ theorem bi_of_refs (fn : SymRef) {i : IR.Instr} (hr : ∀ k ∈ instrRefs fn i, 
     simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn] at hr
     refine ⟨⟨?_, trivial⟩, rfl⟩
     simp only [ISyms]
-    first | exact hr | exact ⟨hr.1, hr.2⟩ | exact ⟨hr.1.1, hr.1.2, hr.2⟩
+    all_goals first | exact hr | exact ⟨hr.1, hr.2⟩ | exact ⟨hr.1.1, hr.1.2, hr.2⟩
 
 theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : InstGood p i) :
     ∀ k ∈ instRefs fn i, KeyGood p k := by

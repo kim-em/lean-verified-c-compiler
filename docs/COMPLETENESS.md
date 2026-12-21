@@ -611,6 +611,37 @@ and the largest type tree in any of their ASTs has 9 nodes. Lifting the
 bound needs a comparison linear in the shared types (a memoised
 structural comparison of `Ast.Program`).
 
+**Refused: compressed debug sections in the debug-section read-back**
+(#990; M11 D1b3b-ii, coordinator ruling Q8 (c), 20 Dec). The checked
+link reads the debug sections of its C inputs back, and `--check-image`
+reads the image's. Both compare each C unit's compilation unit and DWARF
+version with its record (`Driver.DebugRead`). Neither decompresses. A
+debug section with `SHF_COMPRESSED` set (`zlib-gabi`; any of the GNU
+debug families: `.debug_*`, `.gnu.linkonce.w*`, `.gnu.debuglto_*`), or
+one named `.zdebug_*` (`zlib-gnu`), gets its own verdict, "its debug sections are
+compressed", in any C input of the checked link and in any image
+`--check-image` checks against source records. A link under
+`-Wl,--compress-debug-sections` still passes, because its inputs are
+uncompressed. `--check-image` of its output is refused when the linker
+compressed a debug section (it leaves one uncompressed that compression
+would not make smaller). The limit is in completeness only. Lifting it
+needs a trusted inflate
+(#990).
+
+**Refused: an `ld -r` object of one lean-cc unit and foreign
+debug information** (M11 D1b3b-ii). The checked link reads the debug
+sections of an input with exactly one unit record as that unit's alone.
+A compilation unit that is not that unit's is therefore refused, and so
+is a `.debug_info` or `.debug_line` section when the unit has none (a
+level-0 unit's `-S` output assembled with `--gdwarf-5`). `ld -r` of such
+a unit with a foreign object that has debug information is refused for
+the same reason. Two or more lean-cc units in the `ld -r` object remove
+that refusal, and so does giving the foreign object to the final link as
+its own input. In either case a foreign compilation unit whose root has a
+form the reader does not read is still refused, wherever it is read: in
+the `ld -r` object at the checked link, and in the image at
+`--check-image`.
+
 ## Refusals kept for agreement with GCC
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a

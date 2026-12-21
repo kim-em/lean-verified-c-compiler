@@ -34,6 +34,13 @@ integer byte each: a string literal holds no pointer and no
 indeterminate byte). -/
 def unitBytes (w : Nat) (us : List Nat) : List AByte := us.flatMap fun (u : Nat) => (bytesOfInt w (u : Int)).map .int
 
+/-- The type of the array of the string literal `d` (C11 6.4.5p6):
+`d.units.size` elements of its element type, `const`-qualified for a
+function's `__func__` (6.4.2.2p1: `static const char __func__[]`). The
+declared type of its block (`InitMem.strs`). -/
+def strTy (d : StringData) : QualType :=
+  .mk (.array (.mk (.int d.elem) { const := d.func } none) (.fixed d.units.size)) {} none
+
 /-- `blk` is the startup block of the string literal `d` (C11 6.4.5p6),
 apart from its address, exposure and sharing (which `InitMem`
 constrains): an array of `d.units.size` elements of `d.elem`, of the
