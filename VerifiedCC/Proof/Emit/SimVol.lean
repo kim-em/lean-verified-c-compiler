@@ -74,7 +74,7 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     · cases hi''; exact hk
     · exact absurd hz (Nat.pos_iff_ne_zero.mp
         (hP.good.instrSized _ (List.mem_of_getElem? hc) i' rfl))
-  refine Or.inr ⟨_, ev_of_oreach' (k := 1) (fun hl => ECtx.quiet hl) (fun t ht => ?_)
+  refine Or.inr ⟨_, ev_of_oreach' (k := 1) (fun hl => ECtx.quiet hP.quietVol hl) (fun t ht => ?_)
     (oreach_of_seqWp (h := h) hP.good (sized pre) j s hpl1 hrun1 hpc hw)⟩
   obtain ⟨htpc, hq⟩ := ht
   rw [sized_length] at htpc

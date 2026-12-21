@@ -149,6 +149,7 @@ import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
@@ -505,6 +506,7 @@ import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
+import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
 import VerifiedCC.Proof.Alloc.Rel
