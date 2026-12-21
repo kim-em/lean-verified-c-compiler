@@ -122,6 +122,7 @@ ast = "TrackerTheorems/Revcast/Program.lean"
 file = "TrackerTheorems/Revcast/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "Reversing stressed gives desserts"
+proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
 program = "gcdkr"
