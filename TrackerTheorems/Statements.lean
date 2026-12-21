@@ -25,6 +25,16 @@ formed, that the world fits the program (`WorldFits`), that the fact is
 not vacuous (`Realizable`: some execution makes the world's entry and
 returns, with no failed output call), and the conditions on the library
 calls that the contracts cannot see (`CallsOK`).
+
+`CallsOK` and `Realizable` are conjuncts the theorems state, never
+premises: each row proves them, `CallsOK` from its derivation's trace
+invariant (the C theorem `c_spec`, with `c_run` in
+`TrackerTheorems/<Row>/Theorem.lean`, and for the machine-code
+corollary's witness `machine_spec`, with `machine_run`), and
+`Realizable` from the startup memory of `TrackerTheorems/Top/StartMem.lean`
+and a returning execution of the same derivation. Neither can be
+discharged vacuously by a reader: a statement with a false `CallsOK` or
+`Realizable` is false, and the row's proof does not build.
 -/
 
 namespace TrackerTheorems.Common

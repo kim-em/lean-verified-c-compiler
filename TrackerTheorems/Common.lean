@@ -142,13 +142,39 @@ def MainFits (S : C.Linked) : Prop :=
     d.type.variadic = false ∧ DefCovered S.target (S.comps u) (S.enums u) d.type body = true ∧
     d.type.ret.ty.nonAtomic = .int .int ∧ body.params.toList = []
 
+/-- The stride of the startup layout `StartupClass` admits: every static
+object fits in it and is aligned to it. -/
+def startStride : Nat := 2 ^ 20
+
+/-- **The links whose startup the sample theorems construct**
+(`Realizable`'s witness): those the generic startup memory of
+`TrackerTheorems/Top/StartMem.lean` covers. Every symbol the units
+declare as an object is defined by a unit (no object of the
+environment's own); no initialiser of an object with external linkage
+holds a pointer (so the environment reaches no block through one at
+startup); every static object, string literals included, is at most
+`startStride` bytes with an alignment dividing it; and there are fewer
+than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
+outside it is refused by `WorldFits`, not left to fail its proof. -/
+def StartupClass (S : C.Linked) : Prop :=
+  (∀ s ∈ S.syms, S.objDecls s ≠ [] → S.objDefs s ≠ []) ∧
+  (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
+    objSize S.target (S.comps d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
+      ∀ x ∈ bs, ∀ p i, x ≠ .frag p i) ∧
+  (∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, ∀ n, objSize S.target (S.comps d.1) d.2.type.ty = some n →
+    n ≤ startStride ∧ startStride % d.2.align = 0) ∧
+  (∀ x ∈ S.strs, x.2.units.size * unitSize S.target x.2.elem ≤ startStride ∧
+    startStride % (S.target.intLayout x.2.elem).align = 0) ∧
+  S.syms.length + S.strs.length < 2 ^ 26
+
 /-- **The world fits the program** (section 3.2): every library function
 it lists has a contract in this revision (`putchar` only), it has no
-`stdin` (no function of this revision reads one), and its start fits
-the program (`MainFits` for `.main`). A world that does not fit fails
+`stdin` (no function of this revision reads one), its start fits the
+program (`MainFits` for `.main`), and the link is one whose startup the
+theorems construct (`StartupClass`). A world that does not fit fails
 the theorem: `WorldFits` is a conjunct of the C theorem. -/
 def WorldFits (S : C.Linked) (W : World) : Prop :=
-  (∀ fn ∈ W.libc, fn = .putchar) ∧ W.stdin = none ∧
+  (∀ fn ∈ W.libc, fn = .putchar) ∧ W.stdin = none ∧ StartupClass S ∧
     match W.start with
     | .main => MainFits S
 
@@ -168,8 +194,12 @@ def outBytes (ops : List EnvOp) : List Char :=
     | .output 1 v => some (Char.ofNat v.toNat)
     | _ => none
 
-/-- A result that reports an output function's error: a negative `int`
-(`EOF` for `putchar`, C17 7.21.7.3p3). -/
+/-- A result that reports an output function's error: a negative `int`.
+That is the convention of the output functions this file names: `EOF`
+for `putchar` (C17 7.21.7.3p3, through 7.21.7.8p2), `puts` (7.21.7.9p3)
+and `fputs` (7.21.7.4p3), a negative value for `printf` (7.21.6.1p14,
+through 7.21.6.3p3). A later output function checks its own convention
+before it is added to `LibFn.isOut`. -/
 def reportsError : Option AbiVal → Bool
   | some (.mk 32 r) => r.msb
   | _ => false
