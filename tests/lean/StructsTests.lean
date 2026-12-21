@@ -1101,8 +1101,9 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- variable, they may be.
 #guard ids? "static char *bp; static int len; char next(void);
   void f(void) { bp[len++] = next(); }" == some ["slice.call-order"]
+-- (A byte view of an integer variable is in since #361 P1, `Slice.varView`.)
 #guard ids? "static int x; static int len; int next(void);
-  void f(void) { ((char *)&x)[len++] = (char)next(); }" == some ["slice.pun", "slice.call-order"]
+  void f(void) { ((char *)&x)[len++] = (char)next(); }" == some ["slice.call-order"]
 #guard ids? "static char b1[4], b2[4]; static int len, k; char next(void);
   void f(void) { (k ? b1 : b2)[len++] = next(); }" == some ["slice.call-order"]
 #guard ids? "static int a[4]; int next(void);

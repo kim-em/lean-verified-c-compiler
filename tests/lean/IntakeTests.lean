@@ -2142,7 +2142,10 @@ private def withGen : ExprNode → Bool → ExprNode
 -- representation access, a type-punned character access written inline,
 -- and a back-cast to a structure stay refused.
 #guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
-#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some ["slice.pun"]
+#guard ids? "struct T { int i; } y; int f(void) { return *(char *)(char *)&y.i; }" == some ["slice.pun"]
+-- (A byte view of an integer variable is in since #361 P1, through an
+-- identity cast too, `Slice.varView`.)
+#guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some []
 #guard ids? "int f(int k) { char c = 0; int x = 0; return *(char *)(char *)(k ? &c : (char *)&x); }" == some ["slice.expr"]
 #guard ids? "struct S { int a; }; struct S *g; void f(void) { int x = 0; g = (struct S *)(int *)&x; }" == some ["slice.conv"]
 #guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
@@ -2213,10 +2216,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
--- Element-access spellings outside `goodPun`'s forms stay refused.
-#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some ["slice.pun"]
-#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some ["slice.pun"]
-#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some ["slice.pun"]
+-- Byte element-access spellings outside `goodPun`'s forms stay refused:
+-- a conditional. Since #361 P1 any pointer arithmetic and `&*` in the
+-- chain are among its forms (`Slice.punBase`), and an access wider than a
+-- byte is admitted in any form (`Slice.wideChunk`).
+#guard ids? "unsigned char f(int k, unsigned char *p, unsigned long n) { return *(k ? p : (unsigned char *)n); }" == some ["slice.pun"]
+#guard ids? "unsigned char f(unsigned long n) { return *((unsigned char *)n + 1 + 1); }" == some []
+#guard ids? "unsigned char f(unsigned long n) { return *&*(unsigned char *)n; }" == some []
+#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some []
+#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some []
+#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some []
 -- The integer spellings of the recorded byte-value gaps are admitted
 -- (docs/C-SEMANTICS.md, `c17-143`, `c17-144`, `c17-147`).
 #guard ids? "unsigned char f(void) { int x = 1; int *p = &x; unsigned char c; __builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1); return c; }" == some []
@@ -2255,8 +2264,14 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; return (p->c = 1) + (q->i = 2); }" == some []
-#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
-#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+-- An access wider than a byte is admitted (`Slice.wideChunk`, #361 P1).
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some []
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some []
+-- Not only integer chunks: a pointer and a `double` member.
+#guard ids? "struct S { int a; int *p; } s; int f(void *v) { return ((struct S *)v)->p != 0; }" == some []
+#guard ids? "struct S { int a; double d; } s; double f(void *v) { return ((struct S *)v)->d; }" == some []
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
 #guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
 -- Where the conditional's arms are classified differently and a
@@ -2273,9 +2288,23 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->c; return (*(unsigned char *)n = 1) + (q->i = 2); }" == some []
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned char *r = &p->c; return (*r = 1) + (q->i = 2); }" == some []
 #guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.pun", "slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
-#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
+#guard ids? "struct S { unsigned char a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+-- docs/C-SEMANTICS.md `c17-144` (ledger 104 a): a read wider than a byte
+-- of a pointer object after its pointee dies is admitted written inline
+-- (#361 P1, `Slice.wideChunk`) as through an `unsigned *` held in a
+-- variable (the same touch and value); the inline byte read stays
+-- refused (`Slice.varView` takes integer variables only).
+#guard ids? "static int *p; unsigned f(void) { { int x; p = &x; } return *(unsigned *)(void *)&p; }" == some []
+#guard ids? "static int *p; unsigned f(void) { unsigned *q = (unsigned *)(void *)&p; { int x; p = &x; } return *q; }" == some []
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" == some ["slice.pun"]
+-- A bit-field in a one-byte storage unit through a type-changing cast
+-- stays refused: bit-fields are outside the slice (`ExprNode.forbidden?`),
+-- and `bfTouch` never reads the representation classification.
+#guard ids? "struct B { unsigned char b : 1; }; int f(unsigned long n) { return ((struct B *)n)->b; }" == some ["slice.expr"]
+#guard ids? "struct B { unsigned b : 1; }; int f(unsigned long n) { return ((struct B *)n)->b; }" == some ["slice.expr"]
 -- A one-byte member of a visible union against an overlapping store, and
 -- a disjoint byte-member control (the byte is a declared member, not a
 -- representation access, 6.2.5p20).
@@ -2415,6 +2444,30 @@ refused, `*(int *)n` is not (#440 PR 3b). -/
 theorem intToPtr_pun :
     (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ),
       directBase (ex (.conv .intToPointer i0 false false) ipQ)) = (true, true, false) := by
+  decide
+
+private def ucQ : QualType := .mk (.int .uchar) {} none
+private def ucpQ : QualType := .mk (.pointer ucQ) {} none
+private def sQ : QualType := .mk (.composite 0) {} none
+/-- `(unsigned char *)n`, a byte pointer converted from an integer. -/
+private def ucN : Expr := ex (.conv .intToPointer i0 false false) ucpQ
+/-- `(unsigned char *)&v` for a variable `v` of type `q`. -/
+private def ucView (q : QualType) : Expr :=
+  ex (.conv .pointerToPointer (ex (.addrOf (.mk (.var (.local "x")) q .lvalue (at_ "t.c"))) (.mk (.pointer q) {} none))
+    false false) ucpQ
+
+/-- #361 P1's recognised forms: `punBase` follows pointer arithmetic and
+`&*` (`(unsigned char *)n + 1`, `&*(unsigned char *)n`); `varView` takes
+the address of a variable of a scalar type, through a conversion and
+pointer arithmetic, but not of a structure or a pointer (`c17-144`'s
+inline byte read stays out); `wideChunk` holds of an
+access wider than a byte only, not of a byte or a structure. -/
+theorem pun_p1_forms :
+    punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
+      punBase (ex (.addrOf (ex (.deref ucN false) ucQ)) ucpQ) = true ∧
+      varView (ucView uQ) = true ∧ varView (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
+      varView (ucView sQ) = false ∧ varView (ucView ucpQ) = false ∧
+      wideChunk uQ = true ∧ wideChunk ucQ = false ∧ wideChunk sQ = false := by
   decide
 
 private def longQ : QualType := .mk (.int .long) {} none

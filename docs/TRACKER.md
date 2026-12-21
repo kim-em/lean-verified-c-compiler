@@ -794,7 +794,11 @@ subscript takes, and `dsum.c`, once the slice took those (#869), by
 #870), and `dnorm.c`, once the slice took those (#870), by `dprint.c`,
 a `double` passed as a trailing argument of `printf` (#868), and
 `dprint.c`, once the slice took those (#868), by `dfold.c`, a static
-initialiser that folds `0.0 / 0.0`, whose NaN C does not fix (#1036).
+initialiser that folds `0.0 / 0.0`, whose NaN C does not fix (#1036); and `bytes.c`, the `provenance` demo until the intake took a
+byte view of an integer variable written inline (#361 P1,
+`Slice.varView`), by `bytetype.c`, a byte member read through a
+type-changing pointer conversion written inline, as expat's
+`SB_BYTE_TYPE` reads it.
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,

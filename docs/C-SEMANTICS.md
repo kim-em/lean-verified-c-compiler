@@ -1139,7 +1139,12 @@ with `c17-143`. Since #870 the class is also reached through a qualified floatin
 `((unsigned char *)&p)[0]` (`slice.pun`; tests/lean/StructsTests.lean,
 the `c17-144` guards), but admits the read through a character pointer
 held in a variable, as `q` above (the same guards), and, since #440 PR 3
-lifted `slice.ptr-bytes`, the read through a union member: with `union
+lifted `slice.ptr-bytes`, the read through a union member, and, since
+#361 P1, a read wider than a byte written inline through a conversion
+of the pointer object's address (`*(unsigned *)(void *)&p`,
+`Slice.wideChunk`: the same read as through an `unsigned *` held in a
+variable, which this entry admits; the inline byte read stays
+refused, `Slice.varView` taking integer variables only): with `union
 U { int *p; unsigned char bytes[sizeof(int *)]; } u = {0};`, `u.p =
 &local` and `return u.bytes[0];` after `local` dies, the read gives
 `undef`, whose conversion to `int` for the return has no step, so the
@@ -2564,8 +2569,9 @@ pointers to such arrays (`Slice.QualType.elem?`, `Slice.Ty.arr`: `int
 (*p)[3]`, the type `m` decays to, as a parameter, a local or a global),
 with their decay, indexing (`p[i][j]`), arithmetic and conversions
 (under the guards of any pointer conversion: `slice.pun` refuses
-`(*(int (*)[3])v)[0]` for a `void *v`, not `int (*p)[3] = v; return
-(*p)[0];`); the
+`(*(unsigned char (*)[3])v)[0]` for a `void *v`, not `unsigned char
+(*p)[3] = v; return (*p)[0];`, and since #361 P1 not the `int` read
+`(*(int (*)[3])v)[0]`, `Slice.wideChunk`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
 object's slot or block is `objSize` bytes). It still refuses an array of
@@ -13993,10 +13999,12 @@ access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
 classified as one through a pointer held in a variable is
 (`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)` or `*(q - i)`,
 one outer pointer offset, 6.5.6p8) with `q` a chain of conversions applied directly
-to the integer (`Slice.punBase`, `Slice.goodPun`); other spellings that
-may designate the same object stay refused by `slice.pun`, `*(k ? p :
-(int *)n)`, `*((int *)n + 1 + 1)` and `*&*(int *)n` (6.5.15p4, 6.5.6p8,
-6.5.3.2p3), as through a type-changing pointer conversion;
+to the integer (`Slice.punBase`, `Slice.goodPun`; since #361 P1 with any
+pointer arithmetic and `&*` in the chain, `*((unsigned char *)n + 1 + 1)`
+and `*&*(unsigned char *)n`, and in any spelling for an access wider
+than a byte, `Slice.wideChunk`); a byte access through a conditional
+stays refused by `slice.pun`, `*(k ? p : (unsigned char *)n)` (6.5.15p4),
+as through a type-changing pointer conversion;
 `Slice.checkBackCast`'s forms are unchanged, so `(struct S *)(int *)n`
 stays refused. An admitted element access reaches, as one through a
 pointer variable does, the recorded gap of a member reached through
@@ -14123,9 +14131,14 @@ the first entry, from the environment, never had a refusal.
   recognised pointer storage by its type. A pointer that went through a
   conversion and is then held in a variable or returned by a call shows
   neither where it is used. An
-  access written inline through the conversion is refused (`slice.pun`:
-  `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`, and the direct
-  `*(int *)&g` of a `union U { int i; } g`; the conversion `(int *)&g` alone, which
+  access written inline through the conversion was refused (`slice.pun`:
+  `*(int *)(void *)&g = 1`, and the direct
+  `*(int *)&g` of a `union U { int i; } g`) until #361 P1, which admits
+  an access wider than a byte in any spelling (`Slice.wideChunk`: the
+  semantics reads the classification only for a byte access, and the
+  pointer value is the one a variable holding the conversion would
+  have, which this entry already covers); a byte access stays refused;
+  the conversion `(int *)&g` alone, which
   `slice.conv` refused until #755 PR 2, is in, C17 6.7.2.1p16 making it
   point to the member); a `__builtin_memcpy` operand that shows
   it, which `slice.ptr-bytes` refused, is admitted since #440 PR 3
@@ -14378,7 +14391,10 @@ profile refusal):
   (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`). A pointer
   conversion is admitted since #221. A type-changing access written
   inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
-  `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
+  `voidptr_outside`, `((unsigned char *)&y.i)[0]`; since #361 P1 a byte
+  view of a variable of an integer type, `((unsigned char *)&x)[0]`, is
+  in, `Slice.varView`, as is an access wider than a byte,
+  `Slice.wideChunk`). Views through a
   converted pointer held in a variable or returned by a call are the
   entry *Byte, member and union views through converted
   pointers* (*Kept in since #440 PR 2*, above): member-aware accesses through them are #455, and
@@ -15978,7 +15994,9 @@ refusal.
   refused `(struct S *)(char *)sp` for a `struct S { int x; }` also for
   a suitably aligned `sp`, issue #361); `checkBackCast`'s recognised
   forms, the type checks and the access checks still apply (an inline
-  access `((struct S *)p)->x` of a `char *p` stays `slice.pun`). The
+  access `((struct S *)p)->c` of a `char *p` to a byte member `c` stays
+  `slice.pun`; to an `int x`, `((struct S *)p)->x`, it is in since #361
+  P1, `Slice.wideChunk`). The
   semantics judges the value as for a scalar destination (`c17-129`;
   SemTestsR1 `direct_struct_unrevealed_ub`): an aligned round trip
   converts back (tests/intake/accept/struct-from-bytes.c), and for a

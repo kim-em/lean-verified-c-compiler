@@ -1341,8 +1341,54 @@ def punBase : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => punBase x
   | .mk (.conv .cast x _ _) .. => punBase x
   | .mk (.conv .intToPointer _ _ _) .. => true
+  -- Since #361 P1: pointer arithmetic, of any offset, and `&*q` (which is
+  -- `q`, 6.5.3.2p3), at any place in the chain. `C.elemRepr` and
+  -- `C.arrRepr` flag an access through every such chain, as they flag
+  -- `*p` for a pointer `p` read from an object
+  -- (`Frontend.PunFacts.punBase_repr`).
+  | .mk (.ptrAdd q _ _ _) .. => punBase q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => punBase q
   | q => directBase q
 termination_by structural q => q
+
+/-- Since #361 P1: whether the pointer `q` is the address of a variable
+of an integer type (one with an integer chunk, `C.chunkOf`), through a chain of
+pointer conversions, identity casts and pointer arithmetic applied to it
+directly: `(unsigned char *)&x`, `((unsigned char *)&x)[1]` for an
+`unsigned x`. An access
+through it is to the bytes of that variable's object, which no other
+declared object overlaps (a variable is its own object, never a member
+of a union). The semantics classifies a byte access through it as a
+representation access (`C.elemRepr`), which conflicts with an unsequenced
+access to the variable (`Touch.Same`: `(x = 1) + (*(unsigned char *)&x
+= 2)` modifies the representation of `x` twice), the model choice that
+a byte view of `x` is an access to `x`. A union member's address
+(`(unsigned char *)&g.i`) or a structure's is no such start: a view of
+a member of a union could designate another member it overlaps. Nor is a
+pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
+inline spellings stay refused. -/
+def varView : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => varView x
+  | .mk (.conv .cast x _ _) .. => varView x
+  | .mk (.ptrAdd q _ _ _) .. => varView q
+  | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))
+  | _ => false
+termination_by structural q => q
+
+/-- Since #361 P1: whether an access of type `ty` is of a chunk other
+than one byte (`C.chunkOf`, `C.Chunk.size`): an integer wider than a
+character, a pointer, a floating value. The semantics' classification
+of the access's lvalue (`Touch.repr`) is read only for an access of one
+byte (`Touch.Same`), so for such an access it changes nothing
+(`Frontend.PunFacts.wideChunk_size`, `C.Touch.same_repr_left`,
+`C.Touch.same_repr_right`, `C.writeClash_repr`). A type with no chunk (a
+structure, a union, an array, a bit-field) is not one: an access of a
+member or element of it is classified through it. -/
+def wideChunk (ty : QualType) : Bool :=
+  match C.chunkOf Target.x86_64_linux ty.ty with
+  | some c => c.size != 1
+  | none => false
 
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
@@ -1385,16 +1431,19 @@ termination_by structural e => e
 
 /-- The recognised forms of an access through a type-changing conversion
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
-member of `*q`) through a chain of conversions applied directly to a
-pointer read from an object, returned by a call or converted from an
-integer (`punBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
-`*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
-does `*p`, whatever the conversion. A member access through such a
-chain is refused (`((struct s *)n)->a`). -/
+member of `*q`) through a chain of conversions and pointer arithmetic
+applied directly to a pointer read from an object, returned by a call or
+converted from an integer (`punBase`: `*(int *)p`, `((unsigned char
+*)p)[i]`, `*((int *)v + 1)`, `*(int *)n`, and since #361 P1
+`((unsigned char *)p + 8)[1]`), which the semantics classifies as it
+does `*p`, whatever the conversion; and since #361 P1 an element access
+through a chain applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`). A member access through such a
+chain is refused (`((struct s *)n)->c`) unless its type is wider than a
+byte (`wideChunk`, `checkCondArms`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, .mk (.ptrAdd q _ _ _) .. => punBase q
-  | _, q => punBase q
+  | _, q => punBase q || varView q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1420,40 +1469,49 @@ conservative, as the intake does not see the context of `*q`.
 Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
-(`goodPun`): `*q` or `q[i]` (or `*(q + i)`, `*(q - i)`: one outer
-pointer offset) with `q` a chain of conversions applied
+(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions and
+pointer arithmetic applied
 directly to a pointer read from an object, returned by a call or (since
-#440 PR 3b) converted from an integer (`*(int *)n`); never a member
-access through such a chain. `mixedConv` is checked first, so where it
+#440 PR 3b) converted from an integer (`*(int *)n`; since #361 P1 with
+offsets anywhere in the chain, `((unsigned char *)p + 8)[1]`), or since
+#361 P1 applied to the address of a variable of a scalar type
+(`varView`: `*(unsigned char *)&x`); never a member access through such
+a chain. Nor is an access refused, since #361 P1, whose type has a chunk
+other than one byte (`wideChunk`: `*(long *)&g.i`, `((struct s *)v)->a`
+for an `int a`, `&((struct s *)v)->a`): the semantics reads the
+classification only for a byte access (`Touch.Same`), so it cannot be
+spurious for this one. `mixedConv` is checked first, so where it
 applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
 refusal is `slice.expr`'s, not this one's.
-Everything else is refused, conservatively: a type-punned access written
-inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
+Everything else is refused, conservatively: a byte access written
+inline through the address of a member or of a structure or union
+(`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
-offsets between or below conversions, conditionals, and a member access through any
-type-changing conversion (`((struct s *)v)->a`) or a conversion from an
-integer (`((struct s *)n)->a`, since #440 PR 3b). C17 makes many of these
+conditionals, an access of a structure, union or array type (a member
+or element of it is classified through it), and a byte member access
+through any type-changing conversion (`((struct s *)v)->c`) or a
+conversion from an integer (`((struct s *)n)->c`, since #440 PR 3b). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone and qualifier-only conversions pass
 this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
-def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
+def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q then
+  else if tcIn q && !goodPun m q && !wideChunk ty then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
-(`C.memberBaseCast`). -/
-def checkMemberCondArms (loc : SrcPos) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms .base loc q
+(`C.memberBaseCast`); `ty` is the member's type. -/
+def checkMemberCondArms (loc : SrcPos) (ty : QualType) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms .base loc ty q
   | _ => ok
 
 /-- Whether `q` is a null pointer constant converted to a pointer
@@ -1687,12 +1745,12 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     | _ => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
   | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).
-  | .member e _ _, fl => checkMemberCondArms loc e ++ checkExpr e (floats := fl)
+  | .member e _ _, fl => checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
