@@ -474,7 +474,11 @@ of the computed list, which tests/lean/FrozenTests.lean checks.
 Its inputs are lean-c-frontend's pinned records, so
 `LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
 `InternalCpp.FileQuery` are frontend types the specification now depends
-on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+on, and it uses the frontend's `InternalCpp.joinPath`, `Pinned.frontendRoot`
+and `Headers.presumedDir` (`presumedName`: a pinned run's locations name
+a frontend header found under `frontend/` in `<cfrontend-include>/`,
+#290, and the classification names the system files as locations do).
+`Manifest`, `Root`,
 `Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
 module that defines them. `FileQuery` is a type that `Event` refers to,
 defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
