@@ -63,7 +63,11 @@ unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
 names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
 prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
-identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). -/
+identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
+record names the files its preprocessing read (`source.reads`, for the
+tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6)
+since version 6 too: the version is no compatibility discriminator
+(docs/LVCC-COMPILE.md). -/
 def formatVersion : Nat := 6
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
@@ -202,6 +206,19 @@ def intakeInputsJson (sys : Std.HashSet String) : Json :=
   .obj #[("kind", .str systemFilesKind),
          ("systemFiles", .arr ((sys.toArray.qsort (· < ·)).map .str))]
 
+/-- The `source.reads` member of a C source's record: the files whose
+contents the frontend's built-in preprocessor read (`Intake.reads`:
+headers and `#embed` resources, not the main file), as it named them,
+sorted and each once; `null` with the host preprocessor, which does not
+report them. -/
+def readsJson : Option (List String) → Json
+  | none => .null
+  | some rs => .arr ((rs.eraseDups.toArray.qsort (· < ·)).map .str)
+
+/-- Is `rs` sorted, each entry once, as `readsJson` writes it? -/
+def readsCanonical (rs : List String) : Bool :=
+  (rs.zip (rs.drop 1)).all fun (a, b) => a < b
+
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE and PIC levels (`identity`).
@@ -274,7 +291,8 @@ def toJson (s : Source) : Except String Json := do
                       ("canonical", .str n.canonical), ("cwd", .str n.cwd), ("std", .str n.std),
                       ("noWarnings", .bool n.noWarnings), ("pie", num n.pie), ("pic", num n.pic),
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
-                      ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir)])])
+                      ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir),
+                      ("reads", readsJson s.intake.reads)])])
 
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
@@ -606,6 +624,14 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath &&
       (← strField j ["source", "compDir"]) == d.compDir)
     "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record"
+  -- The files the preprocessor read: provenance the note does not
+  -- record and the check cannot replay (it does not preprocess), so
+  -- only their form is checked: `null`, or the sorted names, each once.
+  match ← field j ["source", "reads"] with
+  | .null => pure ()
+  | r => do
+    let rs ← strings "files the preprocessor read" r
+    ensure (readsCanonical rs) "the record's files the preprocessor read are not sorted, each once"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
