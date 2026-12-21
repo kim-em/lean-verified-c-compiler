@@ -1435,6 +1435,11 @@ theorem d72_call_order_type : True := by
   -- admitted: a nested increment and a nested compound assignment of a `long` variable, a `double` read beside a call
   run_tac expectEq (ids? "long x; double *p; int tick(void); int g(void) { return (x++, tick()) + (*p != 0); }") (some [])
   run_tac expectEq (ids? "long x; double *p; int tick(void); int g(void) { return (x += 1, tick()) + (*p != 0); }") (some [])
+  -- admitted: a nested pointer increment and pointer compound assignment of a `char *` variable, a `long` read beside a call
+  run_tac expectEq (ids? "char a[2]; char *x = a; long *p; int tick(void); int g(void) { return (x++, tick()) + (*p != 0); }") (some [])
+  run_tac expectEq (ids? "char a[2]; char *x = a; long *p; int tick(void); int g(void) { return (x += 1, tick()) + (*p != 0); }") (some [])
+  -- refused: a qualified version of the corresponding unsigned type
+  run_tac expectEq (ids? "long x; const unsigned long *q; long f(void); long g(void) { return (x = 1) + (long)*q + f(); }") (some ["slice.call-order"])
   -- refused: the same class, signed and unsigned versions of one size
   run_tac expectEq (ids? "long x; unsigned long *q; long f(void); long g(void) { return (x = 1) + (long)*q + f(); }") (some ["slice.call-order"])
   -- refused: `long` and `long long`, one class, conservatively
@@ -1458,6 +1463,14 @@ theorem d72_call_order_type : True := by
   run_tac expectEq ((ids? "_Atomic long x; double *p; long f(void); int g(void) { return (x += f()) + (*p > 0); }").map (·.contains "slice.atomic")) (some true)
   run_tac expectEq ((ids? "_Atomic long x; long *p; long f(void); int g(void) { return (x += f()) + (*p > 0); }").map (·.contains "slice.atomic")) (some true)
   trivial
+
+-- The classes themselves (`Slice.accessClass`): `float` and `double` differ
+-- (sizes alone would already keep them apart); qualifiers are ignored;
+-- an `_Atomic` type has none.
+#guard Slice.accessClass (.mk (.float .float) {} none) == some "float"
+#guard Slice.accessClass (.mk (.float .double) {} none) == some "double"
+#guard Slice.accessClass cintTy == Slice.accessClass intTy
+#guard Slice.accessClass (.mk (.atomic (.int .long) 8 8) {} none) == none
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source

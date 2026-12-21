@@ -672,6 +672,15 @@ def mayAliasRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.may-alias", loc := some pos,
       message := "the attribute 'may_alias' is outside the slice: GCC lets an access through a type carrying it reach an object of any type (an exemption from C17 6.5p7), and lean-c-frontend discards it, so the intake's effective type rule (slice.call-order) could keep apart two accesses GCC lets meet; outside the slice until the frontend keeps the attribute" }
 
+/-- The rejections of the recorded feature queries on `may_alias`
+(`MayAliasAttr.queryRefused`), once per distinct query: the built-in
+preprocessor's answer can differ from GCC's, so a guard could keep the
+attribute under GCC and drop it before the scan. -/
+def mayAliasQueryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.filter MayAliasAttr.queryRefused).map fun q =>
+    { id := "slice.may-alias", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute 'may_alias', which lean-c-frontend discards, and lean-c-frontend's preprocessor can answer it differently from GCC (it answers __has_attribute(may_alias) with 0, GCC 11.5 with 1), so a unit could keep the attribute under GCC where the driver's scan of may_alias does not see it; outside the slice until the frontend keeps the attribute" }
+
 /-- The rejections of `NoreturnAttr.noreturnAttrsIn` and
 `NoreturnAttr.builtinRefusals`: a `noreturn` that GCC can ignore (after
 a possibly conflicting attribute, in a possible type position, on a
@@ -1145,6 +1154,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     queryRejections (← queriesRef.get) ++
     -- `may_alias`, which the frontend discards (`Driver.MayAliasAttr`).
     mayAliasRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    mayAliasQueryRejections (← queriesRef.get) ++
     -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
     noreturnRejections fo'.dialect (displayName path) (text?.getD "")
       ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)) (full?.bind (·.2))

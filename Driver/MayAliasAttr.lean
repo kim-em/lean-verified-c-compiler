@@ -28,9 +28,15 @@ The scan reads the tokens as `Driver.PlacementAttr` does, and finds the
 entries the same way (`PlacementAttr.allEntries`): a GNU entry, or a C23
 one under `gnu` or `__gnu__`, named `may_alias` in either spelling
 (`PlacementAttr.normName`), except inside the arguments of an
-`opaqueArgs` entry. A feature query on it needs no refusal: whichever
-branch a guard selects, the tokens the frontend reads are the ones
-scanned.
+`opaqueArgs` entry. The scan sees only the branches the built-in
+preprocessor keeps, which can differ from GCC's: it answers
+`__has_attribute(may_alias)` with 0, GCC 11.5 with 1, so a unit guarded
+on the query (GLib's `G_GNUC_MAY_ALIAS`) keeps the attribute under GCC
+and drops it here before the scan. So every recorded feature query on
+`may_alias` (`__has_attribute`, `__has_cpp_attribute` or
+`__has_c_attribute`, in either spelling, unscoped or under `gnu` or
+`__gnu__`, `PlacementAttr.queryParts?`) is refused too, whatever the
+branches contain (`queryRefused`).
 -/
 
 namespace Driver.MayAliasAttr
@@ -52,6 +58,14 @@ def scan (toks : Array Token) : List SrcPos :=
   let hidden (k : Nat) : Bool := spans.any fun (o, c) => o < k && k < c
   let hits := es.filter fun e => !hidden e.name && isMayAlias toks e
   ((hits.mergeSort fun a b => a.name ≤ b.name).filterMap fun e => toks[e.name]?.map (fun (t : Token) => t.pos))
+
+/-- A recorded feature query `q` asks about `may_alias`
+(`PlacementAttr.queryParts?`: any of the three operators, either
+spelling, unscoped or under `gnu`/`__gnu__`). -/
+def queryRefused (q : String) : Bool :=
+  match queryParts? q with
+  | some (_, _, _, n) => n == "may_alias"
+  | none => false
 
 /-- `scan` of the tokens of the preprocessed `text` of `file`, as
 `PlacementAttr.placementAttrsIn` reads them. -/

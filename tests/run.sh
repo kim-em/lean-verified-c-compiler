@@ -4276,6 +4276,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# may-alias-query.c: a feature query on may_alias, which lean-c-frontend's
+# preprocessor answers differently from GCC, is refused with no position
+# (Driver.MayAliasAttr.queryRefused), and nothing else is reported.
+f="$root/tests/intake/may-alias-query.c"; e="$out/may-alias-query.err"
+if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: may-alias-query.c is refused (it was accepted)"
+elif [ "$(grep -c -- 'error: ' "$e")" = 1 ] \
+     && has -E -- '^error: the preprocessor query __has_attribute\(may_alias\) is outside the slice: .*\[slice\.may-alias\]$' < "$e"; then
+  pass "intake: may-alias-query.c's feature query on may_alias is refused (slice.may-alias)"
+else fail "intake: may-alias-query.c: expected the query refusal [slice.may-alias] alone, got: $(head -3 "$e")"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \

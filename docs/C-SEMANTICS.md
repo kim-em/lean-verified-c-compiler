@@ -13751,11 +13751,12 @@ over-approximation, and refuses more than the programs it is for:
   whose syntax shows no variable and the other is part of an automatic
   object whose address the function never takes, their
   sizes cannot alias, or one names a variable itself (`x`, not a part
-  of it) and the other's type is of another class (`Slice.typeMayAlias`,
+  of it) and both types have a class and the classes differ
+  (`Slice.typeMayAlias`; a type with no class is never kept apart,
   `Slice.accessClass`: the integer kinds `short` to `unsigned __int128`
   by size, not the character types, `_Bool`, enumerated types or
   `IntKind.bits`, a narrower bit-field's kind; all pointer types; `float`; `double`; coarser than
-  compatibility). A variable's effective type is its declared type
+  compatibility: two compatible types with classes share one). A variable's effective type is its declared type
   (6.5p6), and an access of a type of another class is none 6.5p7
   allows, so if the two share bytes the execution is undefined in C17
   whatever their order, and if they share none in one block, they do
@@ -13767,10 +13768,14 @@ over-approximation, and refuses more than the programs it is for:
   `ix` an `i64` whose address is taken and `pMem->u.r` a `double`, stays
   in. GCC's `may_alias` type attribute exempts a type from 6.5p7, and
   the pinned frontend discards it (`attr.ignored`), so the driver
-  refuses every `may_alias` in the preprocessed unit
+  refuses every `may_alias` in the preprocessed unit, and every
+  feature query on it, since the frontend's preprocessor answers
+  `__has_attribute(may_alias)` with 0 where GCC answers 1, so a guarded
+  typedef could keep the attribute under GCC and lose it before the scan
   (`Driver.MayAliasAttr`, `[slice.may-alias]`; a frozen unit's AST is
   taken as given, `Driver.FrozenIntake`; test:
-  tests/intake/reject/may-alias.c) until lean-c-frontend keeps the
+  tests/intake/reject/may-alias.c, may-alias-paste.c and
+  tests/intake/may-alias-query.c) until lean-c-frontend keeps the
   attribute, so that a type carrying it gets no class. A member access never counts as naming a variable, since a union
   member's stored bytes may be read through another member (6.5.2.3p3);
   nor is a character access kept apart, which may access any object. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
