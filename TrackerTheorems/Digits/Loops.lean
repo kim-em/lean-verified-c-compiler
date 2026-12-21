@@ -119,8 +119,8 @@ theorem loop1_spec (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c → 
         ((if j = 19 then 1 else 0 : Int) != 0) (if j = 19 then 10 else 32) :=
       ⟨⟨_, pv_eq19 hT hi₁.ci _ _ _ _, rfl⟩, by by_cases h : j = 19 <;> simp [h] <;> rfl, ⟨.int, rfl⟩⟩
     refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hL.rPc) hok _ .src) hPa ?_
-    rintro _ ⟨fpa', hfa', rfl⟩
-    refine reach_pcReady hL hW hi₁ rfl (sep_arg j) hfa'
+    rintro _ ⟨fpa', -, rfl⟩
+    refine reach_pcReady hL hW hi₁ rfl (sep_arg j)
       (fun p hp => by rw [List.append_assoc]; exact hPl _ (hp.prepend hw₁)) fun evs₂ M₂ hw₂ hi₂ => ?_
     have hw' : Writes (pieces (j + 1)) (evs ++ (evs₁ ++ evs₂)) := by
       rw [pieces_succ, piece]; exact hw.append (hw₁.append hw₂)

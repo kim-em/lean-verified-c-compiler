@@ -274,7 +274,7 @@ theorem reach_puReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c �
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hL hi.db)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hL hi.db)
     ⟨_, pu_callStep hL rfl hi.ok hi.db he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hL hi.db h0 h1 hs]
   refine pu_spec hL hW v hv M log _ hi.ok hi.ext hi.db hi.gc hP fun evs M₂ hw hF hok₂ hext₂ => ?_
@@ -285,7 +285,7 @@ theorem reach_puReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c �
 theorem reach_pcReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c → W c)
     (hi : MInv L E u bB bL bP bc bn bp b x s i M) {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
     {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int} {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w)
-    {fpa : Footprint} (hfa : Reads fpa) (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
+    {fpa : Footprint} (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bB bL bP bc bn bp b x s i M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
@@ -298,7 +298,7 @@ theorem reach_pcReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c �
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
     (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
   · intro sp
     rw [← hch]
