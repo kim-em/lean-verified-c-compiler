@@ -4546,14 +4546,18 @@ else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftes
 # falls back to another one it can write). The scratch directory is taken
 # by its physical absolute path, so that a TMPDIR spelt with a trailing
 # slash or relatively names the directory as Python does.
-dpl= dplong= dpok=0
-if dpl=$(mktemp -d "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dpl=$(cd -P -- "$dpl" && pwd -P) && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
+# (CDPATH unset for that cd, which would otherwise print the directory
+# too; mktemp's template after --, for a TMPDIR starting with -.) The
+# length is counted in bytes.
+dpl= dpm= dplong= dpok=0
+if dpm=$(mktemp -d -- "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dpl=$(CDPATH= cd -P -- "$dpm" && pwd -P) && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
     && [ "$(TMPDIR=$dplong python3 -I -c 'import tempfile; print(tempfile.gettempdir())')" = "$dplong" ]; then dpok=1; fi
-if [ "$dpok" = 1 ] && [ "${#dplong}" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
-  pass "dep-pins: its self-test passes under a TMPDIR of ${#dplong} bytes"
+dpbytes=$(LC_ALL=C; printf '%s' "${#dplong}")
+if [ "$dpok" = 1 ] && [ "$dpbytes" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
+  pass "dep-pins: its self-test passes under a TMPDIR of $dpbytes bytes"
 elif [ "$dpok" != 1 ]; then fail "dep-pins selftest under a long TMPDIR: its scratch directory ${dplong:-?} could not be made or is not the one Python takes"
-else fail "dep-pins selftest under a TMPDIR of ${#dplong} bytes: $(grep -m3 '^FAIL' "$out/dep-pins-selftest-long.log" || tail -n 3 "$out/dep-pins-selftest-long.log")"; fi
-[ -z "$dpl" ] || rm -r "$dpl"
+else fail "dep-pins selftest under a TMPDIR of $dpbytes bytes: $(grep -m3 '^FAIL' "$out/dep-pins-selftest-long.log" || tail -n 3 "$out/dep-pins-selftest-long.log")"; fi
+[ -z "$dpm" ] || rm -r -- "$dpm"
 # --- The goldens' merge driver merges per constant, falls back to git's
 #     text merge on input that is not the writer's, works through git with
 #     the documented config, and .gitattributes routes the goldens to it

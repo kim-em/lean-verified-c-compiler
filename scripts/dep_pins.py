@@ -350,12 +350,17 @@ def check(root, strict=False):
             cur = os.path.join(cur, part)
             if os.path.islink(cur):
                 problems.append(f"{pkgs_dir}: {os.path.relpath(cur, root)} is a symbolic link (--strict: a real directory)")
-                break
-        else:
-            if not os.path.realpath(os.path.join(root, pkgs_dir)).startswith(os.path.realpath(root) + os.sep):
-                problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
-                                "checkouts must be this worktree's own)")
-                return problems, notes
+                return problems, notes  # not followed into the store it names
+        if not os.path.realpath(os.path.join(root, pkgs_dir)).startswith(os.path.realpath(root) + os.sep):
+            problems.append(f"{pkgs_dir}: the packages directory is not inside the workspace (--strict: the dependency "
+                            "checkouts must be this worktree's own)")
+            return problems, notes
+        # The store itself a real directory, whatever the manifest lists
+        # (an empty one included).
+        if not os.path.isdir(os.path.join(root, pkgs_dir)):
+            what = "does not exist" if not os.path.lexists(os.path.join(root, pkgs_dir)) else "is not a directory"
+            problems.append(f"{pkgs_dir}: the packages directory {what} (--strict)")
+            return problems, notes
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
                "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
@@ -678,7 +683,9 @@ def selftest_cases():
         put(pkg, {"x.tmp": "scratch"})
         got, _ = check(root)
         report("an ignored file passes without --strict", got == [], got)
-        expect_s = lambda desc, *want: report(desc, (lambda got: len(got) == len(want) and all(w in x for w, x in zip(want, got)))(check(root, True)[0]), check(root, True)[0])
+        def expect_s(desc, *want):
+            got = check(root, True)[0]  # once: the report shows the result judged
+            report(desc, len(got) == len(want) and all(w in x for w, x in zip(want, got)), got)
         expect_s("an ignored file fails with --strict", "(first: '!! x.tmp')")
         os.remove(os.path.join(pkg, "x.tmp"))
         os.mkfifo(os.path.join(pkg, "scratch.lean"))
@@ -723,7 +730,7 @@ def selftest_cases():
         with open(obj, "wb") as fh:
             fh.write(zlib.compress(hdr + b"\0" + bytes(len(body))))
         expect_s("a blob of HEAD whose body is damaged fails with --strict", "Dep: " + unread + blob)
-        expect("without --strict, the object store is not read", root)
+        expect("without --strict, a damaged stored blob whose working-tree bytes match the tree entry passes (blobs are not read from the store)", root)
         os.remove(obj)
         os.rename(obj + ".away", obj)
         expect_s("the blob back, passes again")
@@ -781,6 +788,11 @@ def selftest_cases():
             report(f"without --strict, a tracked file under .lake/build {how} passes (excluded from the status, index and byte checks alike)", got == [], got)
             expect_s(f"with --strict, a tracked file under .lake/build {how} fails", f"(first: ' {code} .lake/build/A.olean')")
             put(pkg, {".lake/build/A.olean": "x"})
+        g("update-index", "--assume-unchanged", ".lake/build/A.olean")
+        got, _ = check(root)
+        report("without --strict, a marked index entry under .lake/build passes (excluded from the index check too)", got == [], got)
+        expect_s("with --strict, a marked index entry under .lake/build fails", "an index entry is marked assume-unchanged or skip-worktree (first: '.lake/build/A.olean')")
+        g("update-index", "--no-assume-unchanged", ".lake/build/A.olean")
         put(pkg, {".lake/build.log": "x", ".lake/compiler trace \u00e9.log": "x"})
         expect_s("with --strict, ignored files under its .lake/ outside .lake/build pass (also one whose name git quotes)")
         os.remove(os.path.join(pkg, ".lake", "build.log"))
@@ -800,6 +812,15 @@ def selftest_cases():
         for odd in ("../shared-packages", os.path.join(root, ".lake", "packages")):
             write(pkgs_dir=odd)
             expect_s(f"packagesDir {odd!r} (outside, or absolute) fails with --strict", f"{odd}: the packages directory is not inside the workspace")
+        # A manifest with no packages: the store itself must still be a real
+        # directory under --strict (absent, or a regular file, fails).
+        with open(os.path.join(root, "store-file"), "w") as fh:
+            fh.write("x\n")
+        for store, what in (("no-store", "does not exist"), ("store-file", "is not a directory")):
+            with open(os.path.join(root, "lake-manifest.json"), "w") as f:
+                json.dump({"version": "1.3.0", "packagesDir": store, "packages": []}, f)
+            expect_s(f"--strict with no packages and a packagesDir that {what} fails", f"{store}: the packages directory {what} (--strict)")
+        os.remove(os.path.join(root, "store-file"))
         write()
         os.remove(pdir)
         os.rename(os.path.join(tmp, "real-packages"), pdir)

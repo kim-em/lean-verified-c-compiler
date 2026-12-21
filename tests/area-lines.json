@@ -208,7 +208,7 @@
   ]
  },
  "scripts/dep_pins.py": {
-  "digest": "0f9af2e87a37d1cb93a07650b06d8c5e5c2842b51e63a0116e93e596867313b3",
+  "digest": "a7e2c129bab50bf0c5e7571fe3307bb813f6c7ebdf45ef5563ac4329f2bb78cc",
   "none": [
    "import contextlib",
    "import io",
@@ -338,7 +338,11 @@
    "return not strict and (path == \".lake/build\" or path.startswith(\".lake/build/\"))",
    "expect(\"a tracked name ending in a carriage return fails (its bytes cannot be compared)\", root,\n\"a tracked path holds a newline or ends in a carriage return ('B.lean\\\\r')\")",
    "os.remove(os.path.join(pkg, \"B.lean\\r\"))",
-   "write(rev=commit({\"B.lean\\r\": \"x\\n\", \"B.lean\": \"y\\n\"}, \"a name ending in CR\"))"
+   "write(rev=commit({\"B.lean\\r\": \"x\\n\", \"B.lean\": \"y\\n\"}, \"a name ending in CR\"))",
+   "expect_s(\"with --strict, a marked index entry under .lake/build fails\", \"an index entry is marked assume-unchanged or skip-worktree (first: '.lake/build/A.olean')\")",
+   "g(\"update-index\", \"--assume-unchanged\", \".lake/build/A.olean\")",
+   "g(\"update-index\", \"--no-assume-unchanged\", \".lake/build/A.olean\")",
+   "report(\"without --strict, a marked index entry under .lake/build passes (excluded from the index check too)\", got == [], got)"
   ]
  },
  "scripts/pipefail-lint.sh": {
@@ -1760,7 +1764,9 @@
    "# (tests/lean/frozen-kernel/, issue #731). Lake traces the fixture's bytes"
   ],
   "target:vcc-frozen-fixture": [
-   "case $fx in */*) ;; *) fx=$(command -v \"$fx\") || { echo \"frozen-kernel.sh: no command $2\" >&2; exit 2; } ;; esac"
+   "case $fx in */*) ;; *) fx=$(command -v \"$fx\") || { echo \"frozen-kernel.sh: no command $2\" >&2; exit 2; } ;; esac",
+   "if \"$fx\" --system-files \"$dir/m.json\" \"$dir/m.records/k.c.json\" > \"$out/sysfiles.txt\" 2> \"$out/sysfiles.err\" \\\n&& printf 'sys/inner.h\\nsys/sh.h\\n' | cmp -s - \"$out/sysfiles.txt\"; then",
+   "src=0; \"$fx\" --system-files \"$out/other-m.json\" \"$dir/m.records/k.c.json\" > \"$out/sysfiles2.txt\" 2> \"$out/sysfiles2.err\" || src=$?"
   ]
  },
  "tests/driver/image-ast.sh": {
@@ -2154,7 +2160,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "d0df7ea9a8b5e688be42da0a5629bad4897a921a73d501b7b7c8ed9838ab9f8b",
+  "digest": "c8aa2e5c5b82622a825d5dfadc9ac9b1d36ca100eec9ca02c9f272d49d21e083",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2863,7 +2869,9 @@
   "target:vcc-frozen-fixture": [
    "out = run([lake, \"-f\", \"lakefile.toml\", \"query\", \"vcc-frozen-fixture\"], env=env).strip().splitlines()",
    "text, _ = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)",
-   "text, n = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)"
+   "text, n = generate(build_tool(inputs[1], prefix), dirs, inputs, ast.lean_string)",
+   "run([tool, manifest, SRC, out], env=env)",
+   "files = run([tool, \"--system-files\", manifest, out + \".record.json\"], env=env).splitlines()"
   ],
   "script:scripts/tracker/theorem-ast.py": [
    "spec = importlib.util.spec_from_file_location(\n\"theorem_ast\", os.path.join(REPO, \"scripts\", \"tracker\", \"theorem-ast.py\"))"

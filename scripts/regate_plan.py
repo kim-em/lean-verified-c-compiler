@@ -1502,6 +1502,8 @@ def refresh_locked(top, lp, files, out):
         rel = os.path.relpath(fp, os.path.realpath(top)).replace(os.sep, "/")
         if fb in ("", ".", "..") or rel == ".." or rel.startswith("../") or os.path.islink(fp) or not os.path.isfile(fp):
             raise PlanError(f"{f_}: not a regular file of the working tree")
+        if rel == LINES:  # its digest would be stale once the refresh writes it
+            raise PlanError(f"{f_}: the catalog itself ({LINES}) is not a reviewed file; nothing written")
         with open(fp, "rb") as fh:
             t = text(fh.read())
         tt = t
@@ -1564,17 +1566,22 @@ def file_id(st):
 def worktree_texts(top):
     """{path: text} of the working tree's files (tracked and untracked, not
     ignored, but .lean files, links and submodules), as they are on disk."""
-    out = text(git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "-s").stdout)
+    # Cached stage records and untracked pathnames read separately: an
+    # untracked name may itself hold a tab.
+    staged = text(git(top, "ls-files", "-z", "--cached", "-s").stdout)
+    others = text(git(top, "ls-files", "-z", "--others", "--exclude-standard").stdout)
+    ents = []
+    for ent in staged.split("\0"):
+        if ent:
+            meta, sep, p = ent.partition("\t")
+            if not sep or len(meta.split()) != 3:
+                raise PlanError(f"git ls-files -s printed a record that is not a stage entry: {ent!r}")
+            ents.append((meta.split()[0], p))
+    ents += [(None, p) for p in others.split("\0") if p]
     texts = {}
-    for ent in out.split("\0"):
-        if not ent:
+    for mode, p in ents:
+        if mode in ("160000", "120000"):
             continue
-        if "\t" in ent:
-            meta, p = ent.split("\t", 1)
-            if meta.split()[0] in ("160000", "120000"):
-                continue
-        else:
-            p = ent
         fp = os.path.join(top, p)
         if p.endswith(".lean") or p in texts:
             continue
@@ -2335,7 +2342,14 @@ def selftest_repo(scratch, check):
     os.makedirs(os.path.join(repo_dir, "tests", "deep", "inner"))
     os.symlink(os.path.join(repo_dir, "tests", "deep", "inner"), os.path.join(repo_dir, "jump"))
     try:
+        # Edited first, so that the refresh must publish a new digest, under
+        # the physical repository-relative name (round 32 P3 5).
+        tool_al = open(os.path.join(repo_dir, "tests", "tool.sh"), encoding="utf-8").read() + "echo aliased\n"
+        with open(os.path.join(repo_dir, "tests", "tool.sh"), "w", encoding="utf-8") as fh:
+            fh.write(tool_al)
         ok_alias = not raises(lambda: cmd_refresh(repo, [os.path.join(scratch, "alias", "tests", "tool.sh")], out=Buf()))
+        lja = json.loads(open(os.path.join(repo_dir, LINES), encoding="utf-8").read())
+        ok_alias = ok_alias and lja["tests/tool.sh"]["digest"] == digest(tool_al) and not any("alias" in k for k in lja)
         g("checkout", "-q", "--", ".")
         # jump/../tool.sh is tests/deep/tool.sh, which does not exist: refused
         # (a lexical reading would take the top level's, also absent; so
@@ -2350,8 +2364,33 @@ def selftest_repo(scratch, check):
             os.remove(os.path.join(repo_dir, "tool.sh"))
         shutil.rmtree(os.path.join(repo_dir, "tests", "deep"))
         g("checkout", "-q", "--", ".")
-    check("refresh-lines: an operand through a link to the checkout is its file", ok_alias)
+    check("refresh-lines: an operand through a link to the checkout is its file (its new digest published under its own name)", ok_alias)
+    lj_cat = open(os.path.join(repo_dir, LINES), "rb").read()
+    check("refresh-lines: the catalog itself as an operand (also after a reviewed file) is refused, and nothing written",
+          raises(lambda: cmd_refresh(repo, [os.path.join(repo_dir, "tests", "tool.sh"), os.path.join(repo_dir, LINES)], out=Buf()))
+          and open(os.path.join(repo_dir, LINES), "rb").read() == lj_cat)
     check("refresh-lines: a .. after a link is resolved in filesystem order (not the top level's file)", bad_jump)
+    # Its positive case (round 28 P3 1): a link to tests/inner, so that
+    # jump/../tool.sh is tests/tool.sh, edited; a different tool.sh at the
+    # top level. The refresh succeeds and sets tests/tool.sh's digest only.
+    os.makedirs(os.path.join(repo_dir, "tests", "inner"))
+    os.symlink(os.path.join(repo_dir, "tests", "inner"), os.path.join(repo_dir, "jump"))
+    try:
+        with open(os.path.join(repo_dir, "tool.sh"), "w") as fh:
+            fh.write("echo top\n")
+        tool_now = open(os.path.join(repo_dir, "tests", "tool.sh"), encoding="utf-8").read() + "echo edited\n"
+        with open(os.path.join(repo_dir, "tests", "tool.sh"), "w", encoding="utf-8") as fh:
+            fh.write(tool_now)
+        jrc, _ = cli("refresh-lines", os.path.join(repo_dir, "jump", "..", "tool.sh"))
+        ljj = json.loads(open(os.path.join(repo_dir, LINES), encoding="utf-8").read())
+        good_jump = jrc == 0 and ljj["tests/tool.sh"]["digest"] == digest(tool_now) and "tool.sh" not in ljj and "jump/../tool.sh" not in ljj
+    finally:
+        os.remove(os.path.join(repo_dir, "jump"))
+        os.remove(os.path.join(repo_dir, "tool.sh"))
+        shutil.rmtree(os.path.join(repo_dir, "tests", "inner"))
+        g("checkout", "-q", "--", ".")
+    check("refresh-lines: a .. after a link to a directory in the checkout names the file there, and refreshes that file's digest only",
+          good_jump)
     # Round 28: an operand whose intermediate component is a regular file,
     # or a directory that does not exist, is refused (not taken as the file
     # its .. would lexically name).
@@ -2380,6 +2419,18 @@ def selftest_repo(scratch, check):
     g("clean", "-q", "-f", "--", "tests")
     # Round 12: a read error in the inventory stops the refresh (F04); a unit that lost its trigger word is
     # reported apart, not as gone (F05); a hand edit made while it ran is kept, and nothing written (F06).
+    # An untracked name holding a tab (one leading too) is read whole, not
+    # split as a stage record (round 31 P3 3).
+    for tn in ("tests/new\thelper.sh", "\tlead.sh"):
+        with open(os.path.join(repo_dir, tn), "w") as f:
+            f.write("lake build\n")
+    try:
+        wt = worktree_texts(repo_dir)
+        check("refresh: an untracked name holding a tab is read as itself", "tests/new\thelper.sh" in wt and "\tlead.sh" in wt
+              and "helper.sh" not in wt)
+    finally:
+        os.remove(os.path.join(repo_dir, "tests/new\thelper.sh"))
+        os.remove(os.path.join(repo_dir, "\tlead.sh"))
     saved_lstat = os.lstat
 
     def denied(fp, *a, **k):
