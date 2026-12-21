@@ -1,6 +1,9 @@
 /* In the slice (original work, Apache-2.0): structures and unions with
-   members holding pointers to functions, none of them read, assigned,
-   called through or addressed, as main admitted before fn-ptr F3a
+   members holding pointers to functions, none of them selected as a
+   member (read, assigned, called through or addressed through a
+   member-selection node; the `cbh` block reaches its function pointer
+   through a first-member conversion, an object pointer), as main
+   admitted before fn-ptr F3a
    (zlib's z_stream inside its gz_state, nauty's struct sigaction):
    objects of them, zero-initialised and with null members, other members
    read through a pointer, also through a nested structure member

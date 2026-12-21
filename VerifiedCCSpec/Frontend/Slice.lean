@@ -2481,7 +2481,7 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
     -- (`checkExpr`, `.member`).
     (if path.any (· matches .member ..) && CType.fnPtrHeld v.ty.ty && !nullConstE v then
       reject "slice.init" v.loc
-        s!"an initialiser storing a value of type '{QualType.show v.ty}', which holds a pointer to a function, into a member of a structure or union, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is outside the slice until fn-ptr F3b"
+        s!"an initialiser storing a value of type '{QualType.show v.ty}', which holds a pointer to a function, into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is outside the slice until fn-ptr F3b"
     else ok)
   | .zero path, _ =>
     if pathOk path then ok else
@@ -3479,7 +3479,7 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
       -- (`StaticInit.fnMember`): fn-ptr F3b's, as its accesses are.
       (if StaticInit.fnMember false i.typed then
         reject "slice.init" g.loc
-          s!"the initialiser of {what} stores a value of a type holding a pointer to a function (a pointer to a function, or an array of or pointer to one) into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), outside the slice until fn-ptr F3b"
+          s!"the initialiser of '{g.name}' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), outside the slice until fn-ptr F3b"
       else ok) ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with

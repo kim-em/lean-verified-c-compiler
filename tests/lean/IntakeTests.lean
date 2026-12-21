@@ -3539,9 +3539,14 @@ theorem fnptr_member_init :
     let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false []) fpQ
     -- A floating operand, which no well-typed unit has: not taken.
     let nf := ex (.conv .nullToPointer (ex (.floatConst (.binary64 0)) dblQ) false false []) (fnPtrQ (fnTy [intQ]))
+    -- `1 ? (F)0 : (F)0`: a null pointer, but no direct conversion of a
+    -- null pointer constant.
+    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
     idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections = ["slice.init"] ∧
       idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections = ["slice.init"] ∧
       idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections = [] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0, .element 0] f)).rejections = ["slice.init"] ∧
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nc)).rejections = ["slice.init"] ∧
       idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections = [] ∧
       idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nl)).rejections = [] ∧
       idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] nv)).rejections = [] ∧
@@ -3564,12 +3569,15 @@ theorem fnptr_member_static :
     let nv := ex (.conv .nullToPointer vz false false []) (fnPtrQ (fnTy [intQ]))
     let nvvP := ex (.conv .nullToPointer (ex (.conv .cast vz false false []) vpQ) false false [])
       (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none)
+    let nc := ex (.cond (ex (.intConst 1) intQ) n n) (fnPtrQ (fnTy [intQ]))
     (StaticInit.fnMember false (.struct #[.scalar f]), StaticInit.fnMember false (.union 0 (.scalar f)),
       StaticInit.fnMember false (.array #[.struct #[.array #[.scalar f]]]),
       StaticInit.fnMember false (.array #[.scalar f])) = (true, true, true, false) ∧
       (StaticInit.fnMember false (.struct #[.scalar n]), StaticInit.fnMember false (.struct #[.scalar nl]),
       StaticInit.fnMember false (.struct #[.scalar nv]), StaticInit.fnMember false (.struct #[.scalar nvvP])) =
-      (false, false, false, true) := by
+      (false, false, false, true) ∧
+      (StaticInit.fnMember false (.struct #[.scalar nc]), StaticInit.fnMember false (.struct #[.array #[.scalar f]])) =
+      (true, true) := by
   decide +kernel
 
 /-- A `nullToPointer` conversion to a pointer to a function of an operand

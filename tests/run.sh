@@ -4668,6 +4668,17 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The F3b member refusals carry the marker the tracker routes to fn-ptr
+# ("until fn-ptr F3b", scripts/tracker/unblockers.toml) in the text they
+# emit, so a lost marker fails here and not only in tracker_test's samples
+# (#752 round 32). From the loop's run.
+for t in "fnptr-member-init-auto:slice.init" "fnptr-member-init-nested:slice.init" "fnptr-member-arr:slice.init" \
+         "fnptr-member:slice.member"; do
+  n=${t%%:*}; id=${t#*:}; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "[$id]" "$e" | has -F -- "until fn-ptr F3b"; then
+    pass "intake: $n.c's $id refusal names fn-ptr F3b"
+  else fail "intake: $n.c: expected a $id refusal naming 'until fn-ptr F3b'; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
 # refused at the va_copy itself, line 11, not only at the va_end that
 # pairs it. From the loop's run.
