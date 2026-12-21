@@ -125,7 +125,7 @@ title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = []
+prs = [1172]
 issues = [1153]
 
 [[unblocker]]
