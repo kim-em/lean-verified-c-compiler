@@ -24,7 +24,7 @@ area_list=(
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
-  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --replay: committed modules checked, generated rows replayed against TrackerTheorems/Generated.toml, built and audited; TRACKER_THEOREM_GATE=1 for the merge gate's host), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --replay: committed modules checked, generated rows replayed against TrackerTheorems/Generated.toml, built and audited; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -6538,10 +6538,12 @@ if area theorems; then
 # validated written; SKIP for a missing prerequisite); those modules'
 # library TrackerTheoremsGen is then built and audited; and each proof
 # that scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only. With TRACKER_THEOREM_GATE=1 (the merge gate's
-# replay host, the tracker collection job's environment) a missing
-# prerequisite is a FAIL of both checkers, reported as such.
-gate=(); [ "${TRACKER_THEOREM_GATE:-}" = 1 ] && gate=(--gate)
+# standard axioms only. With TRACKER_THEOREM_GATE=1 (the tracker
+# collection job's environment), or under the merge gate (whose fixed
+# environment carries VCC_GATE_ENV=1), a missing prerequisite is a FAIL
+# of both checkers, reported as such.
+gate=()
+if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --replay "${gate[@]}"); else targs=("${gate[@]}"); fi
   if [ "$tn" = theorem-proofs ] && compgen -G "$root/TrackerTheorems/Generated/*/*.lean" > /dev/null; then

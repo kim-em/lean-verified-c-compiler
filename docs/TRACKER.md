@@ -1072,13 +1072,14 @@ is not seen).
 A mismatch, a source of this repository that is absent, a record that
 does not verify, or a row with a generation step (`gen`, `gen_srcs`; not
 replayed yet) is a FAIL; a record not fetched, or other system headers,
-is a SKIP, and with `TRACKER_THEOREM_GATE=1` (`--gate`, the merge gate's
-replay host) a FAIL reported as a missing prerequisite, and the manifest
-must be the one committed at `HEAD`. It writes exactly the modules of
-the rows that passed, from the documents it validated, and removes those
-of a row that did not; the area then builds `TrackerTheoremsGen` and
-audits the generated modules with it (`scripts/audit.sh` lists tracked
-files only), before the proofs are checked. `--check` is the same
+is a SKIP, and with `--gate` (which the area passes under the merge
+gate, `VCC_GATE_ENV=1`, or with `TRACKER_THEOREM_GATE=1`) a FAIL
+reported as a missing prerequisite, and the manifest must be the one
+committed at `HEAD`. It writes exactly the modules of the rows that
+passed, from the documents it validated, and removes those of a row
+that did not; the area then builds `TrackerTheoremsGen` and audits the
+generated modules with it (`scripts/audit.sh` lists tracked files
+only), before the proofs are checked. `--check` is the same
 comparison, writing nothing. The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
