@@ -86,6 +86,14 @@ recorded so that they need not be derived again:
   over each unit's function bodies, and an `InvAt` field over every
   source expression of the state, kept by C's steps. `Admit.globals`
   stays `Good ∨ hasVolatile`.
+* **27** `KidOK` is not vacuous when the root variable has no block
+  (`varBlock` none, e.g. `.global _ (some _)`): an evaluated operand of a
+  rooted source is at `∃ b, varBlock L a r = some b ∧ RootAt b k`
+  (`Red.var` supplies the block). Stated by giving `RootOf` and `RootAt`
+  an optional block `ob` (`RootOf … ob e` iff `varBlock L a r = ob`): a
+  `.blk` location or pointer is at `ob` only when `ob = some b`, so at
+  `ob = none` only unevaluated operands and pointer-free values are
+  (PROPOSED: pointer-free values stay at every root, as in item 22).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -160,14 +168,17 @@ def varBlock (L : C.Linked) (a : C.Act) : VarRef → Option C.BlockId
   | .global s none => L.resolve a.unit s
   | .global _ (some _) => none
 
-/-- **`e`'s root variable's block is `b`**: as an lvalue's (`lv`,
-`rootL`) or as a pointer's (`rootP`). -/
-def RootOf (L : C.Linked) (a : C.Act) (lv : Bool) (b : C.BlockId) (e : Ast.Expr) : Prop :=
-  ∃ r, (if lv then rootL e else rootP e) = some r ∧ varBlock L a r = some b
+/-- **`e`'s root variable's block is `ob`**: as an lvalue's (`lv`,
+`rootL`) or as a pointer's (`rootP`); `ob = none` when the root has no
+block (c-2a-ii settled item 27). -/
+def RootOf (L : C.Linked) (a : C.Act) (lv : Bool) (ob : Option C.BlockId) (e : Ast.Expr) : Prop :=
+  ∃ r, (if lv then rootL e else rootP e) = some r ∧ varBlock L a r = ob
 
 /-- **An operand at a root's block `b`**, of an lvalue (`lv`) or of a
 pointer. Evaluated: a location (for an lvalue) or pointer value (for a
-pointer) into `b`, exactly (c-2a-ii settled item 17). An ambiguous
+pointer) into `b`, exactly (c-2a-ii settled item 17), so `b` is the
+root's block (`b = some _`: a root with no block has no evaluated
+operand, settled item 27). An ambiguous
 pointer (`Ptr.amb`), an address, an integer, an indeterminate value, a
 value of bytes (`mixed`, `agg`, which may hold pointer fragments) and a
 call in progress are at no root; a pointer-free value (`void`, the
@@ -175,9 +186,9 @@ floating and complex ones) is at every root. Not yet evaluated (`.src`,
 `.op`, `.seqd`): its own source has its root in `b`, so its value will
 be (c-2a-ii settled item 21: so that `DesigOK` holds along every redex
 step with no typing). Seen through `.pend`. -/
-def RootAt (L : C.Linked) (a : C.Act) (lv : Bool) (b : C.BlockId) : C.RExpr → Prop
-  | .loc (.blk b' _) _ => lv = true ∧ b' = b
-  | .val (.ptr (.blk b' _)) _ => lv = false ∧ b' = b
+def RootAt (L : C.Linked) (a : C.Act) (lv : Bool) (b : Option C.BlockId) : C.RExpr → Prop
+  | .loc (.blk b' _) _ => lv = true ∧ b = some b'
+  | .val (.ptr (.blk b' _)) _ => lv = false ∧ b = some b'
   | .loc _ _ | .val (.ptr _) _ | .val (.int _) _ | .val .undef _ | .val (.mixed _) _ | .val (.agg _) _ | .hole _ => False
   | .val .void _ | .val (.f32 _) _ | .val (.f64 _) _ | .val (.c32 ..) _ | .val (.c64 ..) _ => True
   | .pend _ e => RootAt L a lv b e
@@ -186,7 +197,8 @@ def RootAt (L : C.Linked) (a : C.Act) (lv : Bool) (b : C.BlockId) : C.RExpr → 
   | .seqd n ty _ rest => (∃ c l, RootOf L a lv b ⟨n, ty, c, l⟩) ∧ RootAt L a lv b rest
 
 /-- An operand `k` of the source operand `e` is at `e`'s root variable's
-block, when `e` has one. -/
+block, when `e` has a root; evaluated, it is a location or pointer, so
+the root has a block (settled item 27). -/
 def KidOK (L : C.Linked) (a : C.Act) (e : Ast.Expr) (k : C.RExpr) : Prop :=
   ∀ lv b, RootOf L a lv b e → RootAt L a lv b k
 

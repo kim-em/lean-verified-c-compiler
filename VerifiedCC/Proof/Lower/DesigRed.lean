@@ -66,12 +66,24 @@ theorem ptrAdd_blk {m : C.Mem} {b o k q} (h : m.PtrAdd (.blk b o) k q) : ∃ o',
   cases h; exact ⟨_, rfl⟩
 
 theorem rootAt_blk {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (.loc p fp)) :
-    lv = true ∧ ∃ o, p = .blk b o := by
+    lv = true ∧ ∃ b' o, b = some b' ∧ p = .blk b' o := by
   rcases p with ⟨b', o⟩ | _ | _ <;> simp_all [RootAt]
 
 theorem rootAt_ptr {L : C.Linked} {a : C.Act} {lv b p fp} (h : RootAt L a lv b (.val (.ptr p) fp)) :
-    lv = false ∧ ∃ o, p = .blk b o := by
+    lv = false ∧ ∃ b' o, b = some b' ∧ p = .blk b' o := by
   rcases p with ⟨b', o⟩ | _ | _ <;> simp_all [RootAt]
+
+/-- Settled item 27: an evaluated location operand of a source with an
+lvalue root is in that root's block, which exists. -/
+theorem KidOK.loc_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.loc (.blk b o) fp))
+    (hr : rootL e = some r) : varBlock L a r = some b :=
+  (h true _ ⟨r, by simpa using hr, rfl⟩).2
+
+/-- Settled item 27: an evaluated pointer operand of a source with a
+pointer root is in that root's block, which exists. -/
+theorem KidOK.ptr_blk {L : C.Linked} {a : C.Act} {e r b o fp} (h : KidOK L a e (.val (.ptr (.blk b o)) fp))
+    (hr : rootP e = some r) : varBlock L a r = some b :=
+  (h false _ ⟨r, by simpa using hr, rfl⟩).2
 
 theorem desigOKs_iff {L : C.Linked} {a : C.Act} {ks : List C.RExpr} :
     DesigOK.DesigOKs L a ks ↔ ∀ k ∈ ks, DesigOK L a k := by
@@ -232,11 +244,11 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
       cases en
       case deref q s =>
         simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
-        obtain ⟨-, o, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa [rootL] using hr, hv⟩)
+        obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa [rootL] using hr, hv⟩)
         simp [RootAt]
       all_goals
         simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
-        obtain ⟨-, o, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
+        obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
         simp [RootAt]
     · simp [rootL] at hr
   case deref e sb ty p fp m =>
@@ -246,7 +258,7 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
     · simp [rootP] at hr
     · have hk := hd.kid (e := e) (i := 0) rfl rfl rfl
       simp only [rootL, ↓reduceIte] at hr
-      obtain ⟨-, o, rfl⟩ := rootAt_ptr (hk false b ⟨r, by simpa using hr, hv⟩)
+      obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_ptr (hk false b ⟨r, by simpa using hr, hv⟩)
       simp [RootAt]
   case member e c i ty p fp m mb p' sz q _ _ _ _ hp' =>
     refine ⟨trivial, fun lv b hb => ?_⟩
@@ -255,7 +267,7 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
     · simp [rootP] at hr
     · have hk := hd.kid (e := e) (i := 0) rfl rfl rfl
       simp only [rootL, ↓reduceIte] at hr
-      obtain ⟨-, o, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
+      obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
       obtain ⟨o', rfl⟩ := ptrAdd_blk hp'
       simp [RootAt]
   case arrayDecay e cst fe ty p fp m n al b₀ off rp _ _ =>
@@ -264,7 +276,7 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
     cases lv
     · have hk := hd.kid (e := e) (i := 0) rfl rfl rfl
       simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
-      obtain ⟨-, o, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
+      obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_blk (hk true b ⟨r, by simpa using hr, hv⟩)
       simp [RootAt]
     · simp [rootL] at hr
   case ptrAdd a' i sz sub ty p n f₁ f₂ m p' _ hp' =>
@@ -273,7 +285,7 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
     cases lv
     · have hk := hd.kid (e := a') (i := 0) rfl rfl rfl
       simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
-      obtain ⟨-, o, rfl⟩ := rootAt_ptr (hk false b ⟨r, by simpa using hr, hv⟩)
+      obtain ⟨-, b', o, rfl, rfl⟩ := rootAt_ptr (hk false b ⟨r, by simpa using hr, hv⟩)
       obtain ⟨o', rfl⟩ := ptrAdd_blk hp'
       simp [RootAt]
     · simp [rootL] at hr
