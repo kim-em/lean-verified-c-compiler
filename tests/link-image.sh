@@ -291,24 +291,39 @@ done
 if ls -a "$out" | has "\.lean-cc-" || [ -n "$(ls -A "$out/stage-root")" ]; then
   fail "a staged image is left behind: $(ls -A "$out/stage-root")"
 else pass "no staged image is left behind (in the output's directory or the staging root)"; fi
-# PR 21's first review: each of our pieces is placed at a multiple of its
-# alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # A mixed check (registry units with --c-unit sources) runs the C units'
-# link check too (#1177): clink-k2.c declares k as unsigned k(unsigned),
-# which does not link as C with clink-k1.c's int k(int), and is refused,
-# though the image is as compiled; clink-k2ok.c, declaring int k(int),
-# passes, with the same image check.
-for f in clink-k1 clink-k2 clink-k2ok; do
+# link check too (#1177), over the --c-unit sources:
+# - clink-k2.c declares k as unsigned k(unsigned), which does not link as C
+#   with clink-k1.c's int k(int): refused, though the image is as compiled;
+#   so too clink-k2d.c, the same declaration alone (no code or data);
+# - clink-e1.c declares f (unused) with struct in holding an enumerated
+#   member and clink-e2.c defines it with struct in incomplete: the units
+#   link as C, but the slice's member-type guard (enumUnitsOK) refuses them;
+# - clink-k2ok.c declares k as clink-k1.c defines it and calls aux, which
+#   only the registry unit defines: passes; with a byte of kk flipped, the
+#   C units' code is still compared with the image, and refused.
+for f in clink-k1 clink-k2 clink-k2d clink-k2ok clink-e1 clink-e2; do
   "$cc" --emit-c-unit="$src/$f.c" -o "$out/$f.s" && as "$out/$f.s" -o "$out/$f.o" || fail "setup: $f.c"
 done
-ld -static --emit-relocs "${base[@]}" "$out/clink-k1.o" "$out/clink-k2.o" -o "$out/clink-bad" || fail "ld (clink-bad)"
-ld -static --emit-relocs "${base[@]}" "$out/clink-k1.o" "$out/clink-k2ok.o" -o "$out/clink-ok" || fail "ld (clink-ok)"
-reject "a mixed check of C units that do not link as C (k(int) against k(unsigned))" "the C units do not link" \
-  check "$out/clink-bad" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2.c"
-if check "$out/clink-ok" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2ok.c" 2>"$out/err" >/dev/null; then
-  pass "a mixed check of C units that link as C passes"
+for p in "bad clink-k1 clink-k2" "decl clink-k1 clink-k2d" "ok clink-k1 clink-k2ok" "enum clink-e1 clink-e2"; do
+  read -r cn ca cb <<< "$p"
+  ld -static --emit-relocs "${base[@]}" "$out/$ca.o" "$out/$cb.o" -o "$out/clink-$cn" || fail "ld (clink-$cn)"
+done
+checkc() { check "$out/clink-$1" --c-unit="$src/$2.c" --c-unit="$src/$3.c"; }
+kdis="the C units do not link: the declarations of 'k' do not agree"
+reject "a mixed check of C units that do not link as C (k(int) against k(unsigned))" "$kdis" checkc bad clink-k1 clink-k2
+reject "a mixed check of C units that do not link as C, one of them declarations alone" "$kdis" checkc decl clink-k1 clink-k2d
+reject "a mixed check of C units that link as C but reach an enumerated member (enumUnitsOK)" \
+  "the C units do not link: a declaration of 'f' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated" \
+  checkc enum clink-e1 clink-e2
+if checkc ok clink-k1 clink-k2ok 2>"$out/err" >/dev/null; then
+  pass "a mixed check of C units that link as C, one calling a registry unit's function, passes"
 else fail "a mixed check of C units that link as C: $(head -3 "$out/err")"; fi
-
+corrupt_from clink-ok clink-okcode code kk 0 \
+  && reject "a mixed check of C units with a flipped byte in their code" "ImageError.code" \
+    check "$out/clink-okcode" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2ok.c"
+# PR 21's first review: each of our pieces is placed at a multiple of its
+# alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,
 # so after odd.s's byte it is misaligned; the compiled aligned-data.c
 # asks its 4 (.p2align), so the linker aligns it there.
