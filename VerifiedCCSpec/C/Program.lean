@@ -54,6 +54,11 @@ def Linked.enums (L : Linked) (u : Nat) : Array EnumInfo :=
   | some P => P.enums
   | none => #[]
 
+/-- The declared type `t` of an object of unit `u`, with that unit's
+tables (`ObjType`, `Block.ty`). -/
+def Linked.declTy (L : Linked) (u : Nat) (t : QualType) : DeclTy :=
+  .declared { target := L.target, unit := u, comps := L.comps u, enums := L.enums u, type := t }
+
 /-- The compatible integer type of entry `e` of unit `u`'s enum table
 (C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
 complete: an incomplete one (a GNU forward reference) has none yet. -/
@@ -718,17 +723,23 @@ Writability comes from the declared type (`objKind`), and so do the
 bytes of its volatile-qualified subobjects (`Block.volatile`,
 `volRanges`): of the definition's type, or for an object no unit
 defines, of every declaration's (compatible declarations have the same
-qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. -/
+qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
+declared type (`Block.ty`) is the definition's type, with its unit's
+tables; for an object no unit defines, the type of one of its
+declarations, a complete one if a unit has one (one `typedSize` sizes,
+so an array of a complete enumerated type is complete, 6.7.2.2p4;
+6.2.7p2: they are compatible; with none, an incomplete array's elements
+are those that fit in the block, `Sub.famElem`); a function's block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = objKind g.type → blk.owner = .unit →
       (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
-      InitBlock L s blk
+      blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
@@ -736,6 +747,9 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
       blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
       blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
+        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
+          ∀ d' ∈ L.objDecls s, typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = none)) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
@@ -763,10 +777,10 @@ with external linkage that is no definition: not the file-scope `volatile
 int v;`, a tentative definition, C17 6.9.2p2) but reaches only through a
 pointer foreign code passes, so that it has no symbol in
 the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
-accesses*). -/
+accesses*). Its declared type is not available (`DeclTy.unknown`). -/
 def EnvStatic (blk : Block) : Prop :=
   blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
-    blk.volatile = []
+    blk.volatile = [] ∧ blk.ty = .unknown
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
@@ -809,9 +823,11 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
     blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
   /-- The string literals' objects (the strings slice), after the
   symbols' blocks: live from time 0, holding their code units, read-only
-  (`StrBlock`; C11 6.4.5p6, p7). -/
+  (`StrBlock`; C11 6.4.5p6, p7), of the array type of their unit
+  (`strTy`). -/
   strs : ∀ i x, L.strs[i]? = some x → ∃ blk, m.blocks (L.syms.length + i) = some blk ∧
-    StrBlock L.target x.2 blk ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+    StrBlock L.target x.2 blk ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧
+    blk.ty = L.declTy x.1 (strTy x.2)
   envStatic : ∀ b, L.syms.length + L.strs.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
   noOther : ∀ b, m.next ≤ b → m.blocks b = none
   /-- The environment's objects hold integers and whole pointers. -/
@@ -843,6 +859,10 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
   dead pointer's fragment is not `.undef`, and reads as `undef`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
+  /-- No byte holds a stored effective-type tag (`Block.eff`:
+  representation only, set by no rule; a declared object's effective type
+  is its declared type, C17 6.5p6, which `Block.ty` records). -/
+  noEff : ∀ b blk, m.blocks b = some blk → blk.eff = fun _ => none
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

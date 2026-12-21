@@ -162,13 +162,13 @@ theorem keptPart_build (a : Lc.Act) (keep : List BlockId) :
 /-- The `Cfg` allocations of the scopes `sss`, one `alloc` each, in
 order: the new instances `σ'`, and the instances `L` put on the live list
 (each `alloc` in front of the previous ones). -/
-inductive Allocs (decls : List SlotDecl) : Slots → Mem → List (List SlotId) → Slots → Mem → List BlockId → Prop
-  | nil {σ m} : Allocs decls σ m [] σ m []
-  | cons {σ m ss sss σ₁ m₁ bs σ' m' L} : IR.AllocSlots decls σ m ss σ₁ m₁ bs → Allocs decls σ₁ m₁ sss σ' m' L →
-      Allocs decls σ m (ss :: sss) σ' m' (L ++ bs)
+inductive Allocs (decls : List SlotDecl) (dt : LeanCFrontend.Ast.QualType → C.DeclTy) : Slots → Mem → List (List SlotId) → Slots → Mem → List BlockId → Prop
+  | nil {σ m} : Allocs decls dt σ m [] σ m []
+  | cons {σ m ss sss σ₁ m₁ bs σ' m' L} : IR.AllocSlots decls dt σ m ss σ₁ m₁ bs → Allocs decls dt σ₁ m₁ sss σ' m' L →
+      Allocs decls dt σ m (ss :: sss) σ' m' (L ++ bs)
 
-theorem allocSlots_det {decls σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.AllocSlots decls σ m ss σ₁ m₁ bs)
-    (h₂ : IR.AllocSlots decls σ m ss σ₂ m₂ bs') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ bs' = bs := by
+theorem allocSlots_det {decls dt σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.AllocSlots decls dt σ m ss σ₁ m₁ bs)
+    (h₂ : IR.AllocSlots decls dt σ m ss σ₂ m₂ bs') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ bs' = bs := by
   induction h₁ generalizing σ₂ m₂ bs' with
   | nil => cases h₂; exact ⟨rfl, rfl, rfl⟩
   | cons hd _ _ ih =>
@@ -178,8 +178,8 @@ theorem allocSlots_det {decls σ m ss σ₁ m₁ bs σ₂ m₂ bs'} (h₁ : IR.A
       obtain ⟨rfl, rfl, rfl⟩ := ih h₂'
       exact ⟨rfl, rfl, rfl⟩
 
-theorem allocs_det {decls σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs decls σ m sss σ₁ m₁ L)
-    (h₂ : Allocs decls σ m sss σ₂ m₂ L') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ L' = L := by
+theorem allocs_det {decls dt σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L)
+    (h₂ : Allocs decls dt σ m sss σ₂ m₂ L') : σ₂ = σ₁ ∧ m₂ = m₁ ∧ L' = L := by
   induction h₁ generalizing σ₂ m₂ L' with
   | nil => cases h₂; exact ⟨rfl, rfl, rfl⟩
   | cons ha _ ih =>
@@ -189,19 +189,19 @@ theorem allocs_det {decls σ m sss σ₁ m₁ L σ₂ m₂ L'} (h₁ : Allocs de
       obtain ⟨rfl, rfl, rfl⟩ := ih h₂'
       exact ⟨rfl, rfl, rfl⟩
 
-theorem Allocs.append {decls σ m sss σ₁ m₁ L₁ tss σ' m' L₂} (h₁ : Allocs decls σ m sss σ₁ m₁ L₁)
-    (h₂ : Allocs decls σ₁ m₁ tss σ' m' L₂) : Allocs decls σ m (sss ++ tss) σ' m' (L₂ ++ L₁) := by
+theorem Allocs.append {decls dt σ m sss σ₁ m₁ L₁ tss σ' m' L₂} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L₁)
+    (h₂ : Allocs decls dt σ₁ m₁ tss σ' m' L₂) : Allocs decls dt σ m (sss ++ tss) σ' m' (L₂ ++ L₁) := by
   induction h₁ generalizing L₂ with
   | nil => simpa using h₂
   | cons ha _ ih => simpa [List.append_assoc] using Allocs.cons ha (ih h₂)
 
-theorem Allocs.snoc {decls σ m sss σ₁ m₁ L₁ ss σ' m' bs} (h₁ : Allocs decls σ m sss σ₁ m₁ L₁)
-    (h₂ : IR.AllocSlots decls σ₁ m₁ ss σ' m' bs) : Allocs decls σ m (sss ++ [ss]) σ' m' (bs ++ L₁) := by
+theorem Allocs.snoc {decls dt σ m sss σ₁ m₁ L₁ ss σ' m' bs} (h₁ : Allocs decls dt σ m sss σ₁ m₁ L₁)
+    (h₂ : IR.AllocSlots decls dt σ₁ m₁ ss σ' m' bs) : Allocs decls dt σ m (sss ++ [ss]) σ' m' (bs ++ L₁) := by
   simpa using h₁.append (.cons h₂ .nil)
 
 /-- `Enter` allocates the scopes of the frames in order. -/
 theorem enter_allocs {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') :
-    ∃ L, Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) a'.slots m' L ∧ k'.scopes = L ++ k.scopes ∧
+    ∃ L, Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) a'.slots m' L ∧ k'.scopes = L ++ k.scopes ∧
       a' = { a with slots := a'.slots } := by
   induction h with
   | nil => exact ⟨[], .nil, rfl, rfl⟩
@@ -214,7 +214,7 @@ theorem enter_allocs {a m fs k a' m' k'} (h : Lc.Enter a m fs k a' m' k') :
     rw [h3]
 
 theorem allocs_enter : ∀ {a : Lc.Act} {m fs k σ' m' L},
-    Allocs a.fn.slots a.slots m (Lc.PathFrame.scopes fs) σ' m' L →
+    Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) σ' m' L →
     ∃ k', Lc.Enter a m fs k { a with slots := σ' } m' k' ∧ k'.scopes = L ++ k.scopes
   | _, _, [], _, _, _, _, h => by cases h; exact ⟨_, .nil, rfl⟩
   | a, m, .seq b :: fs, k, σ', m', L, h => by
@@ -449,9 +449,9 @@ theorem KI.scopes_eq {F σ env k kt} (h : KI B F σ env k kt) :
   | block _ _ ih | loop _ _ _ _ _ ih => simpa [Lc.Cont.scopes, scopeSlots] using ih
   | scope _ hm _ _ ih => simp [Lc.Cont.scopes, scopeSlots, hm, ih]
 
-theorem Allocs.split {decls σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L},
-    Allocs decls σ m (sss ++ tss) σ' m' L →
-    ∃ σ₁ m₁ L₁ L₂, Allocs decls σ m sss σ₁ m₁ L₁ ∧ Allocs decls σ₁ m₁ tss σ' m' L₂ ∧ L = L₂ ++ L₁
+theorem Allocs.split {decls dt σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L},
+    Allocs decls dt σ m (sss ++ tss) σ' m' L →
+    ∃ σ₁ m₁ L₁ L₂, Allocs decls dt σ m sss σ₁ m₁ L₁ ∧ Allocs decls dt σ₁ m₁ tss σ' m' L₂ ∧ L = L₂ ++ L₁
   | [], _, _, _, _, h => ⟨_, _, [], _, .nil, h, by simp⟩
   | ss :: sss, tss, σ', m', L, h => by
     cases h with
@@ -459,7 +459,7 @@ theorem Allocs.split {decls σ m} : ∀ {sss tss : List (List SlotId)} {σ' m' L
       obtain ⟨σ₁, m₁, L₁, L₂, h1, h2, rfl⟩ := Allocs.split h'
       exact ⟨σ₁, m₁, _, L₂, .cons ha h1, h2, by simp⟩
 
-theorem allocSlots_declared {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls σ m ss σ' m' bs) :
+theorem allocSlots_declared {decls dt σ m ss σ' m' bs} (h : IR.AllocSlots decls dt σ m ss σ' m' bs) :
     ∀ x ∈ ss, (slotDecl decls x).isSome := by
   induction h with
   | nil => simp
@@ -469,7 +469,7 @@ theorem allocSlots_declared {decls σ m ss σ' m' bs} (h : IR.AllocSlots decls �
     · rw [hd]; rfl
     · exact ih x hx
 
-theorem Allocs.declared {decls σ m sss σ' m' L} (h : Allocs decls σ m sss σ' m' L) :
+theorem Allocs.declared {decls dt σ m sss σ' m' L} (h : Allocs decls dt σ m sss σ' m' L) :
     ∀ ss ∈ sss, ∀ x ∈ ss, (slotDecl decls x).isSome := by
   induction h with
   | nil => simp

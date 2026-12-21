@@ -39,7 +39,7 @@ def SlotsOK (T : Target) (cs : Array Composite) (slotOf : String → Option Slot
   ∀ x s lv, slotOf x = some s → a.localVar x = some lv →
     ∃ d, slotDecl decls s = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
       C.localKind lv.type = .object d.writable ∧ C.volRanges T cs d.size lv.type = d.volatile ∧
-      d.regLike = C.regLikeIn a.body lv
+      d.regLike = C.regLikeIn a.body lv ∧ d.type = lv.type
 
 theorem SlotsOK.bind {T cs slotOf decls} {a : C.Act} (h : SlotsOK T cs slotOf decls a) (x : String)
     (b : Spike.BlockId) : SlotsOK T cs slotOf decls (a.bind x b) := h
@@ -56,31 +56,34 @@ theorem SlotR.bind {slotOf : String → Option SlotId} {σ : Slots} {locals : St
     simp [this, hyx, h y s' hy]
 
 /-- Entering a block: the lowered `scope`'s allocation is the C block's. -/
-theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
+theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
+    {dt : QualType → C.DeclTy} :
     ∀ {xs : List String} {ss : List SlotId} {σ σ' : Slots} {a : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId},
+    (∀ t, dt t = L.declTy a.unit t) →
     SlotsOK L.target (L.comps a.unit) slotOf decls a → SlotR slotOf σ a.locals → xs.map slotOf = ss.map some →
     (∀ x ∈ xs, ∃ lv, a.localVar x = some lv) →
-    AllocSlots decls σ m ss σ' m' bs →
+    AllocSlots decls dt σ m ss σ' m' bs →
     ∃ a', C.AllocLocals L a m xs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧ a'.body = a.body ∧
       a'.unit = a.unit
-  | [], ss, _, _, a, _, _, _, _, _, hx, _, h => by
+  | [], ss, _, _, a, _, _, _, _, _, _, hx, _, h => by
     cases ss with
     | cons _ _ => cases hx
     | nil => cases h; exact ⟨a, .nil, ‹_›, rfl, rfl, rfl⟩
-  | x :: xs, ss, σ, σ', a, m, m', bs, hok, hr, hx, hlv, h => by
+  | x :: xs, ss, σ, σ', a, m, m', bs, hdt, hok, hr, hx, hlv, h => by
     cases ss with
     | nil => cases hx
     | cons s ss =>
       simp only [List.map_cons, List.cons.injEq] at hx
       obtain ⟨hs, hx⟩ := hx
       obtain ⟨lv, hlvx⟩ := hlv x (by simp)
-      obtain ⟨d, hd, hsz, hal, hkd, hvd, hrl⟩ := hok.2 x s lv hs hlvx
+      obtain ⟨d, hd, hsz, hal, hkd, hvd, hrl, hty⟩ := hok.2 x s lv hs hlvx
       cases h with
       | cons hd' hpl h =>
         rw [hd] at hd'; cases hd'
-        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2
-        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2)
-          (hok.bind _ _) hr' hx (fun y hy => hlv y (by simp [hy])) h
+        rw [hdt, hty] at hpl h
+        have hr' := hr.bind hok.1 hs (m.alloc d.size d.align (L.declTy a.unit lv.type) d.volatile (.object d.writable) .unit d.regLike).2
+        obtain ⟨a', ha, hr'', hfn, hb, hu⟩ := allocSlots_allocLocals (xs := xs) (a := a.bind x (m.alloc d.size d.align (L.declTy a.unit lv.type) d.volatile (.object d.writable) .unit d.regLike).2)
+          hdt (hok.bind _ _) hr' hx (fun y hy => hlv y (by simp [hy])) h
         refine ⟨a', ?_, hr'', hfn, hb, hu⟩
         have := C.AllocLocals.cons (L := L) (xs := xs) (a := a) (m := m) hlvx hsz (by rw [hkd, hvd, ← hal, ← hrl]; exact hpl)
           (by rw [hkd, hvd, ← hal, ← hrl]; exact ha)
@@ -90,24 +93,26 @@ theorem allocSlots_allocLocals {L : C.Linked} {slotOf : String → Option SlotId
 `scope` with no allocation, the C block has none either: both are
 undefined, `Lc.Step.scopeUB`, `C.Step.blockUB`). -/
 theorem allocLocals_allocSlots {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl}
+    {dt : QualType → C.DeclTy}
     {xs : List String} {a a' : C.Act} {m m' : C.Mem} {bs : List Spike.BlockId}
     (h : C.AllocLocals L a m xs a' m' bs) :
-    ∀ {ss : List SlotId} {σ : Slots}, SlotsOK L.target (L.comps a.unit) slotOf decls a → xs.map slotOf = ss.map some →
-    ∃ σ', AllocSlots decls σ m ss σ' m' bs := by
+    ∀ {ss : List SlotId} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
+      SlotsOK L.target (L.comps a.unit) slotOf decls a → xs.map slotOf = ss.map some →
+    ∃ σ', AllocSlots decls dt σ m ss σ' m' bs := by
   induction h with
-  | nil => intro ss σ _ hx; cases ss with | nil => exact ⟨σ, .nil⟩ | cons _ _ => cases hx
+  | nil => intro ss σ _ _ hx; cases ss with | nil => exact ⟨σ, .nil⟩ | cons _ _ => cases hx
   | @cons a m x xs lv n a' m' bs hlv hsz hpl _ ih =>
-    intro ss σ hok hx
+    intro ss σ hdt hok hx
     cases ss with
     | nil => cases hx
     | cons s ss =>
       simp only [List.map_cons, List.cons.injEq] at hx
       obtain ⟨hs, hx⟩ := hx
-      obtain ⟨d, hd, hsz', hal, hkd, hvd, hrl⟩ := hok.2 x s lv hs hlv
+      obtain ⟨d, hd, hsz', hal, hkd, hvd, hrl, hty⟩ := hok.2 x s lv hs hlv
       rw [hsz] at hsz'; cases hsz'
-      rw [hkd, hvd, ← hal, ← hrl] at hpl ih ⊢
-      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (hok.bind _ _) hx
-      exact ⟨σ', .cons hd hpl h'⟩
+      rw [hkd, hvd, ← hal, ← hrl, ← hty] at hpl ih
+      obtain ⟨σ', h'⟩ := ih (σ := σ.bind s (m.alloc d.size d.align (L.declTy a.unit d.type) d.volatile (.object d.writable) .unit d.regLike).2) hdt (hok.bind _ _) hx
+      exact ⟨σ', .cons hd (by rw [hdt]; exact hpl) (by rw [hdt]; exact h')⟩
 
 /-- The C block's objects have sizes, as `C.Step.blockUB` asks. -/
 theorem localVar_sized {T : Target} {cs : Array Composite} {slotOf : String → Option SlotId}
@@ -129,6 +134,7 @@ theorem block_step {us : List Lc.Unit} {E : C.EnvSpec} {log log' : List C.Event}
     (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSL X body.toList n sts n₁)
     (hk : LowK X k (kflat K).1 (kflat K).2) {a : C.Act} {stk : List C.Frame} {a' : Lc.Act}
     {stk' : List Lc.Frame} {m : C.Mem} {l t}
+    (hdt : ∀ t, a'.fn.tables.declTy a'.unit t = L.declTy a.unit t)
     (hok : SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a) (hr : SlotR X.E.slotOf a'.slots a.locals)
     (hlv : ∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv)
     (h : Lc.Step us E log (.stmt (.scope ss (seqList sts)) K a' stk' m) l t) :
@@ -141,12 +147,12 @@ theorem block_step {us : List Lc.Unit} {E : C.EnvSpec} {log log' : List C.Event}
         LowK X (.seq body.toList (.endBlock bs k)) (sts.flatMap flatS ++ []) (.scope bs K)) := by
   cases h with
   | scope ha =>
-    obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals hok hr hxs hlv ha
+    obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals hdt hok hr hxs hlv ha
     exact ⟨rfl, .inr ⟨_, _, _, a₁, rfl, .block hal, hr', hfn, hbd, hu, .seq hb (.endBlock hk)⟩⟩
   | scopeUB _ hno =>
     refine ⟨rfl, .inl ⟨rfl, .blockUB (localVar_sized hok hxs hlv) ?_⟩⟩
     rintro ⟨a₁, m', bs, hal⟩
-    obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal hok hxs
+    obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal hdt hok hxs
     exact hno ⟨σ', m', bs, h'⟩
 
 /-! ### The slot declarations of a lowered function -/
@@ -178,25 +184,27 @@ theorem findIdx?_getElem {α : Type} {p : α → Bool} :
 theorem zipIdx_slotDecl {T : Target} {cs : Array Composite} {body : FunctionBody}
     {g : LocalVar × Nat → Except CompileError SlotDecl}
     (hg : ∀ v i d, g (v, i) = .ok d → d.id = i ∧ C.objSize T cs v.type.ty = some d.size ∧ d.align = C.localAlign T cs v ∧
-      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T cs d.size v.type ∧ d.regLike = C.regLikeIn body v) :
+      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T cs d.size v.type ∧ d.regLike = C.regLikeIn body v ∧
+      d.type = v.type) :
     ∀ {l : List LocalVar} {j : Nat} {ds : List SlotDecl}, Pw (fun p d => g p = .ok d) (l.zipIdx j) ds →
     ∀ {i : Nat} {lv : LocalVar}, l[i]? = some lv →
       ∃ d, slotDecl ds (j + i) = some d ∧ C.objSize T cs lv.type.ty = some d.size ∧ d.align = C.localAlign T cs lv ∧
-        d.writable = !C.constObj lv.type ∧ d.volatile = C.volRanges T cs d.size lv.type ∧ d.regLike = C.regLikeIn body lv
+        d.writable = !C.constObj lv.type ∧ d.volatile = C.volRanges T cs d.size lv.type ∧ d.regLike = C.regLikeIn body lv ∧
+        d.type = lv.type
   | [], _, _, _, _, _, h => by simp at h
   | v :: l, j, ds, hp, i, lv, h => by
     rw [List.zipIdx_cons] at hp
     cases hp with
     | @cons _ d _ ds' hd hp =>
-      obtain ⟨hid, hsz, hal, hw, hv, hr⟩ := hg _ _ _ hd
+      obtain ⟨hid, hsz, hal, hw, hv, hr, hty⟩ := hg _ _ _ hd
       cases i with
       | zero =>
         simp at h; subst h
-        exact ⟨d, by simp [slotDecl, hid], hsz, hal, hw, hv, hr⟩
+        exact ⟨d, by simp [slotDecl, hid], hsz, hal, hw, hv, hr, hty⟩
       | succ i =>
         simp at h
-        obtain ⟨d', hd', h₁, h₂, h₃, h₄, h₅⟩ := zipIdx_slotDecl hg hp h
-        refine ⟨d', ?_, h₁, h₂, h₃, h₄, h₅⟩
+        obtain ⟨d', hd', h₁, h₂, h₃, h₄, h₅, h₆⟩ := zipIdx_slotDecl hg hp h
+        refine ⟨d', ?_, h₁, h₂, h₃, h₄, h₅, h₆⟩
         have : ¬ (d.id == j + (i + 1)) = true := by simp [hid]
         simp only [slotDecl, List.find?_cons, this] at hd' ⊢
         rw [show j + (i + 1) = j + 1 + i by omega]; exact hd'
@@ -217,15 +225,15 @@ theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : Fu
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       rw [← ha]; exact hlv
     have hi := findIdx?_find? hx hlv'
-    obtain ⟨d, hd, hsz, hal, hw, hv, hr⟩ := zipIdx_slotDecl (T := T) (cs := P.composites) (body := body) (fun v i d hd => by
+    obtain ⟨d, hd, hsz, hal, hw, hv, hr, hty⟩ := zipIdx_slotDecl (T := T) (cs := P.composites) (body := body) (fun v i d hd => by
       simp only [bind, Except.bind] at hd
       split at hd
       · cases hd
       · rename_i size hsize
         cases hd
-        exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl, rfl⟩) hp hi
+        exact ⟨rfl, liftOpt_ok hsize, rfl, rfl, rfl, rfl, rfl⟩) hp hi
     rw [Nat.zero_add] at hd
-    refine ⟨d, hd, hsz, hal, ?_, hv.symm, by rw [hr, ha]⟩
+    refine ⟨d, hd, hsz, hal, ?_, hv.symm, by rw [hr, ha], hty⟩
     simp [C.localKind, hw]
 
 end VerifiedCC.Proof.Lower

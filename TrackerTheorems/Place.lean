@@ -23,12 +23,12 @@ def Overlaps (m : Mem) (blk : Block) : Prop :=
   blk.died = none ∨ ∃ d, blk.died = some d ∧ m.clock < d
 
 theorem alloc_consistent_at {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
-    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
+    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {ty : DeclTy} {vr : List (Nat × Nat)} {k : BlockKind}
     {o : Owner} {rl : Bool} {X : Nat} (hX : X % align = 0) (hX0 : 0 < X) (hfit : align + size ≤ addrBound)
     (hclear : ∀ b blk, m.blocks b = some blk → Overlaps m blk → X + size ≤ pl b ∨ pl b + blk.size ≤ X)
     (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
       locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
-    Consistent (m.alloc size align vr k o rl).1 (fun b => if b = m.next then X else pl b) := by
+    Consistent (m.alloc size align ty vr k o rl).1 (fun b => if b = m.next then X else pl b) := by
   have hlt : ∀ b blk, m.blocks b = some blk → b < m.next := fun b blk h =>
     Nat.lt_of_not_le fun h' => by rw [hb b h'] at h; cases h
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' ho ho' => ?_, fun c hcm => ?_⟩
