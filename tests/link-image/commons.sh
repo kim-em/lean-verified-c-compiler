@@ -147,6 +147,13 @@ for f in hwk hs8 href; do
 done
 lnk r6h start.o mainx.o ah.o
 ck "6. a hidden common of ours: accepted" 0 "accepted" $(ev r6h --unit=ah+common=x/4/4+hidden=x@ah.s)
+# A default common the image localises (a version script's local: rule
+# in a dynamically linked executable under --export-dynamic).
+printf '{ local: x; };\n' > loc.ver
+gcc -no-pie -Wl,--export-dynamic -Wl,--version-script=loc.ver -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r6l.map \
+  hmain.o a.o -o r6l 2> r6l.log
+readelf -sW r6l | awk '$8 == "x"' | has LOCAL && pass "6. the version script makes our default x local" || fail "6. x is not local in r6l"
+ck "6. a default common the image localises: refused (defaultLocalized)" 1 "by a local symbol only" $(ev r6l --unit=$A)
 
 # --- 7. The STT_COMMON input encoding (--elf-stt-common=yes): a foreign
 #     request so encoded is read as a common request, accepted. Ours so
@@ -192,6 +199,7 @@ cc b9 '__attribute__((weak)) int x = 3; void h9(void); int main(void) { h9(); re
 ar rcs la.a m9.o
 lnk r9e start.o a.o s2.o la.a b9.o la.a
 ck "9. s2.o la.a b9.o la.a, the member pulled at the second listing: accepted" 0 "accepted" $(ev r9e --unit=$A)
+ck "9. the established order puts b9.o before the member (P19)" 0 "order a.o b9.o la.a(m9.o)" $(ev r9e --unit=$A --print-order)
 
 # --- 10. Partial links, each followed by a final link.
 ld -r a.o -o p1.o && lnk r10a start.o mainx.o p1.o
@@ -214,6 +222,22 @@ for pie in -no-pie -pie; do
   ck "11. a shared object's x, COPY ($pie): commonCopy" 1 "R_X86_64_COPY" $(ev r11$pie --unit=amh+main=x+common=x/4/4@amh.s)
   ck "11. a shared object's x ($pie): commonDynamic too" 1 "dynamic symbol table" $(ev r11$pie --unit=amh+main=x+common=x/4/4@amh.s)
 done
+# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,
+# our common unreferenced by code: R_X86_64_64 against the library's x.
+asm qx $'\t.data\n\t.globl px\npx:\n\t.quad x'
+cc m0 'int main(void) { return 0; }' -fPIE
+gcc -pie -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r11q.map m0.o a.o qx.o -L. -lx -Wl,-rpath,"$d" -o r11q 2> r11q.log
+readelf -rW r11q | has 'R_X86_64_64 .* x' && ! readelf -rW r11q | has R_X86_64_COPY \
+  && pass "11. the .quad x link has a dynamic R_X86_64_64 against x and no COPY" || fail "11. r11q's relocations"
+ck "11. a dynamic import of x without COPY: refused (commonDynamic)" 1 "dynamic symbol table" $(ev r11q --unit=$A)
+# A regular winner of ours (a strong x in another unit of ours) exported
+# in .dynsym (--export-dynamic); its control, not exported, accepted.
+unit ad $'\t.globl x\n\t.type x, @object\n\t.section .data,"aw",@progbits\n\t.balign 4\nx:\n\t.zero 4\n\t.size x, 4'
+gcc -no-pie -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r11r.map hmain.o a.o ad.o -o r11r 2> r11r.log
+ck "11. our own regular winner, not exported: accepted" 0 "Resolution.regular" $(ev r11r --unit=$A --unit=ad+data=x/4@ad.s --print-resolution=x)
+gcc -no-pie -Wl,--export-dynamic -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r11e.map hmain.o a.o ad.o -o r11e 2> r11e.log
+ck "11. our own regular winner exported in .dynsym: refused (commonDynamic)" 1 "dynamic symbol table" \
+  $(ev r11e --unit=$A --unit=ad+data=x/4@ad.s)
 ld -shared -z now -Map=r11s.map a.o -o r11s.so
 ck "11. a -shared link: commonShared" 1 "shared object (lib) check with our common" --image=r11s.so --map=r11s.map --start= --env-ret=x --unit=$A
 

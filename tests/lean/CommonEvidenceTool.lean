@@ -17,7 +17,7 @@ assembled from a hand-written `.s` (not through
 ```
 vcc-common-evidence --image=FILE (--map=MAP | --no-map) [--link-dir=DIR]
     [--foreign=NAME:SIG]... [--proto=NAME:SIG]... [--start=SYMBOL] [--env-ret=LABEL]
-    [--print-witness] [--print-resolution=NAME]... --unit=SPEC@FILE.s...
+    [--print-witness] [--print-order] [--print-resolution=NAME]... --unit=SPEC@FILE.s...
 vcc-common-evidence --cli [--inject=SPEC@FILE.s]... -- LEAN-CC-ARGS...
 ```
 
@@ -44,6 +44,8 @@ A `SPEC` is the unit's name followed by its parts, each `+PART`:
 
 * `common=N/SIZE/ALIGN`: a common definition of `N`;
 * `hidden=N`: `N` is hidden;
+* `data=N/SIZE`: a `.data` piece `N: .zero SIZE`, `N` a global
+  writable object of that size;
 * `fn=F`: a `.text` piece `F: ret`, `F` a global function of size 1;
 * `main=N` or `main=N/F`: a `.text` piece placed by the local label
   `vcc_main_anchor` (a witness that the image's local symbols are kept,
@@ -54,6 +56,9 @@ A `SPEC` is the unit's name followed by its parts, each `+PART`:
 (`Driver.startupAsm`); `--start-call`, on acceptance, runs the driver's
 start-call check on the accepted image and model
 (`CheckImage.startCallProblemOf`, section 5.7) and prints its verdict.
+`--print-order`, on acceptance, prints the associated occurrences in the
+established order (`Gathered.assoc`, component by component: our units,
+then the evidence components in the input order), as `order NAME...`.
 -/
 
 namespace CommonEvidenceTool
@@ -79,6 +84,12 @@ def unitOfSpec (spec : String) : Except String CompiledUnit := do
         u := { u with defs := u.defs ++ [{ name := n, func := false, size := s, form := .common a }] }
       | _ => throw s!"{p}: expected common=N/SIZE/ALIGN"
     | ["hidden", n] => u := { u with hidden := u.hidden ++ [n] }
+    | ["data", v] =>
+      let [n, sz] := v.splitOn "/" | throw s!"{p}: expected data=N/SIZE"
+      let some sz := sz.toNat? | throw s!"{p}: SIZE is a number"
+      let piece : UnitPiece := { kind := .data, dirs := [⟨.label n, 0⟩, ⟨.byteArray ⟨Array.replicate sz 0⟩, sz⟩] }
+      u := { u with pieces := u.pieces ++ [piece], defs := u.defs ++ [{ name := n, func := false, size := sz }],
+                    writable := u.writable ++ [(n, sz)] }
     | ["fn", f] =>
       u := { u with pieces := u.pieces ++ [{ kind := .text, dirs := [⟨.label f, 0⟩, ⟨.instr retI, 1⟩] }],
                     defs := u.defs ++ [{ name := f, size := 1 }] }
@@ -152,6 +163,7 @@ def main (args : List String) : IO UInt32 := do
   let mut envRet : Option String := none
   let mut printW := false
   let mut startCall := false
+  let mut printO := false
   let mut printR : Array String := #[]
   let mut units : Array (CompiledUnit × String) := #[]
   for a in args do
@@ -172,6 +184,7 @@ def main (args : List String) : IO UInt32 := do
     else if let some x := v "--env-ret=" then envRet := some x
     else if a == "--print-witness" then printW := true
     else if a == "--start-call" then startCall := true
+    else if a == "--print-order" then printO := true
     else if let some x := v "--print-resolution=" then printR := printR.push x
     else if let some x := v "--unit=" then
       match ← unitArg x with
@@ -215,6 +228,14 @@ def main (args : List String) : IO UInt32 := do
   if ps.isEmpty then
     if let some (f, L) := Driver.CheckImage.commonsAccepted b us foreign.toList er protos.toList w os then
       for n in printR do IO.println s!"resolution {n} {repr (L.resolution n)}"
+      if printO then
+        match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+        | .ok (f, R) =>
+          let fnNames : Std.HashSet Label := Std.HashSet.ofList (foreign.toList.map (·.name) ++ protos.toList.map (·.name))
+          match ImageCommons.gather f us fnNames (ImageCommons.canonWitness w) os with
+          | .ok g => IO.println s!"order {" ".intercalate (g.assoc.filterMap fun (_, o) => (w.inputs.find? (·.occ == o)).map (·.name))}"
+          | .error _ => IO.println "order unavailable"
+        | .error _ => IO.println "order unavailable"
       if startCall then
         match Driver.CheckImage.startCallProblemOf f L er with
         | some e => IO.println s!"start-call refused: {e}"
