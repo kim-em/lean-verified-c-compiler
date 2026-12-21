@@ -7,6 +7,7 @@ import TrackerTheorems.Logic.CompoundCallN
 import TrackerTheorems.Logic.CallOp
 import TrackerTheorems.Logic.CallValR
 import TrackerTheorems.Logic.KeepsPFrame
+import TrackerTheorems.Logic.AsgCond
 import LeanCFrontend.Frontend
 import VerifiedCC.C.WritableTactics
 
@@ -2631,5 +2632,49 @@ example {m m₁ m₂ m₃ : Mem} (h : Keeps m m₁) (h' : Keeps m₁ m₂) (ho :
   KeepsP.of_keeps_trans h ((KeepsP.of_keeps h').of_observed ho)
 
 end KeepsPFrames
+
+namespace Crc32Rules
+
+variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {m : Mem} {Q : State → Prop}
+  {k : Cont} {stk : List Frame}
+
+/-- `sizeof(int)`, of type `size_t` (`unsigned long` here, C17 6.5.3.4p5). -/
+def sizeofInt : Expr := .mk (.sizeofType tInt 4 false) tUL .rvalue (pos 1)
+
+/-- **`sizeof(int)`** (C17 6.5.3.4p2, p5: the size, an integer constant
+of type `size_t`) is the size the frontend recorded. -/
+example {X : Ctx} : pureVal X m sizeofInt = some 4 := by simp [sizeofInt]
+
+/-- Its evaluation reads nothing that changes the memory: it ends in the
+value 4, with a footprint of reads only, in the memory `m` it started in
+(`exec_pure`'s `ValOut`). -/
+example {c : ExprCont} (hc : NotAsm c) :
+    Exec L E log (fun s => ∃ fp, Reads fp ∧ s = .expr (.val (.int 4) fp) c k a stk m)
+      (.expr (.src sizeofInt) c k a stk m) :=
+  (exec_pure hc (by simp [sizeofInt])).mono fun _ ⟨v, fp, hv, hr, hs⟩ => by
+    simp [sizeofInt] at hv; subst hv; exact ⟨fp, hr, hs⟩
+
+/-- **`x = c ? t : e;`** (C17 6.5.15p4, 6.5.16.1p2): with the condition
+and the chosen operand's value `z` known (`CondOK`), the statement stores
+`z` in `x`'s cell. -/
+example {lhs c t e : Ast.Expr} {b n al : Nat} {sg bc : Bool} {z : Int}
+    (hl : AsgVar ⟨L, a⟩ m lhs b n sg al) (hok : CondOK ⟨L, a⟩ m c t e tInt bc z)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n z))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.cond c t e) tInt .rvalue (pos 2))) tInt .rvalue (pos 1)))
+      k a stk m) :=
+  exec_asgCondStmt hl hok h
+
+/-- **The skipped operand is not evaluated** (C17 6.5.15p4): in
+`x = 0 ? 1 / 0 : 7;`, `CondOK` holds from the condition and the picked
+operand alone, though `1 / 0` has no value, and the statement stores 7. -/
+example {lhs : Ast.Expr} {b n al : Nat} {sg : Bool}
+    (hl : AsgVar ⟨L, a⟩ m lhs b n sg al)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n 7))) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign lhs (.mk (.cond (lit 0 2) divZ (lit 7 3)) tInt .rvalue (pos 2)))
+      tInt .rvalue (pos 1))) k a stk m) := by
+  have : pureVal ⟨L, a⟩ m divZ = none := by simp [divZ, lit, pureVal, Ast.Expr.ty, arithIntOf, intArith]
+  exact exec_asgCondStmt hl ⟨⟨0, by simp [lit, pureVal], rfl⟩, by simp [lit, pureVal], ⟨_, rfl⟩⟩ h
+
+end Crc32Rules
 
 end VerifiedCC.LogicTests

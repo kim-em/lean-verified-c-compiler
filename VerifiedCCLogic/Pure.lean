@@ -22,7 +22,10 @@ by.
   frontend's `a[k]` is `*(a + k)`), at any offset of a live object,
   read-only ones included (`cellValAt`), the integer read of a member
   `e.i` or `p->i` (`cellValAt` at the member's location), or the
-  difference `p - q` of two pure pointer expressions (`ptrDiffVal`);
+  difference `p - q` of two pure pointer expressions (`ptrDiffVal`), or
+  a `sizeof` of a type, which the frontend folds to its constant value
+  (`.sizeofType`; C17 6.5.3.4p2, the operand not evaluated when it is
+  not a variable length array type);
   `none` if `e` is of no such form, if an operation in it is undefined
   (`intArith`), or if a premise of these proof helpers fails though the
   model's load is defined: a read of bytes that are not integer bytes
@@ -378,6 +381,7 @@ def pureVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
     match ty.ty, ptrVal X m a, ptrVal X m b with
     | .int k, some p, some q => ptrDiffVal X.L.target m k sz p q
     | _, _, _ => none
+  | .mk (.sizeofType _ v _) _ _ _ => some v
   | _ => none
 
 /-- **The value of a pure pointer expression** (module documentation). -/
@@ -588,7 +592,8 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     (∃ a c i t l cst fe rp ty cat loc b off n s al,
       e = .mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc ∧ intTy t = true ∧
       volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off) ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) := by
+      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+    (∃ t e₁ ty cat loc, ∃ k : Nat, e = .mk (.sizeofType t k e₁) ty cat loc ∧ v = k) := by
   unfold pureVal at h
   split at h
   · cases h; exact .inl ⟨_, _, _, rfl⟩
@@ -609,8 +614,8 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
       simp only [Bool.and_eq_true] at hc
       split at h
       · rename_i b off n s al hp ha
-        exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, n, s,
-          al, rfl, hc.1, hc.2, hp, ha, h⟩))))))))
+        exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, a, c, i, t, l, cst, fe, ty, cat, loc, b, off, n,
+          s, al, rfl, hc.1, hc.2, hp, ha, h⟩)))))))))
       · cases h
     · cases h
   · rename_i k e₁ cst fe ty cat loc _ _ _
@@ -662,7 +667,15 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨a, b, sz, ty, cat, loc, k, p, q, rfl, htk, hp, hq,
         h⟩))))))))
     · cases h
+  · cases h; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, _, _, _, rfl, rfl⟩)))))))))
   · cases h
+
+/-- **A `sizeof` of a type**, which the frontend folds to its value
+`v` (C17 6.5.3.4p2), is that constant (`Red.sizeofType`). -/
+@[simp] theorem pureVal_sizeofType {X : Ctx} {m : Mem} {t : QualType} {v : Nat} {e : Bool}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} :
+    pureVal X m (.mk (.sizeofType t v e) ty cat loc) = some (v : Int) := by
+  simp [pureVal]
 
 /-! #### Inversions, one per form
 
@@ -712,7 +725,7 @@ theorem pureVal_conv_inv {X : Ctx} {m : Mem} {k : ConvKind} {e₁ : Ast.Expr} {c
     ⟨k', e', cst', fe', _, ty', cat', loc', k₂, x, h', -, hte, htk, hx, hvx⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', -⟩ |
     ⟨_, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ <;> cases h' <;> try (simp [intConvKind] at hk; done)
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, h', -⟩ <;> cases h' <;> try (simp [intConvKind] at hk; done)
   exact ⟨hte, k₂, x, htk, hx, hvx⟩
 
 /-- A read through a pointer with a value. -/
@@ -1176,7 +1189,8 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
       ⟨p, sb, t, l, cst, fe, _, ty, cat, loc, b, off, n, s, al, rfl, hit, hvf, hp, ha, hc⟩ |
       ⟨op, k, a, ty, cat, loc, s, w, x, rfl, hta, hk, hx, hxv⟩ | ⟨a, ty, cat, loc, x, rfl, hta, hx, rfl⟩ |
       ⟨a, b, sz, ty, cat, loc, k, p, q, rfl, htk, hp, hq, hd⟩ |
-      ⟨a, c, i, t, l, cst, fe, _, ty, cat, loc, b, off, n, s, al, rfl, hit, hvf, hlv, ha, hc⟩
+      ⟨a, c, i, t, l, cst, fe, _, ty, cat, loc, b, off, n, s, al, rfl, hit, hvf, hlv, ha, hc⟩ |
+      ⟨t, e₁, ty, cat, loc, k, rfl, rfl⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
       exact ⟨.val hv reads_nil, by simp [W, ew]⟩
     · cases hr <;> simp_all [kidsOf, vmKids]
@@ -1207,6 +1221,8 @@ theorem red_src {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) {r' : RExpr
     · cases hr <;> simp_all [kidsOf, vmKids]
       rename_i es h; subst h
       exact ⟨.mload (by simp [hv]) (.src (good_of_locVal hlv)), by simp [W, Wl, ew]⟩
+    · cases hr <;> simp_all [kidsOf, vmKids]
+      exact ⟨.val pureVal_sizeofType reads_nil, by simp [W, ew]⟩
   · cases r with
     | «local» x =>
       cases hr <;> simp_all [kidsOf, vmKids, refBlock]
@@ -1470,7 +1486,7 @@ theorem red_mload {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat}
     ⟨k', _, _, _, _, _, _, _, _, _, h', hk', -⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', -⟩ |
     ⟨_, _, _, _, _, h', -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, b, off, n, s, al, h', hit, hvf, hp, ha, hc⟩ <;> cases h'
+    ⟨_, _, _, _, _, _, _, _, _, _, _, b, off, n, s, al, h', hit, hvf, hp, ha, hc⟩ | ⟨_, _, _, _, _, _, h', -⟩ <;> cases h'
   · simp [intConvKind] at hk'
   obtain ⟨ik, htk, -, htv⟩ := intTy_ty hit
   rcases hk.member_cases with rfl | ⟨ka, rfl, hka⟩ | ⟨q, fp, hq, hf, rfl⟩
@@ -2308,8 +2324,11 @@ theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', R
       ⟨o, k, a, b, fe, ty, cat, loc, -, -, -, -, rfl, -⟩ | ⟨o, k, a, b, fe, ty, cat, loc, -, -, rfl, -⟩ |
       ⟨k, e₁, cst, fe, _, ty, cat, loc, -, -, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, rfl, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, -⟩
+      ⟨_, _, _, _, _, _, _, _, _, rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, -⟩ |
+      ⟨_, _, _, _, _, _, rfl, -⟩
     · exact ⟨_, .intConst⟩
+    rotate_right
+    · exact ⟨_, .sizeofType⟩
     all_goals exact ⟨_, .unfold rfl⟩
   · obtain ⟨b, hb⟩ := isSome_iff'.mp hb
     cases r with

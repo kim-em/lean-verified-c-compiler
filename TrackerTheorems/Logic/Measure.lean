@@ -68,7 +68,7 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases locVal_cases hq with ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, h, hp⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h <;>
