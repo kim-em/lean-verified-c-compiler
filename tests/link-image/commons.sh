@@ -355,6 +355,21 @@ ck "25. the same link unsorted: accepted" 0 "accepted" $(ev r25u --unit=$A)
 [ $r = 1 ] && grep -qF 'the input order cannot be identified' ck.out \
   && pass "25. --sort-section=alignment through lean-cc --check-image: refused" || fail "25. CLI: exit $r $(head -c 300 ck.out)"
 
+# --- 26. An untyped sized winner (P23): a strong .globl x with .size 4 and
+#     no .type (STT_NOTYPE) in .data preempts ours; GNU ld writes the final
+#     row STT_OBJECT, in both orders: accepted, regular. Its final row
+#     patched back to STT_NOTYPE: refused (commonRow).
+asm nt4 $'\t.data\n\t.globl x\n\t.size x, 4\nx:\n\t.long 5'
+readelf -sW nt4.o | awk '$8 == "x"' | has NOTYPE && pass "26. the winner's input row is STT_NOTYPE" || fail "26. nt4.o's x is not STT_NOTYPE"
+for ord in "a.o nt4.o" "nt4.o a.o"; do
+  lnk r26 start.o mainx.o $ord
+  readelf -sW r26 | awk '$8 == "x"' | has OBJECT && pass "26. ($ord) GNU ld writes the final x STT_OBJECT" || fail "26. ($ord) the final x is not STT_OBJECT"
+  ck "26. an untyped sized winner ($ord): accepted, regular" 0 "Resolution.regular" $(ev r26 --unit=$A --print-resolution=x)
+done
+if python3 -I "$src/commons-patch.py" r26 r26n x type 0 && cp r26.map r26n.map; then
+  ck "26. its final row patched to STT_NOTYPE: refused (commonRow)" 1 "common x" $(ev r26n --unit=$A)
+else fail "26. the STT_NOTYPE patch of r26"; fi
+
 # --- Another link's genuine map: the allocation's address differs.
 lnk r26 start.o mainx.o a.o c16.o
 lnk r26o -Tbss=0x700000 start.o mainx.o a.o c16.o

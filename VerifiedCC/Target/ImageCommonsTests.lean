@@ -407,6 +407,17 @@ theorem stt_common_row : True := by
   run_tac (expectEq (tags (run (f := cFile { xSym with type := 2 }))) ["commonRow"])
   trivial
 
+/-- **An untyped sized winner** (P2-1, probe P23): `b.o`'s strong `x`
+without `.type` (`STT_NOTYPE`) in its `.data` preempts our common, and
+GNU ld writes the final row `STT_OBJECT`: accepted (`winnerOutType`). A
+final `STT_NOTYPE` row there is not what GNU ld writes, and is refused
+(`commonRow`). -/
+theorem untyped_winner : True := by
+  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_OBJECT) (R := strongRaw))) [])
+  run_tac (expectEq (tags (run (strongWit 4 Elf.STT_NOTYPE) (f := strongFile 4 Elf.STT_NOTYPE) (R := strongRaw)))
+      ["commonRow"])
+  trivial
+
 /-! ## Our own regular winner -/
 
 /-- Our second unit `c`: a strong `int x = 0` in its `.data`, the label

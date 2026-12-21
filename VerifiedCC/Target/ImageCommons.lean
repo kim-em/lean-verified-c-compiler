@@ -1037,6 +1037,19 @@ def finalRowProblems (m : Std.HashMap Label Int64) (isExt : Label → Bool)
       else [.commonRow n "the reader's row of it fails the symbol comparison with the model's"]
     | none => [.commonRow n "the model has no symbol of it"]
 
+/-- **The final row's type for a regular winner** of an evidenced name
+(phase 4), from its input row's type `t` and input section `isec`: the
+input row's own type, except that an untyped (`STT_NOTYPE`) row in a
+non-executable section gives an `STT_OBJECT` final row. GNU ld 2.41
+merges the type of our common request (an object's) into the winning
+definition's: probe P23 (`.globl x; .size x,4` with no `.type`, in
+`.data`, `.rodata` or `.bss`, beside `.comm x,4,4`, in both input
+orders) wrote `OBJECT` every time. The rule is no wider than the probe
+needs: an untyped row in an executable section keeps `STT_NOTYPE`, so
+a final `STT_OBJECT` row there is refused (`commonRow`). -/
+def winnerOutType (t : Nat) (isec : InputSec) : Nat :=
+  if t == Elf.STT_NOTYPE && isec.flags &&& Elf.SHF_EXECINSTR == 0 then Elf.STT_OBJECT else t
+
 /-- The key of an input definition in `provIndex`. -/
 def idKey (x : InputDefId) : Nat × String × Nat := (x.comp, x.name, x.nth)
 
@@ -1126,7 +1139,7 @@ def phase4Name (f : Elf.File) (m : Std.HashMap Label Int64) (isExt : Label → B
           else if k ≤ x.comp && !ownB.contains (x.comp, a) then
             [.commonProvider n "no piece of the provider's component is at the placed section"]
           else if k ≤ x.comp && r.sym.size == 0 then [.commonProviderUnsized n]
-          else finalRowProblems m isExt symIdx rIdx hidden n sym r.sym.size r.sym.type
+          else finalRowProblems m isExt symIdx rIdx hidden n sym r.sym.size (winnerOutType r.sym.type isec)
         | none => [.commonProvider n "the winning row's section is not placed"]
       | _, _ => [.commonProvider n "the winning row is not in a section of its input"]
   | some _, none => [.commonRow n "the image has no row of it"]
@@ -1742,7 +1755,8 @@ placed `a + value`, in the image section `out` holding the placed
 section; for our own winner the placed label is there too; for a foreign
 one the model's provider is the row, a piece of its component is at
 `a`, and the row is sized; and the image's row is the final row of the
-selected row's size and type. No resolution is never accepted. -/
+selected row's size, of the type `winnerOutType` gives it (P23). No
+resolution is never accepted. -/
 def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (w : InputWitness)
     (g : Gathered) (n : Label) : Prop :=
   match L.resolution n with
@@ -1755,7 +1769,7 @@ def StorageFact (f : Elf.File) (R : RawImage) (L : Linked) (units : List Compile
       (x.comp < units.length → (L.addr n).map (·.toBitVec.toNat) = some (a + v)) ∧
       (units.length ≤ x.comp → L.providerDef n = some r.toDef ∧
         ((L.pieces.zip L.owners).any fun (p, o) => o == some x.comp && p.base == a) = true ∧ 0 < r.sym.size) ∧
-      FinalRow L R units n sym r.sym.size r.sym.type
+      FinalRow L R units n sym r.sym.size (winnerOutType r.sym.type isec)
   | none => False
 
 theorem phase4Name_nil {f : Elf.File} {R : RawImage} {L : Linked} {units : List CompiledUnit}
