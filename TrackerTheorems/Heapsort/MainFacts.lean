@@ -54,6 +54,8 @@ structure MA (u : Nat) (b : BlockId) (A : Act) : Prop where
   unit : A.unit = u
   fn : A.fn = mainDecl
   body : A.body = mainBody
+  /-- `main` is called for no result (what `MainSpec`'s continuation asks). -/
+  resDest : A.resDest = none
   seed : A.locals "seed" = some b
   serials : A.locals "serials" = some (b + 1)
   sum : A.locals "sum" = some (b + 2)
@@ -109,6 +111,7 @@ theorem mA_start : MA u b (mA u b) where
   unit := rfl
   fn := rfl
   body := rfl
+  resDest := rfl
   seed := mA_seed u b
   serials := mA_serials u b
   sum := mA_sum u b
@@ -119,6 +122,7 @@ theorem MA.bindT {A : Act} (hA : MA u b A) (c : BlockId) : MA u b (A.bind "t" c)
   unit := hA.unit
   fn := hA.fn
   body := hA.body
+  resDest := hA.resDest
   seed := by simp [Act.bind, hA.seed]
   serials := by simp [Act.bind, hA.serials]
   sum := by simp [Act.bind, hA.sum]
