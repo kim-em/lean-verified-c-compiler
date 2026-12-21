@@ -1,29 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Lean FRO, LLC.
  *
- * scripts/tracker/classics/trace.c: a library unit's trace hook, a
- * variadic function that formats its arguments into a buffer with
- * vsnprintf, beside the checksum it would trace (software tracker,
- * docs/TRACKER.md). It is compiled alone (-c), as a library's unit is.
+ * scripts/tracker/classics/trace.c: a library unit's release-build trace
+ * hook, a variadic function that discards its arguments, beside the
+ * checksum it would trace (software tracker, docs/TRACKER.md). It is
+ * compiled alone (-c), as a library's unit is.
  *
- * The varargs-defs demo: its only constructs outside lean-cc's intake
- * are va_start and va_end (C17 7.16.1.4, 7.16.1.3), which start and end
- * the list the variadic definition forwards (the definition itself, and
- * passing the va_list to vsnprintf, are in since varargs-defs PR 1a), so
- * it needs no other unblocker.
+ * The varargs-defs demo: its only construct outside lean-cc's intake is
+ * the definition of a variadic function (C17 6.9.1, 6.7.6.3p9), so it
+ * needs no other unblocker. It uses no va_list (a release build reads no
+ * argument), which the intake refuses as a structure array.
  */
-#include <stdarg.h>
-#include <stdio.h>
-
-static char trace_buf[256];
-
-int trace(const char *fmt, ...) {
-  va_list ap;
-  int n;
-  va_start(ap, fmt);
-  n = vsnprintf(trace_buf, sizeof trace_buf, fmt, ap);
-  va_end(ap);
-  return n;
+void trace(const char *fmt, ...) {
+  (void)fmt;
 }
 
 unsigned checksum(const unsigned char *p, unsigned long n) {

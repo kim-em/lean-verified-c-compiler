@@ -662,6 +662,16 @@ root = "scripts/tracker/classics"
 srcs = ["trace.c"]
 link = false
 run = false
+
+[[program]]
+name = "trace-va"
+title = "A variadic trace hook that forwards to vsnprintf (library unit)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["trace-va.c"]
+link = false
+run = false
 witness = "varargs-defs"
 
 [[program]]

@@ -62,7 +62,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("bytetype", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
+        ("bytetype", "provenance"), ("trace-va", "varargs-defs"), ("inssort", "aggregates"),
         ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -991,8 +991,8 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        # Linked and run, but for a library unit (trace, compiled alone).
-        lr_ = (False, False) if name_ == "trace" else (True, True)
+        # Linked and run, but for a library unit (trace-va, compiled alone).
+        lr_ = (False, False) if name_ == "trace-va" else (True, True)
         check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run unless a library unit",
               {k_: v_ for k_, v_ in r_.items() if k_ not in ("title", "defs")}
               == dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics", srcs=[src_],
@@ -1012,6 +1012,14 @@ try:
             want_.update(defs=defs_, witness=DEMOS[name_][1])
         check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
               {k_: v_ for k_, v_ in r_.items() if k_ != "title"} == want_)
+    # varargs-defs PR 1a admits trace.c (a variadic definition reading no
+    # argument): a plain library-unit row, no longer the demo, whose
+    # witness trace-va.c (va_start, va_end, vsnprintf forwarding) took.
+    check("demos: trace is a plain library-unit row of trace.c, with no witness; trace-va is varargs-defs' demo",
+          {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
+          == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
+                  link=False, run=False)
+          and DEMOS.get("trace-va") == ("trace-va.c", "varargs-defs"))
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
@@ -1673,7 +1681,7 @@ try:
                  results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
                           "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
                                   "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
-                 diagnostics=[dict(code="slice.function", message="the function " + evil + " has a variadic definition",
+                 diagnostics=[dict(code="slice.expr", message="the varargs builtins are outside the slice " + evil,
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
