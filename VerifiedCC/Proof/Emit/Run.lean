@@ -105,6 +105,89 @@ theorem SeqWp.snoc_label {Q : MachineData → Prop} {pc : Int64} {a : Code} {l :
   simp only [sized, List.map, SeqWp, Step1, Directive.interp, WpF, dirSize]
   exact ⟨trivial, hd⟩
 
+/-! ### Straight-line code with its granted accesses
+
+`Step1A` and `SeqWpA` are `Step1` and `SeqWp` over `WpA`: every access
+each directive is granted satisfies `A` as well (issue #998). `SeqWp`
+is `SeqWpA` for a condition every access meets (`SeqWp.toA`). -/
+
+/-- One directive at `pc`, then `k` from the next address, with every
+access granted satisfying `A`. -/
+def Step1A (I : Image) (F : Fault → Prop) (A : DataAccess → Prop) (pc : Int64) (c : Kraken.Sized Directive)
+    (k : MachineData → Prop) (s : MachineData) : Prop :=
+  letI := I.exe.labels
+  letI := I.exe.resolver
+  WpA I s.dmem A F (fun st => st.pc = pc + .ofNat c.size ∧ k st.data)
+    (c.directive.interp s ⟨pc, pc + .ofNat c.size⟩ (fun d => .done ⟨d, pc + .ofNat c.size⟩)
+      (fun pc' d => .done ⟨d, pc'⟩))
+
+/-- Straight-line code from `pc` (as `SeqWp`), with every access granted
+satisfying `A`. -/
+def SeqWpA (I : Image) (F : Fault → Prop) (A : DataAccess → Prop) (Q : MachineData → Prop) :
+    Int64 → List (Kraken.Sized Directive) → MachineData → Prop
+  | _, [], s => Q s
+  | pc, c :: cs, s => Step1A I F A pc c (SeqWpA I F A Q (pc + .ofNat c.size) cs) s
+
+section A
+variable {A : DataAccess → Prop}
+
+theorem SeqWpA.nil {Q : MachineData → Prop} {pc : Int64} {s : MachineData} (h : Q s) : SeqWpA I F A Q pc [] s := h
+
+theorem SeqWpA.cons {Q : MachineData → Prop} {pc : Int64} {c : Kraken.Sized Directive}
+    {cs : List (Kraken.Sized Directive)} {s : MachineData}
+    (h : Step1A I F A pc c (SeqWpA I F A Q (pc + .ofNat c.size) cs) s) : SeqWpA I F A Q pc (c :: cs) s := h
+
+theorem Step1A.mono {pc : Int64} {c : Kraken.Sized Directive} {k k' : MachineData → Prop}
+    (hk : ∀ d, k d → k' d) {s : MachineData} (h : Step1A I F A pc c k s) : Step1A I F A pc c k' s :=
+  WpA.mono (fun _ h => ⟨h.1, hk _ h.2⟩) h
+
+theorem SeqWpA.mono {Q Q' : MachineData → Prop} (hQ : ∀ d, Q d → Q' d) :
+    ∀ {pc : Int64} {code : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWpA I F A Q pc code s → SeqWpA I F A Q' pc code s
+  | _, [], _, h => hQ _ h
+  | _, _ :: _, _, h => Step1A.mono (fun _ h' => SeqWpA.mono hQ h') h
+
+theorem SeqWpA.monoA {A' : DataAccess → Prop} (hA : ∀ a, A a → A' a) {Q : MachineData → Prop} :
+    ∀ {pc : Int64} {code : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWpA I F A Q pc code s → SeqWpA I F A' Q pc code s
+  | _, [], _, h => h
+  | _, _ :: _, _, h => WpA.monoA hA (WpA.mono (fun _ h' => ⟨h'.1, SeqWpA.monoA hA h'.2⟩) h)
+
+/-- Running `a ++ b` is running `a`, then `b` from the end of `a`. -/
+theorem SeqWpA.append {Q : MachineData → Prop} :
+    ∀ {pc : Int64} {a b : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWpA I F A (SeqWpA I F A Q (pc + .ofNat (codeSize a)) b) pc a s → SeqWpA I F A Q pc (a ++ b) s
+  | pc, [], b, s, h => by simpa [SeqWpA, codeSize] using h
+  | pc, c :: a, b, s, h => by
+    refine Step1A.mono (fun d hd => SeqWpA.append (pc := pc + .ofNat c.size) ?_) h
+    refine SeqWpA.mono (fun d' h' => ?_) hd
+    have : pc + Int64.ofNat c.size + Int64.ofNat (codeSize a) = pc + Int64.ofNat (codeSize (c :: a)) := by
+      simp only [codeSize, List.map_cons, List.sum_cons, int64_ofNat_add, Int64.add_assoc]
+    rwa [this]
+
+/-- Running `a ++ b` for code with emission's sizes. -/
+theorem SeqWpA.append' {Q : MachineData → Prop} {pc : Int64} {a b : Code} {s : MachineData}
+    (h : SeqWpA I F A (SeqWpA I F A Q (pc + .ofNat (codeSize (sized a))) (sized b)) pc (sized a) s) :
+    SeqWpA I F A Q pc (sized (a ++ b)) s := by
+  rw [sized_append]; exact SeqWpA.append h
+
+/-- `SeqWpA` forgets to `SeqWp`. -/
+theorem SeqWpA.toSeqWp {Q : MachineData → Prop} :
+    ∀ {pc : Int64} {code : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWpA I F A Q pc code s → SeqWp I F Q pc code s
+  | _, [], _, h => h
+  | _, _ :: _, _, h => WpF.mono (fun _ h' => ⟨h'.1, SeqWpA.toSeqWp h'.2⟩) h.1
+
+/-- **The bridge**: `SeqWp` is `SeqWpA` for a condition every access
+meets. -/
+theorem SeqWp.toA (hA : ∀ a, A a) {Q : MachineData → Prop} :
+    ∀ {pc : Int64} {code : List (Kraken.Sized Directive)} {s : MachineData},
+      SeqWp I F Q pc code s → SeqWpA I F A Q pc code s
+  | _, [], _, h => h
+  | _, _ :: _, _, h => WpA.of_wpF hA (WpF.mono (fun _ h' => ⟨h'.1, SeqWp.toA hA h'.2⟩) h)
+
+end A
+
 /-- Every directive of `code` laid out from `pc` may execute (the image's
 execute permission covers its span). -/
 def Spans (I : Image) : Int64 → List (Kraken.Sized Directive) → Prop
