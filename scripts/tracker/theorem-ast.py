@@ -61,6 +61,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
 import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
+import theoremunits  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
@@ -131,6 +132,14 @@ def load_rows():
     out = []
     for r in rows:
         p = progs.get(r["program"])
+        # A row of several units or of a fetched record: its modules are
+        # generated, not committed (theoremunits.py).
+        if p is not None and (theoremunits.is_units_row(p) or len(r["asts"]) != 1):
+            try:
+                out.append(dict(r, kind="units", units=theoremunits.plan(r, p)))
+            except theoremunits.UnitsError as e:
+                raise InputError(str(e)) from e
+            continue
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
             continue
@@ -394,6 +403,10 @@ def main(argv):
             return 2
     rows = [r for r in rows if not a.programs or r["program"] in a.programs]
     status = 0
+    unit_rows = [r for r in rows if r.get("kind") == "units"]
+    rows = [r for r in rows if r.get("kind") != "units"]
+    if unit_rows:
+        status = max(status, units_main(unit_rows, a))
     for r in rows:
         path = os.path.join(REPO, r["ast"])
         if a.check:
@@ -486,6 +499,88 @@ def main(argv):
                 os.unlink(tmp)
                 raise
             print(f"wrote {r['ast']}")
+    return status
+
+
+def units_main(rows, a):
+    """theorem-ast.py for the rows of several units or of a fetched record
+    (theoremunits.py): with --check, each row is PASS (every unit is the one
+    the manifest records, and each module written is current), FAIL, or
+    SKIP (a record is not fetched, or this host's system headers are not
+    those the manifest lists); without, the modules and the row's entries of
+    the manifest are written."""
+    status = 0
+    try:
+        man = theoremunits.read_manifest(tomlsubset)
+    except (theoremunits.UnitsError, ValueError, OSError) as e:
+        print(f"theorem-ast: {e}", file=sys.stderr)
+        return 2
+    new = {}
+    for r in rows:
+        prog = r["program"]
+        recorded = [e for e in man if e["program"] == prog]
+        try:
+            got = [theoremunits.elaborate(u, a.lean_cc) for u in r["units"]]
+        except theoremunits.Missing as e:
+            print(f"SKIP {prog}: {e}")
+            continue
+        except (RuntimeError, OSError, KeyError, ValueError, TypeError) as e:
+            print(f"FAIL {prog}: {e}")
+            status = max(status, 1)
+            continue
+        n = len(got)
+        entries = [dict(program=prog, index=k, **e) for k, (e, _) in enumerate(got)]
+        texts = [theoremunits.module_text(e, doc, lean_string, prog, k, n) for k, (e, doc) in enumerate(got)]
+        if a.check:
+            if entries != recorded:
+                stale = sorted({h for e in recorded for h in theoremunits.headers_here(e)})
+                if recorded and stale:
+                    print(f"SKIP {prog}: this host's system headers are not those {theoremunits.MANIFEST} lists"
+                          f" ({', '.join(stale)}), so its units cannot be reproduced here")
+                else:
+                    print(f"FAIL {prog}: its units are not those {theoremunits.MANIFEST} records (regenerate them"
+                          " with scripts/tracker/theorem-ast.py, then fix the proofs)")
+                    status = max(status, 1)
+                continue
+            bad = []
+            for e, text in zip(entries, texts):
+                path = os.path.join(REPO, e["module"])
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        if f.read() != text:
+                            bad.append(e["module"])
+            if bad:
+                print(f"FAIL {prog}: {', '.join(bad)} not the module of its unit (regenerate it)")
+                status = max(status, 1)
+            else:
+                print(f"PASS {prog}: its {n} units are those {theoremunits.MANIFEST} records")
+            continue
+        for e, text in zip(entries, texts):
+            path = os.path.join(REPO, e["module"])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".theorem-ast-", suffix=".lean")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(tmp)
+                raise
+            print(f"wrote {e['module']}")
+        new[prog] = entries
+    if not a.check and new:
+        # The manifest: the rows of theorems.toml in order, each with its
+        # new entries or those already recorded; no other row's kept.
+        order = [r["program"] for r in load_rows() if r.get("kind") == "units"]
+        out = []
+        for prog in order:
+            out += new.get(prog, [e for e in man if e["program"] == prog])
+        path = os.path.join(REPO, theoremunits.MANIFEST)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".theorem-ast-", suffix=".toml")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(theoremunits.manifest_text(out))
+        os.replace(tmp, path)
+        print(f"wrote {theoremunits.MANIFEST}")
     return status
 
 
