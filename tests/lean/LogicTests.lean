@@ -2282,7 +2282,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                                       (VerifiedCC.C.State.expr (VerifiedCC.Logic.ready1 r t lv pT lf e fty gen ty bf v fpa)
                                           c kk a stk m,
                                         log) :=
-  @VerifiedCC.Logic.reach_putcharW
+  @VerifiedCC.Logic.reach_putchar
 
 example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec} [VerifiedCC.C.EnvSpec.PreTrue E]
       {log : List VerifiedCC.C.Event} {r : VerifiedCC.C.RExpr} {c : VerifiedCC.C.ExprCont} {k : VerifiedCC.C.Cont}
