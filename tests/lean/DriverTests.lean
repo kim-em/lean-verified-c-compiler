@@ -4660,6 +4660,24 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The references of the static initialiser of `sym` in `src`: its typed
+initialiser's (`exprRefs` of its scalars) and the ones GCC emits
+(`Driver.emittedObjRefs`). -/
+def initRefPair (src sym : String) : Option (List String × List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (p.globals.find? (·.symbol == sym)).map fun g =>
+      (((g.init.map (·.typed)).map fun t => (VerifiedCC.C.staticScalars t).flatMap VerifiedCC.C.exprRefs).getD [],
+        emittedObjRefs g)
+  | .error _ => none
+
+/-- The #922 cases below keep a name in the typed initialiser alone
+(`a ? 0 : (int *)0`): the input the check needs. `(int *)(0 && a)` keeps
+none, so it is no substitute, and no form without a `?` keeps one. -/
+theorem typed_only_refs : True := by
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "p") (some (["a"], []))
+  run_tac expectEq (initRefPair (declKw ++ " int a[2];\nstatic int *p = (int *)(0 && a);") "p") (some ([], []))
+  trivial
+
 def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
 
 /-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
@@ -4722,6 +4740,7 @@ theorem visibility_pruned_ref : True := by
   -- #922: a removed object's typed-only reference is no reference of
   -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
   -- with no reference to `a`, nor a body for `f`.
+  -- (`typed_only_refs` pins that these keep a typed-only reference.)
   run_tac do expectEq (← hiddenHeaderIntake
     ("__attribute__((visibility(\"hidden\"))) " ++ declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
@@ -6207,3 +6226,247 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 -- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
 #guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
 end DebugVerdict
+
+/-! ## Links with our commons (docs/design/COMMON-EVIDENCE.md, sections 5.6 and 9)
+
+The driver's part of the check of a link where a unit of ours
+contributes a common symbol, on structural units: checkability, the
+common-aware discard classification, and the refusals `commonInputs`
+raises before the checker runs. The real links are
+tests/link-image/commons.sh's. -/
+
+namespace CommonDriver
+
+open VerifiedCC.Target VerifiedCC.Target.ImageCheck Driver
+
+/-- `.comm x,4,4`, and nothing else (a common-only unit). -/
+def commonOnly : CompiledUnit :=
+  { name := "c", pieces := [], defs := [{ name := "x", func := false, size := 4, form := .common 4 }] }
+
+/-- `cf: ret` and `.comm x,4,4`. -/
+def commonFn : CompiledUnit :=
+  { name := "cf", pieces := [{ kind := .text, dirs := [⟨.label "cf", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "cf", size := 1 }, { name := "x", func := false, size := 4, form := .common 4 }] }
+
+/-- `main: ret`, placed by its local label `k_anchor`, the witness that
+the image's local symbols are kept. -/
+def keeper : CompiledUnit :=
+  { name := "k", pieces := [{ kind := .text, dirs := [⟨.label "k_anchor", 0⟩, ⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "main", size := 1 }] }
+
+/-- `g: ret`, with no common. -/
+def plain : CompiledUnit :=
+  { name := "g", pieces := [{ kind := .text, dirs := [⟨.label "g", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }],
+    defs := [{ name := "g", size := 1 }] }
+
+def sym (name : String) (bind type : Nat) (v : Nat) : Elf.Symbol :=
+  { index := 1, name, value := v, size := 0, bind, type, shndx := 1 }
+
+/-- An image where `keeper` is kept, `cf` and `g` are collected, and `x`
+(the merged common) survives. -/
+def syms : List Elf.Symbol := [sym "k_anchor" 0 2 0x401000, sym "main" 1 2 0x401000, sym "x" 1 1 0x402000]
+
+def problemName : Problem → String
+  | .commonDiscardedUnit u => s!"commonDiscardedUnit {u}"
+  | .discardDefined u n => s!"discardDefined {u} {n}"
+  | .commonRegistered u => s!"commonRegistered {u}"
+  | .commonNoMap => "commonNoMap"
+  | p => toString p
+
+def problemNames (ps : List Problem) : List String := ps.map problemName
+
+/-- **Checkability** (section 5.6): a common-only unit has bytes to
+check, alone and beside a unit of declarations; the driver's
+checked-link decision, `-fvcc-require-image-check`'s and both
+`--check-image` paths' read it from `CUnit.hasCheckedBytes`. -/
+theorem common_checkable : True := by
+  run_tac expectEq (CUnit.hasCheckedBytes [commonOnly]) true
+  run_tac expectEq (CUnit.hasCheckedBytes [unitWith [⟨.label "f", 0⟩], commonOnly]) true
+  run_tac expectEq (CUnit.hasCheckedBytes [{ commonOnly with defs := commonOnly.defs.map ({ · with form := .regular }) }]) false
+  trivial
+
+/-- **The common-aware discard classification** (sections 5.6 and 9,
+case 19): a unit whose code is collected while its merged common
+survives is `commonDiscardedUnit`, where the legacy classification says
+`discardDefined`; a common-only unit is kept; a collected unit without a
+common is still listed as discarded. `discardFlags` takes the
+common-aware classification only when a unit contributes a common. -/
+theorem common_discards : True := by
+  run_tac expectEq (problemNames (discardsOf true syms [] [keeper, commonFn]).2) ["discardDefined cf x"]
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, commonFn]).map id problemNames)
+    ([false, false], ["commonDiscardedUnit cf"]))
+  run_tac expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, commonOnly]).map id problemNames) ([false, false], [])
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, plain, commonOnly]).map id problemNames)
+    ([false, true, false], []))
+  -- With no common the classification is `discards`'.
+  run_tac (expectEq ((CheckImage.commonDiscardsOf true syms [] [keeper, plain]).map id problemNames)
+    ((discardsOf true syms [] [keeper, plain]).map id problemNames))
+  trivial
+
+/-- `commonInputs`' refusals before any file is read (sections 8 and 9):
+a registered unit (`commonRegistered`, one per such unit, whether or not
+a map is given, and in a mixed invocation beside a replayed unit with a
+common, case 22), which precedes the map's absence (`commonNoMap`). -/
+def inputsCases : IO (List (List String)) := do
+  let run (us : List (CompiledUnit × CheckImage.ReplaySrc)) (m : Option String) : IO (List String) := do
+    match ← CheckImage.commonInputs us ByteArray.empty m none (pure "/nonexistent") with
+    | .error ps => pure (problemNames ps)
+    | .ok _ => pure ["ok"]
+  return [← run [({ commonOnly with name := "commonUnit" }, .registered)] (some "map"),
+    ← run [({ commonOnly with name := "commonUnit" }, .registered)] none,
+    ← run [(ImageUnits.aux, .registered), (commonOnly, .asm "")] (some "map"),
+    ← run [(commonOnly, .asm "")] none]
+
+theorem common_inputs_refusals : True := by
+  run_tac do
+    expectEq (← inputsCases)
+      [["commonRegistered commonUnit"], ["commonRegistered commonUnit"], ["commonRegistered aux"], ["commonNoMap"]]
+  trivial
+
+end CommonDriver
+
+namespace CommonDriver
+
+open VerifiedCC.Target.ImageCheck Driver
+
+/-- **A link outside the check's scope with a unit that has a common**
+(settled item 22), on structural units, since no unit with a common can
+be compiled or recorded until PR 4 emits commons: a unit compiled in
+the invocation or replayed from a record, each beside a unit without
+one, on a lazy-binding link and a `-static` one, is refused, naming the
+unit and the name; the same links without a common get no refusal (the
+driver's note, as before). A failed replay (`commonUnchecked`, item 23)
+is `unchecked_owners`'s, and tests/link-image/commons.sh's on real links. -/
+def lazyWhy : String := "-z lazy binds the C library's functions lazily"
+def staticWhy : String := "-static links the host C library statically"
+
+/-- Whether the refusal names the unit `u` and its common `x`. -/
+def refuses (why : String) (us : List CompiledUnit) (u : String) : Bool :=
+  (CheckImage.uncheckedCommonRefusal "a.out" why us).any
+    (·.startsWith s!"lean-cc: a.out: the lean-cc unit {u} has a common definition (x)")
+
+theorem unchecked_common : True := by
+  -- A common-only unit beside a kept one (the compiled case's shape), and
+  -- a unit with code and a common beside another (a recorded one's).
+  run_tac expectEq [refuses lazyWhy [keeper, commonOnly] "c", refuses staticWhy [keeper, commonOnly] "c",
+    refuses lazyWhy [plain, commonFn] "cf", refuses staticWhy [plain, commonFn] "cf"] [true, true, true, true]
+  -- The controls: no common, no refusal (the note, as before).
+  run_tac expectEq [CheckImage.uncheckedCommonRefusal "a.out" lazyWhy [keeper, plain],
+    CheckImage.uncheckedCommonRefusal "a.out" staticWhy [keeper, plain]] [none, none]
+  trivial
+
+/-- Whether the replay-failure refusal is given for a unit whose record
+is carried by objects with the given symbol-table verdicts. -/
+def ownersRefuse (why : String) (owners : List (Option Bool)) : Bool :=
+  (CheckImage.uncheckedOwnersRefusal "a.out" why "f.c" "it does not decode" owners).any
+    (·.startsWith "lean-cc: a.out: commonUnchecked: ")
+
+/-- **A unit whose replay fails, on a link outside the check's scope**
+(settled item 23): it is judged by the objects carrying its record. A
+common row in any of them refuses; a symbol table that cannot be read,
+a record in assembly the link assembles (`none`), or no object at all,
+refuses; objects all without a common row give no refusal (the note). -/
+theorem unchecked_owners : True := by
+  run_tac (expectEq ([lazyWhy, staticWhy].map fun w =>
+      [ownersRefuse w [], ownersRefuse w [some false], ownersRefuse w [some true],
+        ownersRefuse w [some false, some true], ownersRefuse w [none],
+        ownersRefuse w [some false, none], ownersRefuse w [some false, some false]])
+    [[true, false, true, true, true, true, false], [true, false, true, true, true, true, false]])
+  trivial
+
+/-- The verdict of `CheckImage.uncheckedVerdict` on the units `here` and
+one record `r` with owners `owners`, replayed by `replay`: whether it
+refuses, and whether its refusal contains `sub`. -/
+def verdictOf (here : List CompiledUnit) (owners : List (Option Bool)) (replay : String → IO CheckImage.UncheckedReplay)
+    (sub : String := "") : IO (Bool × Bool) := do
+  let v ← CheckImage.uncheckedVerdict "a.out" lazyWhy here [("r", owners, none)] replay
+  return (v.isSome, v.any fun m => (m.splitOn sub).length > 1)
+
+/-- **The out-of-scope verdict's dispatch** (settled items 22, 23 and 25;
+#1115's sixth review, P2-7 and P3-10), with injected replays: the units
+compiled in the invocation and those that replay are judged together (a
+common in either refuses); a replay that throws is a failed one, judged
+by the record's owners (a common row refuses, saying why; none, the
+note), as one that fails is. -/
+theorem unchecked_verdict : True := by
+  run_tac do
+    let ok (u : CompiledUnit) : String → IO CheckImage.UncheckedReplay := fun _ => pure (.unit u)
+    let throws : String → IO CheckImage.UncheckedReplay := fun _ => throw (IO.userError "no scratch directory")
+    let fails : String → IO CheckImage.UncheckedReplay := fun _ => pure (.failed "f.c" "it does not compile")
+    expectEq (← verdictOf [keeper, commonOnly] [some false] (ok plain)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok commonFn)) (true, false)
+    expectEq (← verdictOf [keeper] [some false] (ok plain)) (false, false)
+    expectEq (← verdictOf [keeper] [some true] throws "its replay failed: no scratch directory") (true, true)
+    expectEq (← verdictOf [keeper] [some false] throws) (false, false)
+    expectEq (← verdictOf [keeper] [] throws) (true, false)
+    expectEq (← verdictOf [keeper] [some true] fails "commonUnchecked") (true, true)
+    expectEq (← verdictOf [keeper] [some false] fails) (false, false)
+  trivial
+
+end CommonDriver
+
+/-! #1171: the function-address refusals (`Driver.FnAddr`), on their own:
+which addresses each finds, so that a weakened scan fails here (the
+mutations `drv-fnaddr-*`), not only in tests/run.sh's end-to-end runs. -/
+
+/-- The unit `src`, elaborated. -/
+def fnAddrUnit (src : String) : Option LeanCFrontend.Ast.Program :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some p
+  | .error _ => none
+
+/-- A found address as its symbol and line. -/
+def fnAddrAt : Option (String × LeanCFrontend.SrcPos) → Option (String × Nat)
+  | some (s, p) => some (s, p.line)
+  | none => none
+
+/-- The refusal `r` is one with the code `code` (`[driver.CODE]`), naming
+the function `sym`, at line `line` of `test.c`. -/
+def fnAddrRefusalIs (r : Option String) (code sym : String) (line : Nat) : Bool :=
+  let has (m n : String) : Bool := (m.splitOn n).length > 1
+  match r with
+  | some m => has m s!"[driver.{code}]" && has m s!"'{sym}'" && has m s!"lean-cc: test.c:{line}:"
+  | none => false
+
+/-- The scans find a function designator wherever it is converted to an
+address (C17 6.3.2.1p4), except as the plain callee of a direct call,
+which lowering emits as a direct call: in a call's argument, at the
+designator's line; in an automatic object's initialiser, at the
+designator's line; and in a defined global's initialiser, at the
+object's line. `firstDeclaredAddr` finds a function the unit only
+declares, `firstExternalAddr` any with external linkage, and neither a
+`static` one. A PIC compile refuses any such address, and a non-PIE
+compile one of a declared-only function; with neither, nothing is
+refused. A link into a non-PIE executable refuses a declared-only
+address unless a unit of the link defines the function with external
+linkage (a `static` definition of the name is another function, C17
+6.2.2p2-3); a shared object's units refuse any such address. -/
+theorem fn_addr_scans : True := by
+  run_tac do
+    let some call := fnAddrUnit "int g(void);\nint f(void) { return g(); }" | throwError "call"
+    let some arg := fnAddrUnit "int g(void);\nint apply(int (*h)(void));\nint f(void) { return g() + apply(\n  g); }" | throwError "arg"
+    let some decl := fnAddrUnit "int g(void);\nint (*p)(void) =\n  g;" | throwError "decl"
+    let some stat := fnAddrUnit "static int h(void) { return 0; }\nint (*q)(void) =\n  h;" | throwError "stat"
+    let some defn := fnAddrUnit "int g(void) { return 0; }\nint f(void) {\n  int (*p)(void) =\n    g;\n  return p();\n}" | throwError "defn"
+    let some statDef := fnAddrUnit "static int g(void) { return 0; }\nint h(void) { return g(); }" | throwError "statDef"
+    let some mixed := fnAddrUnit "int g(void) { return 0; }\nint k(void);\nint (*p)(void) =\n  g;\nint (*q)(void) =\n  k;" | throwError "mixed"
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr call), fnAddrAt (FnAddr.firstExternalAddr call)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr arg), fnAddrAt (FnAddr.firstExternalAddr arg)) (some ("g", 4), some ("g", 4))
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr decl), fnAddrAt (FnAddr.firstExternalAddr decl)) (some ("g", 2), some ("g", 2))
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr stat), fnAddrAt (FnAddr.firstExternalAddr stat)) (none, none)
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr defn), fnAddrAt (FnAddr.firstExternalAddr defn)) (none, some ("g", 4))
+    expectEq ((FnAddr.linkNoPieRefusal [decl]).isSome, (FnAddr.linkNoPieRefusal [decl, defn]).isSome,
+      (FnAddr.linkNoPieRefusal [decl, statDef]).isSome) (true, false, true)
+    expectEq ((FnAddr.picRefusal false defn).isSome, (FnAddr.picRefusal true defn).isSome, (FnAddr.picRefusal true stat).isSome) (false, true, false)
+    expectEq ((FnAddr.noPieRefusal true defn).isSome, (FnAddr.noPieRefusal true decl).isSome, (FnAddr.noPieRefusal false decl).isSome) (false, true, false)
+    expectEq ((FnAddr.sharedRefusal [defn]).isSome, (FnAddr.sharedRefusal [stat, statDef]).isSome) (true, false)
+    -- The first address of a declared-only function, after a defined one's.
+    expectEq (fnAddrAt (FnAddr.firstDeclaredAddr mixed), fnAddrAt (FnAddr.firstExternalAddr mixed)) (some ("k", 5), some ("g", 3))
+    -- A later unit's address is found too.
+    expectEq ((FnAddr.linkNoPieRefusal [statDef, decl]).isSome, (FnAddr.sharedRefusal [stat, defn]).isSome) (true, true)
+    -- Each refusal's code, function and line.
+    expectEq (fnAddrRefusalIs (FnAddr.picRefusal true defn) "fn-addr-pic" "g" 4,
+      fnAddrRefusalIs (FnAddr.noPieRefusal true decl) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.linkNoPieRefusal [statDef, decl]) "fn-addr-nopie" "g" 2,
+      fnAddrRefusalIs (FnAddr.sharedRefusal [stat, defn]) "fn-addr-pic" "g" 4) (true, true, true, true)
+  trivial

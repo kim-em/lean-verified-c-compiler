@@ -293,6 +293,97 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: the address of a function with external linkage in a PIC
+compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
+docs/design/CODE-MODELS.md §10; it is a conservative scan of the
+elaborated function bodies and the flattened static initialisers, not of
+the output: `(void)ext;` is refused though lowering emits no address of
+`ext`, and a static initialiser's condition that the frontend folds is in
+neither, so `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
+are admitted, with no reference to `ext` in the output, #862; so is
+`&ext ? impl : 0` since fn-ptr F3b-i: the slice admits `&ext` in the
+retained condition, and the scan sees only `impl`). Under `-fpic` or `-fPIC` (and so in a
+`-shared` link of C sources), a unit that forms the address of a
+function with external linkage, defined in it or only declared, is
+refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
+{inc};`. A `-shared` library binds its references to its exports
+locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
+address of the same function could compare unequal to it (C17 6.5.9p6).
+A direct call `inc(0)` and a `static` function's address are accepted,
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one, but for the non-PIE refusal below. `--emit-c-unit`
+and the reconstruction of `--check-image --c-unit` apply the same
+refusal. It is a driver
+refusal, not one of the compiler Theorem 1 covers, which accepts the
+unit under every code model. The fix needs the GOT slice (`pic`),
+which reaches exports through the GOT (and, for an address word in
+static data, a loader write the model checks), and with it a decision on symbol
+identity: under D1 (CODE-MODELS §10) a locally bound call and a
+preemptible GOT lookup could select different definitions, where the
+source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
+one function, and two pointers to it compare equal (6.5.9p6).
+
+**Refused: the address of a declared function in a non-PIE build**
+(fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
+resolves our PC-relative reference in a body to a PLT stub of the
+executable's, and a PLT stub is not the function's canonical address
+unless `ld` made it so: a shared library's own GOT can give it another,
+and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
+`grab()` storing its `inc`'s address). An address word in our data
+(`static F p = f;` alone), with no canonical PLT entry, the link can
+instead leave to the loader, which resolves it to the library's own
+address, where the model, whose block for the function is at the PLT
+entry, has none. Both are refused. So under `-fno-pie` (or a
+non-PIE host default), a unit that forms the address of a function with
+external linkage it only declares is refused, in a body or an address
+word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
+linked `-no-pie` is refused at a checked link, by the delivery link's
+check, and by `--check-image` of a dynamically linked `ET_EXEC` (a checked link: one outside the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs no check and so no guard, gets the driver's note that it is unchecked, and is refused under `-fvcc-require-image-check`), for the
+address of a function no kept lean-cc C unit of the link defines with
+external linkage (a definition in an object another compiler made does
+not count: the check reads the lean-cc units' sources). The address of a
+function a kept lean-cc unit of the link defines with external linkage,
+and a direct call, are accepted.
+Compiling as a PIE is no workaround for a shared library's function
+(`putchar`): a PIE takes that address through the GOT too, and `ld`
+refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has
+that relocation (a discarded `(void)putchar;` emits none, so `ld`
+accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
+still refuses a used declaration whose function the image does not
+hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
+advice names a function a unit of the executable defines.
+The compile cannot tell a declared function another unit defines from a
+shared library's, so a `-fno-pie` unit taking the address of a function
+another unit defines is refused too; compiled `-fPIE`, it links
+`-no-pie` and is checked. For an address taken in a body, the fix takes
+it through the GOT, as GCC does in a PIE or PIC compile (`movq
+inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes
+the absolute `movl $inc`, and the link makes the executable's PLT entry
+the canonical address, which fa-grab's gcc control relies on), which
+needs the GOT slice (`pic`) and the canonical-address identity. An
+address word in our data (`static F p = putchar;`) forms no address in
+an instruction, so GOT loads leave it, and its dynamic relocation, as
+they are: it also needs the loader's write to it modelled and checked.
+
+**Failing at the link or the image check: the address of a shared
+library's function in a PIE** (fn-ptr F3a; docs/design/CODE-MODELS.md
+§2). The compile cannot tell a shared library's function from one
+another unit of the executable defines, so it accepts `int (*p)(int) =
+putchar;` in a PIE compile. In a function body, the PC-relative
+reference cannot be linked into a PIE: `ld` refuses it ("relocation
+R_X86_64_PC32 against symbol ... can not be used when making a PIE
+object"), and lean-cc passes that error on. As an address word in our
+data (`static int (*p)(int) = putchar;`), what happens depends on what
+the link makes of the function. When the link gives it no address in
+the image, the model's link has no definition of it
+(`LinkError.undefinedRef`): the word alone. When the loader writes the
+word (a dynamic relocation, as when a direct call gave the function a
+PLT entry), the check refuses that. A body's reference needs the GOT
+slice (`pic`), which reaches such functions through the GOT; an address
+word in our data, `static F p = putchar;`, needs the loader to write an
+image word as well, a decision on initialiser relocations that
+CODE-MODELS §10 leaves separate (tests/run.sh, the `fa-dso` tests).
+
 **Refused by the link check: common definitions with a volatile part**
 (#979). `Driver.CLinkCheck.commonsOKB` (with `volPartB`) checks a
 sufficient condition for `C.Linked.WF.commons`: links it refuses, such
@@ -357,6 +448,16 @@ definition there it passes admission, emits no hidden reference, and
 this check does not apply. Workaround: give the definition the same hidden visibility
 (`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
 or drop the attribute from the declaration.
+
+**Known defect: a system-header definition named only by a retained
+typed initialiser** (#989). `Slice.prune` reaches definitions through
+the flattened initialisers, so it drops a system header's definition
+that only a typed initialiser names after the frontend folded its
+condition away: `static int *p = &fromheader ? &impl : 0;`, and since
+fn-ptr F3a `static F p = fromheader ? impl : 0;` with a header-defined
+function `fromheader`. The frontend's check after pruning then reports
+the unknown symbol, and the driver reports it as a bug of lean-cc: the
+unit is refused loudly, with no output.
 
 **Refused: a hidden reference only in an unused definition of a system
 header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The
@@ -593,12 +694,63 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Admitted since the frontend pin of #887: `(void *)0` against a
+function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
+p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)0)`; C17 7.19p3 leaves its spelling to the implementation) and `(F)(void *)0` are admitted:
+the pinned frontend converts the null pointer constant by
+`nullToPointer`, as C17 6.3.2.3p3 makes it (tests/intake/accept/funptr.c).
+Before that pin it gave a `pointerToPointer` between `void *` and the
+function pointer type, which the slice refused with its own message; since
+fn-ptr F3b-i such a conversion is refused as every conversion between a
+function pointer and `void *` is (`slice.conv`, J.5.7).
+
+**Still refused, with an explicit guard: a function pointer as a
+`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a it was
+refused with every other use of a function pointer type (`slice.type`);
+F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
+function pointer converted to `void *` or `const void *` as an operand
+(`Slice.checkMemcpyPtr`, `slice.conv`). C17 converts a
+function pointer to `void *` only by a cast of a null one (6.3.2.3p1,
+p4, p8, 6.5.4; the argument's implicit conversion violates 6.5.2.2p2 and
+6.5.16.1p1 whatever the value); any other is no C17 conversion (J.5.7
+lists it as a common extension, routed to gnu-ext), so it stays refused whatever the value, as every
+conversion between a function pointer and an object pointer is; its
+message suggests `&fp` when the operand reaches the slice check (under
+`-std=c17` the frontend rejects an implicit conversion,
+`[conv.incompatible-pointer]`, C17 6.5.2.2p2, 6.5.16.1p1, before it
+can) and its outermost conversion, implicit or explicit, is from the
+function pointer
+(`__builtin_memcpy(b, fp, 8)`, tests/intake/reject/fnptr-memcpy.c, `__builtin_memcpy((void *)fp, b, 8)`,
+`__builtin_memcpy(b, (const void *)fp, 8)`); when the function
+pointer's conversion is inside another, as `(void *)fp` as the source
+is, which the frontend converts again to `const void *`, the inner cast
+gets its own J.5.7 message, without the suggestion (a copy of a function pointer object's bytes through `unsigned char`
+storage is another matter, docs/C-SEMANTICS.md, *Pointers through
+bytes*: `c17-152` for a partly overwritten representation, `c17-157`
+for a whole copy's provenance). `Typed`
+refuses it too (the operand's conversion needs an object pointer), so
+the intake refuses it first. F3a also refused a function pointer as a
+variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
+`Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
+parameters and results.
+
+**Refused while fn-ptr F3b-ii is open: function types mentioning a
+structure or union** (fn-ptr F3b-i). A function-pointer type whose
+parameters or result hold a pointer to a structure or union, at any
+depth (`int (*)(struct S *)`), is `slice.type` (`Slice.Ty.fnSigOk`),
+also at every node using a member of that type (its structure is in the
+slice, as F3a has it). Not new: F3a refused them as well. F3b-ii admits them with the
+twin-structure refusal (decision-72 case 2, `slice.fnptr-twin`).
+
 **Refused for missing capabilities** (PR #978): a frozen AST document
 that does not declare every capability of the pinned encoding
-(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
-pin, is refused before the round trip and before anything is written
-(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
-the pinned frontend lifts it.
+(`sizeof-erased-vm`, `used-externals`), as one from a frontend before
+those guarantees, is refused before the round trip and before anything
+is written (`Driver/Main.lean`, `tests/driver/frozen-ast.sh`);
+regenerating it with the pinned frontend lifts it. The check bounds the
+encoding, not the producer: a document from another pin that declares
+the capabilities is accepted (docs/LVCC-COMPILE.md, *Frozen units*;
+#1134).
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`

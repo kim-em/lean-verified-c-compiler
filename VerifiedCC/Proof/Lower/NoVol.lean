@@ -23,8 +23,8 @@ objects the units allocate have declared types with no volatile bit
 declared type and size, or allocates a block with no declared type (the
 environment's). The
 register-save and overflow areas a variadic call allocates
-(`CallStep.internalVa`) are excluded by `noVolMem_step`'s non-variadic
-premise.
+(`CallStep.internalVa`) are such blocks, and installing the layout in
+them keeps every block's list (`noVolMem_vaInstall`, InvStep.lean).
 
 These are the operations' lemmas, as `ObjPos`'s (`objPos_*`, InvStep.lean
 and SimEnv.lean): `noVolMem_update`, `noVolMem_alloc`, the reveals,

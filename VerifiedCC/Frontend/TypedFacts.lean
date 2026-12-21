@@ -20,6 +20,17 @@ section
 open LeanCFrontend LeanCFrontend.Ast
 variable {p : Program}
 
+/-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
+theorem Typed.sigTyOk_slice {q : QualType} (h : Typed.sigTyOk q = true) :
+    (Slice.QualType.slice? q).isSome = true := h
+
+/-- `Typed.sigTyOk`, or a floating type. -/
+theorem Typed.sigTyOk_or_slice {q : QualType}
+    (h : (Typed.sigTyOk q || (Slice.QualType.flt? q).isSome) = true) :
+    ((Slice.QualType.slice? q).isSome || (Slice.QualType.flt? q).isSome) = true := by
+  simp only [Bool.or_eq_true] at h ⊢
+  exact h.imp_left Typed.sigTyOk_slice
+
 /-- The facts of a typed string step (`Typed.initStep`, `Slice.strArrOk`):
 the array it initialises, of `n` elements of an integer kind `k` of the
 slice, within the object, with no volatile part and not inside a
@@ -42,6 +53,12 @@ theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array Subobj
       obtain ⟨⟨⟨⟨hk, hv⟩, hva⟩, hc⟩, hn⟩ := ha
       exact ⟨off, sty, k, qs, a, n, hsub, hty, hk, hv, hva, hc, hn, hf⟩
     · cases ha
+
+/-- `Typed.check` is `checkAt` at `vla := false` and `vol := false`: the
+language the compiler accepts has no volatile lvalue (c-2a-iii-0; the
+flag's helpers are the strict ones there by `rfl`,
+`Slice.QualType.sliceAt?_false`). -/
+theorem Typed.check_eq_checkAt (p : Program) : Typed.check p = Typed.checkAt true p false false := rfl
 
 theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
@@ -100,6 +117,17 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
   · exact Typed.func_noVariadic h
   · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact (Slice.defType_variadic d body).symm.trans h.1.1.1.1.1.2.1.1.1
+
+/-- **A variadic definition `Typed.func` accepts has a prototype** (C17
+6.7.6.3: an identifier list has no ellipsis). The simulation of a call
+into a variadic definition reads it (`Proof.Lower.lc_of_c`,
+`Proof.Lower.call_reach`), not `func_noVariadicAt`, so it survives the
+acceptance of variadic definitions (varargs-defs 1a-ii), which must
+check it. Today it holds as no definition `Typed.func` accepts is
+variadic. -/
+theorem Typed.func_variadicProto {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+  rw [Typed.func_noVariadicAt h] at hv; cases hv
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
 asks the slice's qualifiers, `sliceQuals`). -/

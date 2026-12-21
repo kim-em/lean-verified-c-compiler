@@ -119,6 +119,15 @@ theorem node_convArray {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e f
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
 
+/-- A function designator decays to its address (fn-ptr F3a), as an
+array does. -/
+theorem node_convFun {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e fl)
+    (h : Typed.node' Y ty (.conv .functionDecay e cf fe rp) fl = true) :
+    Succ (rvalueNode X ty (.conv .functionDecay e cf fe rp) fl) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  rw [rvalueNode]
+  exact Succ.bind (ih h.1.1.1) fun _ _ => Succ.pure (valOk_fnPtr h.1.2 _)
+
 theorem node_convVoid {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .toVoid e cf fe rp) fl = true) : Succ (rvalueNode X ty (.conv .toVoid e cf fe rp) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
@@ -132,22 +141,29 @@ theorem node_convNull {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
   rw [rvalueNode]
   refine Succ.bind (ih h.1.1) fun r _ => ?_
   match r with
-  | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
-  | none => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptrFn h.2 _)
+  | none => exact Succ.pure (valOk_ptrFn h.2 _)
 
 theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe rp) fl = true) :
     Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOk ty) := by
-  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨he, hp, hty⟩ := h
-  obtain ⟨τ, hτ⟩ := ptr_of hp
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨he, h⟩ := h
   rw [rvalueNode]
-  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
-  rcases Bool.or_eq_true_iff.1 hty with hty | hty
-  · exact valOk_ptr hty _
-  · exact valOk_voidPtr hty _
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := ptr_of h.1
+    refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
+    rcases Bool.or_eq_true_iff.1 h.2 with hty | hty
+    · exact valOk_ptr hty _
+    · exact valOk_voidPtr hty _
+  · -- Between two pointers to functions (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨τ, hτ⟩ := fnPtr_of h.1
+    exact Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ =>
+      Succ.pure (valOk_fnPtr h.2 _)
 
 theorem node_convPtrInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl)
     (h : Typed.node' Y ty (.conv .pointerToInt e cf fe rp) fl = true) :
@@ -184,7 +200,11 @@ theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e}
     rcases h'.2 with ⟨ha, hb, -⟩ | hid
     · exact Or.inl ⟨ha, hb⟩
     · obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
-      exact Or.inr ⟨by simp [Typed.isPtr, Typed.tyOf, hτ], by simp [Typed.qIsPtr, hd, hτ], by simp [Typed.tyOf, hd]⟩
+      have hnf := identityPtrCast_notFn hid
+      have hτf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => hnf r ps (h ▸ hτ)
+      refine Or.inr ⟨?_, ?_, by simp [Typed.tyOf, hd]⟩
+      · cases τ <;> simp_all [Typed.isPtr, Typed.tyOf]
+      · cases τ <;> simp_all [Typed.qIsPtr]
   -- With the flag, neither type is floating: the integer conversion, or
   -- the identity pointer cast.
   obtain ⟨he, hint | ⟨hp, hpty, hty⟩⟩ := key
@@ -434,9 +454,14 @@ theorem node_toBool {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl)
 theorem node_cmpPtr {fe : Bool} {ty : QualType} {op a b} (iha : IH X Y a fl) (ihb : IH X Y b fl)
     (h : Typed.node' Y ty (.cmp op .pointer a b fe) fl = true) : Succ (rvalueNode X ty (.cmp op .pointer a b fe) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨ha, hb, hpa, hpb, hty⟩ := h
-  obtain ⟨τa, hτa⟩ := ptr_of hpa
-  obtain ⟨τb, hτb⟩ := ptr_of hpb
+  obtain ⟨ha, hb, hp, hty⟩ := h
+  obtain ⟨⟨τa, hτa⟩, ⟨τb, hτb⟩⟩ : (∃ τ, Slice.QualType.slice? a.ty = some (.ptr τ)) ∧
+      ∃ τ, Slice.QualType.slice? b.ty = some (.ptr τ) := by
+    rcases Bool.or_eq_true_iff.1 hp with hp | hp
+    · have hp := Bool.and_eq_true_iff.1 hp
+      exact ⟨ptr_of hp.1, ptr_of hp.2⟩
+    · have hp := Bool.and_eq_true_iff.1 hp
+      exact ⟨fnPtr_of (Bool.and_eq_true_iff.1 hp.1).2, fnPtr_of hp.2⟩
   rw [rvalueNode]
   refine Succ.bindVal (iha ha) hτa fun va hva => Succ.bind (succ_asTy hva) fun _ _ => ?_
   refine Succ.bindVal (ihb hb) hτb fun vb hvb => Succ.bind (succ_asTy hvb) fun _ _ => ?_
@@ -562,7 +587,12 @@ theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl)
     (h : Typed.node' Y ty (.addrOf e) fl = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
-  exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOk_ptr h.2 _)
+  refine Succ.bind (ih h.1) fun _ _ => Succ.pure ?_
+  rcases Bool.or_eq_true_iff.1 h.2 with h | h
+  · exact valOk_ptr h _
+  · -- Of a function designator (fn-ptr F3b-i).
+    simp only [Bool.and_eq_true] at h
+    exact valOk_fnPtr h.1.2 _
 
 /-- A composite type has no slice type. -/
 theorem slice_comp {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.QualType.slice? q = none := by
@@ -750,6 +780,19 @@ theorem callee_inv {e : Ast.Expr} (h : Typed.callee Y e = true) :
   · exact ⟨_, _, _, _, _, _, _, _, _, _, rfl, h⟩
   · cases h
 
+/-- A typed expression that is a named function's decay names a symbol
+with a linkage in the unit (`C.declLinkage`); that its declaration is a
+function's the frontend-typed path establishes separately. -/
+theorem expr_direct_link {f t c l cf fe rp t' c' l'}
+    (h : Typed.expr Y (.mk (.conv .functionDecay (.mk (.var (.global f)) t c l) cf fe rp) t' c' l') fl = true) :
+    (C.declLinkage Y.P f).isSome = true := by
+  cases fl
+  · simp only [Typed.expr, Typed.node', Typed.lvalue, Bool.and_eq_true] at h; exact h.1.1.1
+  · simp only [Typed.expr] at h
+    split at h
+    · simp +decide [Typed.nodeF, Slice.fltConvOk] at h
+    · simp only [Typed.node', Typed.lvalue, Bool.and_eq_true] at h; exact h.1.1.1
+
 theorem lvalue_var_local (hc : Compat X Y) {x t c l} (h : Typed.lvalue Y (.mk (.var (.local x)) t c l) fl = true) :
     Succ (lvalue X (.mk (.var (.local x)) t c l) fl) (fun _ => True) := by
   simp only [Typed.lvalue] at h
@@ -772,7 +815,7 @@ theorem lvalue_str (hc : Compat X Y) {s t c l} (h : Typed.lvalue Y (.mk (.string
 theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e fl) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) fl = true) :
     Succ (lvalue X (.mk (.deref e sb) t c l) fl) (fun _ => True) := by
   simp only [Typed.lvalue, Bool.and_eq_true] at h
-  obtain ⟨τ, hτ⟩ := ptr_of h.2
+  obtain ⟨τ, hτ⟩ := ptrOrFn_of h.2
   rw [lvalue, lvalueNode]
   exact Succ.bindVal (ih h.1) hτ fun v hv => Succ.mono (succ_asTy hv) fun _ _ => trivial
 

@@ -93,7 +93,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
       rw [if_pos (by simp [hdecl, hm])] at this
       exact this
-    · unfold defsOf at hd
+    · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
       have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g true).rejections)
@@ -194,6 +194,11 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
     | none =>
       rw [hco] at hobj
       simp only at hobj
+      cases hfp : Slice.CType.fnTyOut g.type.ty
+      rotate_left
+      · rw [hfp] at hobj; simp [reject_ne] at hobj
+      rw [hfp] at hobj
+      simp only [Bool.false_eq_true, ↓reduceIte] at hobj
       split at hobj
       · rename_i hf
         obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hf
@@ -215,6 +220,40 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-! ### Declarations the unit uses -/
 
+/-- A checked parameter or result type is one of `Typed.sigTyOk`. -/
+theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by
+  unfold checkTy at h
+  split at h
+  · rename_i t ht; simp [Typed.sigTyOk, ht]
+  · split at h <;> simp [reject_ne] at h
+
+/-- A checked parameter or result type of the floats slice is one of
+`Typed.sigTyOk` or a floating type. -/
+theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy loc w q true).rejections.isEmpty = true) :
+    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkTy at h
+  split at h
+  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, ht])
+  · split at h
+    · simp [reject_ne] at h
+    · simp only at h
+      split at h
+      · exact .inr ‹_›
+      · simp [reject_ne] at h
+
+/-- A parameter type of a function without a prototype, checked
+(`checkSigTy`, which refuses one holding a pointer to a function before
+`checkTy`'s check), is one of `Typed.sigTyOk` or a floating type. -/
+theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
+    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkSigTy at h
+  split at h
+  · simp [reject_ne] at h
+  · exact checkTy_sigF h
+
 /-- A checked function type has a signature of the slice. -/
 theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true := by
@@ -225,24 +264,11 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
   constructor
   · rw [← List.foldl_toArray] at hps
     intro q hq
-    have := (foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
-    unfold checkTy at this
-    split at this
-    · rename_i t ht; simp [ht]
-    · simp only at this
-      split at this
-      · rename_i hf; simp [hf]
-      · simp [reject_ne] at this
+    exact checkTy_sigF ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
   · split at hr
     · rename_i hv; exact Or.inr hv
-    · unfold checkTy at hr
-      split at hr
-      · rename_i t ht; simp [ht]
-      · simp only at hr
-        split at hr
-        · rename_i hf; simp [hf]
-        · simp [reject_ne] at hr
+    · exact Or.inl (checkTy_sigF hr)
 
 /-- **Every function the unit uses and does not define has a signature of
 the slice** (`Typed.usedDeclsOk`). -/
