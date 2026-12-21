@@ -43,6 +43,9 @@ def NoAccCode : Code → Prop
   | [] => True
   | d :: ds => NoAccDir d ∧ NoAccCode ds
 
+theorem NoAccCode.cons {d : Directive} {ds : Code} (hd : NoAccDir d) (hds : NoAccCode ds) : NoAccCode (d :: ds) :=
+  ⟨hd, hds⟩
+
 theorem NoAccCode.append : ∀ {a b : Code}, NoAccCode a → NoAccCode b → NoAccCode (a ++ b)
   | [], _, _, hb => hb
   | _ :: _, _, ⟨hd, ha⟩, hb => ⟨hd, NoAccCode.append ha hb⟩

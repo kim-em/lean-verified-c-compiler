@@ -866,6 +866,18 @@ theorem AddrVal.unique {c : SCtx} {I : Image} {s : MachineData} {a : Mx.Addr} {A
       rw [HomeVal.unique e1 e2]
   rw [hb, hi]
 
+/-- `OpMemAv` survives a register change the operand's homes do not see. -/
+theorem OpMemAv.keep {c : SCtx} {s d : MachineData} {w : Bits} {o : Mx.Opnd} {x : BitVec 64} {rs : List Reg64}
+    (h : OpMemAv c I Av s w o) (hx : OpVal c I s w o x) (he : RegEffect s d rs) (ho : OpOut c o rs) :
+    OpMemAv c I Av d w o := by
+  cases o with
+  | mem a =>
+    intro A hA
+    obtain ⟨A0, -, hA0, -⟩ := hx
+    rw [AddrVal.unique hA (hA0.keep he ho)]
+    exact h A0 hA0
+  | _ => trivial
+
 theorem addrAv_of {c : SCtx} {s : MachineData} {a : Mx.Addr}
     (h : ∀ v ∈ a.vregs, HomeAv c.toFCtx Av s v) : AddrAv c Av s a := by
   refine ⟨?_, ?_⟩
