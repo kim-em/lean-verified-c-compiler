@@ -57,6 +57,16 @@ macro "desig_close" : tactic => `(tactic| first
   | (exact absurd this not_rootAt_ptr)
   | (simp_all [RootAt]; done))
 
+theorem rootAt_val_fp {L : C.Linked} {a : C.Act} {lv b v fp fp'} (h : RootAt L a lv b (.val v fp)) :
+    RootAt L a lv b (.val v fp') := by
+  rcases v with _ | _ | ⟨⟨b', o⟩ | _ | _⟩ | _ | _ | _ | _ | _ | _ | _ <;> simp_all [RootAt]
+
+theorem isPtrTy_ty {t : QualType} (h : isPtrTy t = true) : ∃ q, t.ty = .pointer q := by
+  rcases t with ⟨t, _, _⟩
+  cases t
+  case pointer q => exact ⟨q, rfl⟩
+  all_goals simp [isPtrTy] at h
+
 theorem ptrAdd_blk {m : C.Mem} {b o k q} (h : m.PtrAdd (.blk b o) k q) : ∃ o', q = .blk b o' := by
   cases h; exact ⟨_, rfl⟩
 
@@ -86,6 +96,52 @@ theorem desig_red {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} (h 
         exact absurd this not_rootAt_loc
       · cases hr
     · cases hr
+  case conv k e cst fe ty v fp m m' v' rp hc =>
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    have hk := hd.kid (i := 0) rfl rfl rfl
+    cases lv
+    · cases k
+      case arrayDecay =>
+        have := hk true b ⟨r, by simpa [rootP] using hr, hv⟩
+        cases hc <;> first | (simp_all [RootAt]; done) | exact absurd this not_rootAt_ptr
+      all_goals
+        simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
+        split at hr
+        · rename_i hpt
+          have hv0 := hk false b ⟨r, by simpa using hr, hv⟩
+          simp only [Bool.and_eq_true] at hpt
+          obtain ⟨q, hq⟩ := isPtrTy_ty hpt.1
+          cases hc <;> first
+            | exact hv0
+            | exact absurd hpt.2 (by decide)
+            | (simp_all; done)
+            | (simp_all [RootAt]; done)
+        · cases hr
+    · cases k <;> simp [rootL] at hr
+  case commaL a' b' ty k fp m _ =>
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    cases lv
+    · simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
+      exact ⟨⟨c, l, r, by simpa [rootP] using hr, hv⟩, r, by simpa using hr, hv⟩
+    · simp [rootL] at hr
+  case vlaBoundL x size rest ty n fp m b₀ lv₀ kb c₀ al m' _ _ _ _ _ _ _ =>
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    cases lv
+    · simp only [rootP, Bool.false_eq_true, ↓reduceIte] at hr
+      exact ⟨⟨c, l, r, by simpa [rootP] using hr, hv⟩, r, by simpa using hr, hv⟩
+    · simp [rootL] at hr
+  case valR | vlaBoundR => exact ⟨trivial, fun lv b hb => rootAt_val_fp hb.2⟩
+  case logR n ty fp v fp' m t hn _ =>
+    refine ⟨trivial, fun lv b hb => ?_⟩
+    obtain ⟨⟨c, l, r, hr, hv⟩, -⟩ := hb
+    rcases hn with ⟨a', b', rfl⟩ | ⟨a', b', rfl⟩ <;> cases lv <;> simp [rootL, rootP] at hr
+  case logAndL | logOrL =>
+    refine ⟨by split <;> trivial, fun lv b hb => ?_⟩
+    obtain ⟨c, l, r, hr, hv⟩ := hb
+    cases lv <;> simp [rootL, rootP] at hr
   case unfold hk => exact ⟨desig_srcs (.inl hk), fun lv b hb => ⟨_, _, hb⟩⟩
   case vmUnfold hk => exact ⟨desig_srcs (.inr hk), fun lv b hb => ⟨_, _, hb⟩⟩
   case addrOf e ty p fp m =>
