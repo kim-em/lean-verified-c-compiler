@@ -612,8 +612,9 @@ bound: `[off, off + size c) ⊆ bound s`, where `bound s` is `s.bound`'s
 range, or the block's when it is `none`. Today's check, that the structure fits within the block, stays as a
 separate premise. Section 4 lists the new undefined behaviour. The
 result is `.blk b (off + mo) s'`:
-- if `s.des = some d` designates an empty flexible-like array (section
-  2.2): `s' = ⟨none, s.des⟩`, the sticky case;
+- if `s.des = some d` is sticky, an elements-mode designation of an
+  empty flexible-like array (section 2.2; the object-mode `&s.data` is
+  not, and takes the cases below): `s' = ⟨none, s.des⟩`, the sticky case;
 - otherwise, if `s.des = some d` and `Des.resolve d off (struct c) = some R`:
   `des' = {d with path := R.path ++ [.member c' i'], elems := false,
   chr := false, part := false}`, where `c', i'` translate `c, i` into `d.unit`. The
@@ -738,8 +739,9 @@ separately. Both routes are in S2b's obligations and corpus list.
 **Array decay** (`Red.arrayDecay`). For the lvalue `.loc p` of array type
 `T[n]` (or `T[]`, or variably modified), `p` is first normalised
 (`Mem.norm`). Then, for `.blk b off s`, the first of these cases that applies gives the result:
-- (a′) `s.des = some d` designates an empty flexible-like array (section
-  2.2): the result is `⟨none, s.des⟩`, the sticky case, and the request
+- (a′) `s.des = some d` is sticky, an elements-mode designation of an
+  empty flexible-like array (section 2.2; the object-mode value of
+  `&s.data` takes case (a)): the result is `⟨none, s.des⟩`, the sticky case, and the request
   is case (c)'s;
 - (a) `s.des = some d` and `Des.resolve d off (T[n])` (or `T[]`) gives
   the array object `R`: `des' = {d with path := R.path, elems := true,
@@ -814,13 +816,19 @@ that the block-only rule reads it: `&q->x` bounded by `[0, 4)`,
 In every case the decay keeps today's `Mem.Resolve` call for the
 location: a null, `.addr` or dead pointer, a function block, and a
 misaligned one (an `int (*)[2]` from a misaligned `void *`) stay
-undefined, through the decay's `RedUB` rule. Only the byte count it asks
-changes, and it is stated here once:
+undefined, through the decay's `RedUB` rule. That location probe is
+checked against the block only, as today, never against the pointer's
+bound: the bound enters a decay only through case (b)'s structural fit.
+So the `int [][2]` view over a 4-byte bound of an 8-byte block passes
+the probe in both merge orders with #885 (8 bytes before, 0 after) and
+gets the empty bound in both. Only the byte count the probe asks
+changes, and it is stated here once (the final rule, from S2c; section
+10.2 gives the stages before it):
 
 | Case | Bytes asked |
 |---|---|
 | (a) | 0 |
-| (b) | `total`: `decayExtent`'s request, unchanged and classified as today by `runtimeArray`: the fixed size of a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` is fixed, its element being a pointer); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, 0 only for `decayExtent`'s syntactic case, a member designator (`p->rows`), and otherwise, before #885, `arrayExtent`'s request, one row (`*p` for `int (*p)[][2]` asks 8 bytes), and after #885 its rule. So case (b) asks exactly what main asks at that point, in either merge order. The dimension vector is used only to resolve (case (a)), never for the byte count. S2b pins both shapes, and the direct-member and indirect designators separately |
+| (b) | `total`: `decayExtent`'s request, unchanged and classified as today by `runtimeArray`: the fixed size of a type with no run-time dimension (the decay of `a` in `int (*a[2])[n]` is fixed, its element being a pointer); the run-time size of a variably modified array from the saved bounds; for an incomplete array of run-time rows (`*p` for `int (*p)[][n]`) one row's run-time size; for an incomplete array of fixed rows, 0 only for `decayExtent`'s syntactic case, a member designator (`p->rows`), and otherwise, before #885, `arrayExtent`'s request, one row (`*p` for `int (*p)[][2]` asks 8 bytes), and after #885 its rule. So case (b) asks exactly what main asks at that point, in either merge order. The dimension vector is used to resolve (case (a)) and for case (b)'s structural extent, never for the probe's byte count, which comes from `decayExtent`. S2b pins both shapes, and the direct-member and indirect designators separately |
 | (c) | #885's, discriminated by `runtimeArray` as in (b): for a run-time array, `decayExtent`'s run-time size (for an incomplete array of run-time rows, `int [][n]`, one row's run-time size); 0 for any other type, a variably modified one with a fixed extent included (an array of two pointers to `int[n]`, 6.7.6p3). S2b pins case (c) as well as case (b) for that array-of-pointers shape |
 | an unresolved ambiguous base | 0, fixed or variably modified, judged by `ZeroPick` (below; ruling R4.A) |
 | an element type of size 0 (GNU `int a[2][0]`) | today's `decayExtent` request, unchanged, except that an unresolved ambiguous base takes the row above (0 bytes) first; the request is validated against the block only, not against the pointer's bound (a designated array of zero-size elements can have an empty bound, while a run-time array's probe asks at least one byte), and the result is `PtrSub.whole`, or the sticky designation kept with
@@ -1181,27 +1189,48 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   `memcpy` of a `struct H *` into a `struct S *` object, or a union of
   the two pointer types, where `struct S` begins with `struct H h`
   (6.2.5p28, 6.2.6.1p4, 6.7.2.1p15, 7.24.2.1p2, 6.5.2.3p3). So a typed
-  load of an object pointer `T *` that reassembles a whole pointer with
-  `PtrSub` `s` returns `PtrSub.reload u T s`, with `u` the acting unit:
+  decode of an object pointer `T *` that reassembles a whole pointer `p`
+  returns `PtrSub.reload ctx T p`, over the decoded `Ptr` (its location
+  and `PtrSub` `s`; for `.amb`, the upper interpretation's) with the
+  context `ctx` of section 3 (the acting unit's tables, `stepMap`, and
+  `T`'s evaluated dimension vector):
   - `s` unchanged when `s.des = none`, or when the designated view
-    already has the type: `B`, the object `d` designates (or, in
-    elements mode, its element type; for a part pointer, the part
-    type), is compatible with `T`, qualifiers aside. A same-type reload,
-    a same-type `memcpy` of all the fragments included, keeps the
-    bound, and a stored part pointer keeps `part` (N12);
+    already has the type, tested first: `B`, the object `d` designates
+    at the pointer's offset (in elements mode, the element there; for a
+    part pointer, the part), is compatible with `T`, qualifiers aside;
+    or the offset is the one-past position of `d`'s object or array and
+    `T` is compatible with its type or element type (the one-past case
+    of `Des.resolve`'s conversion exception, section 3). A same-type
+    reload, of a one-past pointer too, keeps the bound: `&s.c + 1` for
+    `struct S { unsigned char c, next; } s` stored in an `unsigned char
+    *` and reloaded still cannot read `next` (N2), and `p - 1` stays
+    defined. A stored part pointer keeps `part` (N12);
   - otherwise `PtrSub.conv` to `T *` by its cases 1, 3 and 4 (section
     3.5), the source pointee type being unknown: a character or `void`
     `T` widens, an ancestor of `B` (the enclosing `struct S`) rebases
     with the ancestor's bound, and anything else widens with the
     designation kept.
 
+  It runs at every typed decode of a pointer value from memory, before
+  the value is used: an ordinary and a volatile load (`Red.load`,
+  `VolStep`); the old value of a pointer read-modify-write, ordinary,
+  volatile and VLA (`Red.ptrCompound`, `VolRMW`), before the arithmetic,
+  so `(p += 0)->y` agrees with `p = p + 0` (6.5.16.2p3); an aggregate
+  rvalue's member decode (`memberVal`); an atomic value read
+  (`AtomicStep`); and an asm operand read (`AsmArgs`). `Red.vaArgReg`
+  and `Red.vaArgOvf` keep their own rule above, and the qualifier checks
+  are unchanged. In the IR, `load` and `vload` of a pointer, and the
+  atomic and asm reads, carry the C pointee type and its dimension
+  operands in an S2a payload (the IR's pointer type has no pointee), and
+  apply the same function.
+
   So `p->y` after `__builtin_memcpy(&p, &h, sizeof p)` for `struct H *h
   = &s.h` is bounded by `s` and defined, as is `struct S out = *p`.
-  `Red.vaArgReg` and `Red.vaArgOvf` keep their own rule above, and the
-  IR's load applies the same function with the load's type, which the
-  instruction already has. S2a pins, in C and the IR, the `memcpy` and
-  the union routes to the enclosing structure, and a same-type `memcpy`
-  that keeps the member's bound.
+  S2a pins, in C and the IR, the `memcpy` and the union routes to the
+  enclosing structure (the union's two loads read equal bytes at one
+  address and must give different metadata), the compound-assignment
+  route, the one-past character reload, and a same-type `memcpy` that
+  keeps the member's bound.
 - A byte-wise copy through character reads exposes the fragments and
   reads integers (`Decode.int`, `ExposeFrags`). Reloading them as a
   pointer goes through `IntToPtr` (`Decode.ptrInts`), so the result has
@@ -1436,7 +1465,7 @@ Q-K)*; their precision is #1094's.
 
 | # | Case | Example (isolating) | C17 | Anchors updated (part) | PR |
 |---|---|---|---|---|---|
-| N1 | forming a pointer past a member array, a row, or a non-array object, beyond one past | `s.a + 3` for `struct { int a[2]; int b; } s`, so that `a` is not trailing; `a[0] + 4` for `int a[2][3]`; `&s.a + 2` for `struct { int a, b, c; } s`; the lower edge, `&s.x - 1` for `struct { int w, x; } s`, with the defined control `(s.a + 2) - 1` for the first example's `s`; each evaluated and discarded (a static initialiser's address constant, 6.6p9, keeps `PtrSub.whole` and is not in this row: R5, #1041) | 6.5.6p7, p8, J.2 | c17-14 (formation), c17-17 (row index), c17-98, c17-104 (rows) | S2b |
+| N1 | forming a pointer past a member array, a row, or a non-array object, beyond one past | `s.a + 3` for `struct { int a[2]; int b; } s`, so that `a` is not trailing; `a[0] + 4` for `int a[2][3]`; `&s.a + 2` for `struct { int a, b, c; } s`; the lower edge, `&s.x - 1` for `struct { int w, x; } s`, with the defined control `(s.a + 2) - 1` for the first example's `s`; each evaluated and discarded (a static initialiser's address constant, 6.6p9, keeps `PtrSub.whole` and is not in this row: R5, #1041) | 6.5.6p7, p8, J.2; for a GNU zero-length `int a[0]` that the profile does not treat as flexible (outside C17 by 6.7.6.2p1), `a + 1` is refused by the model's empty range for that extension, read with 6.5.6p8 | c17-14 (formation), c17-17 (row index), c17-98, c17-104 (rows) | S2b |
 | N2 | an access at one past, or beyond, a member array, a row or a non-array member, the pointer's formation being defined | `*(s.a + 2)` for `int a[2]` followed by `int b`; `*(a[0] + 3)`; `(&s.x)[1]` for `struct { int x; int y; } s` with `y` initialised, where the block-only rule reads `y` and `&s.x + 1` stays formable | 6.5.6p8 (no `*` of one past), J.2 | c17-14, c17-17, c17-98, c17-104 | S2b |
 | N3 | member selection, including a bit-field designator (`BFAt`'s composite resolution), through a pointer one past its array, or with the structure overrunning its bound; and, separately, a complex part formed through a one-past pointer to a complex element (`Red.complexPartLoc`'s probe) | `(&arr[3])->m` and `(&arr[3])->f` for `struct S arr[3]` as a member followed by a member at least `sizeof(struct S)` long, so that main's composite probe succeeds for both the ordinary and the bit-field designator (asserted); `&__real__ *(z + 2)` for a member `double _Complex z[2]` followed by a full `double _Complex` | 6.5.2.3p3, p4, 6.5.6p8 for member and bit-field selection one past; for the overrun arm, 6.3.2.1p1 (an lvalue that does not designate an object) with 6.5.3.2p4 and 6.5.2.3p3, p4 for `->`; for the complex part, GNU's `__real__`/`__imag__` extension read with 6.5.6p8 | no anchor today: S2b first adds the case to c17-14's body and summary row (member selection past a member array's bound), then retires it | S2b |
 | N4 | decay of an array designator one past its bounded array, or overrunning its bound | `*(&s.a2[2])`, that is `s.a2[2]` decayed, for a member `int a2[2][3]` followed by enough members that the block has the bytes | 6.5.6p8, 6.5.3.2p4, 6.3.2.1p3 | c17-104 (decay), c17-160 for bounded pointers in N4 (if #885 has landed) | S2b |
@@ -1473,7 +1502,7 @@ restores the old premise, and the anchor updates, body and summary row
 | D2 | the syntactic forms `lvRepr` flags conservatively: `*(k ? &g.c : q)` when both arms designate `g.c`, `*(&g.c + (1 - 1))`, and the conversion back to an enclosing union `((union u *)&g.i)->c`; fixed in an execution only where both touches carry declared paths, so the selected arm must carry one (a foreign `q` to `g.c` keeps today's classification) | 6.5.15p4, 6.5.6p8, 6.7.2.1p16 | *The classification is syntactic and conservative*, `Slice.checkBackCast` | S3 |
 | D3 | distinct members of a union with the same size and offset, both with declared designations; and an aggregate access of one alternative against an access of a member of another, of any sizes (a read of a larger `u.a` and a write to `u.b.f`, which today match through the aggregate's bit touches) | 6.2.5p20, 6.5p2 | *Union members of the same size at the same offset*: the syntactic routes are refused by `slice.union-unseq`; other routes reach today's conflict and are fixed by S3 only with declared paths on both touches; S3 adds the aggregate-against-member route of other sizes to that entry's body and summary row | S3 |
 | D5 | a representation byte of one union member, unsequenced with an access of another member, both declared and their paths diverging at the union's member step: `(u.a = 1) + *(unsigned char *)&u.b` for `union { unsigned a, b; } u` | 6.2.5p20, 6.5p2, 6.3.2.3p7, under D3's reading that distinct members are distinct objects. Whether a representation byte of `u.b` is the same scalar object as `u.a` is open, so S3 names the case as a more-defined entry in any case, which is safe under either reading *(ruling R3.2)* | `lvRepr` makes the byte a representation access, which conflicts | S3 |
-| D4 | the decay of an empty flexible array member through a pointer: by case (a) when designated, by case (c) when the pointer came from the environment (`SemTestsMultidim.flex_row_decay_stuck`, at the end of an `unknown` block), also through `void *`, for a fixed row type. A variably modified row type through a block pointer (a foreign `s.rows` read as `int (*p)[n]`, delivered as `.blk` at the end, or an ambiguity already normalised to the lower block) still asks the run-time row size by case (c), so that part of c17-153 stays open and named, and S2b pins both block-pointer routes | 6.7.2.1p18 | c17-153 (#783), narrowed; #300 | S2b |
+| D4 | the decay of an empty flexible array member through a pointer: by case (a) when designated, by case (a′) with case (c)'s probe for its designated first fixed row (`*r` for `int (*r)[2] = p->rows`; a run-time row keeps case (c)'s run-time size), by case (c) when the pointer came from the environment (`SemTestsMultidim.flex_row_decay_stuck`, at the end of an `unknown` block), also through `void *`, for a fixed row type. A variably modified row type through a block pointer (a foreign `s.rows` read as `int (*p)[n]`, delivered as `.blk` at the end, or an ambiguity already normalised to the lower block) still asks the run-time row size by case (c), so that part of c17-153 stays open and named, and S2b pins both block-pointer routes | 6.7.2.1p18 | c17-153 (#783), narrowed; #300 | S2b |
 
 ### 4.3 What stays as it is
 
@@ -1526,9 +1555,10 @@ restores the old premise, and the anchor updates, body and summary row
     and, where the block has the whole element, forming a pointer one
     past it, stay defined, as today, where
     6.7.2.1p18 makes them undefined. The precise treatment is #1061's;
-  - `c17-1037-3`, a new entry, in S2a: a pointer passed by an
-    unprototyped call to a K&R parameter of character or `void` pointer
-    type is widened at entry, also when its type is exactly the
+  - `c17-1037-3`, a new entry, in S2a: a pointer passed to a K&R
+    (old-style) definition's parameter of character or `void` pointer
+    type, by an unprototyped call or through a compatible prototype, is
+    widened at entry, also when its type is exactly the
     parameter's. For `struct { char c[2]; char d[2]; } s`, `int f();`
     and a K&R `int f(p) char *p; { return p[2]; }`, `f(s.c)` reads
     `s.d[0]`, judged by the block, where 6.5.6p8 makes `p[2]`
@@ -1948,7 +1978,7 @@ refusal it adds over 3c and 3d is in N7 or N8.
 |---|---|---|
 | a store (assignment, `++`, `--`, compound assignment, bit-field store) whose written bits lie in a declared scalar whose inherited qualifiers include `const` | `*(int *)&u.x = 1` for `union { const int x; int y; } u` | 6.7.3p6, first sentence: modifying an object defined with a const-qualified type through a non-const lvalue; a member of a `const` object is part of that object (6.5.2.3p3 gives the member the qualification) |
 | a character store into a byte of such a scalar | `*(unsigned char *)&u.x = 0` | 6.7.3p6, first sentence (the `unsigned char` lvalue is not const-qualified; 6.5p7 permits the access type, not the modification) |
-| a character store to a byte under a declared designated aggregate, judged per written bit: refused when some written bit has a leaf under the aggregate and every leaf under the aggregate holding it is `const` | `*(unsigned char *)&s.in = 0` for a member `const struct { int a, b; } in` | 6.7.3p6, first sentence: every object the byte belongs to within the designated aggregate is defined const, so the write modifies one |
+| a character store to a byte under a declared designated aggregate, judged per written bit: refused when some written bit has a leaf under the aggregate and every leaf under the aggregate holding it is `const` | `*(unsigned char *)&s.in = 0` for a member `const struct { int a, b; } in`; and a byte holding both a writable `unsigned a:1` and a `const unsigned b:1` of one structure, in a union with a writable scalar, written through a saved character pointer to the structure (refused because of `b`; a write to `a` is the defined control) | 6.7.3p6, first sentence: the written bit belongs to a const object within the designated aggregate, so the write modifies it |
 | a typed aggregate load or store through a non-volatile lvalue of a declared designated aggregate whose inherited qualifiers include `volatile` | `out = *(struct S *)&u.v` for a member `volatile struct S v` | 6.7.3p6, second sentence; the same decision as 3d's designated case, now also through a stored or converted pointer |
 | a typed aggregate store to a declared designated aggregate whose inherited qualifiers include `const` | `*(struct S *)&u.c = src` for `union { const struct S c; struct S w; } u` | 6.7.3p6, first sentence; the cast lvalue is modifiable (6.3.2.1p1, 6.5.16p2), the object is not |
 | a load, a store or a character access through a non-volatile lvalue of the program to a byte of a declared scalar whose inherited qualifiers include `volatile` | `int *p = (int *)&u.v; *p` | 6.7.3p6, second sentence: referring to an object defined with a volatile-qualified type through a non-volatile lvalue |
@@ -2131,9 +2161,13 @@ What the IR needs (section 7 gives the proofs):
        reads the snapshot the allocation recorded, not the current
        operand.
 
-     S2a pins the incomplete extern root at C, IR and flat level: an
-     array declared `extern int a[];` in the accessing unit and completed
-     in another unit.
+     S2a pins the incomplete extern root at C level: an array declared
+     `extern int a[];` in the accessing unit and completed in another
+     unit (6.2.7p3, 6.7.6.2p6). The lowering needs `objSize` for each
+     used global and refuses the incomplete declaration today, so the IR
+     and flat parts use constructed linked inputs, and a separate test
+     keeps the existing lowering refusal; lowering the route is not part
+     of this design.
 
    `Func.tables` (3b) supplies the tables, and the program supplies the
    unit correspondence of section 3.2 and each unit's `flexArrays`.
@@ -2171,7 +2205,8 @@ and 3),
   `PtrSub`, and equal memory updates (the commit at a decay and at a
   member selection, so `ambChoice` agrees);
 - when one of C's premises fails, C's `RedUB` rule applies at that point
-  and the IR's step is `Undef` there: the instruction has no
+  and the IR's step is `Undef` there, except on a known asymmetry listed
+  below (the erased decay probe), where the IR may proceed: the instruction has no
   successful `InstrStep`, and the enclosing `Lc.Step.instrUB` or
   `Cfg.Step.opUB` supplies the `wrong` transition that the flat bridge
   needs (C `wrong` too), so the
@@ -2480,8 +2515,8 @@ integer-byte round trip giving `PtrSub.whole`.
   it, and #885 then has nothing left for non-run-time arrays on a
   normalised `.blk` pointer. The unresolved ambiguous base is S2c's in
   either order: until S2c, it asks what main asks at that point (#885's
-  0 if #885 has landed, today's positive request otherwise) and commits
-  as main does. So between S2b and S2c, while #885 has not landed, an
+  0 if #885 has landed, today's positive request otherwise) and, as
+  main's `Red.arrayDecay` does, records no commit. So between S2b and S2c, while #885 has not landed, an
   unresolved fixed-row pointer whose upper block is shorter than the row
   still fails as today, under c17-104 and c17-108; once #885 has landed,
   it asks 0 bytes and that shortage alone does not make it fail. S2c then asks 0 and commits by `ZeroPick`
