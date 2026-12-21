@@ -1213,14 +1213,24 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- `C.Linked.WF` cannot see (enumerated types in structures).
           if let some e := CLinkCheck.problem (us.map (·.prog)) then
             die s!"lean-cc: {out}: the C units do not link: {e}"
+          -- A link with our commons (`ourCommonNames`): the evidence the
+          -- common-aware check reads (`CheckImage.commonInputs`), from
+          -- this link's private map, its inputs read against the current
+          -- directory, where the link ran (docs/design/COMMON-EVIDENCE.md,
+          -- section 2), and each unit's replayed object, printed as it
+          -- was compiled and assembled by the driver's assembler.
+          let commons ← if (VerifiedCC.Target.ImageCommons.ourCommonNames cus).isEmpty then pure none
+            else do
+              let units := us.map fun u => (CUnit.unitOfObj u.path u.obj, CheckImage.ReplaySrc.record u.record u.obj)
+              pure (some (← CheckImage.commonInputs units (← IO.FS.readBinFile path) (some mapText) none mkTempDir))
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
-          timed ref "check-image" (CheckImage.postLink path
+          let accepted ← timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
             (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
             (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag)))
             (envRet := if o.shared then some CheckImage.sharedEnvRet else none)
-            (start := if o.shared then none else some CheckImage.defaultStart) (display := out))
+            (start := if o.shared then none else some CheckImage.defaultStart) (display := out) (commons := commons))
           -- A shared object: each file with records is its units alone
           -- but for read-only call frame information, and the
           -- initialisers and finalisers are the CRT's
@@ -1235,9 +1245,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               die (String.intercalate "\n" (s!"lean-cc: {out}: the shared object is not one lean-cc checks:" :: ps.map fun p => s!"  {p}"))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
+          -- With our commons, on the image and model the check accepted
+          -- (`Link.link`, which `checkStartCall` models with, has no common;
+          -- docs/design/COMMON-EVIDENCE.md, section 5.7).
           if free then
-            CheckImage.checkStartCall path (us.map fun u => CUnit.unitOfObj u.path u.obj)
-              (CUnit.foreignOf (us.map (·.prog))) out)
+            match accepted with
+            | some (f, L) =>
+              if let some e := CheckImage.startCallProblemOf f L (CheckImage.envRetOf (.ok f) none (some CheckImage.defaultStart)) then
+                die s!"lean-cc: {out}: {e}"
+            | none =>
+              CheckImage.checkStartCall path (us.map fun u => CUnit.unitOfObj u.path u.obj)
+                (CUnit.foreignOf (us.map (·.prog))) out)
     -- A final link with no lean-cc unit checked is not checked: the driver
     -- says so (`-fvcc-require-image-check` refused it; PR 21's ninth and
     -- tenth reviews).
