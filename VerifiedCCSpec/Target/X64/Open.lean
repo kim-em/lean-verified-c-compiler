@@ -194,7 +194,10 @@ structure Iface where
   by label (`volsOf`; it does not
   look at storage duration, and these are objects of static storage
   duration because the slice refuses `_Thread_local`), with the size
-  their type gives them (`C.objSize`). Their bytes are the volatile ranges of the
+  their type gives them (`C.objSize`; a selected declaration it gives no
+  size has no entry, which only a raw `C.Linked` has: a retained
+  declaration keeps the type of the common it was rewritten from, which
+  the intake sizes). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
   an input of the steps. -/
   vols : List (Label × Nat)
@@ -748,10 +751,14 @@ its size is the symbol table's. The check asks:
   when its source extent ends before it. When the link has a tail, the
   label of every entry of `F.objAligns` must have a sized declaration
   (an entry of `F.objs`), or an address at or past the end of every
-  tail: a declaration of no size anywhere (`extern int y[];`) has no
-  checked source extent, while the C semantics gives its object a block
-  of positive size (`C.InitBlock.objEnv`), so such a block before a tail
-  could reach into it with its recorded range empty. A link with no
+  tail: an `F.objAligns` row with no `F.objs` entry has no checked
+  source extent, while the C semantics gives every environment object a
+  block of positive size (`C.InitBlock.objEnv`), so such a block before a
+  tail could reach into it with its recorded range empty. (Units the
+  intake admits give no such row: a used declaration of incomplete array
+  type is refused, `C.Linked.WF.objTypes`, an unused one alone contributes
+  no symbol, and beside a sized declaration the label has an `F.objs`
+  entry; the clause guards the interface as given.) A link with no
   common allocation has no tail and the clause holds at once (it builds
   neither list).
 
@@ -975,7 +982,9 @@ their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise),
 with their sizes (`C.objSize`: a definition and a used declaration have
 one, `C.Linked.WF.defTypes`, `objTypes`; Codex's second and fourth
-reviews of PR #142). `tags` are the units' tags, in order. -/
+reviews of PR #142; a retained declaration keeps the type of the common
+it was rewritten from, which the intake sizes, `Typed.checkAt`, and in a
+raw `C.Linked` one of no size has no entry). `tags` are the units' tags, in order. -/
 def volsOf (S : C.Linked) (tags : List String) : List (Label × Nat) :=
   (S.units.zip tags).zipIdx.flatMap fun ((P, tag), u) =>
     -- The unit's retained list is computed once, at its first unused volatile declaration, if any.

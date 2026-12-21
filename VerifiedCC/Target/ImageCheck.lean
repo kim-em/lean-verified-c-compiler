@@ -2553,7 +2553,7 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     | none => false) &&
   (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
   (L.commonTails.isEmpty ||
-    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
       match addr l with
       | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
       | none => false) &&
@@ -2641,7 +2641,7 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     | none => false) &&
   (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
   (L.commonTails.isEmpty ||
-    F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
       match addr l with
       | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
       | none => false) &&
