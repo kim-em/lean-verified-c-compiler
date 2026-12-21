@@ -455,7 +455,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [← hXdef] at hX
   rw [hX] at hw
-  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
+  refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet hP.quietVol h) hP.good c0 hi0 rest ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj
     (by rw [hpc]; rfl) hw ?_)
   rintro t ⟨d, hd, rfl⟩
   refine ⟨_, hstep, ?_⟩
@@ -608,7 +608,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   cases hst with
   | exec _ _ _ ho => cases hout _ ho.out
   | guard _ _ _ ho hg => cases hout _ ho.out; simp [GuardFault] at hg
-  | trap => exact .inl ⟨[], _, ECtx.quiet (memLabel_quiet ..), hsrc, trivial⟩
+  | trap => exact .inl ⟨[], _, ECtx.quiet hP.quietVol (memLabel_quiet ..), hsrc, trivial⟩
   | hwFault _ _ _ ho _ hne => cases hout _ ho.out; exact absurd rfl hne
   | unimpl _ _ _ ho => cases hout _ ho.out
   | callOut h1 => exact absurd hours h1
@@ -619,7 +619,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
 /-- A branch whose operand reads `wrong` goes wrong silently (`brWrong`). -/
 theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c : Mx.Cond} {x : Mx.VReg}
     {y : Mx.Opnd} {e₁ e₂ : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem}
-    (hw : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y = .wrong) :
+    (hw : Mx.readOp E.FL (Mx.ordReserved E.FL a stk) a m w y = .wrong) :
     SimAt E t (.run a [] (.br w c x y e₁ e₂) stk m) := by
   have hs : E.src.step (.run a [] (.br w c x y e₁ e₂) stk m) none .wrong := Mx.Step.brWrong hw
   have := Star.step hs (Star.refl (L := E.src) .wrong)
@@ -629,7 +629,7 @@ theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c :
 readable (`hok`: the branch sequence, the selected edge's trampoline when
 it has arguments, to the target block); the operand reading `wrong` is
 `brWrong`. The operand never reads `stuck` (`hnst`). -/
-theorem emitSim_br {E : ECtx}
+theorem emitSim_br {E : ECtx} (hP : Placed E)
     (hnst : ∀ s ctl h a w c x y e₁ e₂ stk m,
       Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
       Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y ≠ .stuck)
@@ -643,7 +643,7 @@ theorem emitSim_br {E : ECtx}
   intro s ctl h a w c x y e₁ e₂ stk m hm
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
-  | wrong => exact simAt_br_wrong hr
+  | wrong => exact simAt_br_wrong (readOp_ord_wrong hr)
   | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
 
 end VerifiedCC.Proof.Emit

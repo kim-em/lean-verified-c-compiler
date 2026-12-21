@@ -204,7 +204,7 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
       hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call | vload | vstore => simp [FAct.instr] at h
+  | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -602,6 +602,10 @@ theorem accReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : Lis
     Cfg.accReserved FL { a with temps := t } stk' = Cfg.accReserved FL a stk := by
   funext x; simp only [Cfg.accReserved, Cfg.runReserved, hS.reserved, hS.pendSps]; rfl
 
+theorem ordReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
+    Cfg.ordReserved FL { a with temps := t } stk' = Cfg.ordReserved FL a stk := by
+  funext x; simp only [Cfg.ordReserved, accReserved_eq hS]
+
 /-- The value a return delivers. -/
 theorem ret_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {v : Option AExpr}
     (hS : ∀ x ∈ (Cfg.Term.ret v []).uses, x ∈ S) :
@@ -637,14 +641,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := instr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
-      refine ⟨_, .instr ((accReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+      refine ⟨_, .instr ((ordReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
   | @instrWrong a i body term stk m hc hv hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       refine ⟨_, .instrWrong hc hv ?_, .wrong⟩
-      rw [accReserved_eq hk]
-      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.accReserved FL a stk)
+      rw [ordReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.ordReserved FL a stk)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with
       | none => rfl
       | some p =>

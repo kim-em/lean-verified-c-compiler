@@ -59,6 +59,14 @@ inductive RefusalCode where
   ignores there (`Driver.FrontendDefect`, issue #844): temporary, as
   `tagScope`. -/
   | modeType
+  /-- A unit that has a `__builtin_constant_p` token and in which `__asm__`
+  labels give one symbol several C names (`Program.sharedGlobals`,
+  `Program.sharedFunctions`): the pinned frontend
+  can fold `__builtin_constant_p` of an expression comparing their
+  addresses to 1
+  (lean-c-frontend#382). A temporary guard, broader than the defect, until
+  the frontend fix lands. -/
+  | asmSharedFold
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -75,6 +83,7 @@ def RefusalCode.name : RefusalCode → String
   | .volatileLiteral => "volatile-literal"
   | .alignofExpr => "alignof-expr"
   | .modeType => "mode-type"
+  | .asmSharedFold => "asm-shared-fold"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/

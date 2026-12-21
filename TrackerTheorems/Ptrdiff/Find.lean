@@ -92,7 +92,7 @@ theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt 
     rw [rdStar, pureVal.eq_3]
     simp [volFree, namedObj, ptrObj, fd_rdP hT fdAct_p fd_declVol_p hp, access_tI hT, hx, hti]
   have hr := fd_rdV (u := u) hT hv l[4]! l[5]!
-  rw [neV, pureVal.eq_6]
+  rw [neV, pureVal.eq_7]
   simp only [Ast.Expr.ty, rdStar, hti, cmpIsInt, Bool.and_self, ↓reduceIte]
   rw [← rdStar, hs, hr]
   by_cases h : x = v <;> simp [h, cmpNum]
@@ -161,9 +161,9 @@ section
 variable {m : Mem} {bt : BlockId} {v : Int}
 
 /-- **The frame at the entry**, `p` at the table's start. -/
-theorem FdFrame.entry (hok : MemOK m) (hv : Fits true 4 v) :
-    FdFrame m bt v 0 (fdEntry m (.blk bt 0) (.blk bt 48) v) := by
-  have hF := findFrame_fdEntry hok (.blk bt 0) (.blk bt 48) hv
+theorem FdFrame.entry {L : Linked} {u : Nat} (hok : MemOK m) (hv : Fits true 4 v) :
+    FdFrame m bt v 0 (fdEntry L u m (.blk bt 0) (.blk bt 48) v) := by
+  have hF := findFrame_fdEntry (L := L) (u := u) hok (.blk bt 0) (.blk bt 48) hv
   have hargs := fdArgs_fit (p := .blk bt 0) (q := .blk bt 48) rfl hv
   refine ⟨pushArgs_pushed hargs m, memOK_fdEntry hok _ _ hv, ?_, by simpa using hF.pVal,
     slotAt_of_cellAt hF.pCell, hF.eVal, hF.vVal⟩

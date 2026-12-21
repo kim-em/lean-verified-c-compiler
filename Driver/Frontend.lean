@@ -11,6 +11,7 @@ import Driver.VolInit
 import Driver.CaseRange
 import Driver.FrontendDefect
 import Driver.PlacementAttr
+import Driver.NoreturnAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
@@ -219,8 +220,27 @@ fallback, and refuses a use. Complex types are not rejected by the
 profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
-preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+preprocessing pass predefines the same (`profileCppArgs`).
+
+Also refused by the profile, for now:
+* `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
+  GCC's `alloca` spelling of it, which the semantics has no rule for
+  until milestone 9. With the class selected, the frontend's preprocessor
+  gives `__has_builtin` 0 for the three builtins, so a program's
+  `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
+  refuses the node too (`slice.builtin`);
+* `nestedTagBody` (lean-c-frontend#361, a stopgap of its #347): a tag
+  body in the operands of the atomic builtins, which the frontend
+  elaborates out of source order (the memory order before the value), and
+  a tag body or a named tag reference in `__builtin_va_start`'s operands
+  after the first, which C23 discards with their declarations (in C17
+  the frontend elaborates the operand, to check C17 7.16.1.4p4's last
+  named parameter), so that their scope is not misread (#844);
+* `arraySelfInit`, the stopgap's other class, which since
+  lean-c-frontend#371 refuses nothing; kept so that it refuses again if
+  the frontend ever gives it cases. -/
+def frontendProfile : LeanCFrontend.Profile :=
+  .ofList [.annexF, .vla, .atomics, .alloca, .nestedTagBody, .arraySelfInit]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
@@ -641,6 +661,21 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: {why}" }
 
+/-- The rejections of `NoreturnAttr.noreturnAttrsIn` and
+`NoreturnAttr.builtinRefusals`: a `noreturn` that GCC can ignore (after
+a possibly conflicting attribute, in a possible type position, on a
+name GCC's built-in declaration gives a conflicting attribute, or on a
+function named without a following `(`, whose type a typedef name or
+`__typeof__` can give one), which the frontend may keep as a promise (a
+`noreturn` in a typedef is refused though no function has it yet). `nr` is the C names and positions of
+the unit's functions with the flag. -/
+def noreturnRejections (d : LeanCFrontend.Dialect) (file text : String) (nr : List (String × SrcPos))
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (NoreturnAttr.noreturnAttrsIn d file text (nr.map (·.1)) prov? ++ NoreturnAttr.builtinRefusals nr).toArray.map
+    fun (pos, why) =>
+    { id := "slice.noreturn-attribute", loc := some pos,
+      message := s!"{why}; outside the slice until the frontend records only the effective promise" }
+
 /-- The rejections of the feature queries on the attributes that
 `PlacementAttr` refuses (`PlacementAttr.queryRefused`), once each per
 distinct query (the built-in preprocessor caches each query's answer,
@@ -649,6 +684,9 @@ once): a set refused conservatively, because the built-in
 preprocessor answers some of its queries differently from GCC, though
 it answers others as GCC does. -/
 def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.filterMap fun q => (NoreturnAttr.queryRefused q).map (q, ·)).map (fun (q, n) =>
+    { id := "slice.noreturn-attribute", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', and the driver refuses every __has_attribute, __has_cpp_attribute or __has_c_attribute query on noreturn, and every scoped (gnu::, __gnu__::) or __has_cpp_attribute query on an attribute that can conflict with it, that lean-c-frontend's preprocessor evaluates, because their answers can differ from GCC's by GCC version and dialect (__has_attribute(noreturn) 1, GCC 14 202311; __has_c_attribute(noreturn) 202311, GCC 11.5 0; __has_attribute(gnu::pure) 0, GCC 1 in GNU17), so a unit could select a noreturn promise or a conflicting attribute that GCC does not see the same way (a plain __has_attribute on a conflicting attribute is answered 1, as GCC does); outside the slice until the frontend records only the effective promise" }) ++
   (qs.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).map fun (q, n) =>
     { id := "slice.placement-attribute", loc := none,
       message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', one the driver refuses (a placement attribute anywhere, a symbol attribute after a pointer declarator's '*'), and the driver refuses every __has_attribute, __has_cpp_attribute or __has_c_attribute query on such an attribute, unscoped or under gnu:: or __gnu__::, that lean-c-frontend's preprocessor evaluates except a plain __has_attribute that lean-c-frontend answers 1, because lean-c-frontend's preprocessor answers some of these queries differently from GCC (depending on GCC's version and dialect; it answers __has_attribute(noinit) with 0, GCC 11.5 and 14 with 1), so a unit could select different code from GCC's" }
@@ -965,7 +1003,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
   -- The feature queries the preprocessor makes, which `Host.query?`
-  -- records without answering any (`PlacementAttr.queryRefused`).
+  -- records (`PlacementAttr.queryRefused`, `NoreturnAttr.queryRefused`),
+  -- answering only a plain `__has_attribute` on an attribute that can
+  -- conflict with `noreturn` as GCC does (`NoreturnAttr.queryAnswer?`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
   let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
@@ -986,7 +1026,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
                 let b ← hook base.readFile p
                 if b.isSome then readsRef.modify (·.push p)
                 pure b,
-              query? := some fun q => do queriesRef.modify (·.push q); pure none }
+              query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q) }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
@@ -1084,11 +1124,34 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   | some (.modeType, pos) =>
     return .error (subsetRefusal .modeType (toString pos) "this GNU mode attribute, inside parentheses or brackets (as on a type name) or nested in another attribute's argument (any identifier spelled mode there is refused conservatively), is " ": the pinned lean-c-frontend ignores mode on a type name, so the type keeps its unmodified size (issue #844); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); put the attribute on a typedef declaration and use the typedef name")
   | none => pure ()
+  -- Two C names of one symbol (`__asm__` labels): the pinned frontend
+  -- takes them for different objects, and can fold `__builtin_constant_p`
+  -- of an expression that compares their addresses to 1, discarding its
+  -- nonconstant operands (`(&a == &b) ? (double)x : 1.0`), where GCC
+  -- gives 0 (lean-c-frontend#382, #887 review round 3). The folding drops
+  -- the references, so the slice's `slice.asm-shared` never sees them.
+  -- Until the frontend's fix, a unit with such names (system headers'
+  -- included: glibc's `<signal.h>` has one in the ISO dialects) and a
+  -- `__builtin_constant_p` token anywhere in the preprocessed unit is
+  -- refused: a temporary guard for #382, broader than the defect, lifted
+  -- with its pin. (Folding the comparison itself to unequal, in a static
+  -- initialiser say, is GCC 14's behaviour.)
+  let shared := p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)
+  if let some n := shared.head? then
+    let constantP := (Syntax.lex fo'.dialect (displayName path) (text?.getD "")).1.any fun t =>
+      match t.kind with
+      | .ident "__builtin_constant_p" => true
+      | _ => false
+    if constantP then
+      return .error (subsetRefusal .asmSharedFold path s!"a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend can fold __builtin_constant_p of an expression comparing two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
   let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
-    queryRejections (← queriesRef.get)
+    queryRejections (← queriesRef.get) ++
+    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
+    noreturnRejections fo'.dialect (displayName path) (text?.getD "")
+      ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)) (full?.bind (·.2))
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
   -- `pa` refuses the unit already (a visibility after a pointer

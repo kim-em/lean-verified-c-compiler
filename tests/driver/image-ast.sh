@@ -532,13 +532,14 @@ if unit lp a.c pkg la.o && unit lp b.c pkg lb1.o -O1 && member lb1.o.vcc.json co
       && pass "check: an image of a level-sensitive -O1 frozen unit is replayed at O1 and is the certificate's" || fail "check: level-sensitive -O1: $(tail -2 lk17.log)"
   else fail "setup: ld cannot link la.o lb1.o"; fi
 else fail "setup: lb1.o at -O1: $(tail -2 lb1.o.log lb1.o.fx.log)"; fi
-# An AST record of an earlier version (3), otherwise valid, is refused by
-# version in both the image check and the checked link.
-py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":4," in s; open(sys.argv[2],"w").write(s.replace("\"version\":4,", "\"version\":3,", 1))' b.o.vcc.json bv3.json || fail "setup: bv3.json"
-refused "check: a version-3 AST record is refused" "another version" lk18.log \
-  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv3.json
-refused "driver: a version-3 AST record is refused" "another version" lk19.log \
-  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv3.json)
+# An AST record of an earlier version (5, before the debug prefix maps),
+# otherwise valid, is refused by version in both the image check and the
+# checked link.
+py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":6," in s; open(sys.argv[2],"w").write(s.replace("\"version\":6,", "\"version\":5,", 1))' b.o.vcc.json bv5.json || fail "setup: bv5.json"
+refused "check: a version-5 AST record is refused" "another version" lk18.log \
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv5.json
+refused "driver: a version-5 AST record is refused" "another version" lk19.log \
+  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv5.json)
 
 echo "image-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

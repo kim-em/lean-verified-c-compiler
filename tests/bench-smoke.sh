@@ -336,11 +336,20 @@ rm -rf "$t/cache/scratch"
 # and a select line's trailing blanks (which the read drops), in a record
 # that verifies, extraction and all, with TMPDIR outside the cache: no
 # here-string file is made (only the extraction's scratch directory).
-awk -v pad="$(printf '%070000d' 0)" '
-  /^\[/ { demo = ($0 == "[demo]") }
-  demo && /^fetch: .* plain\.txt / { $0 = $0 pad }
-  demo && /^select: / { $0 = $0 sprintf("%70000s", "") }
-  { print }' "$t/MANIFEST" > "$t/MANIFEST-long"
+# (Written by Python, not awk: mawk, the default awk of the hosted CI's
+# Ubuntu image, refuses a sprintf longer than its 8192-byte buffer.)
+python3 -I -c '
+import re, sys
+demo = False
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f.read().splitlines():
+        if line.startswith("["):
+            demo = line == "[demo]"
+        if demo and re.match(r"fetch: .* plain\.txt ", line):
+            line += "0" * 70000
+        if demo and line.startswith("select: "):
+            line += " " * 70000
+        out.write(line + "\n")' "$t/MANIFEST" "$t/MANIFEST-long"
 rm -rf "$t/vtmp-long"; mkdir "$t/vtmp-long"
 if [ "$(grep -c '^fetch: .*0000000000$\|^select: .*          $' "$t/MANIFEST-long")" -lt 2 ]; then fail "the long-field manifest was not made"
 elif ! made=$(BENCH_MANIFEST="$t/MANIFEST-long" TMPDIR="$t/vtmp-long" python3 -I "$t/watch-create.py" "$t/vtmp-long" \
@@ -439,7 +448,8 @@ mv "$t/demo.away" "$t/cache/demo"
 # --verify-only takes no lock: while an exclusive lock on the record is
 # held, it verifies the good archive and tree, extraction and all. A fetch
 # that may write waits for the record's lock: once it is seen waiting (its
-# flock in /proc/locks, blocked behind the holder's), it has not touched
+# flock in /proc/locks, blocked behind the holder's, or asleep in
+# flock(2) on the lock file: waiting, below), it has not touched
 # the record's files, nor downloaded anything (the tree and the archive
 # are corrupted first, so it must download the archive again, through a
 # stand-in curl that serves the good one); once the lock is released, the
@@ -507,9 +517,18 @@ try:
         f.write(b"x")
     p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
+    denied = []
+
     def waiting(k):
-        """Is the Kth flock run (from 0) blocked on a lock? (A blocked
-        request is listed with "->" before its type, then its PID.)"""
+        """Is the Kth flock run (from 0) blocked on the lock of the record?
+        Either /proc/locks lists its request, exclusive, as blocked ("->"
+        before the type, WRITE, then its PID), or it sleeps in flock(2), exclusive and
+        blocking, on a descriptor open on the lock file (/proc/PID/syscall:
+        the number of the call, then its arguments). /proc/locks alone is
+        not enough: in a PID namespace (as in the container of the hosted
+        CI) it omits a lock whose owner has ended, with the requests
+        blocked behind it, and fetch.sh takes its lock through a flock run
+        that then exits."""
         try:
             with open(pids) as f:
                 ps = f.read().split()
@@ -518,13 +537,34 @@ try:
         if len(ps) <= k:
             return False
         with open("/proc/locks") as f:
-            return any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[5] == ps[k] for l in f)
+            if any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[4] == "WRITE" and l.split()[5] == ps[k] for l in f):
+                return True
+        try:
+            with open(f"/proc/{ps[k]}/stat") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] != "S":
+                    return False
+            with open(f"/proc/{ps[k]}/syscall") as f:
+                call = f.read().split()
+            # (73 is flock(2) on x86-64, the only target.)
+            if len(call) < 3 or call[0] != "73":
+                return False
+            op = int(call[2], 16)
+            held = os.stat(f"/proc/{ps[k]}/fd/{int(call[1], 16)}")
+        except (FileNotFoundError, ProcessLookupError, ValueError):
+            return False
+        except PermissionError as e:
+            # (Unreadable here, a ptrace policy say: /proc/locks may still
+            # show the request; the deadline reports this if neither does.)
+            denied[:] = [f"; /proc/{ps[k]}/syscall or its descriptor unreadable: {e}"]
+            return False
+        here = os.stat(lock)
+        return op == fcntl.LOCK_EX and (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
     deadline = time.monotonic() + 60
     while not waiting(0):
         if (rc := ended(p)) is not None:
             sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
         if time.monotonic() > deadline:
-            sys.exit("the fetch was not seen waiting for the lock within 60 s")
+            sys.exit("the fetch was not seen waiting for the lock within 60 s" + "".join(denied))
         time.sleep(0.05)
     with open(a_c) as f:
         if f.read().splitlines()[-1:] != ["x"]:
@@ -545,7 +585,7 @@ try:
         if (rc := ended(p2)) is not None:
             sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
         if time.monotonic() > deadline:
-            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s")
+            sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s" + "".join(denied))
         time.sleep(0.05)
     open(curl_go, "w").close()
     # At the publication of the repaired tree, the second still waits.
@@ -555,7 +595,7 @@ try:
             sys.exit(f"the fetch did not reach the publication of the tree (exit {rc})")
         time.sleep(0.05)
     if ended(p2) is not None or not waiting(1):
-        sys.exit("a second fetch did not wait while the first published the repaired tree")
+        sys.exit("a second fetch did not wait while the first published the repaired tree" + "".join(denied))
     open(mv_go, "w").close()
     # And at its scan for unlisted files, after the publication.
     deadline = time.monotonic() + 120
@@ -564,7 +604,7 @@ try:
             sys.exit(f"the fetch did not reach its scan for unlisted files (exit {rc})")
         time.sleep(0.05)
     if ended(p2) is not None or not waiting(1):
-        sys.exit("a second fetch did not wait while the first checked the published tree")
+        sys.exit("a second fetch did not wait while the first checked the published tree" + "".join(denied))
     open(find_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
         sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
@@ -1252,6 +1292,7 @@ stub selfinit 'echo "lean-cc: x.c:2:5: this name, in the initialiser of the arra
 stub vollit 'echo "lean-cc: x.c:2:5: this compound literal, whose type may be volatile, is outside the verified subset [driver.volatile-literal]" >&2; exit 1'
 stub modetype 'echo "lean-cc: x.c:2:5: this GNU mode attribute is outside the verified subset [driver.mode-type]" >&2; exit 1'
 stub alignexpr 'echo "lean-cc: x.c:2:5: this GNU __alignof__ is outside the verified subset [driver.alignof-expr]" >&2; exit 1'
+stub asmfold 'echo "lean-cc: x.c: a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('"'"'b'"'"' is one) is outside the verified subset: this temporary guard is lifted with the frontend'"'"'s fix [driver.asm-shared-fold]" >&2; exit 1'
 stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
 stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
@@ -1680,7 +1721,7 @@ else
   fstubs=
   skip "codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys tagscope selfinit vollit alignexpr modetype forcon warnincl; do
+for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys tagscope selfinit vollit alignexpr modetype asmfold forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \

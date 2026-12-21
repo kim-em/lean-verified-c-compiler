@@ -124,6 +124,7 @@ theorem pureVal_digitL (l : List SrcPos) :
       rw [Option.map_some, convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp (config := { decide := true }) [intTy, arithIntOf, Ast.Expr.ty, pureVal, QualType.ty, QualType.quals]
   exact intArith_add_signed ⟨by omega, by omega⟩

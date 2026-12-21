@@ -7,7 +7,8 @@ import VerifiedCC.Compile.PosTests
 /-!
 # Tests of the line rows (M11 D1b2, `Backend/X64/Lines.lean`)
 
-The rows emission writes when a unit asks for them (`Mx.Unit.lines`),
+The rows emission writes when a unit is compiled with them
+(`Compile.Opts.debugLines`),
 read off the printed assembly:
 
 * `locate` itself: a row before the first instruction of each run of a
@@ -124,13 +125,13 @@ def coalesced (asm : String) : Bool := Id.run do
   return true
 
 /-- The stages of `compileWith x64` that produce the assembly (not its
-pass report), with the selected unit's rows asked for (`Mx.Unit.lines`). -/
+pass report), with line rows (`Compile.Opts.debugLines`). -/
 def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
   checkLinearised x64 r.1
-  X64.emit o (X64.prepare { X64.selectFor o r.1 with lines := true }) X64.place
+  X64.emit { o with debugLines := true } (X64.prepare (X64.selectFor o r.1)) X64.place
 
 def getObj (what : String) : Except CompileError X64.Obj → IO X64.Obj
   | .ok o => pure o
@@ -238,9 +239,8 @@ def emitChanged (ft : PosTable → PosTable) (fd : Option LinePos → Option Lin
   let p ← get "fixture 3" (parse src1)
   let s ← get "fixture 3" (stages o p)
   let u := { s.prep with
-    lines := true,
     funcs := s.prep.funcs.map fun f => if f.name.name == "f" then { f with pos := ft f.pos, declPos := fd f.declPos } else f }
-  getObj "fixture 3" (X64.emit o u X64.place)
+  getObj "fixture 3" (X64.emit { o with debugLines := true } u X64.place)
 
 def checkFixture3 : IO Unit := do
   -- An entry for no block: the table is not used, the whole function has
@@ -323,6 +323,33 @@ def checkNames : IO Unit := do
   check (X64.rowOf idx 2 { file := "a.c", line := 0 } == (3, X64.placeholderLine)) "rowOf: line 0"
   check (X64.rowOf idx 2 { file := "a.c", line := 2 ^ 31 } == (3, X64.placeholderLine)) "rowOf: line 2 ^ 31"
   check (X64.rowOf idx 1 { file := "b.h", line := 4 } == (2, X64.placeholderLine)) "rowOf: past the table's length"
+  -- The debug prefix maps (D1b3b), as GCC 11.5 applies them (checked on
+  -- the build host): the last matching map wins, it is applied once (so
+  -- a chain does not chain), the match is a string prefix, not a path
+  -- component's, an empty old prefix matches every name, and a name no
+  -- map matches is kept.
+  check (Target.mapName [("/r", "/A"), ("/r/sub", "/B")] "/r/sub/a.c" == "/B/a.c") "mapName: the last match wins"
+  check (Target.mapName [("/r/sub", "/B"), ("/r", "/A")] "/r/sub/a.c" == "/A/sub/a.c") "mapName: the last match wins, reversed"
+  check (Target.mapName [("/old", "/middle"), ("/middle", "/final")] "/old/a.c" == "/middle/a.c") "mapName: applied once"
+  check (Target.mapName [("/ol", "/C")] "/old/a.c" == "/Cd/a.c") "mapName: a string prefix"
+  check (Target.mapName [("", "/E")] "a.c" == "/Ea.c") "mapName: an empty old prefix"
+  check (Target.mapName [("/x", "/y")] "/r/a.c" == "/r/a.c" && Target.mapName [] "/r/a.c" == "/r/a.c") "mapName: no match"
+
+/-! ### The debug prefix maps on emission -/
+
+/-- Each position's name is mapped before the file table is made: the
+table holds the mapped names, each once (two names mapped to one share
+an entry), and a mapped name the table cannot hold (ending in `/`) takes
+the placeholder row, as an unmappable presumed name does; without maps
+the names are as presumed. -/
+def checkMaps : IO Unit := do
+  let p ← get "maps" (parse "#line 1 \"/r/a.c\"\nint f(void) { return 1; }\n#line 1 \"/q/b.h\"\nint g(void) { return 2; }\n#line 1 \"/s/a.c\"\nint h(void) { return 3; }\n")
+  let plain ← getObj "maps" (compileLines (optsAt .O0) p)
+  check (plain.asm.files == ["/r/a.c", "/q/b.h", "/s/a.c"]) s!"maps: unmapped files {plain.asm.files}"
+  let obj ← getObj "maps" (compileLines { optsAt .O0 with debugPrefixMap := [("/r", "/m"), ("/s", "/m"), ("/q/b.h", "/z/")] } p)
+  check (obj.asm.files == ["/m/a.c", X64.placeholderFile]) s!"maps: mapped files {obj.asm.files}"
+  let rows := rowsOf obj.asm.print ["f", "g", "h"]
+  check ((rows.map (·.2.head?.map (·.1.1))) == [some 1, some 2, some 1]) s!"maps: the rows' files {rows}"
 
 /-! ### A hand-built function: an unlisted block, a trampoline -/
 
@@ -345,8 +372,8 @@ def trF : X64.Mx.Func where
 
 def checkHand : IO Unit := do
   check trF.posAligned "hand-built: the table is the shape of the blocks"
-  let o := optsAt .O0
-  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF], lines := true }
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF] }
   let obj ← getObj "hand-built" (X64.emit o u X64.place)
   let asm := obj.asm.print
   let some fr := (rowsOf asm ["tr"]).lookup "tr" | throw (IO.userError s!"hand-built: no tr:\n{asm}")
@@ -381,8 +408,8 @@ def volF : X64.Mx.Func where
 
 def checkHandVol : IO Unit := do
   check volF.posAligned "volatile: the table is the shape of the blocks"
-  let o := optsAt .O0
-  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF], lines := true }
+  let o := { optsAt .O0 with debugLines := true }
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF] }
   let obj ← getObj "volatile" (X64.emit o u X64.place)
   let asm := obj.asm.print
   let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
@@ -413,6 +440,7 @@ def main : IO Unit := do
   checkFixture3
   checkFixture4
   checkNames
+  checkMaps
   checkHand
   checkHandVol
 

@@ -68,11 +68,19 @@ def mapInstr : Instr → Instr
   | .fconv x a => .fconv x (k _ a)
   | .vload x p al ch => .vload x (k _ p) al ch
   | .vstore p v al => .vstore (k _ p) (k _ v) al
+  | .ptrAddDyn x p n sub st => .ptrAddDyn x (k _ p) (k _ n) sub (k _ st)
+  | .ptrDiffDyn x p q st => .ptrDiffDyn x (k _ p) (k _ q) (k _ st)
+  | .aload x p al o fn => .aload x (k _ p) al o fn
+  | .astore p v al o => .astore (k _ p) (k _ v) al o
+  | .armw op x p v al o fn => .armw op x (k _ p) (k _ v) al o fn
+  | .afence o => .afence o
 
 def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
+  | .dynAlloc s n => .dynAlloc s (k _ n)
+  | .alloca x n => .alloca x (k _ n)
 
 def mapEdge (e : Edge) : Edge := { e with args := mapArgs k e.args }
 
@@ -180,10 +188,16 @@ def instrSize : Instr → Nat
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSize p + exprSize q
   | .call _ (.direct _) _ args => argsSize args
   | .call _ (.indirect p) _ args => exprSize p + argsSize args
+  | .ptrAddDyn _ p n _ st => exprSize p + exprSize n + exprSize st
+  | .ptrDiffDyn _ p q st => exprSize p + exprSize q + exprSize st
+  | .aload _ p _ _ _ => exprSize p
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
+  | .afence _ => 0
 
 def instSize : Inst → Nat
   | .op i => instrSize i
   | .alloc _ | .free _ => 0
+  | .dynAlloc _ n | .alloca _ n => exprSize n
 
 def termSize : Term → Nat
   | .jump e => argsSize e.args

@@ -183,7 +183,8 @@ theorem swV_jf {fl : Bool} {X : SCtx} {e n sc v n'} (h : SwVAt fl X e n sc v n')
 
 /-- A jump finds no target in a statement with no label. -/
 theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek J st = none
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _
+  | .alloca .., _ => rfl
   | .seq a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [Lc.seek, seek_jf J h.1, seek_jf J h.2]
@@ -198,11 +199,11 @@ theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek 
 
 /-- `setPaths` leaves a statement with no jump unchanged. -/
 theorem setPaths_id_of_jf (B : St) : ∀ {st : St}, st.jumpFree = true → setPaths B st = st
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [setPaths, setPaths_id_of_jf B h.1, setPaths_id_of_jf B h.2]
-  | .block b, h | .loop b, h | .scope _ b, h => by
+  | .block b, h | .loop b, h | .scope _ b, h | .dynExit _ b, h => by
     simp only [Lc.Stmt.jumpFree] at h; simp [setPaths, setPaths_id_of_jf B h]
   | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [Lc.Stmt.jumpFree] at h
 

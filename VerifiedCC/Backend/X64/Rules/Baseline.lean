@@ -520,6 +520,11 @@ def vstoreRule (t : Sty) : FixedRule (.vstore t) where
     let (iv, o, k₂) := T t v k₁
     (ia ++ iv ++ [.vstore (Mx.width t) a o], k₂)
 
+/-- The refusal of milestone 9's dynamic forms (`FSig.dyn`): no code.
+`ShapeExtra` refuses every unit with one (`Select.instExtra`), so no
+checked unit reaches it. -/
+def dynRule : FixedRule .dyn := { name := "dyn (refused)", lower := fun _ _ k => ([], k) }
+
 /-- The fixed rule of a signature. -/
 def fixedFor : (s : FSig) → FixedRule s
   | .callDirect r => callDirectRule r
@@ -533,6 +538,7 @@ def fixedFor : (s : FSig) → FixedRule s
   | .trap => trapRule
   | .vload t => vloadRule t
   | .vstore t => vstoreRule t
+  | .dyn => dynRule
 
 /-- The fixed rules, in the order of `Sigs.fixed`. -/
 def fixed : List AFixed := Sigs.fixed.map fun s => ⟨s, fixedFor s⟩
