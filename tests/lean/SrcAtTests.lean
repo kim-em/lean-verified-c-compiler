@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsCommonRewrite
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsEvalOrderSteps
+import VerifiedCC.Proof.CStep.Snap
 
 /-!
 # The statements' linked source `srcAt`, over AST units (issue #1076)
@@ -29,8 +31,11 @@ checked C replays are PR 4's):
   `x`'s block (`load_p`), and the load through it gives 7 (`load_x`,
   `seven`; C17 6.6p9, 6.5.3.2p4). In every startup memory of `srcAt`,
   `x`'s block is the environment's (`srcAt_x_env`); under `srcOf`, the
-  control, it is A's own block of four zero bytes (`srcOf_x_zero`). The
-  checked C-replay version is PR 4's;
+  control, it is A's own block of four zero bytes (`srcOf_x_zero`). And
+  the run: from the startup state `(.wait [] mR, [])` the environment
+  calls `g`, `return *p;` evaluates step by step, and `g` returns the
+  32-bit `int` 7 to the environment (`g_returns_seven`, the trace
+  `[callIn, retOut 7]`). The checked C-replay version is PR 4's;
 * **`(srcAt …).WF`, by the link check `wfCheck`, on the rewritten
   AST**: unit A has the common `x`; unit B declares `x` hidden and uses
   it; foreign code defines `int x = 7;`. Under `srcJ` A defines `x`, so
@@ -57,11 +62,22 @@ def o (t : String) : Compile.Opts :=
 /-- `int *` -/
 def ptrTy : QualType := .mk (.pointer intTy) {} none
 
+/-- `p`, the lvalue. -/
+def pV : Ast.Expr := .mk (.var (.global "p")) ptrTy .lvalue default
+/-- `p`'s value (lvalue conversion). -/
+def loadPN : ExprNode := .conv .lvalue pV false false []
+/-- `*p`. -/
+def derefPN : ExprNode := .deref (.mk loadPN ptrTy .rvalue default) false
+/-- `*p`'s value. -/
+def loadXN : ExprNode := .conv .lvalue (.mk derefPN intTy .lvalue default) false false []
+/-- The returned expression. -/
+def retE : Ast.Expr := .mk loadXN intTy .rvalue default
+
+/-- The body of `int g(void) { return *p; }`. -/
+def gBody : FunctionBody := { mainRet0 with body := .ret (some retE) }
+
 /-- `int g(void) { return *p; }` -/
-def readP : FunctionDecl :=
-  { fd "g" .external .external (some { mainRet0 with
-      body := .ret (some (.mk (.deref (.mk (.var (.global "p")) ptrTy .rvalue default) false) intTy .lvalue default)) })
-    with type := mainTy }
+def readP : FunctionDecl := { fd "g" .external .external (some gBody) with type := mainTy }
 
 /-- `extern int *p;` -/
 def gpDecl : GlobalVar := { gv "p" .external .declaration with type := ptrTy, align := 8 }
@@ -295,6 +311,68 @@ theorem srcOf_x_zero {m : C.Mem} (h : C.InitMem (srcOf Target.x86_64_linux uR) m
     rw [hc]
     match i, hi with
     | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+
+/-! ### `g`'s call, step by step, returns 7
+
+From the startup state `(.wait [] mR, [])`, the environment calls `g` at
+its address (`Step.callIn`); `return *p;` starts (`Step.retSome`); the
+nodes are started (`Red.unfold`), `p` designates block 1
+(`Red.globalVar`), its load gives `&x` (`Red.load`, `load_p`), `*p`
+designates block 0 (`Red.deref`) and its load gives 7 (`Red.load`,
+`load_x7`); `g` returns 7 to the environment (`Step.retV`,
+`Step.retOut`): the trace is the call and the return of the 32-bit
+`int` 7 (`g_returns_seven`). -/
+
+theorem load_x7 : mR.Load (.int 4 true) 4 (.blk 0 0) 0 0 mR (.int 7) := seven ▸ load_x
+
+theorem mR_minv : C.MInv mR :=
+  ⟨mR_init.noOther, fun b blk hb _ => by
+    rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl, mR_init.placed⟩
+
+/-- One step of the open semantics of `SR`. -/
+theorem stepS {s s' : C.State} {t : C.State × List C.Event} {tr : List C.Event} {l : Option C.Event} {log : List C.Event}
+    (h : C.Step SR C.EnvSpec.any log s l s')
+    (ht : VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (s', log ++ l.toList) tr t) :
+    VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (s, log) (l.toList ++ tr) t :=
+  VerifiedCC.Sem.Star.step ⟨h, rfl⟩ ht
+
+theorem g_target : C.CallInTarget SR mR 12288 0 readP gBody :=
+  ⟨2, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **`g`, called by the environment, returns 7**: the source run, from
+the startup memory of `srcAt` whose environment blocks hold `x = 7` and
+`p = &x`. -/
+theorem g_returns_seven :
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mR, [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
+  refine ⟨Proof.CStep.snapOf mR, mR.recordRet, ?_⟩
+  refine stepS (s := .wait [] mR) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
+    (C.Step.callIn (bs := []) trivial g_target (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
+      (C.Mem.not_envMeets_zero _ _)) ?_
+  refine stepS (l := none) C.Step.retSome ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl .here) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl .here)) (.unfold rfl)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here))
+    (.globalVar resolve_p)) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl .here))
+    (.load (c := .ptr) (al := 8) rfl rfl (.ofLoad load_p (by simp)) (by simp [C.WriteClash]))) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) .deref) ?_
+  refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
+    (C.PlugRed.of_plug rfl .here)
+    (.load (c := .int 4 true) (al := 4) rfl rfl (.ofLoad load_x7 (by simp))
+      (by unfold C.WriteClash C.Touch.Same; decide))) ?_
+  refine stepS (l := none) (C.Step.retV (by simp)) ?_
+  refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf mR)))
+    (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
+      (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
+  rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-! ## `wfCheck` on the rewritten AST -/
 
