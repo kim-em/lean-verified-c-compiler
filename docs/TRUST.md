@@ -4341,8 +4341,9 @@ source semantics (decision 72, PLAN.md, is about those):
 * **script assignments** (`commonAssigned`): an active assignment to our
   name, an active `PROVIDE` included (GNU ld marks an inactive one
   `[!provide]`, which is not an assignment);
-* **the final row** (`commonRow`): a final `STT_COMMON` row of one of our
-  names, until #1102;
+* **the final row** (`commonRow`): a final row of one of our names whose
+  address, size, binding or kind differs from the model's (the kind by
+  #1102's rule: an `STT_COMMON` row is an object's);
 * **dynamic binding** (`commonShared`, `commonDynamic`, `commonCopy`):
   above;
 * **the check's inputs** (`commonNoMap`, `commonRegistered`): a

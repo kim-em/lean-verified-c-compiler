@@ -798,10 +798,10 @@ allocation's or the winning row's placement (the localisation
 as a foreign file-scope `static int x` (a distinct object, C17
 6.2.2p2-3), is not a candidate. Two candidates refuse
 (`commonAllocation`). Every
-later phase reads this row. **The interim `STT_COMMON` guard** runs
-here, before `toRawImage`, visibility and the unsized-provider gate:
-until #1102 is integrated, a selected row of type `STT_COMMON` is
-refused (`commonRow`).
+later phase reads this row. A selected row of type `STT_COMMON` is
+read as an object's, by #1102's kind rule (`Elf.objType`; the reader
+reads it so on every path, the localised one included), and phase 4
+compares its kind, not its type byte (`sameKind`).
 
 **Request validity**, still in phase 1: every common request of an
 evidenced name, winning or losing, has a positive size and a
@@ -957,21 +957,21 @@ reported through `linkProblems`.
     all-common row is the largest request in both orders (P2). The
     check still compares, so a link where GNU ld does otherwise is
     refused.
-  * The type is `STT_OBJECT`, which GNU ld 2.41 wrote for every
-    allocated common probed (P5), or, for a regular winner, the selected
-    row's own type (`STT_OBJECT`, or `STT_NOTYPE` with no function
-    contract). The interim `STT_COMMON` refusal is phase 1's: the
-    current reader drops a localised `STT_COMMON` row
-    (`Elf.File.localCandidate`) before `visProblems` and `check` see
-    it, so admitting the type here alone would not reach them. Once
-    #1102 is in the base, the row is read as an object through its
-    reader, on every path.
+  * The kind is an object's, `STT_OBJECT`, which GNU ld 2.41 wrote for
+    every allocated common probed (P5), or, for a regular winner, the
+    selected row's own type (`STT_OBJECT`, or `STT_NOTYPE` with no
+    function contract). The kind is #1102's reader's (`sameKind`): the
+    expected type itself, or, for an object, either object type
+    (`STT_OBJECT` or `STT_COMMON`). So a final `STT_COMMON` row is an
+    object's on this path as on the reader's (`Elf.File.localCandidate`
+    admits a localised one as an object, for `visProblems` and
+    `check`).
 
 **Which guard reports.** The phases above are the order. Within them:
 the dynamic refusals; intake (`commonMapUnreadable`,
 `commonInputUnknown`, `commonInputAmbiguous`, `commonOrderUnknown`,
 `commonInputForm`, `commonUnitInput`); `commonAssigned`; the image
-row's selection and the interim `STT_COMMON` refusal (`commonRow`); the
+row's selection; the
 provider-kind guard; placements (`commonMapIncomplete`, then
 `commonDiscarded`, then `commonInputSection`); the allocation
 (`commonDiscarded`, `commonMapIncomplete`, `commonAllocation`, which
@@ -1331,7 +1331,7 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonProvider` | `L.providerDef` or `Linked.owners` disagrees with the selected row; the image symbol is not at the placed address `A + value`, or its section does not contain the placed section; our placed label is elsewhere |
 | `commonProviderUnsized` | a foreign regular winner with input `st_size = 0` |
 | `commonProviderKind` | a function winning our object common |
-| `commonRow` | the image row's size, kind or binding differs from the model's, or its loader view fails `symOkWith`; a final `STT_COMMON` row before #1102 |
+| `commonRow` | the image row's size, kind or binding differs from the model's, or its loader view fails `symOkWith` |
 | `commonContribution` | the canonical contribution lists differ |
 | `commonDiscarded`, `commonDiscardedUnit` | section 5.6 |
 | `commonShared`, `commonDynamic`, `commonCopy` | section 6 |
@@ -1571,7 +1571,8 @@ on its file type (`commonShared`):
     refused (`commonContribution`). A witness with a second, conflicting
     common-table row for `x` is refused (`commonAllocation`), separately
     from a single wrong row. A final `STT_COMMON` row (type byte
-    patched) of our name is refused (`commonRow`) before #1102.
+    patched) of our name is accepted, an object's by #1102's kind
+    rule; a final `STT_TLS` or `STT_FUNC` row is refused (`commonRow`).
 19. **Discards.** A unit whose code is collected while its merged
     common survives is `commonDiscardedUnit`, not `discardDefined`; a
     common-only unit is kept and checked.
@@ -1580,10 +1581,10 @@ on its file type (`commonShared`):
     (`arity`), and a contract with nine SSE arguments
     (`sseProblems`).
 21. **A `STT_COMMON` final row, localised.** A hidden common of ours in
-    a link whose output localises it: accepted unpatched; with its
-    final row's type byte patched to `STT_COMMON`, refused (`commonRow`)
-    before #1102, by phase 1's guard on the row selected from
-    `f.symbols`, ahead of `toRawImage` and visibility.
+    a link whose output localises it: accepted unpatched, and accepted
+    with its final row's type byte patched to `STT_COMMON`: the reader
+    admits the localised row as an object (#1102), and phase 4 compares
+    its kind (`sameKind`).
 22. **A mixed invocation.** A structural driver-boundary case with an
     ordinary registered unit (no common) and a replayed unit with a
     common: refused (`commonRegistered`), so the trigger is read from
@@ -1659,8 +1660,8 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
 * **P5.** With `--elf-stt-common=yes`, the input row is `COMMON GLOBAL
   DEFAULT COM` and the output row is `OBJECT`. This holds for the links
   probed. As an input encoding both are read as a common request
-  (section 3.2); as a final row, PR 2 refuses `STT_COMMON` until #1102
-  is integrated (section 5.3).
+  (section 3.2); as a final row, `STT_COMMON` is read as an object's,
+  by #1102's kind rule (section 5.3).
 * **P6.** `--sort-common` gives `COMMON` symbol rows `b` (16), `c` (2),
   `a` (1) for requests of alignment 1, 16 and 2: decreasing alignment
   in this probe.
@@ -1731,16 +1732,12 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
 * **#1102** (branch `q7-stt-common-kind`) owns the reader's kind rule:
   an allocated `STT_COMMON` final row is an object on every reader
   path, and function-kind inference applies only to `STT_NOTYPE`. It
-  also owns its regression (#1063 round 19's routed items). Until it
-  merges, PR 2 relies on `STT_OBJECT` final rows for common
-  allocations, which is what GNU ld 2.41 writes (P5), and on the
-  selected row's own type (`STT_OBJECT`, or `STT_NOTYPE` with no
-  function contract) for a regular provider; it refuses a final
-  `STT_COMMON` row of an evidenced name (`commonRow`, phase 1 of
-  section 5.3). It does
-  not rely on the opaque path's reading of other names. Once #1102 is in
-  the base, the output-row comparison and the wrong-kind refusal read
-  the kind through #1102's reader, so both paths use one rule.
+  also owns its regression (#1063 round 19's routed items). It is in
+  the base: the final-row comparison of section 5.3 reads the kind by
+  the same rule (`sameKind`, on `Elf.objType`), so both paths use one
+  rule, and a final `STT_COMMON` row of an evidenced name is an
+  object's. PR 2 does not rely on the opaque path's reading of other
+  names.
 * `needFits`, `wfCheck` on `srcAt`, the strengthened `declsFit` and the
   handoff are PR 3's (#1076).
 * CLI success fixtures from C sources are PR 4's (#1077), with

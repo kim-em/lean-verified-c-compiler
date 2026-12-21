@@ -223,11 +223,6 @@ theorem assigned : True := by
   run_tac (expectEq (tags (run { cWit with assigns := [{ addr := 0x500000, target := "q" }] })) [])
   trivial
 
-/-- The interim `STT_COMMON` guard on the image row (case 21). -/
-theorem stt_common_row : True := by
-  run_tac (expectEq (tags (run (f := cFile { xSym with type := 5 }))) ["commonRow"])
-  trivial
-
 /-- Request validity: a zero-size foreign request is `linkWith`'s own
 `badCommon`. -/
 theorem bad_request : True := by
@@ -300,6 +295,19 @@ theorem regular_winner : True := by
   run_tac (expectEq (tags (run (strongWit 4 2) (f := strongFile 4 2) (R := strongRaw))) ["commonProviderKind"])
   run_tac (expectEq (tags (run (strongWit) (f := cFile { xSym with value := 0x403004, shndx := 2 }) (R := strongRaw)))
       ["commonProvider"])
+  trivial
+
+/-- **A final `STT_COMMON` row is accepted** (cases 18 and 21, P5):
+`x`'s final row of type `STT_COMMON` is read as an object's, by #1102's
+kind rule (`sameKind`), for the common allocation and for a regular
+`STT_OBJECT` winner alike; the reader's row is the object `cRaw` gives,
+as `Elf.objType` makes it. A final row of another kind, `STT_TLS` or
+`STT_FUNC`, is still refused (`commonRow`). -/
+theorem stt_common_row : True := by
+  run_tac (expectEq (tags (run (f := cFile { xSym with type := 5 }))) [])
+  run_tac (expectEq (tags (run (strongWit) (f := strongFile 4 5) (R := strongRaw))) [])
+  run_tac (expectEq (tags (run (f := cFile { xSym with type := 6 }))) ["commonRow"])
+  run_tac (expectEq (tags (run (f := cFile { xSym with type := 2 }))) ["commonRow"])
   trivial
 
 /-! ## Our own regular winner -/

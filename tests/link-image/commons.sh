@@ -282,7 +282,7 @@ if lnk r18c start.o mainx.o a.o mrg.o; then
 else fail "18. the SHF_MERGE link: $(head -2 r18c.ld.log)"; fi
 lnk r18d start.o mainx.o a.o
 python3 -I "$src/commons-patch.py" r18d r18e x type 5 && cp r18d.map r18e.map \
-  && ck "18. a final STT_COMMON row of x: refused (commonRow)" 1 "the image's symbol row" $(ev r18e --unit=$A)
+  && ck "18. a final STT_COMMON row of x: an object's (#1102), accepted" 0 "accepted" $(ev r18e --unit=$A)
 asm tls $'\t.text\n\t.globl tt\n\t.type tt, @function\n\t.type x, @tls_object\ntt:\n\tmovl %fs:x@tpoff, %eax\n\tret\n\t.size tt, .-tt'
 if lnk r18f start.o mainx.o a.o tls.o; then
   ck "18. an undefined STT_TLS reference: refused (commonInputForm)" 1 "does not admit" $(ev r18f --unit=$A)
@@ -306,7 +306,7 @@ gcc -no-pie -Wl,--export-dynamic -Wl,-z,now -Wl,--emit-relocs -Wl,-Map=r21.map h
 readelf -sW r21 | awk '$8 == "x"' | has LOCAL && pass "21. the output localises the hidden x" || fail "21. x is not local in the output"
 ck "21. unpatched: accepted" 0 "accepted" $(ev r21 --unit=ah+common=x/4/4+hidden=x@ah.s)
 python3 -I "$src/commons-patch.py" r21 r21p x type 5 && cp r21.map r21p.map \
-  && ck "21. its final row patched to STT_COMMON: refused (commonRow)" 1 "the image's symbol row" $(ev r21p --unit=ah+common=x/4/4+hidden=x@ah.s)
+  && ck "21. its final row patched to STT_COMMON: an object's (#1102), accepted" 0 "accepted" $(ev r21p --unit=ah+common=x/4/4+hidden=x@ah.s)
 
 # --- 24. Unassociated inputs: a group rescan extracts a member for an
 #     unrelated helper, under another selector (.text.unlikely).

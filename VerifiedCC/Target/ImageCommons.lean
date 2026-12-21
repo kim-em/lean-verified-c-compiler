@@ -36,8 +36,8 @@ object's tables (`UnitObj`). It runs, in this order (section 5.3,
    each unit's input and `UnitIdentity` (`unitProblems`), and the
    association (`associate`);
 4. the active assignments (`assignProblems`);
-5. the image row of each name (`imageRowOf`) and the interim
-   `STT_COMMON` guard;
+5. the image row of each name (`imageRowOf`; an `STT_COMMON` row is
+   read as an object's, by #1102's kind rule, `sameKind`);
 6. request validity (`requestProblems`);
 7. the provider-kind guard (`kindProblems`);
 8. every regular row's placement (`placeRows`);
@@ -156,7 +156,6 @@ structure UnitObj where
 
 /-! ## ELF constants the input forms read -/
 
-def STT_COMMON : Nat := 5
 def SHF_MERGE : Nat := 0x10
 def SHF_STRINGS : Nat := 0x20
 def SHF_GROUP : Nat := 0x200
@@ -210,11 +209,11 @@ def classify (o : InputObj) (s : InputSym) : RowClass :=
   else if s.type == Elf.STT_TLS || s.type == Elf.STT_GNU_IFUNC then .bad s!"type {s.type} (STT_TLS or STT_GNU_IFUNC)"
   else match s.place with
   | .undef =>
-    if [Elf.STT_NOTYPE, Elf.STT_OBJECT, Elf.STT_FUNC, STT_COMMON].contains s.type then .ref
+    if [Elf.STT_NOTYPE, Elf.STT_OBJECT, Elf.STT_FUNC, Elf.STT_COMMON].contains s.type then .ref
     else .bad s!"an undefined row of type {s.type}"
   | .common size align large =>
     if s.bind != Elf.STB_GLOBAL then .bad "a weak common"
-    else if [Elf.STT_OBJECT, STT_COMMON, Elf.STT_NOTYPE].contains s.type then .defined (.common size align large) false
+    else if [Elf.STT_OBJECT, Elf.STT_COMMON, Elf.STT_NOTYPE].contains s.type then .defined (.common size align large) false
     else .bad s!"a common of type {s.type}"
   | .section k v =>
     if ![Elf.STT_OBJECT, Elf.STT_NOTYPE, Elf.STT_FUNC].contains s.type then .bad s!"a defined row of type {s.type}"
@@ -443,14 +442,12 @@ theorem candIdx_getD (f : Elf.File) (n : Label) : (candIdx f).getD n [] = rowCan
   cases (s.index != 0) <;> cases (s.name == n) <;> cases (s.type != Elf.STT_SECTION) <;>
     cases (s.type != Elf.STT_FILE) <;> cases s.defined <;> rfl
 
-/-- One name's step of the image rows: its row (`imageRowOf`), refused if
-`STT_COMMON` (until #1102). -/
+/-- One name's step of the image rows: its row (`imageRowOf`), of any
+type; an `STT_COMMON` row is an object's (`sameKind`, #1102's reader). -/
 def imageRowStep (ci : Std.HashMap Label (List Elf.Symbol)) (hidden : Std.HashSet Label)
     (m : Std.HashMap Label Elf.Symbol) (n : Label) : Except Problem (Std.HashMap Label Elf.Symbol) := do
   match ← imageRowOfC (ci.getD n []) hidden n with
-  | some s =>
-    if s.type == STT_COMMON then throw (Problem.commonRow n "a final STT_COMMON row (refused until #1102)")
-    else pure (m.insert n s)
+  | some s => pure (m.insert n s)
   | none => pure m
 
 /-! ## The per-name evidence -/
@@ -955,10 +952,16 @@ def commonAligns (L : Linked) (idx : Std.HashMap Label (List (InputDefId × SymD
     | some (.commonStorage _ a) => some (n, a)
     | _ => none
 
+/-- **The kind rule of the reader** (`Elf.objType`, #1102) on a final
+row's type: the expected type `t`, or both object types (`STT_OBJECT`,
+`STT_COMMON`): an allocated `STT_COMMON` row is an object's, as on
+every reader path. -/
+def sameKind (u t : Nat) : Bool := u == t || (Elf.objType u && Elf.objType t)
+
 /-- **The final row** of `n` (section 5.3, phase 4, `commonRow`): the
 image row `sym` is at the model's address, of the size `size` (which is
 also the model's symbol's), `STB_GLOBAL` (or `STB_LOCAL` for a hidden
-name of ours), of type `type`, and the reader's row passes
+name of ours), of the kind of `type` (`sameKind`), and the reader's row passes
 `LinkCheck.symOkWith` against the model's symbol (`isExt`: the model's
 external functions, `extMap`). -/
 def finalRowProblems (m : Std.HashMap Label Int64) (isExt : Label → Bool)
@@ -969,7 +972,7 @@ def finalRowProblems (m : Std.HashMap Label Int64) (isExt : Label → Bool)
   else if (symIdx[n]?).map (·.size) != some size then [.commonRow n "the model's symbol has another size"]
   else if !(sym.bind == Elf.STB_GLOBAL || (sym.bind == Elf.STB_LOCAL && hidden.contains n)) then
     [.commonRow n s!"its binding is {sym.bind}, not STB_GLOBAL"]
-  else if sym.type != type then [.commonRow n s!"its type is {sym.type}, not {type}"]
+  else if !sameKind sym.type type then [.commonRow n s!"its type is {sym.type}, not of the kind of {type}"]
   else match symIdx[n]? with
     | some d =>
       if symOkWith (rIdx[·]?) (m[·]?) isExt d then []
@@ -1443,19 +1446,19 @@ theorem gather_ok {f : Elf.File} {units : List CompiledUnit} {fnNames : Std.Hash
 
 /-- **An image row of `n`** as phase 1 selects it (`imageRowOf`): a row
 of the parsed `.symtab` (not the reader's), not the null row, named `n`,
-neither `STT_SECTION` nor `STT_FILE`, defined, and not `STT_COMMON`;
+neither `STT_SECTION` nor `STT_FILE`, and defined (an `STT_COMMON` row
+included: #1102's reader reads it as an object's);
 either the one such non-local row, or, with none, the one such local
 row of a name our units make hidden. -/
 structure ImageRow (f : Elf.File) (units : List CompiledUnit) (n : Label) (s : Elf.Symbol) : Prop where
   mem : s ∈ f.symbols
   cand : s.index ≠ 0 ∧ s.name = n ∧ s.type ≠ Elf.STT_SECTION ∧ s.type ≠ Elf.STT_FILE ∧ s.defined = true
-  notCommon : s.type ≠ STT_COMMON
   unique : (rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [s] ∨
     ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ n ∈ units.flatMap (·.hidden) ∧ rowCands f n = [s])
 
 theorem imageRow_of {f : Elf.File} {units : List CompiledUnit} {n : Label} {s : Elf.Symbol}
-    (h : imageRowOf f (Std.HashSet.ofList (units.flatMap (·.hidden))) n = .ok (some s))
-    (hc : s.type ≠ STT_COMMON) : ImageRow f units n s := by
+    (h : imageRowOf f (Std.HashSet.ofList (units.flatMap (·.hidden))) n = .ok (some s)) :
+    ImageRow f units n s := by
   have hu : (rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [s] ∨
       ((rowCands f n).filter (·.bind != Elf.STB_LOCAL) = [] ∧ n ∈ units.flatMap (·.hidden) ∧
         rowCands f n = [s]) := by
@@ -1481,12 +1484,12 @@ theorem imageRow_of {f : Elf.File} {units : List CompiledUnit} {n : Label} {s : 
   rw [List.mem_filter] at hm
   obtain ⟨hm, hp⟩ := hm
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hp
-  exact ⟨hm, ⟨hp.1.1.1.1, hp.1.1.1.2, hp.1.1.2, hp.1.2, hp.2⟩, hc, hu⟩
+  exact ⟨hm, ⟨hp.1.1.1.1, hp.1.1.1.2, hp.1.1.2, hp.1.2, hp.2⟩, hu⟩
 
 theorem foldlM_imageRowStep {f : Elf.File} {hidden : Std.HashSet Label} :
     ∀ (ns : List Label) (m0 m : Std.HashMap Label Elf.Symbol),
       ns.foldlM (imageRowStep (candIdx f) hidden) m0 = .ok m → ∀ n s, m[n]? = some s →
-        m0[n]? = some s ∨ (n ∈ ns ∧ imageRowOf f hidden n = .ok (some s) ∧ s.type ≠ STT_COMMON)
+        m0[n]? = some s ∨ (n ∈ ns ∧ imageRowOf f hidden n = .ok (some s))
   | [], m0, m, h, n, s, hs => by
     simp only [List.foldlM, pure, Except.pure, Except.ok.injEq] at h; subst h; exact .inl hs
   | x :: xs, m0, m, h, n, s, hs => by
@@ -1499,18 +1502,14 @@ theorem foldlM_imageRowStep {f : Elf.File} {hidden : Std.HashSet Label} :
       cases o with
       | none => simp only [pure, Except.pure, Except.ok.injEq] at h1; subst h1; exact .inl h0
       | some t =>
-        simp only at h1
-        split at h1
-        · simp [throw, throwThe, MonadExceptOf.throw] at h1
-        · rename_i hc
-          simp only [pure, Except.pure, Except.ok.injEq] at h1; subst h1
-          rw [Std.HashMap.getElem?_insert] at h0
-          split at h0
-          · rename_i hx
-            simp only [beq_iff_eq] at hx; subst hx
-            simp only [Option.some.injEq] at h0; subst h0
-            exact .inr ⟨List.mem_cons_self .., ho, by simpa using hc⟩
-          · exact .inl h0
+        simp only [pure, Except.pure, Except.ok.injEq] at h1; subst h1
+        rw [Std.HashMap.getElem?_insert] at h0
+        split at h0
+        · rename_i hx
+          simp only [beq_iff_eq] at hx; subst hx
+          simp only [Option.some.injEq] at h0; subst h0
+          exact .inr ⟨List.mem_cons_self .., ho⟩
+        · exact .inl h0
     · exact .inr ⟨List.mem_cons_of_mem _ hm, hr⟩
 
 /-- **The gathered image rows are the parsed `.symtab`'s** (section 5.3,
@@ -1534,9 +1533,9 @@ theorem gather_imageRows {f : Elf.File} {units : List CompiledUnit} {fnNames : S
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   intro n s hs
-  rcases foldlM_imageRowStep _ _ _ (mapError_ok hrows) n s hs with h0 | ⟨hm, hr, hc⟩
+  rcases foldlM_imageRowStep _ _ _ (mapError_ok hrows) n s hs with h0 | ⟨hm, hr⟩
   · simp at h0
-  · exact ⟨hm, imageRow_of hr hc⟩
+  · exact ⟨hm, imageRow_of hr⟩
 
 theorem foldl_index_contains (xs : List Elf.Symbol) (x : Label) : ∀ h0 : Std.HashSet Label,
     (xs.foldl (fun h s => if s.index != 0 then h.insert s.name else h) h0).contains x = true ↔
@@ -1624,14 +1623,15 @@ theorem foldr_insert_get {α : Type} (key : α → String) (n : String) :
 the model's address, of size `size`, which is also the size of the
 model's symbol of `n`, against which the loader-view row passes
 `LinkCheck.symOk`; it is `STB_GLOBAL`, or `STB_LOCAL` for a hidden name
-of ours, of type `type`. -/
+of ours, of the kind of type `ty` (`sameKind`: `STT_COMMON` is an
+object's type, as #1102's reader reads it). -/
 structure FinalRow (L : Linked) (R : RawImage) (units : List CompiledUnit) (n : Label) (sym : Elf.Symbol)
     (sz ty : Nat) : Prop where
   addr : (L.addr n).map (·.toBitVec.toNat) = some sym.value
   size : sym.size = sz
   model : ∃ d, L.symbols.find? (·.name == n) = some d ∧ d.size = sz ∧ symOk L R d = true
   bind : sym.bind = Elf.STB_GLOBAL ∨ (sym.bind = Elf.STB_LOCAL ∧ n ∈ units.flatMap (·.hidden))
-  type : sym.type = ty
+  type : sameKind sym.type ty = true
 
 theorem finalRowProblems_nil {L : Linked} {R : RawImage} {units : List CompiledUnit} {n : Label}
     {sym : Elf.Symbol} {size type : Nat}
@@ -1660,7 +1660,8 @@ theorem finalRowProblems_nil {L : Linked} {R : RawImage} {units : List CompiledU
   split at h
   · cases h
   rename_i h5
-  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at h1 h2 h3 h5
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at h1 h2 h3
+  simp only [Bool.not_eq_true', Bool.not_eq_false] at h5
   simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
     Std.HashSet.contains_ofList, List.contains_iff_mem] at h4
   split at h
