@@ -104,8 +104,9 @@ end of each translation unit, after C17 6.9.2.
   the frontend's layout gives them (`GlobalVar.align`). The alignment is
   a power of two (C17 6.2.8); the size is positive but need not be one
   (lean-cc will emit `.comm x,12,4` for `int x[3]`, its frontend layout;
-  GCC 11.5 emits `.comm x,12,8`, a stronger alignment it chooses). An incomplete array type completed by 6.9.2p2 has
-  one element (C17 6.9.2 Example 2). An object occupies one or more
+  GCC 11.5 emits `.comm x,12,8`, a stronger alignment it chooses). An array whose composite type at the end of the unit (6.2.7p3-4)
+  still has unknown bound is completed by 6.9.2p2 with one element (C17
+  6.9.2 Example 2). An object occupies one or more
   bytes (6.2.6.1p2) and an array bound is positive (6.7.6.2p1), so
   `size > 0`.
 * **A `const` common.** GNU ld's default script allocates `*(COMMON)`
@@ -419,7 +420,7 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
 
 * **One interface.** The interface `F` is built from `srcAt`, not from
   the raw units, in `Open.LinkLoaded` (`objsFit`, `declsFit`,
-  `volsFit`), in `ImageMem`'s pins, in `abiRel`'s ranges and in the
+  `volsFit`), in `ImageStart`'s placement pins (`pin`), in `abiRel`'s ranges and in the
   checker's calls alike. A common that a foreign strong definition
   provides is then an object of the environment in `F.objs`, with the
   source's size; its alignment comes from `F.objs` and `F.objAligns`
@@ -438,8 +439,10 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
     foreign `int *p = &x;` dereferenced by our code then reads the
     environment's `x` (C17 6.6p9, 6.5.3.2p4).
 
-  Its initial bytes are the loaded ones (`C.EnvBytes`; how `ImageMem`
-  and pointer provenance import them: #1076). The rewrite is a
+  Its initial bytes are the loaded ones: `ImageMem` imports them (a
+  foreign `int *p = &x;` as integers, whose provenance pointer decoding
+  reconstructs when the source reads `p`), within the representations
+  `C.EnvBytes` admits (details: #1076). The rewrite is a
   plain function of `C.Linked`, not `C.Linked.Resolves`: it does not
   bring the attribute semantics' checks (`ResolveOK.ldRefs` and the
   rest) to units that only have commons.
@@ -661,7 +664,14 @@ modulus every admitted bias is a multiple of, so the condition is
 `biasAlign % a = 0` for each winning common alignment `a`, foreign
 requests included. `biasAlignProblems` gets the common alignments and
 refuses one that fails it. The resolution and
-`SymbolValue` relations carry through the biased link.
+`SymbolValue` relations carry through the biased link. The rebased
+witness also carries the generated common pieces and `L.commonTails`,
+moved by the bias with the component pieces and the RELRO ranges, and
+the transfer preserves the strengthened `declsFit` (section 3) at every
+admitted bias, as `AtBias.fits` does today: no interface extent or
+recorded-size visible range meets a split tail in the rebased
+coordinates. (A nonzero-bias regression that tells the old tail
+coordinates from the rebased ones: #1075, #1076.)
 
 ## 6. The refusals, each at its layer
 
@@ -783,7 +793,8 @@ refuses one that fails it. The resolution and
 * a direct reference of ours to a const provider of one of our common
   names inside a RELRO range (the RELRO regression: #1075), refused by the existing `dynamicProblemsWith` rule;
 * an unsized strong regular definition preempting a common of ours (section 4;
-  GNU ld accepts it with an order-dependent inherited size);
+  GNU ld accepts it, and the size it may inherit can depend on input
+  order; the design refuses the unsized input in either case);
 * a retained unit whose common allocation the map lists as discarded
   (its replay still contributes the name; accepting it would need a
   partial-unit `LinkedFrom`);
@@ -882,10 +893,12 @@ resolution over the AST contributions (`inputContributions`) instead,
 and the handoff has no `(srcJ …).WF` (two commons of different
 effective alignments can fail it and still be aligned declarations of
 one foreign strong provider in `srcAt`). The bridge is a per-unit
-contribution lemma with no linked-source premise: a successful
+contribution correspondence with no linked-source premise: a successful
 compilation's object contributes, up to permutation, exactly
-`sourceContributions` of its unit (proved with the emission, PR 4;
-used by the handoff, PR 3). With it the two resolutions are equal. A source-bearing accepted
+`sourceContributions` of its unit. PR 3's handoff is parameterised by
+that correspondence and proves its instance for the compiler of that
+time, which still refuses our commons; PR 4 supplies the common-aware
+instance. With it the two resolutions are equal. A source-bearing accepted
 verdict also establishes, on the same `srcAt` interface and
 `LinkedFrom` witness, the file-side facts of the loader premise, the
 strengthened `declsFit` included: no interface extent, a source extent
@@ -918,7 +931,10 @@ The argument has three parts.
    witness whose premises hold: in common, `(srcAt …).WF`,
    `Open.LinkLoaded` and `E.imageArea` covering the footprint;
    `NoStuckStatement` adds the intake, and `SafeAt` the safety premise. They do not ask that `foreign` be the inputs the real link
-   read, only that the model link of `foreign` be the image. A witness
+   read, only that `LinkedFrom`'s model-link equation hold for it and
+   that the loader premise and the checker give the placement and
+   memory correspondence with the image; foreign content stays
+   opaque. A witness
    that is opaque for `n` (a reconstructed regular definition of `n` at
    the image's address and of the reader's modelled size, the final
    `st_size` except where the reader models one, as for `__dso_handle`)
@@ -1009,10 +1025,10 @@ PR 2.
     to `x` directly. A shared object's constructor can still write `x`
     through a pointer it gets otherwise (a foreign exported `int *p =
     &x;`), so the existing closed-start premise (TRUST.md) stays: startup
-    and initialiser code write nothing of the modelled initial image our
-    units can see (our storage, and visible foreign objects, a common
-    turned environment object included) before `main` is entered, by any
-    route. The loader's own relocation writes (a foreign `int *const x =
+    and initialiser code preserve the visible initial bytes of the
+    modelled image our units can see (our storage, and visible foreign
+    objects, a common turned environment object included) through entry
+    to `main`, by any route (TRUST.md; `Open.Scribble`). The loader's own relocation writes (a foreign `int *const x =
     &z;` relocated before `main`) are part of that modelled initial
     image, not such writes.
   * No `R_X86_64_COPY` relocation may name such a name, or overlap one
@@ -1084,10 +1100,14 @@ These are one object:
 
 For two C units (`int x;` in one, `int x = 7;` in another), ISO C makes
 the program undefined because there is more than one external
-definition (6.9p5, J.2). A foreign ELF provider is not itself a C
-external definition; with it, the row is the ELF rule: one strong
-external ELF definition beside common requests provides the object. Exactly one external definition of
-the name satisfies 6.9p5's count and needs no row; its declarations
+definition (6.9p5, J.2). A foreign ELF provider may or may not represent a C
+external definition (a GCC object from `int x = 7;` does, counted over
+the whole C program under 6.9p5 and 6.9.2p1-2; a sized assembly `x`
+does not), and the ELF row alone cannot tell which; either way the ELF
+rule applies: one strong external ELF definition beside common requests
+provides the object. Exactly one C external definition of the name
+satisfies 6.9p5's count and needs no C definition-count exception
+(the ELF rule can still govern the link); its declarations
 must still be compatible (6.2.7p2) and meet 6.7.5p8.
 
 When common storage wins, the storage the linker allocates, at the
@@ -1108,6 +1128,9 @@ is):
   attribute semantics (`ResolveOK`, unchanged) or the statements'
   `srcAt`;
 * the c17-164 profile index entry, for the mixed case;
+* C-SEMANTICS.md's old plan to refuse foreign storage for a common and
+  its later statement that the intake refuses every common (both
+  contradicted by a supported `common`-attribute link);
 * C-SEMANTICS.md's *Tentative definitions* paragraph on two defining
   units, qualified as describing the raw `Linked.WF`, with a pointer to
   the `srcJ` entry point;
@@ -1117,7 +1140,10 @@ is):
   PR 3);
 * TARGET-SEMANTICS.md's object-model description, and its restriction
   that the link model has no common symbols (kept for `Link.link`,
-  lifted for `linkWith`, with PR 1);
+  lifted for `linkWith`, with PR 1), and its loader-premise description,
+  for the new tail-disjointness rule (an interface symbol whose recorded
+  size reaches a split tail is refused even if its source-sized range
+  fits; with PR 3);
 * IMAGE-CHECK.md's handoff section, which says a successful check always
   compares compiled bytes: a common-only replay passes through
   contribution evidence with no compiled bytes, and the common bases
@@ -1179,7 +1205,9 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
      rule; `Link.link`'s results unchanged;
      tested by the two-GCC-object PIE regression and an unreferenced
      `const` common under a foreign range;
-   * the PIE transfer of common bases.
+   * the PIE transfer of common bases, common pieces and split tails,
+     with the strengthened `declsFit` preserved at every bias (section
+     5).
 2. **Image check** (TRUSTED tooling; #1068). Its own design section,
    reviewed with full rounds against real GNU ld output; establishing the
    evidence of section 8 over the checker's placed units and `linkWith`,
@@ -1194,8 +1222,9 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    and `LinkedFrom` with `commons`; `srcJ`, `srcAt`, and the refinement
    statements over `srcAt` with the premise `(srcAt …).WF`; the
    connection of PR 2's evidence to `LinkedFrom`, with the strengthened
-   `declsFit` on `srcAt` and the per-unit contribution bridge (section
-   8); the source gates
+   `declsFit` on `srcAt` and the handoff parameterised by the per-unit
+   contribution correspondence, with its instance for the
+   common-refusing compiler (section 8); the source gates
    replaced by `wfCheck` on `srcAt`; the totality proof
    for links without our commons; the source-relative part of the image
    check; TRUST.md's totality and *Known weakness* text; the goldens.
@@ -1205,9 +1234,10 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    strong definition (closes #1038); the linked IR's rewrites and the
    commuting proof; `const` writability from the type; the C-SEMANTICS
    row and the prose of section 10; the proofs with commons; the goldens
-   with the intake lift. Carried from #1054: the intake lift,
-   `Lc.Global.common`, the per-unit contribution lemma of section 8 (no
-   linked-source premise), the C-side tests (`common_strong_refused` stays
+   with the intake lift. New: the common-aware instance of the per-unit
+   contribution correspondence of section 8 (no linked-source premise).
+   Carried from #1054: the intake lift, `Lc.Global.common`, the C-side
+   tests (`common_strong_refused` stays
    as the raw-entry guard). A `const` common is `.comm`, writable `.bss`
    when common storage wins. Not carried: the weak-`.bss` emission,
    `SymDef.common`, `commonForeign`, the #1054 `globalKind` rule, the
