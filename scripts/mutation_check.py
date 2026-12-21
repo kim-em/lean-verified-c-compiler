@@ -8213,6 +8213,9 @@ EVAL_EXEMPT = {
     ("tests/lean/LogicTests.lean", 1367, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
+    ("tests/lean/VolsTests.lean", 123, "run_cmd do"):
+        "walks the constants the chain's volatile-range facts and the negative controls reach, and throws if a "
+        "positive check fails or a negative control is not refused for its expected reason; adds no declaration",
 }
 
 

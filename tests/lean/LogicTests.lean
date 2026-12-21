@@ -2562,4 +2562,36 @@ example {m m₁ m₂ m₃ : Mem} (h : Keeps m m₁) (h' : Keeps m₁ m₂) (ho :
 
 end KeepsPFrames
 
+/-! ### The decay of a member array
+
+`decayPtr`'s member case: `w.b`, the array member `i` of the
+structure or union of entry `c` in the local variable `w`, decays to
+the start of `w`'s block when the member is at offset 0 of it
+(`memberPtr` keeps the pointer) and the block passes the decay's check
+(`member_decay_zero`), and to no pointer when the member is at a
+nonzero offset (`member_decay_nonzero`), which `decayPtr` leaves to
+other rules. -/
+
+section MemberDecay
+
+def tUC8 : QualType := .mk (.array (.mk (.int .uchar) {} none) (.fixed 8)) {} none
+def tUCP : QualType := .mk (.pointer (.mk (.int .uchar) {} none)) {} none
+def wV (c : CompositeId) : Expr := .mk (.var (.local "w")) (.mk (.composite c) {} none) .lvalue (posA 1)
+def wMem (c : CompositeId) (i : Nat) : Expr := .mk (.member (wV c) c i) tUC8 .lvalue (posA 2)
+
+theorem member_decay_zero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {n al : Nat}
+    (hr : refBlock X (.local "w") = some b) (hx : decayExtent X.L X.act m (wMem c i) = (n, al))
+    (hb : m.blocks b = some blk) (hm : memberPtr X m c i (.blk b 0) = some (.blk b 0)) (hok : DecayOK blk n al) :
+    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = some (.blk b 0) := by
+  simp only [wMem, wV, tUC8] at hx
+  simp [ptrVal, decayPtr, wMem, wV, hr, hx, hb, hm, hok, runtimeArray, tUC8, QualType.ty, lenRuntime]
+
+theorem member_decay_nonzero {X : Ctx} {m : Mem} {c : CompositeId} {i : Nat} {b : BlockId} {blk : Block} {o : Nat}
+    (ho : o ≠ 0) (hr : refBlock X (.local "w") = some b) (hb : m.blocks b = some blk)
+    (hm : memberPtr X m c i (.blk b 0) = some (.blk b o)) :
+    ptrVal X m (.mk (.conv .arrayDecay (wMem c i) false false []) tUCP .rvalue (posA 2)) = none := by
+  simp [ptrVal, decayPtr, wMem, wV, hr, hb, hm, ho, runtimeArray, tUC8, QualType.ty, lenRuntime]
+
+end MemberDecay
+
 end VerifiedCC.LogicTests
