@@ -339,6 +339,19 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "unclassified")
+# A structure assignment out of place (Slice.checkAggPlaced) names "a
+# builtin" and "a volatile read" among what it refuses; it is aggregates,
+# not builtins (Quake, pr_cmds.c) or volatile. A refused __builtin_memcpy
+# and the floating builtins stay builtins.
+check("classify: slice.expr's builtin rule takes builtins only, not a structure assignment's mention of one",
+      gen.classify_all("slice.expr", "a structure assignment inside a larger expression (other than on a path of "
+                       "comma operands and casts to void from the full expression's root), or with an operand "
+                       "holding a store, a call, a builtin or a volatile read: its whole store and read could be "
+                       "unsequenced with another access to the structure's bytes, which the semantics treats as a "
+                       "conflict where C17 may not (docs/C-SEMANTICS.md, decision 72)", rules) == ["aggregates"]
+      and gen.classify("slice.expr", "a __builtin_memcpy whose type is not 'void *'", rules) == "builtins"
+      and gen.classify("slice.expr", "__builtin_memcpy with other than three operands", rules) == "builtins"
+      and gen.classify("slice.expr", "the floating builtins are outside the slice", rules) == "builtins")
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 and long double unsupported (PLAN.md,
