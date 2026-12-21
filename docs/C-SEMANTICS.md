@@ -11160,7 +11160,8 @@ accepts. These are refusals of the check, its completeness limits, not
 departures of these semantics, and no decision-72 row: a link whose
 input-section statements are all sorted (`SORT…` in a script, or
 `--sort-section`; `commonOrderUnknown`), a foreign declare-only object
-whose extent runs across an evidence piece's boundary (`declsFit`),
+whose declared source extent runs across an evidence piece's boundary
+(`declsFit`; the image's recorded size does not decide it),
 rows of our names in forms the evidence does not admit (TLS, IFUNC,
 `STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
 section; `commonInputForm`), and a default common of ours that the link

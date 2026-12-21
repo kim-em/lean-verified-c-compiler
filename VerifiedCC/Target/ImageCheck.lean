@@ -2957,7 +2957,11 @@ boundary's, the exports' and the dynamic loader's checks with a merge
 sort and that map (`modelFast`, `imageProblemsFast`; issue #116), proved
 equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
 and `imageProblems`, in whose terms `checkFile_nil` states what a passing
-check establishes. -/
+check establishes. A unit with a common-form definition is refused
+(`commonEntryProblems`, appended after the other problems, so a model
+that builds still reports them); a model that does not build returns its
+own problems before that append, which a unit with a common can reach
+(`Link.link` has no common). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
     List Problem :=

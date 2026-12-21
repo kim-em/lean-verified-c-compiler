@@ -1341,9 +1341,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               die (String.intercalate "\n" (s!"lean-cc: {out}: the shared object is not one lean-cc checks:" :: ps.map fun p => s!"  {p}"))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
-          -- With our commons, on the image and model the check accepted
-          -- (`Link.link`, which `checkStartCall` models with, has no common;
-          -- docs/design/COMMON-EVIDENCE.md, section 5.7).
+          -- With our commons, on the image and model the check accepted,
+          -- from the run that gave the verdict (`postLink` returns them for
+          -- every passing link with commons; `Link.link`, which
+          -- `checkStartCall` models with, has no common;
+          -- docs/design/COMMON-EVIDENCE.md, section 5.7); without, as today.
           if free then
             match accepted with
             | some (f, L) =>

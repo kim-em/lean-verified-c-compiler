@@ -4296,10 +4296,11 @@ row, must have a row, else the image is refused (`commonMapIncomplete`).
 (docs/design/COMMONS.md, section 6) are trusted here:
 
 * **A shared object's other routes to our storage.** No shared object
-  binds a name of ours: the check refuses a shared-object image with our
-  commons (`commonShared`), any name of ours in the image's `.dynsym`
-  (`commonDynamic`), and an `R_X86_64_COPY` naming one or copying into a
-  common allocation (`commonCopy`). A library can still reach our
+  binds an evidenced common name (a name of `ourCommonNames`, one to
+  which a unit of ours contributes a common request): the check refuses
+  a shared-object image with our commons (`commonShared`), any such name
+  in the image's `.dynsym` (`commonDynamic`), and an `R_X86_64_COPY`
+  naming one or copying into a common allocation (`commonCopy`). A library can still reach our
   storage by another route, a pointer it is handed. Until entry to
   `main` that is the premise of *Initializers and finalizers* (*The
   dynamic loader* above): startup and initialisers preserve the visible
@@ -4320,16 +4321,21 @@ section 8). They are refusals of the check, not departures of the
 source semantics (decision 72, PLAN.md, is about those):
 
 * **sorted input-section statements** (`commonOrderUnknown`): the input
-  order is read from the first `SORT`-free input-section statement that
-  lists every relevant occurrence once. A link whose covering statements
+  order is read from every `SORT`-free input-section statement that
+  lists every relevant occurrence (a covering statement); each must
+  list them once, and all must agree. A link whose covering statements
   are all sorted, by its script's `SORT…` or by `--sort-section`, which
   GNU ld 2.41 prints in the map as the effective `SORT_BY_…` selector
   (probe P21), is refused, on the driver's path and the standalone one
-  alike;
+  alike; so is one whose covering statement has a row of a relevant
+  input's `SHF_LINK_ORDER` section, which GNU ld orders by its linked
+  section, not the input order (P22);
 * **split foreign pieces** (`declsFit`): an evidence piece is cut out of
   the opaque foreign piece that holds it, so a foreign declare-only
-  object whose recorded extent runs across an evidence piece's boundary
-  spans two foreign pieces, which `Open.declsFit` refuses;
+  object whose declared source extent (the size its declaration gives,
+  `Open.Iface.objs`, not the image's recorded `st_size`) runs across an
+  evidence piece's boundary spans two foreign pieces, which
+  `Open.declsFit` refuses;
 * **input forms** (`commonInputForm`): a non-local row of one of our
   names that is `STB_GNU_UNIQUE`, `STT_TLS` or `STT_GNU_IFUNC`, a common
   of type `STT_FUNC`, a weak common, absolute or at another reserved
