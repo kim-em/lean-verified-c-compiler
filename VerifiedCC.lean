@@ -1,4 +1,5 @@
 import VerifiedCCSpec
+import VerifiedCC.C.RetainedFacts
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsEdition
