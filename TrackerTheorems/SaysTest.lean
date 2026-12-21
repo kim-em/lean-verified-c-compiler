@@ -56,6 +56,40 @@ trace whose breaching answer writes `Z` says "the text is a prefix of
 example : Says {} (· = ['A']) (.envBad [call 65, ret 65 65, call 90, ret 90 90]) :=
   ⟨[call 65, ret 65 65, call 90], ret 90 90, ['A'], rfl, rfl, by simp [Bytes], by decide⟩
 
+/-- A `printf` that reports an error with any negative result, here
+`-2` (C17 7.21.6.1p14): its bytes count, and nothing after it does. -/
+example : scan [] [.extCall "printf" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 32 (2 ^ 32 - 2))))
+    [.output 1 (BitVec.ofNat 8 65)], call 66, ret 66 66] = (['A'], true) := by decide
+
+/-- `getchar`'s `EOF` is no output error: the bytes after it count. -/
+example : scan [] [.extCall "getchar" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 32 eof))) [], call 65, ret 65 65] =
+    (['A'], false) := by decide
+
+/-- After `getchar`'s `EOF`, output of the wrong byte does not say the
+right one. -/
+example : ¬ Says {} (· = ['A'])
+    (.term [.extCall "getchar" [] 0, .extRet (some (.mk 32 (BitVec.ofNat 32 eof))) [], call 66, ret 66 66]) := by
+  rintro (h | ⟨-, h⟩ | ⟨h, -⟩)
+  · cases h
+  · revert h; decide
+  · revert h; unfold OutFailed; decide
+
+/-- **The breach keeps the earlier byte**: the same `envBad` trace does
+not say "the text is a prefix of `B`". -/
+example : ¬ Says {} (· = ['B']) (.envBad [call 65, ret 65 65, call 90, ret 90 90]) := by
+  rintro ⟨p, e, T, h, rfl, -, hp⟩
+  have hp' : p = [call 65, ret 65 65, call 90] := by
+    have := congrArg List.dropLast h
+    simpa using this.symm
+  subst hp'
+  revert hp; decide
+
+/-- **A divergence inside a pending `putchar`** that has written `A`
+says "a prefix of `AB`". -/
+example : Says {} (· = ['A', 'B']) (.diverge [call 65, .envStep [.output 1 (BitVec.ofNat 8 65)]]) :=
+  ⟨⟨[], "putchar", _, 0, [.envStep [.output 1 (BitVec.ofNat 8 65)]], rfl, ⟨.putchar, by simp, rfl⟩,
+      by simp⟩, ['A', 'B'], rfl, by simp [Bytes], by decide⟩
+
 /-- An empty terminating trace is admitted, whatever the property. -/
 example : Says {} (fun _ => False) (.term []) := .inl rfl
 
