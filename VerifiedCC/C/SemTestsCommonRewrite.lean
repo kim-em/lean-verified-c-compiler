@@ -117,12 +117,30 @@ def LV : Linked := LOf [unitOf #[{ gx with type := .mk (.int .int) { volatile :=
 (`Open.volsOf` reads `Linked.retained`): a foreign `int *p = &x;` read
 through by our code reaches volatile bytes the interface lists. -/
 theorem override_vols :
-    VerifiedCC.Target.Open.volsOf (LV.overrideCommons ["x"]) ["u"] = [("x", .size 4)] := by decide +kernel
+    VerifiedCC.Target.Open.volsOf (LV.overrideCommons ["x"]) ["u"] = [("x", 4)] := by decide +kernel
 
 /-- The control: without the retention, the declaration is unused and
 has no volatile range. -/
 theorem override_unretained_vols :
     VerifiedCC.Target.Open.volsOf ({ LV.overrideCommons ["x"] with retained := fun _ => [] } : Linked) ["u"] = [] := by
+  decide +kernel
+
+/-- Two units: the first has an unrelated unused `extern volatile int z;`,
+the second the volatile common `x`, never named. -/
+def LV2 : Linked :=
+  LOf [unitOf #[{ gv "z" .external .declaration with type := .mk (.int .int) { volatile := true } none }] #[],
+    unitOf #[{ gx with type := .mk (.int .int) { volatile := true } none }] #[]]
+
+/-- **The retained list is the declaring unit's**: the second unit's
+overridden volatile common keeps its range, and the first unit's unused
+`z` gets none (`volsOf` reads `retained u` of the unit `u` it lists). -/
+theorem override_vols_second :
+    VerifiedCC.Target.Open.volsOf (LV2.overrideCommons ["x"]) ["u", "v"] = [("x", 4)] := by decide +kernel
+
+/-- The control: without the retention, neither unit has a volatile range. -/
+theorem override_unretained_vols_second :
+    VerifiedCC.Target.Open.volsOf ({ LV2.overrideCommons ["x"] with retained := fun _ => [] } : Linked) ["u", "v"] =
+      [] := by
   decide +kernel
 
 end VerifiedCC.C.SemTestsCommonRewrite

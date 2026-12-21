@@ -117,7 +117,7 @@ the recorded ranges all move by `β`. -/
 theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = [])
     (hβ : Rebase.Fits β L)
     (h : (L.commonTails.isEmpty ||
-      F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+      F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
         match Open.addrNat L l with
         | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
         | none => false) &&
@@ -125,7 +125,7 @@ theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wf
         Open.objRanges L F.declares).all
         fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)) = true) :
     ((L.rebase β).commonTails.isEmpty ||
-      F.objAligns.all (fun (l, _, _) => F.objs.any (·.1 == l) ||
+      F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
         match Open.addrNat (L.rebase β) l with
         | some a => (L.rebase β).commonTails.all fun (_, thi) => decide (thi ≤ a)
         | none => false) &&
@@ -146,7 +146,7 @@ theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wf
   rcases h with h | ⟨ha, hr⟩
   · exact .inl h
   · refine .inr ⟨fun x hx => ?_, ?_⟩
-    · obtain ⟨l, al, k⟩ := x
+    · obtain ⟨l, al⟩ := x
       rcases ha _ hx with h1 | h1
       · exact .inl h1
       · refine .inr ?_

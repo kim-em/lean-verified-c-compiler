@@ -146,16 +146,6 @@ theorem biasAlign_commons {f : Elf.File} {units : List CompiledUnit} {iface : Op
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
   exact Nat.dvd_of_mod_eq_zero this.2
 
-/-- Rule 3, for the winning common alignments of a link with commons. -/
-theorem biasAlign_commons {f : Elf.File} {units : List CompiledUnit} {iface : Option Open.Iface}
-    {ca : List (Label × Nat)} (h : biasAlignProblems f units iface ca = []) :
-    ∀ x ∈ ca, x.2 ∣ f.biasAlign := by
-  simp only [biasAlignProblems, List.append_eq_nil_iff] at h
-  intro x hx
-  have := filterMap_nil h.2 x hx
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
-  exact Nat.dvd_of_mod_eq_zero this.2
-
 /-- The bias is a multiple of `biasAlign`, so of every alignment rule 3 admits. -/
 theorem dvd_bias {f : Elf.File} {β al : Nat} (hβ : β % f.biasAlign = 0) (h : al ∣ f.biasAlign) : al ∣ β :=
   Nat.dvd_trans h (Nat.dvd_of_mod_eq_zero hβ)

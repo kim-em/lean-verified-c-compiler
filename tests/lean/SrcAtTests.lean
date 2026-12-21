@@ -186,10 +186,9 @@ theorem mR_init : C.InitMem SR mR := by
       obtain ⟨h1, h2, h3, h4, -⟩ := dX_facts
       refine ⟨bxR, rfl, .objEnv (u := dX.1) (g := dX.2) (by rw [sr_decls_x]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
-        (fun d hd' e n he _ => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h4] at he; exact absurd he (fun h => by cases h))
         h2.symm (fun d hd' => by rw [sr_decls_x, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
         (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_x, List.flatMap_singleton, h4, h1]; decide +kernel)
-        ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, .inl (by rw [h4, h1]; decide +kernel)⟩,
+        ⟨_, by rw [sr_decls_x]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [sr_decls_x, List.mem_singleton] at hd'
@@ -201,10 +200,9 @@ theorem mR_init : C.InitMem SR mR := by
       obtain ⟨h1, h2, h3, h4⟩ := dP_facts
       refine ⟨bpR, rfl, .objEnv (u := dP.1) (g := dP.2) (by rw [sr_decls_p]; exact List.mem_singleton_self _)
         (List.isEmpty_iff.mp (by decide +kernel)) ?_
-        (fun d hd' e n he _ => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h4] at he; exact absurd he (fun h => by cases h))
         h2.symm (fun d hd' => by rw [sr_decls_p, List.mem_singleton] at hd'; subst hd'; rw [h2]; exact Nat.dvd_refl _)
         (by rw [h4]; rfl) rfl (by decide) (by rw [sr_decls_p, List.flatMap_singleton, h4, h1]; decide +kernel)
-        ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, .inl (by rw [h4, h1]; decide +kernel)⟩,
+        ⟨_, by rw [sr_decls_p]; exact List.mem_singleton_self _, rfl, by rw [h4, h1]; decide +kernel⟩,
         rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [sr_decls_p, List.mem_singleton] at hd'
@@ -268,7 +266,7 @@ theorem srcAt_x_env {m : C.Mem} (h : C.InitMem SR m) {blk : C.Block} (hb : m.blo
   | objUnit hd =>
     have : (SR.objDefs ⟨none, "x"⟩).isEmpty = true := by decide +kernel
     rw [hd] at this; cases this
-  | objEnv _ _ _ _ _ _ _ ho => exact ho
+  | objEnv _ _ _ _ _ _ ho => exact ho
 
 /-- **The control, under `srcOf`**: A's common is its definition, and
 `x`'s block is A's own, of four zero bytes, in every startup memory. -/
