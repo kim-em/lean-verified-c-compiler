@@ -359,7 +359,8 @@ import TrackerTheorems.Endian.Program
 import TrackerTheorems.Endian.Spec
 import TrackerTheorems.Bytes.Program
 import TrackerTheorems.Bytes.Spec
-import TrackerTheorems.Bytes.Output
+import TrackerTheorems.Bytes.Model
+import TrackerTheorems.Bytes.Math
 import TrackerTheorems.Bytes.Start
 import TrackerTheorems.Bytes.Body
 import TrackerTheorems.Bytes.FnFacts

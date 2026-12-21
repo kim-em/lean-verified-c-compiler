@@ -213,6 +213,8 @@ file = "TrackerTheorems/Bytes/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "FNV-1a of eight zero bytes is 9be17165"
 proofs = ["c_spec", "machine_spec"]
+math = "TrackerTheorems/Bytes/Math.lean"
+fact = "output_piece0"
 
 [[theorem]]
 program = "digits"
