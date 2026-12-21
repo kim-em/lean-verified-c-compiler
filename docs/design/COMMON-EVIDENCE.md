@@ -53,9 +53,8 @@ selection `w`, over one byte snapshot `b` of the image (section 5.7):
   witnessed input row, selected by its `InputDefId`;
 * `sized`: a foreign regular winner has a positive input `st_size`.
 
-When the set is empty, the check builds today's opaque model, with two
-new admission conditions (no repeated foreign label, and a `linkWith
-[]` result that agrees with it), and establishes a `linkWith []`
+When the set is empty, the check is today's opaque check, unchanged:
+it refuses nothing new, and a proved transfer gives its `linkWith []`
 witness (section 5.1).
 
 When the set is nonempty and any evidence below cannot be established,
@@ -278,8 +277,8 @@ for the owner and occurrence rules) is kept separately, in map order,
 and claims no order. The map prints a statement as the script wrote it,
 so it does not show an effective sort that `--sort-section` imposes on
 an unsorted wildcard (`SORT_NONE` aside). The driver refuses
-`--sort-section` for a checked link with our commons (PROPOSED,
-section 8); for the
+`--sort-section` for a checked link with our commons (a confirmed
+completeness limit, section 8); for the
 standalone check the effective-order part is under the map's
 authenticity premise, and a misread order changes only the
 association's numbering, not any verdict (below).
@@ -464,22 +463,47 @@ Each of these changes a projected row and is refused:
 With `ourCommonNames units` empty, the check's model is today's:
 `modelWith`, then `Link.link` of our placed units and one opaque
 component. `checkFile_nil` and the handoff (`Main/Handoff.lean`) keep
-their statements. The check now also runs `Link.linkWith []` on the
-same components and requires all of the following:
+their statements. The opaque path gains **no new check and no new
+refusal**: nothing main accepts today is newly refused (settled ruling,
+/var/tmp/1068-settled.md item 13). Its `linkWith []` witness is proved,
+not checked.
 
-* **duplicate labels**: no foreign component repeats a label
-  (`opaqueDupLabel`), which is the transfer's label premise;
-* **success**: it succeeds;
-* **agreement**: its result `L'` agrees with `L` on everything
-  `ImageFacts` reads: pieces, externs, exported names, symbols, vols,
-  `envRet`, profile and `relro`. Otherwise it refuses
-  (`opaqueLinkWith`).
+**The opaque transfer obligation.** PR 2 extends PR 1's
+`LinkWithFacts.linkWith_nil_of_link` in two ways, and proves the
+extended form:
 
-Both conditions are PROPOSED completeness limits (section 8).
+* **Labels.** The premise `∀ c ∈ cs, c.foreign → c.labels.Nodup` is
+  replaced by the weaker one `linkWith` actually needs: for each
+  foreign component `i` and each name `l` it labels twice and defines by
+  a regular row, `keepsLabel cs i l`. `linkWith` refuses a repeated
+  foreign label only when the component loses the name (its
+  `twoLabels`); when the component keeps it, both `link` and `linkWith`
+  see the repeat in `Linked.wfErrors`, so `link`'s success already
+  excludes it.
+* **RELRO.** A new conclusion `L'.relro = L.relro`, under the premises
+  that every nonforeign component has `relro = []` and at most one
+  component is foreign. Then `Linked.relroCandidatesWith cs []` is
+  `Linked.relroCandidates cs` (the only ranges are the foreign
+  component's, every other component is nonforeign, so both filters
+  test the same pieces, and there are no common pieces), and
+  `relroKept`'s writable-extent filter reads only what the theorem
+  already shows equal.
 
-The `relro` equality is checked, not inferred. PR 1's transfer
-(`LinkWithFacts.linkWith_nil_of_link`) does not prove it, and its
-filter may keep a range `Link.link` drops.
+`checkFile_nil_linkWith` discharges the premises from what an accepted
+opaque verdict already establishes:
+
+* our placed components have `relro = []` (`place`), and `fc` is the
+  only foreign component;
+* `fc` defines no name our units define strongly (`fsyms` excludes
+  `strongOurs`), so `fc` loses a name only to an earlier weak row of
+  ours, and an accepted verdict has `weakTies = []`, which refuses
+  exactly a weak `fsyms` row of a name a unit defines weakly. Hence
+  `keepsLabel` holds for every name `fc` defines, repeated or not.
+  `envRet`'s label is added only when no `fsyms` row has the name, so
+  it repeats nothing.
+
+If the proof does not fit PR 2, the work stops and is reported to the
+Q7 agent; no check replaces it (item 13).
 
 **The legacy entry is gated.** `ImageCheck.checkFile`, the existing
 full-check API, reads every definition as regular (`Link.link`), so a
@@ -494,7 +518,7 @@ asserts `commonEntry`.
 
 A new theorem, `checkFile_nil_linkWith`, gives `Link.linkWith [] (ours
 ++ [fc]) envRet = .ok L'` with `ImageFacts f R L'` beside today's
-`link` witness. So every accepted verdict carries a `linkWith` witness
+`link` witness, by the extended transfer above. So every accepted verdict carries a `linkWith` witness
 at the PR 2 boundary, and PR 3 needs no further transfer for it.
 
 ### 5.2 One model builder for both paths
@@ -851,7 +875,8 @@ success is stated separately: `model … = .ok ([], L)` with today's
 `link` equation for the opaque path, and the `linkWith` equation and
 the model-stage problem lists for the common path. `checkFile_nil_linkWith`
 (section 5.1) transports `ImageFacts` to the opaque path's `L'` by the
-agreement the check establishes; it does not transport `model`'s own
+extended transfer's equalities (pieces, externs, exported names,
+symbols, vols, `envRet`, profile and `relro`); it does not transport `model`'s own
 equation, which is about `L`.
 
 `checkFileCommons_nil` (PR 2) assumes the common check of the bytes `b`,
@@ -1017,41 +1042,34 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonContribution` | the canonical contribution lists differ |
 | `commonDiscarded`, `commonDiscardedUnit` | section 5.6 |
 | `commonShared`, `commonDynamic`, `commonCopy` | section 6 |
-| `opaqueDupLabel`, `opaqueLinkWith` | section 5.1 |
 | `commonEntry` | `checkFile` given a unit with a common-form definition (section 5.1) |
 
 `linkWith`'s own errors (`badCommon`, `commonBase`, `multiplyDefined`,
 `duplicateLabel`, `defNotLabel`) are reported through `linkProblems`,
 as `link`'s are.
 
-**Completeness limits, PROPOSED.** These refuse links GNU ld accepts,
-or that main accepts today, and wait for the coordinator's ruling. Each
-names the alternative.
+**Completeness limits.** These refuse links GNU ld accepts. Each is
+CONFIRMED by the coordinator (/var/tmp/1068-settled.md item 13), applies
+only to links with a common of ours, and is listed at implementation
+time in C-SEMANTICS.md and TRUST.md wherever refusals are listed (as a
+refusal, not a decision-72 row):
 
-* **`--sort-section` (PROPOSED).** The driver refuses it for a checked
-  link with our commons. Reason: the map prints the statement as
-  written, so the effective order is not in it, and COMMONS.md
-  section 8 refuses "when it cannot identify the selected inputs and
-  their order uniquely". Alternative: compute the effective order by
-  applying the sort (by name or by alignment, as `--sort-section`
-  selects) to the statement's listed sections, read from the inputs.
-* **Opaque path: `opaqueDupLabel`, `opaqueLinkWith` (PROPOSED).** New
-  conditions on links with no common of ours, which main accepts with
-  no such check. Reason: COMMONS.md section 8 makes every accepted
-  verdict, the opaque path included, a `linkWith` verdict, and PR 1's
-  transfer needs distinct foreign labels and does not prove the `relro`
-  equality. Alternative: prove the transfer for those cases, so that
-  the conditions are theorems rather than checks.
-* **Split foreign pieces, `declsFit` (PROPOSED).** Section 5.2's
-  admission limit: a foreign declare-only extent across two evidence
-  pieces is refused. This applies only to links with our commons.
-  Alternative: check a contiguous foreign extent across adjacent pieces.
-* **Input forms, `commonInputForm` (PROPOSED where not missing
-  evidence).** Section 3.2 refuses TLS and IFUNC rows of our names, and
-  sections with `SHF_MERGE`, `SHF_STRINGS`, `SHF_COMPRESSED` or
-  `SHF_GROUP` holding them. Reason: these are where GNU ld moves bytes
-  or the model has no matching kind, so the placement or contribution
-  cannot be established. Alternative: model each form.
+* **`--sort-section`.** The driver refuses it for a checked link with
+  our commons. The map prints the statement as written, so the
+  effective order is not in it, and COMMONS.md section 8 refuses "when
+  it cannot identify the selected inputs and their order uniquely".
+* **Split foreign pieces.** Section 5.2's admission limit: a foreign
+  declare-only extent across two adjacent evidence pieces is refused
+  (`declsFit`).
+* **Input forms, `commonInputForm`.** Section 3.2's refusal of TLS and
+  IFUNC rows of our names, and of `SHF_MERGE`, `SHF_STRINGS`,
+  `SHF_COMPRESSED` or `SHF_GROUP` sections holding them: COMMONS.md
+  section 8's missing-evidence case, since GNU ld moves bytes there or
+  the model has no matching kind.
+
+No link without a common of ours is newly refused; the opaque path's
+`linkWith []` witness is the proved obligation of section 5.1.
+
 * **`--just-symbols` and unresolvable thin spellings.** Not proposed:
   a `--just-symbols` input has no section rows (P18), and a spelling
   naming no member, several, or both a direct object and a thin member
@@ -1245,7 +1263,11 @@ differs:
   size or owner; the common table's size; a discarded row; a missing
   row; a second note; a wrapped archive-table entry and a long-name
   common-table row parsed; a malformed line refused.
-* The opaque path's `opaqueDupLabel` and `opaqueLinkWith`.
+* The opaque path refuses nothing new: every existing ImageCheck and
+  link-image case keeps its verdict, and an `ImageTests` case with a
+  foreign component whose repeated label is of a name it keeps (and
+  one that loses it, under a weak tie, refused by `weakTies` as today)
+  pins the transfer's label premise.
 * `hasCheckedBytes` of a common-only unit.
 * `linkWith_eq_ref`, the PR 1 tests unchanged, and the measurement of
   section 7.
