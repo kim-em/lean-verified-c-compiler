@@ -276,7 +276,9 @@ theorem checkFile_nil_linkWith {b : ByteArray} {listing : String} {units : List 
   cases hok'
   have hstrip : stripLinked L = stripLinked L' := by
     simp only [stripLinked, Linked.mk.injEq, and_true]
-    exact ⟨hpc.symm, hex.symm, hxp.symm, hen.symm, hsy.symm, hvo.symm, hrel.symm, hpr.symm⟩
+    have hlt : L.commonTails = [] := by unfold link at hl; obtain ⟨-, rfl⟩ := ite_ok hl; rfl
+    exact ⟨hpc.symm, hex.symm, hxp.symm, hen.symm, hsy.symm, hvo.symm, hrel.symm, hpr.symm, trivial, trivial, trivial,
+      hlt.trans hct.symm⟩
   refine ⟨f, R, L, ours, fc, L', hp, hr, hm, hu, hfcf, hl, hok, hpc, hex, hxp, hsy, hvo, hrel, hpr, hen, hcp, hct,
     fun n => (hnames n).2.1, hF, hF.of_strip hstrip fun n s a hres => ?_⟩
   rw [(hnames n).2.1] at hres

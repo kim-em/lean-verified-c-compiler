@@ -3392,7 +3392,7 @@ structure ImageFacts (f : Elf.File) (R : RawImage) (L : Linked) (listing : Strin
 pieces' owners, the common pieces and the split tails): what every fact
 of `ImageFacts` but `commonAlign` reads. -/
 def stripLinked (L : Linked) : Linked :=
-  { L with inputs := [], owners := [], commonPieces := [], commonTails := [] }
+  { L with inputs := [], owners := [], commonPieces := [] }
 
 /-- `link` records none of what `stripLinked` drops. -/
 theorem link_strip {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}
