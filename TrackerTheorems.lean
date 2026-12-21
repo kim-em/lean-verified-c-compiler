@@ -185,7 +185,8 @@ import TrackerTheorems.Words.Theorem
 import TrackerTheorems.Words.Machine
 import TrackerTheorems.Records.Program
 import TrackerTheorems.Records.Spec
-import TrackerTheorems.Records.Output
+import TrackerTheorems.Records.Model
+import TrackerTheorems.Records.Math
 import TrackerTheorems.Records.Start
 import TrackerTheorems.Records.Body
 import TrackerTheorems.Records.CkFacts

@@ -5,26 +5,22 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Math.Hex
 
 /-!
-# records: the output the program is meant to write
+# records: the model
 
 The specification of `records.c` in Lean, with no reference to how the C
-code computes it: `key i` and `val i` are the members `main` stores in
+code computes it and no C semantics (docs/design/TRACKER-THEOREMS.md,
+section 10.1): `key i` and `val i` are the members `main` stores in
 `recs[i]`, `0x9e3779b9u * (i + 1)` and `0x85ebca6bu ^ i` (`unsigned`,
 modulo `2 ^ 32`: C17 6.2.5p9, with the 32-bit `unsigned` of the x86-64
 Linux target), `step s k v` one iteration of
 `checksum`'s loop, `(s << 7 | s >> 25) ^ (k * 31u + v)`, `checksum` its
 result over the 6 records, and `output` what `main` passes to
-`putchar`: the checksum's 8 hexadecimal digits (`Common.hex8`) and a
-newline. The proofs' full description is of this output (the C half
-shows the program attempts to write it: in a complete run each call of
-`putchar` is answered as its contract allows, and `Common.Outcome` also
-admits three alternatives to a complete run: the environment stopping at top level,
-before it calls `main` in or once `main` has returned; the environment
-idling for ever in a call of `putchar`, that call's character the last
-attempted; and the environment breaking its contract with its next
-event, in a call or at top level); the statements state one fact about it, its
-line 0, proved here by computation on the specification
-(`output_line0`).
+`putchar`: the checksum's 8 hexadecimal digits (`Common.hex8`,
+`TrackerTheorems/Math/Hex.lean`) and a
+newline. `outputS` is the same characters as a string. The proofs' full
+description (`c_run`) is of this output; the statements state its line
+0, proved by computation on the specification in
+`TrackerTheorems/Records/Math.lean` (`output_line0`).
 -/
 
 namespace TrackerTheorems.Records
@@ -54,24 +50,8 @@ def checksum : Nat := sumTo 6
 hexadecimal digits and a newline. -/
 def output : List Char := hex8 checksum ++ ['\n']
 
-/-- The specification's output is the program's expected output
-(a copy of `scripts/tracker/classics/records.expected`), by computation
-on the copied literal. The theorem does not read the file, and no test
-compares the copy with it: the tracker's run comparison
-(`tests/tracker_test.py`) checks the program's runs against the file,
-GCC's (the check is skipped on a host without GCC) and Clang's when
-Clang is available. -/
-theorem output_eq : output = "a0ac0164\n".toList := by
-  decide +kernel
-
-/-- **Line 0 of `output`** is `a0ac0164`. -/
-theorem output_line0 : Common.Piece '\n' 0 "a0ac0164" output := by
-  unfold Common.Piece
-  decide +kernel
-
-/-- `output`'s characters are bytes. -/
-theorem output_bytes : Common.Bytes output := by
-  unfold Common.Bytes
-  decide +kernel
+/-- `output` as a string, the form the full description (`Top.Facts`)
+takes. -/
+def outputS : String := String.ofList output
 
 end TrackerTheorems.Records
