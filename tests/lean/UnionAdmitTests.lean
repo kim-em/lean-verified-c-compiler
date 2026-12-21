@@ -155,6 +155,40 @@ theorem ua_unresolved : True := by
     int f(void) { return (g.z = 1) + g.f[0]; }") (some [[.unresolved]]))
   trivial
 
+/-! ### Node-identical arms of `?:`
+
+`ExprReachH` records a touch at every position `PlugAt` gives its redex,
+which includes the arm of a `?:` that was not evaluated where the two
+arms have the same nodes. There the occurrences, designations and
+classes at the two positions are the same, so the record under the twin
+arm changes no verdict. The source cannot spell two such arms (their
+operands' locations differ), so the else arm is replaced by the then arm. -/
+
+/-- `l + (c ? t : e)` with the else arm replaced by the then arm. -/
+def twin : Expr → Expr
+  | .mk (.arith o k a (.mk (.cond c t _) ty cat loc) fe) ty' cat' loc' =>
+      .mk (.arith o k a (.mk (.cond c t t) ty cat loc) fe) ty' cat' loc'
+  | e => e
+
+/-- The pairs and classes of the first expression `lastBody` selects, its
+`?:` arms made the same (`twin`). -/
+def twinClasses? (src : String) : Option (List ((List Nat × List Nat) × PairClass)) := do
+  let p ← elab? src
+  let (body, es) ← lastBody p
+  let e := twin (← es.head?)
+  some ((pairs e).map fun pq => (pq, classOf p.composites (Stmt.addrLocals body) e pq))
+
+theorem ua_twin_arms : True := by
+  -- A store against a read in each arm: disjoint at both arm positions.
+  run_tac (expectEq (twinClasses? "union U { int i; short s; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.s : g.s); }")
+    (some [(([0], [1, 0]), .disjoint), (([0], [1, 1, 0]), .disjoint), (([0], [1, 2, 0]), .disjoint)]))
+  -- The same object in each arm: exact at both.
+  run_tac (expectEq (twinClasses? "union U { int i; short s; } g;
+    int f(int c) { return (g.i = 1) + (c ? g.i : g.i); }")
+    (some [(([0], [1, 0]), .disjoint), (([0], [1, 1]), .exact), (([0], [1, 2]), .exact)]))
+  trivial
+
 /-! ### Coverage -/
 
 theorem ua_covered : True := by

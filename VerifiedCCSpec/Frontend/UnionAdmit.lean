@@ -588,7 +588,10 @@ first operands of the sequenced operators on the path) at the position
 redex `x` follows the operands of the source nodes, each state of the
 path being of its node (`NodeOf` at the redex). The chosen arm of a
 `?:` is not recorded in its state; a path through the other arm fits only
-where the two arms have the same nodes along it. -/
+where the two arms have the same nodes along it, and there the
+occurrences, designations and classes of the two arms are the same, so
+a touch attributed to either changes no verdict
+(`UnionAdmitTests.ua_twin_arms`). -/
 inductive PlugAt (ret : Bool) : Expr → C.RExpr → List Nat → C.RExpr → C.RExpr → C.RExpr → Prop
   | here {k x y} : NodeOf k x → PlugAt ret k x [] x y y
   | kid {n ty' cat loc ty ks i a k₀ P x y k'} : (kids n)[i]? = some a → ks[i]? = some k₀ →
