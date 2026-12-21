@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsEvalOrderSteps
 
 /-!
 # Regression tests of the C semantics: variable length arrays and `alloca`
@@ -93,6 +94,16 @@ for them.
   read-modify-write's pending store (`alloca_waits_rmw`,
   `alloca_ub_after_rmw`) and settles its operand's
   (`alloca_operand_rmw_settled`);
+* those `alloca` tests as steps of whole expressions from their source
+  forms (`Silent`), the frontend's where it gives them
+  (`alloca_return8_frontend`, `alloca_arm_frontend`): `return
+  __builtin_alloca(8) != 0;` returns 1 (`alloca_return8_steps`); in
+  `n++ + (__builtin_alloca(1) != 0)` the store of `n++` is made before
+  the allocation (`alloca_waits_rmw`) and before an unplaceable one is
+  undefined (`alloca_ub_after_rmw`); `n = (__builtin_alloca(n++) != 0)`
+  stores 1 (`alloca_operand_rmw_settled`); both arms of
+  `u.i += (u.s = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)`
+  (`alloca_arm_early_read`);
 * a call waits for a VLA pointer update's deferred store
   (`vm_rmw_call_waits`); a builtin between the update's read and its
   deferred store (`vm_rmw_builtin_steps`, a known imprecision shared with
@@ -2177,20 +2188,6 @@ as the frontend gives it (`SemTestsVlaFrontend.frontend_alloca_return8`):
 the `int` constant converted to `unsigned long` as by assignment. -/
 def eightE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 8) intTy .rvalue default) false false) ulongTy .rvalue default
 
-/-- **`__builtin_alloca(8)` steps**: the frontend's node unfolds to its
-operand (`Red.allocaUnfold`), and with the operand's value 8 the call
-allocates a new block (2) of 8 bytes at 16, added to the function's
-outermost block (`Step.alloca`). -/
-theorem alloca_return8_steps (loc : SrcPos) (E : EnvSpec) (stk : List Frame) :
-    Red ctxV (.src (.mk (allocaN #[eightE]) voidPtrTy .rvalue loc)) m1 (.op (allocaN #[eightE]) voidPtrTy [.src eightE]) m1 ∧
-      Step LV E log (.expr (.op (allocaN #[eightE]) voidPtrTy [.val (.int 8) []]) .discard (.endBlock [0] .stop) actA stk m1)
-        none (.expr (.val (.ptr (.blk 2 0)) []) .discard (.endBlock [0, 2] .stop) actA stk
-          (m1.alloc 8 16 .untyped [] (.object true) .unit false).1) :=
-  ⟨.allocaUnfold isAlloca,
-    .alloca (SemTestsVolatile.noConflict_le1 _ (by simp [RExpr.touched, touchedList])) isAlloca rfl .here
-      (placeable m1 8 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
-        (by decide) (by decide) (by decide))⟩
-
 /-- **The constructor boundary**: the rules are for the plain node only.
 An embedder builtin named `__builtin_alloca` (the route before
 lean-c-frontend#365, whatever the unit declares) and the aligned forms
@@ -2483,96 +2480,730 @@ theorem alloca_held_read_drop (m m' : Mem) (x : Val) :
 /-- `1`, `__builtin_alloca`'s operand, converted to `size_t`. -/
 def oneUE : Ast.Expr := .mk (.conv .assign (.mk (.intConst 1) intTy .rvalue default) false false) ulongTy .rvalue default
 
-/-- `__builtin_alloca(1) != 0`. -/
-def allocaNeE : Ast.Expr :=
-  SemTestsCharMember.rv (.cmp .ne .pointer (.mk (allocaN #[oneUE]) voidPtrTy .rvalue default)
-    (.mk (.conv .nullToPointer (SemTestsCharMember.rv (.intConst 0) intTy) false false) voidPtrTy .rvalue default) false) intTy
+/-! ### `__builtin_alloca` in an expression, step by step
 
-/-- `(g.i = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)`, the
-right operand of `g.c += …` (`g` the union of `SemTestsEvalOrder`, whose
-`int` member `g.i` overlaps its `char` member `g.c`, C17 6.7.2.1p16), with
-`flag` the `int` constant `f`. -/
-def armRhs (f : Int) : Ast.Expr :=
-  SemTestsCharMember.rv (.comma (SemTestsCharMember.rv (.assign SemTestsEvalOrder.gI
-      (SemTestsCharMember.rv (.intConst 1) intTy)) intTy)
-    (SemTestsCharMember.rv (.cond (SemTestsCharMember.rv (.intConst f) intTy) allocaNeE
-      (SemTestsCharMember.rv (.intConst 2147483647) intTy)) intTy)) intTy
+In a function whose `int n` is block 0 (`mInt`), the `alloca` rules
+compose as steps of a whole expression from its source form. -/
 
-/-- **An `alloca` in an arm allows the early read** (`nodeEarlyOk`, its
-source form, and `RExpr.earlyOk`, its unfolded one): `g.c += (g.i = 1,
-flag ? (__builtin_alloca(1) != 0) : 2147483647)` may read `g.c` before
-the store to `g.i` (C17 6.5.16p3, 6.5p2: the read of the left operand is
-unsequenced with the right one's side effects), whichever arm is taken:
-the read is given up only if the `alloca` becomes ready
-(`alloca_held_read_drop`), so with `flag` 0 the read of `g.c` made
-before `g.i = 1` stands (`Red.compoundRead` from the memory with `g`
-zero), and the untaken call does not suppress it (C17 6.5.15p4). With no
-call allowed (`earlyOk false`), the `alloca` counts as one: an early
-read that fails is undefined only with no call left (`RedUB.earlyRead`). -/
-theorem alloca_arm_early_read :
-    RExpr.earlyOk true (.src (armRhs 0)) = true ∧ RExpr.earlyOk false (.src (armRhs 0)) = false ∧
-      RExpr.earlyOk true (.op (allocaN #[oneUE]) voidPtrTy [.src oneUE]) = true ∧
-      RExpr.earlyOk false (.op (allocaN #[oneUE]) voidPtrTy [.src oneUE]) = false ∧
-      Red SemTestsStructs.X (.op SemTestsEvalOrder.cN SemTestsStructs.charTy [.loc (.blk 0 0) [], .src (armRhs 0)])
-          (SemTestsCharMember.uMem 0)
-        (.op SemTestsEvalOrder.cN SemTestsStructs.charTy
-          [.loc (.blk 0 0) [], .src (armRhs 0), .val (.agg SemTestsEvalOrder.heldB) []]) (SemTestsCharMember.uMem 0) :=
-  ⟨rfl, rfl, rfl, rfl,
-    .compoundRead rfl rfl rfl rfl rfl
-      (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
-      (.ofLoad (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl⟩
+section Steps
 
-/-- `(n++, 0) + (__builtin_alloca(s) != 0)`, the comparison left out,
-with the comma's value computed and the increment's store pending (a
-read-modify-write's, `SemTestsEvalOrder.stX`), and `alloca`'s operand
-evaluated. -/
-def rmwPlus (s : Int) : RExpr := .op SemTests.plusNode intTy [.pend SemTestsEvalOrder.stX (.val (.int 0) []), allocE s []]
+open VerifiedCC.C.SemTestsEvalOrderSteps (ncB nc_of)
+open VerifiedCC.C.SemTestsCharMember (rv)
 
-/-- **`alloca` waits for the pending update** (C17 6.5.2.4p2: with
-respect to an indeterminately sequenced call, `n++` is a single
-evaluation): with `n++`'s store pending, the read-modify-write is open
-(`RExpr.rmwOpen`), and no step allocates: none adds a block to the
-function's outermost block (`Step.alloca`, which asks `rmwOpen = false`,
-as `Step.call` does); the store is made first (`Red.pendFire`). -/
-theorem alloca_waits_rmw (L : Linked) (E : EnvSpec) (a : Act) (stk : List Frame) (m m' : Mem)
-    (l : Option Event) (e' : RExpr) (b : BlockId) :
-    RExpr.rmwOpen (rmwPlus 1) = true ∧
-      ¬ Step L E log (.expr (rmwPlus 1) .discard (.endBlock [0] .stop) a stk m) l
-        (.expr e' .discard (.endBlock [0, b] .stop) a stk m') := by
-  refine ⟨rfl, fun h => ?_⟩
+/-! ### The function and its memory -/
+
+/-- The activation: `n` is block 0. -/
+def aN : Act := { actV with locals := fun v => if v = "n" then some 0 else none }
+
+def XN : Ctx := ⟨LV, aN⟩
+
+/-- `int n;` holding `v`. -/
+def nBlk (v : Int) : Block :=
+  Mem.setBytes (blk0 (LV.declTy 0 intTy) 4 4 (.object true) .unit none false) 0 ((bytesOfInt 4 v).map .int)
+def mInt (v : Int) : Mem := mem1 (nBlk v)
+
+theorem spread_mInt (v : Int) : Spread (mInt v) := by
+  intro b blk hb
+  simp only [mInt, mem1] at hb
+  split at hb
+  · cases hb; subst ‹b = 0›; refine ⟨?_, ?_, by decide, rfl⟩ <;> simp [nBlk, Mem.setBytes, blk0]
+  · cases hb
+
+/-- The silent steps of `Step` from `s` to `t`. -/
+inductive Silent (L : Linked) (E : EnvSpec) (log : List Event) : State → State → Prop
+  | refl {s} : Silent L E log s s
+  | step {s s' t} : Step L E log s none s' → Silent L E log s' t → Silent L E log s t
+
+/-- A `Step.exprStep`, its `¬ ExprConflict` decided by `ncB`. -/
+theorem Silent.red {L E log e r r' e' c k a stk m m' t} (hnc : ncB e = true) (hp : Plug e r r' e')
+    (hb : r.isBuiltin = false) (hr : Red ⟨L, a⟩ r m r' m') (h : Silent L E log (.expr e' c k a stk m') t) :
+    Silent L E log (.expr e c k a stk m) t :=
+  .step (.exprStep (nc_of hnc) (PlugRed.of_plug hb hp) hr) h
+
+theorem Silent.trans {L E log s t u} (h₁ : Silent L E log s t) (h₂ : Silent L E log t u) : Silent L E log s u := by
+  induction h₁ with
+  | refl => exact h₂
+  | step h _ ih => exact .step h (ih h₂)
+
+/-! ### The expressions -/
+
+/-- `n`. -/
+def nV : Ast.Expr := .mk (.var (.local "n")) intTy .lvalue default
+/-- `n++`. -/
+def incN : ExprNode := .incDec false true nV (.signed 32) intTy false
+/-- `0`, a null pointer constant converted to `void *`. -/
+def nullE : Ast.Expr := rv (.conv .nullToPointer (rv (.intConst 0) intTy) false false) voidPtrTy
+/-- `e != 0` for a `void *` `e`. -/
+def neNull (e : Ast.Expr) : ExprNode := .cmp .ne .pointer e nullE false
+
+/-- `n`'s read and write. -/
+def rN : Touch := ⟨false, 0, 0, 4, false, false, false, .plain⟩
+def wN : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
+
+theorem resolveN {m : Mem} {blk : Block} (hb : m.blocks 0 = some blk) (hl : blk.alive = true)
+    (ho : blk.isObject = true) (hs : blk.size = 4) (ha : blk.align = 4) :
+    m.Resolve (.blk 0 0) 4 4 0 0 :=
+  .blk hb hl ho (by simp [hs]) (SemTestsCompoundCall.aligned_of _ _ _ 0 4 hb (by simp [ha]) (by decide))
+
+/-- `n++` with `n` holding `v`: the old value, `n` holding `v + 1`. -/
+def incMem (v : Int) : Mem := ((mInt v).commit (.blk 0 0) true).update 0 (Mem.setBytes (nBlk v) 0 ((bytesOfInt 4 (v + 1)).map .int))
+
+/-- **`n++`** with `n` 1 (`Red.incDec`): its value 1, `n` 2. -/
+theorem n_inc : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 1) (.val (.int 1) [rN, wN]) (incMem 1) :=
+  .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 2) (x := 1) rfl rfl rfl rfl rfl
+    (.ofLoad (.mk (blk := nBlk 1) (resolveN rfl rfl rfl rfl rfl) rfl
+      (SemTestsEvalOrder.decode_ints [1, 0, 0, 0] (by decide))) (by simp))
+    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl)
+    (by simp [WriteClash])
+
+/-! ### `n = (__builtin_alloca(n++) != 0)` -/
+
+/-- `__builtin_alloca(n++)`, its operand converted to `size_t`. -/
+def incOpnd : Ast.Expr := rv (.conv .assign (rv incN intTy) false false) ulongTy
+def allocInc : Ast.Expr := rv (allocaN #[incOpnd]) voidPtrTy
+/-- `n = (__builtin_alloca(n++) != 0)`. -/
+def assignN : ExprNode := .assign nV (rv (neNull allocInc) intTy)
+def assignE : Ast.Expr := rv assignN intTy
+
+/-! ### Shared steps -/
+
+theorem n_loc (m : Mem) : Red XN (.src nV) m (.loc (.blk 0 0) []) m := .localVar rfl
+
+/-- A conversion of an `int` to `size_t`, as by assignment, of a value
+that is one. -/
+theorem to_ulong {X : Ctx} (e : Ast.Expr) (he : e.ty = intTy) (v : Int) (hc : convInt X.L.target .ulong v = v)
+    (fp : Footprint) (m : Mem) :
+    Red X (.op (.conv .assign e false false) ulongTy [.val (.int v) fp]) m (.val (.int v) fp) m := by
+  have := Red.conv (X := X) (k := .assign) (e := e) (cst := false) (fe := false) (ty := ulongTy) (fp := fp) (m := m)
+    (Conv.int (k₁ := .int) (k₂ := .ulong) (v := v) (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) rfl)
+  rw [hc] at this; exact this
+
+/-- An allocated block's pointer is not null: no placement puts a block
+at address 0 (`Mem.Consistent`). -/
+theorem not_mayAlias_null (m : Mem) (b : BlockId) (blk : Block) (hb : m.blocks b = some blk) :
+    ¬ Mem.MayAlias m (.blk b 0) (.addr 0) := by
+  rintro ⟨pl, ⟨hc, -⟩, h⟩
+  have := (hc.1 b blk hb).2.1
+  simp [Mem.locOf] at h
+  omega
+
+theorem noConflict_nil_right (g : Footprint) : NoConflict [g, []] := by
+  rintro i j f f' hij hf hf' ⟨x, hx, y, hy, -⟩
+  match i, j, hf, hf' with
+  | 1, _, hf, _ => cases hf; cases hx
+  | _, 1, _, hf' => cases hf'; cases hy
+  | 0, 0, _, _ => exact hij rfl
+  | _ + 2, _, hf, _ => cases hf
+  | _, _ + 2, _, hf' => cases hf'
+
+/-- **The allocation is not null** (`Red.ptrEq`, `Mem.PtrEq.unknownNe`):
+the comparison gives 1, recording that the block is not at 0. -/
+theorem ne_null {X : Ctx} (m : Mem) (b : BlockId) (blk : Block) (hb : m.blocks b = some blk) (ha : blk.alive = true)
+    (hn : blk.addr = none) (a : Ast.Expr) (f : Footprint) :
+    Red X (.op (neNull a) intTy [.val (.ptr (.blk b 0)) f, .val (.ptr (.addr 0)) []]) m
+      (.val (.int 1) (f ++ [])) (m.observe (.blk b 0) (.addr 0) false) :=
+  .ptrEq (r := false) (.inr rfl) (noConflict_nil_right f)
+    (.unknownNe ⟨blk, hb, ha⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, Mem.norm, hb, ha, hn]))
+      (not_mayAlias_null m b blk hb))
+
+/-- `nullE`, from its source: the constant 0 converted to a null pointer. -/
+def nullConvN : ExprNode := .conv .nullToPointer (rv (.intConst 0) intTy) false false
+
+/-! ### `n = (__builtin_alloca(n++) != 0)`, run -/
+
+def mI : Mem := incMem 1
+def mA : Mem := (mI.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1
+def mO : Mem := mA.observe (.blk 1 0) (.addr 0) false
+def nTwo : Block := Mem.setBytes (nBlk 1) 0 ((bytesOfInt 4 2).map .int)
+def mF : Mem := (mO.commit (.blk 0 0) true).update 0 (Mem.setBytes nTwo 0 ((bytesOfInt 4 1).map .int))
+
+theorem spread_mI : Spread mI := spread_set (mInt 1) 0 (nBlk 1) _ (spread_mInt 1) rfl
+
+theorem placeable_mA : ∃ pl, Mem.Consistent mA pl :=
+  placeable mI 1 16 _ _ rfl spread_mI (by decide) (by decide) (by decide)
+
+theorem n_assign (f : Footprint) (hw : ¬ WriteClash ([] ++ f) wN) :
+    Red XN (.op assignN intTy [.loc (.blk 0 0) [], .val (.int 1) f]) mO (.val (.int 1) ([] ++ f ++ [wN])) mF :=
+  .assign (c := .int 4 true) (al := 4) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
+    (.mk (blk := nTwo) (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl) hw
+
+/-- The footprint of the assignment's value: the increment's read and
+write, settled by the call, and the store. -/
+def fpA : Footprint := Footprint.settleCall [rN, wN] ++ [wN]
+
+/-- The steps of `assign_alloca_inc`. -/
+theorem assign_alloca_inc_run (E : EnvSpec) (log : List Event) (stk : List Frame) (t : State)
+    (h : Silent LV E log (.expr (.val (.int 1) fpA) .discard (.endBlock [0, 1] .stop) aN stk mF) t) :
+    Silent LV E log (.expr (.src assignE) .discard (.endBlock [0] .stop) aN stk (mInt 1)) t := by
+  -- `n = _`, `n`, `_ != 0`, `__builtin_alloca(_)`, the conversion, `n++`, `n`.
+  refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (n_loc _) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl (.allocaUnfold isAlloca) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+    rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <|
+    .kid (i := 0) rfl .here) rfl (n_loc _) ?_
+  -- `n++` reads 1 and stores 2; its value converted to `size_t`.
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+    rfl n_inc ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+    rfl (to_ulong _ rfl 1 (by decide) _ _) ?_
+  -- The allocation: block 1, the operand's accesses settled.
+  refine .step (.alloca (nc_of (by decide)) isAlloca rfl (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) placeable_mA) ?_
+  -- The null pointer constant, and the comparison.
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl .intConst ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 1) rfl .here) rfl (.conv .nullInt) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (ne_null mA 1 _ rfl rfl rfl _ _) ?_
+  -- The store of 1 into `n`.
+  refine Silent.red (by decide) .here rfl (n_assign _ (by unfold WriteClash Footprint.settleCall; decide)) ?_
+  exact h
+
+/-- **`n = (__builtin_alloca(n++) != 0)` stores 1**, from its source
+expression, with `n` 1: `n++` reads 1 and stores 2 (`Red.incDec`), its
+value converted to `size_t` is `alloca`'s operand, the allocation (block
+1) settles the increment's accesses (`Step.alloca`, C17 6.5.2.2p10), the
+pointer is not null (`ne_null`), and the assignment stores the
+comparison's 1 into `n` (`Red.assign`): its store does not clash with
+the settled write of `n++` (C17 6.5p2, 6.5.16p3, `WriteClash`), which an
+unsettled one would (`alloca_operand_rmw_settled`). The block left at
+the end is 1: the allocation's, added to the function's outermost
+block. -/
+theorem assign_alloca_inc (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    (∃ fp, Silent LV E log (.expr (.src assignE) .discard (.endBlock [0] .stop) aN stk (mInt 1))
+        (.expr (.val (.int 1) fp) .discard (.endBlock [0, 1] .stop) aN stk mF)) ∧
+      ∃ blk, mF.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 1).map .int :=
+  ⟨⟨_, assign_alloca_inc_run E log stk _ .refl⟩, _, rfl, by decide⟩
+
+/-- **`n = (__builtin_alloca(n++) != 0)` has no clash**: the store to `n`
+does not clash with `n++`'s write once the call has settled it
+(`Footprint.settleCall`, C17 6.5.2.2p10: a sequence point before the
+call), where it would with the write unsettled (`WriteClash`, 6.5p2);
+and the expression, run from its source with `n` 1, stores 1
+(`assign_alloca_inc`). -/
+theorem alloca_operand_rmw_settled (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    ¬ WriteClash (Footprint.settleCall [rN, wN]) wN ∧ WriteClash [rN, wN] wN ∧
+      (∃ fp, Silent LV E log (.expr (.src assignE) .discard (.endBlock [0] .stop) aN stk (mInt 1))
+        (.expr (.val (.int 1) fp) .discard (.endBlock [0, 1] .stop) aN stk mF)) ∧
+      ∃ blk, mF.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 1).map .int :=
+  ⟨by unfold WriteClash Footprint.settleCall; decide, by unfold WriteClash; decide, assign_alloca_inc E log stk⟩
+
+/-! ### `n++ + (__builtin_alloca(1) != 0)` -/
+
+theorem spread_update (m : Mem) (b : BlockId) (blk : Block) (h : Spread m) (hb : b < 1048576)
+    (hs : blk.size ≤ 1048576) (ha : blk.align ∣ 1048576) (hn : blk.addr = none) : Spread (m.update b blk) := by
+  intro b' blk' hb'
+  simp only [Mem.update] at hb'
+  split at hb'
+  · cases hb'; subst ‹b' = b›; exact ⟨hs, ha, hb, hn⟩
+  · exact h b' blk' hb'
+
+/-- `n` holding 1, after `n++` from 0. -/
+def nOne : Block := Mem.setBytes (nBlk 0) 0 ((bytesOfInt 4 1).map .int)
+/-- `n++`'s store deferred: `n`'s old bytes back, the new ones pending
+(`Red.defer`). -/
+def nBack : Block := Mem.setBytes nOne 0 (Mem.getBytes (nBlk 0) 0 4)
+def mDef : Mem := (incMem 0).update 0 nBack
+def stN : PendStore := ⟨0, 0, Mem.getBytes nOne 0 4, true⟩
+/-- The store made (`Red.pendFire`). -/
+def mSet : Mem := mDef.update 0 (Mem.setBytes nBack 0 stN.bytes)
+
+/-- **`n++`** with `n` 0: its value 0, `n` 1. -/
+theorem n_inc0 : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 0) (.val (.int 0) [rN, wN]) (incMem 0) :=
+  .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
+    (.ofLoad (.mk (blk := nBlk 0) (resolveN rfl rfl rfl rfl rfl) rfl
+      (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp))
+    (by decide) (.mk (resolveN rfl rfl rfl rfl rfl) rfl rfl rfl)
+    (by simp [WriteClash])
+
+/-- **`n++` reads 0 and its store is deferred** (`Red.defer`): a
+read-modify-write's (`PendStore.rmw`). -/
+theorem n_defer : Red XN (.op incN intTy [.loc (.blk 0 0) []]) (mInt 0) (.pend stN (.val (.int 0) [rN, wN])) mDef :=
+  .defer rfl (fun _ h => by cases h) n_inc0 rfl rfl rfl rfl rfl
+
+/-- `__builtin_alloca(1)`, and `n++ + (__builtin_alloca(1) != 0)`. -/
+def alloc1 : Ast.Expr := rv (allocaN #[oneUE]) voidPtrTy
+def plusN : ExprNode := .arith .add (.signed 32) (rv incN intTy) (rv (neNull alloc1) intTy) false
+def plusE : Ast.Expr := rv plusN intTy
+
+/-- The state with `n++`'s store pending and `alloca`'s operand `s`
+evaluated, and the same once the store is made. -/
+def sPend (s : Int) : RExpr :=
+  .op plusN intTy [.pend stN (.val (.int 0) [rN, wN]),
+    .op (neNull alloc1) intTy [.op (allocaN #[oneUE]) voidPtrTy [.val (.int s) []], .src nullE]]
+def sFired (s : Int) : RExpr :=
+  .op plusN intTy [.val (.int 0) [rN, wN],
+    .op (neNull alloc1) intTy [.op (allocaN #[oneUE]) voidPtrTy [.val (.int s) []], .src nullE]]
+
+/-- From the source to `sPend 1`: `n++` reads 0 and defers its store
+(`n_defer`), and `alloca`'s operand, `1` converted to `size_t`, is
+evaluated: the call is ready. -/
+theorem plus_to_pend (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (t : State)
+    (h : Silent LV E log (.expr (sPend 1) .discard k aN stk mDef) t) :
+    Silent LV E log (.expr (.src plusE) .discard k aN stk (mInt 0)) t := by
+  refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (n_loc _) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl n_defer ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl (.allocaUnfold isAlloca) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+    rfl .intConst ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+    rfl (to_ulong _ rfl 1 (by decide) _ _) ?_
+  exact h
+
+theorem nBack_live : mDef.blocks 0 = some nBack := rfl
+
+theorem pend_fire (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (s : Int)
+    (hnc : ncB (sPend s) = true) :
+    Step LV E log (.expr (sPend s) .discard k aN stk mDef) none (.expr (sFired s) .discard k aN stk mSet) :=
+  .exprStep (nc_of hnc) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) (.pendFire nBack_live rfl)
+
+theorem spread_mSet : Spread mSet := by
+  refine spread_update _ _ _ (spread_update _ _ _ (spread_set (mInt 0) 0 (nBlk 0) _ (spread_mInt 0) rfl)
+    (by decide) ?_ ?_ rfl) (by decide) ?_ ?_ rfl <;> simp [nBack, nOne, nBlk, Mem.setBytes, blk0]
+
+theorem placeable_mSet : ∃ pl, Mem.Consistent (mSet.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl :=
+  placeable mSet 1 16 _ _ rfl spread_mSet (by decide) (by decide) (by decide)
+
+/-- **`n++ + (__builtin_alloca(1) != 0)`: the store of `n++` is made
+before the allocation**, from the source expression with `n` 0 (C17
+6.5.2.4p2: with respect to the indeterminately sequenced call, `n++` is
+a single evaluation; 6.5.2.2p10). `n++` reads 0 and defers its store,
+and `alloca`'s operand is evaluated (`plus_to_pend`): the call is ready
+with the read-modify-write open (`RExpr.rmwOpen`), and no step from
+there allocates (none adds a block to the function's outermost block:
+`Step.alloca` asks `rmwOpen = false`). The store is made
+(`Red.pendFire`: `n` holds 1), and then the allocation steps (block 1). -/
+theorem alloca_waits_rmw (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    Silent LV E log (.expr (.src plusE) .discard (.endBlock [0] .stop) aN stk (mInt 0))
+        (.expr (sPend 1) .discard (.endBlock [0] .stop) aN stk mDef) ∧
+      RExpr.rmwOpen (sPend 1) = true ∧
+      (∀ l e' b m', ¬ Step LV E log (.expr (sPend 1) .discard (.endBlock [0] .stop) aN stk mDef) l
+        (.expr e' .discard (.endBlock [0, b] .stop) aN stk m')) ∧
+      Step LV E log (.expr (sPend 1) .discard (.endBlock [0] .stop) aN stk mDef) none
+        (.expr (sFired 1) .discard (.endBlock [0] .stop) aN stk mSet) ∧
+      (∃ blk, mSet.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 1).map .int) ∧
+      Step LV E log (.expr (sFired 1) .discard (.endBlock [0] .stop) aN stk mSet) none
+        (.expr (.op plusN intTy [.val (.int 0) [rN, wN],
+            .op (neNull alloc1) intTy [.val (.ptr (.blk 1 0)) [], .src nullE]]) .discard
+          (.endBlock [0, 1] .stop) aN stk (mSet.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1) := by
+  refine ⟨plus_to_pend E log _ stk _ .refl, rfl, fun l e' b m' h => ?_, pend_fire E log _ stk 1 (by decide), ⟨_, rfl, by decide⟩,
+    .alloca (nc_of (by decide)) isAlloca rfl (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) placeable_mSet⟩
   cases h
   all_goals exact absurd ‹RExpr.rmwOpen _ = false› (by decide)
 
-/-- Once the store is made, the allocation steps (`alloca_allocates`'s
-shape, under the `+`), and with a size no placement holds it is
-undefined (`Step.allocaUB`); with the store pending, an unplaceable size
-is not (yet) undefined by `allocaUB`, which asks `rmwOpen = false` too:
-`rmwPlus (2 ^ 47)` has the read-modify-write open. -/
-theorem alloca_ub_after_rmw (E : EnvSpec) (stk : List Frame) :
-    Step LV E log (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], allocE 1 []]) .discard (.endBlock [0] .stop) actA stk m1)
-        none (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], .val (.ptr (.blk 2 0)) []]) .discard
-          (.endBlock [0, 2] .stop) actA stk (m1.alloc 1 16 .untyped [] (.object true) .unit false).1) ∧
-      Step LV E log (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], allocE (2 ^ 47) []]) .discard
-        (.endBlock [0] .stop) actA stk m1) none .wrong ∧
-      RExpr.rmwOpen (rmwPlus (2 ^ 47)) = true := by
-  refine ⟨.alloca (SemTestsVolatile.noConflict_le1 (.op SemTests.plusNode intTy [.val (.int 0) [], allocE 1 []])
-        (by simp [allocE, RExpr.touched, touchedList])) isAlloca rfl
-      (.kid (i := 1) rfl .here)
-      (placeable m1 1 16 _ _ rfl (spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide))
-        (by decide) (by decide) (by decide)), ?_, rfl⟩
-  refine .allocaUB isAlloca (.kid (i := 1) rfl (.here (r' := .hole []))) (by simp [allocE, RExpr.done]) ?_ rfl
+/-! ### The undefined allocation waits for the store too -/
+
+theorem mem_one {α} {i : Nat} {k x : α} (h : [x][i]? = some k) : k = x := by
+  have := List.mem_of_getElem? h; simpa using this
+
+theorem mem_two {α} {i : Nat} {k x y : α} (h : [x, y][i]? = some k) : k = x ∨ k = y := by
+  have := List.mem_of_getElem? h; simpa using this
+
+/-- Revealing addresses keeps a live block live. -/
+theorem alive_revealMore {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (ha : blk.alive = true) : ∃ blk', m₁.blocks b = some blk' ∧ blk'.alive = true := by
+  induction h generalizing blk with
+  | refl => exact ⟨_, hb, ha⟩
+  | @step _ _ _ b' a' hr _ ih =>
+    cases hr with
+    | known => exact ih hb ha
+    | fresh hb' _ _ _ =>
+      by_cases hbb : b = b'
+      · subst hbb; cases hb.symm.trans hb'
+        exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+  | dead hr _ ih =>
+    cases hr with
+    | known => exact ih hb ha
+    | @fresh b' _ _ _ hb' hd _ _ =>
+      by_cases hbb : b = b'
+      · subst hbb; cases hb.symm.trans hb'; simp [ha] at hd
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+    | none => exact ih hb ha
+    | other => exact ih hb ha
+
+/-- The positions of `sPend s`. -/
+theorem sPend_plug {s : Int} {r r' e' : RExpr} (h : Plug (sPend s) r r' e') :
+    r = sPend s ∨ r = .pend stN (.val (.int 0) [rN, wN]) ∨ r = .val (.int 0) [rN, wN] ∨
+      r = .op (neNull alloc1) intTy [.op (allocaN #[oneUE]) voidPtrTy [.val (.int s) []], .src nullE] ∨
+      r = .op (allocaN #[oneUE]) voidPtrTy [.val (.int s) []] ∨ r = .val (.int s) [] ∨ r = .src nullE := by
+  cases h with
+  | here => exact .inl rfl
+  | kid hi hp =>
+    rcases mem_two hi with rfl | rfl
+    · cases hp with
+      | here => exact .inr (.inl rfl)
+      | pend hp => cases hp; exact .inr (.inr (.inl rfl))
+    · cases hp with
+      | here => exact .inr (.inr (.inr (.inl rfl)))
+      | kid hi hp =>
+        rcases mem_two hi with rfl | rfl
+        · cases hp with
+          | here => exact .inr (.inr (.inr (.inr (.inl rfl))))
+          | kid hi hp => cases mem_one hi; cases hp; exact .inr (.inr (.inr (.inr (.inr (.inl rfl)))))
+        · cases hp; exact .inr (.inr (.inr (.inr (.inr (.inr rfl)))))
+
+/-- **With the store pending, an unplaceable `alloca` is not undefined
+yet**: `sPend (2 ^ 47)`, otherwise `alloca_waits_rmw`'s state, has no
+step to `.wrong`: `Step.allocaUB` asks `rmwOpen = false` (C17 6.5.2.4p2:
+the update of `n++` is before the call), and no other rule applies. -/
+theorem pend_huge_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    ¬ Step LV E log (.expr (sPend (2 ^ 47)) .discard k aN stk mDef) none .wrong := by
+  intro h
+  cases h
+  case allocaUB => exact absurd ‹RExpr.rmwOpen _ = false› (by decide)
+  case exprConflictUB hc => exact nc_of (by decide) hc
+  case call hc => cases hc <;> rcases sPend_plug ‹Plug _ _ _ _› with h | h | h | h | h | h | h <;> cases h
+  all_goals
+    rcases sPend_plug ‹Plug _ _ _ _› with h | h | h | h | h | h | h <;> cases h
+  case exprUB.inr.inl.refl => exact ‹¬ ∃ _ _, _› ⟨_, _, Red.pendFire nBack_live rfl⟩
+  case exprUBSome.inr.inl.refl =>
+    cases ‹RedUB _ _ _›
+    case placed =>
+      obtain ⟨_, hb', ha'⟩ := alive_revealMore ‹Mem.RevealMore _ _› nBack_live rfl
+      exact ‹¬ ∃ _ _, _› ⟨_, _, Red.pendFire hb' ha'⟩
+    all_goals first
+      | (simp_all [RedReadsChar, readTarget, accessed, bfAccessed, vaAccessed]; done)
+      | (cases ‹NullptrRedex _›; done)
+      | (cases ‹BFRedex _ _›; done)
+  all_goals first
+    | (cases ‹RedUB _ _ _› <;> first
+        | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, sPend, neNull, plusN, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]; done)
+        | (cases ‹NullptrRedex _›; done)
+        | (simp [BFRedex, sPend, plusN, neNull, allocaN] at *; done)
+        | (cases ‹BFRedex _ _›; done))
+    | (cases ‹AtomicUBSome _ _ _›; done)
+    | (cases ‹VolRedex _ _›; done)
+    | (simp [AtomicRedex, AtomicNodeIn, sPend, plusN, neNull, allocaN] at *; done)
+    | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, sPend, plusN, neNull, allocaN, accessed, bfAccessed, vaAccessed, compoundLhs, AggNodeIn, RExpr.done]; done)
+
+/-- **Once the store is made, it is undefined** (`Step.allocaUB`, no
+placement holds `2 ^ 47` bytes): `sPend (2 ^ 47)` makes the store
+(`Red.pendFire`), and `sFired (2 ^ 47)` goes `.wrong`. -/
+theorem fired_huge_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (sPend (2 ^ 47)) .discard k aN stk mDef) none (.expr (sFired (2 ^ 47)) .discard k aN stk mSet) ∧
+      Step LV E log (.expr (sFired (2 ^ 47)) .discard k aN stk mSet) none .wrong := by
+  refine ⟨pend_fire E log k stk _ (by decide), .allocaUB isAlloca (.kid (i := 1) rfl <| .kid (i := 0) rfl (.here (r' := .hole [])))
+    (by simp [RExpr.done]) ?_ rfl⟩
   rintro ⟨n, fp', hk, h⟩
   cases hk
   exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
 
-/-- **`n = (__builtin_alloca(n++) != 0)` is defined**: the operand's
-increment, `n`'s write `wI` (block 0, 4 bytes), is settled by the call
-when `alloca` returns (`Footprint.settleCall`, C17 6.5.2.2p10: a
-sequence point before the call), so the outer assignment's store to `n`
-does not clash with it (`WriteClash`), where the unsettled write would. -/
-theorem alloca_operand_rmw_settled :
-    ¬ WriteClash (Footprint.settleCall [SemTestsEvalOrder.wI]) ⟨true, 0, 0, 4, false, false, false, .plain⟩ ∧
-      WriteClash [SemTestsEvalOrder.wI] ⟨true, 0, 0, 4, false, false, false, .plain⟩ := by
-  unfold WriteClash Footprint.settleCall SemTestsEvalOrder.wI Touch.Same; decide
+/-- **An unplaceable `alloca` is undefined only once the pending store is
+made**: in `n++ + (__builtin_alloca(2 ^ 47) != 0)`'s state with `n++`'s
+store pending and the call ready (`sPend (2 ^ 47)`), no step goes
+`.wrong` (`pend_huge_not_ub`: `Step.allocaUB` asks `rmwOpen = false`);
+the store is made, and then the same operand is undefined
+(`fired_huge_ub`). -/
+theorem alloca_ub_after_rmw (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    RExpr.rmwOpen (sPend (2 ^ 47)) = true ∧
+      ¬ Step LV E log (.expr (sPend (2 ^ 47)) .discard k aN stk mDef) none .wrong ∧
+      Step LV E log (.expr (sPend (2 ^ 47)) .discard k aN stk mDef) none (.expr (sFired (2 ^ 47)) .discard k aN stk mSet) ∧
+      Step LV E log (.expr (sFired (2 ^ 47)) .discard k aN stk mSet) none .wrong :=
+  ⟨rfl, pend_huge_not_ub E log k stk, fired_huge_ub E log k stk⟩
+
+/-! #### `return __builtin_alloca(8) != 0;` -/
+
+/-- `__builtin_alloca(8) != 0`, the frontend's expression of
+`int f(void) { return __builtin_alloca(8) != 0; }`, source positions
+aside (`alloca_return8_frontend`). -/
+def ret8E : Ast.Expr := rv (neNull (rv (allocaN #[eightE]) voidPtrTy)) intTy
+
+/-- The memory with `n` (block 0) and the allocation (block 1). -/
+def mRet : Mem := ((mInt 1).alloc (vlaBytes 8) allocaAlign .untyped [] (.object true) .unit false).1
+
+theorem placeable_mRet : ∃ pl, Mem.Consistent mRet pl :=
+  placeable (mInt 1) 8 16 _ _ rfl (spread_mInt 1) (by decide) (by decide) (by decide)
+
+/-- **`return __builtin_alloca(8) != 0;` returns 1**, from the return
+statement with the frontend's expression (`alloca_return8_frontend`):
+the node unfolds to its operand (`Red.allocaUnfold`), the `int` constant
+8 is converted to `size_t` as by assignment (C17 6.5.2.2p7), the call
+allocates a new block (1) of 8 bytes at 16, added to the function's
+outermost block (`Step.alloca`), its pointer compares unequal to the
+null pointer (`Red.ptrEq`, C17 6.5.9p3, p6), and the function returns
+the comparison's 1 (`Step.retV`, C17 6.8.6.4p3). -/
+theorem alloca_return8_steps (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    Silent LV E log (.stmt (.ret (some ret8E)) (.endBlock [0] .stop) aN stk (mInt 1))
+      (.ret (.int 1) (.endBlock [0, 1] .stop) aN stk (mRet.observe (.blk 1 0) (.addr 0) false)) := by
+  refine .step .retSome ?_
+  refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (.allocaUnfold isAlloca) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl .intConst ?_
+  refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (to_ulong _ rfl 8 (by decide) _ _) ?_
+  refine .step (.alloca (nc_of (by decide)) isAlloca rfl (.kid (i := 0) rfl .here) placeable_mRet) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl .intConst ?_
+  refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.conv .nullInt) ?_
+  refine Silent.red (by decide) .here rfl (ne_null mRet 1 _ rfl rfl rfl _ _) ?_
+  exact .step (.retV (fun h => by cases h)) .refl
+
+/-! #### `u.i += (u.s = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)` -/
+
+def shortTy : QualType := .mk (.int .short) {} none
+
+/-- `union u { int i; short s; }`, entry 1 of the unit's table (entry 0
+is the frontend's `__va_list_tag`, which `ptComp` stands in for, unused;
+`alloca_arm_frontend`). -/
+def usComp : Composite :=
+  { tag := some "u", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "s", type := shortTy, offset := 0, align := 2 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def usTy : QualType := .mk (.composite 1) {} none
+
+/-- `u`, `u.i` and `u.s`. -/
+def uV : Ast.Expr := .mk (.var (.local "u")) usTy .lvalue default
+def uI : Ast.Expr := .mk (.member uV 1 0) intTy .lvalue default
+def uS : Ast.Expr := .mk (.member uV 1 1) shortTy .lvalue default
+/-- `u.s = 1`. -/
+def oneS : Ast.Expr := rv (.conv .assign (rv (.intConst 1) intTy) false false) shortTy
+def asgS : Ast.Expr := rv (.assign uS oneS) shortTy
+/-- `flag ? (__builtin_alloca(1) != 0) : 2147483647`, `flag` the `int` constant `f`. -/
+def armE (f : Int) : Ast.Expr :=
+  rv (.cond (rv (.intConst f) intTy) (rv (neNull alloc1) intTy) (rv (.intConst 2147483647) intTy)) intTy
+/-- `(u.s = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)`. -/
+def rhsU (f : Int) : Ast.Expr := rv (.comma asgS (armE f)) intTy
+/-- `u.i += (u.s = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)`. -/
+def cU (f : Int) : ExprNode := .compoundAssign .add (.signed 32) uI (rhsU f) intTy .usualArith .assign false
+def cE (f : Int) : Ast.Expr := rv (cU f) intTy
+
+/-- The unit with `usComp`, and a function whose `union u u` is block 0. -/
+def LS : Linked := { LV with units := [{ unitV #[] with composites := #[SemTestsStructs.ptComp, usComp] }] }
+def aU : Act := { actV with locals := fun v => if v = "u" then some 0 else none }
+def XU : Ctx := ⟨LS, aU⟩
+
+/-- `union u u;` holding `v` in `u.i`, and holding 0. -/
+def uBlkI (v : Int) : Block :=
+  Mem.setBytes (blk0 (LS.declTy 0 usTy) 4 4 (.object true) .unit none false) 0 ((bytesOfInt 4 v).map .int)
+def uM : Mem := mem1 (uBlkI 0)
+
+theorem resolveU {m : Mem} {blk : Block} {sz al : Nat} (hb : m.blocks 0 = some blk) (hl : blk.alive = true)
+    (ho : blk.isObject = true) (hs : blk.size = 4) (ha : blk.align = 4) (hsz : sz ≤ 4) (hal : al ∣ 4) :
+    m.Resolve (.blk 0 0) sz al 0 0 :=
+  .blk hb hl ho (by simp [hs]; omega) (SemTestsCompoundCall.aligned_of _ _ _ 0 al hb (by simp [ha]; exact hal) (by simp))
+
+theorem u_loc (m : Mem) : Red XU (.src uV) m (.loc (.blk 0 0) []) m := .localVar rfl
+
+/-- The `int` constant 1 converted to `short` as by assignment. -/
+theorem to_short (e : Ast.Expr) (he : e.ty = intTy) (fp : Footprint) (m : Mem) :
+    Red XU (.op (.conv .assign e false false) shortTy [.val (.int 1) fp]) m (.val (.int 1) fp) m :=
+  Red.conv (Conv.int (k₁ := .int) (k₂ := .short) (v := 1) (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) rfl)
+
+/-- `u` after `u.s = 1`. -/
+def mU : Mem := uM.update 0 (Mem.setBytes (uBlkI 0) 0 ((bytesOfInt 2 1).map .int))
+
+theorem spread_uM : Spread uM := by
+  intro b blk hb
+  simp only [uM, mem1] at hb
+  split at hb
+  · cases hb; subst ‹b = 0›; refine ⟨?_, ?_, by decide, rfl⟩ <;> simp [uBlkI, Mem.setBytes, blk0]
+  · cases hb
+
+theorem placeable_mU : ∃ pl, Mem.Consistent (mU.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl :=
+  placeable mU 1 16 _ _ rfl (spread_update _ _ _ spread_uM (by decide) (by simp [uBlkI, Mem.setBytes, blk0])
+    (by simp [uBlkI, Mem.setBytes, blk0]) rfl) (by decide) (by decide) (by decide)
+
+/-- The steps of `cE f` before an arm is chosen: `u.i` designates block
+0 (`Red.member`) and the compound reads it early, 0, holding its bytes
+(`Red.compoundRead`: the untaken `alloca` does not forbid it,
+`RExpr.earlyOk`); `u.s = 1` stores (`Red.assign`), the comma's sequence
+point settles it (`Red.commaL`), and the condition `flag` is evaluated
+(`Red.condL`, C17 6.5.15p4). -/
+local macro "arm_prefix" : tactic => `(tactic| (
+    refine Silent.red (by decide) .here rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (u_loc _) ?_
+    refine Silent.red (by decide) (.kid (i := 0) rfl .here) rfl
+      (.member (mb := { name := some "i", type := intTy, offset := 0, align := 4 }) (sz := 4) rfl rfl
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+    refine Silent.red (by decide) .here rfl
+      (.compoundRead rfl rfl rfl rfl rfl
+        (by rintro (⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩) <;> cases hp)
+        (.ofLoad (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
+          (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp)) rfl rfl rfl) ?_
+    -- `u.s = 1`
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here)
+      rfl (u_loc _) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
+      (.member (mb := { name := some "s", type := shortTy, offset := 0, align := 2 }) (sz := 4) rfl rfl
+        (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+        (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here)
+      rfl .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl <| .kid (i := 1) rfl .here) rfl
+      (to_short _ rfl _ _) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl
+      (.assign (c := .int 2 true) (al := 2) rfl rfl (SemTestsCompoundCall.noConflict_nil_left _)
+        (.mk (blk := uBlkI 0) (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl) (by simp [WriteClash])) ?_
+    -- the comma, the condition
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl (.commaL rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .kid (i := 0) rfl .here) rfl .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl (.condL rfl) ?_))
+
+/-- **flag 0: the held zero survives the comma's store**, and the
+result is `INT_MAX` (`2147483647`): the compound steps on the bytes it
+read before `u.s = 1` (`Red.compoundHeld`): `0 + 2147483647`, stored
+into `u.i`, not `.wrong` (C17 6.7.2.1p16, 6.5p2, 6.5.16p3, 6.5.16.2p3:
+the read of `u.i` is unsequenced with the right operand's store). -/
+theorem arm_flag0 (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    ∃ fp m, Silent LS E log (.expr (.src (cE 0)) .discard (.endBlock [0] .stop) aU stk uM)
+      (.expr (.val (.int 2147483647) fp) .discard (.endBlock [0] .stop) aU stk m) ∧
+      ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2147483647).map .int := by
+  refine ⟨?fp, ?m, ?run, ?mem⟩
+  case run =>
+    arm_prefix
+    -- `2147483647`, the arm taken
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd .here) rfl .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl
+      (.valR (.inl ⟨_, _, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl
+      (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)) ?_
+    refine Silent.red (by decide) .here rfl
+      (.compoundHeld rfl rfl (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
+        (.compound (c := .int 4 true) (al := 4) (s := true) (w := 32) rfl rfl
+          ⟨SemTestsCompoundCall.noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
+          (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
+            (SemTestsEvalOrder.decode_ints [0, 0, 0, 0] (by decide))) (by simp))
+          (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+          (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl)
+          (by unfold WriteClash Touch.Same; decide))) ?_
+    exact .refl
+  case mem => exact ⟨_, rfl, by decide⟩
+
+
+/-- **flag 1: the held read is given up before the allocation**, and the
+compound uses the updated value: once `__builtin_alloca(1)`'s operand is
+evaluated, the call is ready (`CallReadyIn`) and the held read of `u.i`
+is dropped (`Red.compoundDrop`) before the allocation (block 1,
+`Step.alloca`), the comparison gives 1, and the compound then reads
+`u.i`, 1 (`u.s = 1`'s byte), and stores 2 (C17 6.5.16.2p3, 6.5.2.2p10:
+the read is sequenced after the call). -/
+theorem arm_flag1 (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    ∃ fp m, Silent LS E log (.expr (.src (cE 1)) .discard (.endBlock [0] .stop) aU stk uM)
+      (.expr (.val (.int 2) fp) .discard (.endBlock [0, 1] .stop) aU stk m) ∧
+      ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2).map .int := by
+  refine ⟨?fp, ?m, ?run, ?mem⟩
+  case run =>
+    arm_prefix
+    -- `__builtin_alloca(1) != 0`, the arm taken
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl .here) rfl
+      (.allocaUnfold isAlloca) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
+      (.unfold rfl) ?_
+    refine Silent.red (by decide)
+      (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
+      .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl <| .kid (i := 0) rfl .here) rfl
+      (to_ulong _ rfl 1 (by decide) _ _) ?_
+    -- the call is ready: the held read is given up, then the allocation
+    refine Silent.red (by decide) .here rfl
+      (.compoundDrop rfl (.inr ⟨_, _, _, _, _, _, .hole [], _, isAlloca, .seqd <| .seqd <| .kid (i := 0) rfl .here,
+        by simp [RExpr.done]⟩)) ?_
+    refine .step (.alloca (nc_of (by decide)) isAlloca rfl (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 0) rfl .here)
+      placeable_mU) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 1) rfl .here) rfl (.unfold rfl) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 1) rfl <| .kid (i := 0) rfl .here) rfl
+      .intConst ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd <| .kid (i := 1) rfl .here) rfl (.conv .nullInt) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd <| .seqd .here) rfl (ne_null _ 1 _ rfl rfl rfl _ _) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl <| .seqd .here) rfl
+      (.valR (.inl ⟨_, _, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)) ?_
+    refine Silent.red (by decide) (.kid (i := 1) rfl .here) rfl
+      (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)) ?_
+    -- the compound reads `u.i`, 1, after the call
+    refine Silent.red (by decide) .here rfl
+      (.compound (c := .int 4 true) (al := 4) (s := true) (w := 32) rfl rfl
+        ⟨SemTestsCompoundCall.noConflict_nil_left _, by unfold Conflict Touch.Same Footprint.settleCall Footprint.settle; decide⟩
+        (.ofLoad (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl
+          (SemTestsEvalOrder.decode_ints [1, 0, 0, 0] (by decide))) (by simp))
+        (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+        (.mk (resolveU rfl rfl rfl rfl rfl (by decide) (by decide)) rfl rfl rfl)
+        (by unfold WriteClash Touch.Same; decide)) ?_
+    exact .refl
+  case mem => exact ⟨_, rfl, by decide⟩
+
+/-- **An `alloca` in an arm allows the early read** (`nodeEarlyOk`, its
+source form, and `RExpr.earlyOk`, its unfolded one), and both arms of
+`u.i += (u.s = 1, flag ? (__builtin_alloca(1) != 0) : 2147483647)`, the
+frontend's expression (`alloca_arm_frontend`), run from the source with
+`u` zero: with `flag` 0 the early read stands and the result is
+`INT_MAX` (`arm_flag0`); with `flag` 1 it is given up before the
+allocation and the result is 2 (`arm_flag1`). With no call allowed
+(`earlyOk false`), the `alloca` counts as one: an early read that fails
+is undefined only with no call left (`RedUB.earlyRead`). -/
+theorem alloca_arm_early_read (E : EnvSpec) (log : List Event) (stk : List Frame) :
+    RExpr.earlyOk true (.src (rhsU 0)) = true ∧ RExpr.earlyOk false (.src (rhsU 0)) = false ∧
+      RExpr.earlyOk true (.op (allocaN #[oneUE]) voidPtrTy [.src oneUE]) = true ∧
+      RExpr.earlyOk false (.op (allocaN #[oneUE]) voidPtrTy [.src oneUE]) = false ∧
+      (∃ fp m, Silent LS E log (.expr (.src (cE 0)) .discard (.endBlock [0] .stop) aU stk uM)
+        (.expr (.val (.int 2147483647) fp) .discard (.endBlock [0] .stop) aU stk m) ∧
+        ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2147483647).map .int) ∧
+      ∃ fp m, Silent LS E log (.expr (.src (cE 1)) .discard (.endBlock [0] .stop) aU stk uM)
+        (.expr (.val (.int 2) fp) .discard (.endBlock [0, 1] .stop) aU stk m) ∧
+        ∃ blk, m.blocks 0 = some blk ∧ Mem.getBytes blk 0 4 = (bytesOfInt 4 2).map .int :=
+  ⟨rfl, rfl, rfl, rfl, arm_flag0 E log stk, arm_flag1 E log stk⟩
+
+end Steps
+
+section Frontend
+open Lean Elab Tactic VerifiedCC.C.SemTestsSmallGapsFrontend
+
+/-- `e` with its source positions dropped, for the nodes of the fixtures. -/
+partial def noLocV : Ast.Expr → Ast.Expr
+  | .mk n ty cat _ => .mk (match n with
+    | .conv k e a b => .conv k (noLocV e) a b
+    | .cmp o k a b f => .cmp o k (noLocV a) (noLocV b) f
+    | .builtin b args nm fe => .builtin b (args.map noLocV) nm fe
+    | .comma a b => .comma (noLocV a) (noLocV b)
+    | .cond c t e => .cond (noLocV c) (noLocV t) (noLocV e)
+    | .assign l r => .assign (noLocV l) (noLocV r)
+    | .compoundAssign o k l r ct tc fc fe => .compoundAssign o k (noLocV l) (noLocV r) ct tc fc fe
+    | .member e c i => .member (noLocV e) c i
+    | n => n) ty cat default
+
+/-- **`ret8E` is the frontend's expression** of `int f(void) { return
+__builtin_alloca(8) != 0; }`, source positions aside. -/
+theorem alloca_return8_frontend : True := by
+  run_tac
+    expectOk ((stmtsOf "" "int f(void) { return __builtin_alloca(8) != 0; }").map fun ss => ss.findSome? fun
+      | .ret (some e) => some (noLocV e == ret8E)
+      | _ => none) (some true)
+  trivial
+
+/-- The source of `cE f`, `u` zero-initialised. -/
+def armSrc (f : Int) : String :=
+  s!"union u \{ int i; short s; }; int f(void) \{ union u u = \{0}; return u.i += (u.s = 1, {f} ? (__builtin_alloca(1) != 0) : 2147483647); }"
+
+/-- **`cE f` is the frontend's expression**, source positions aside, for
+`flag` 0 and 1, and `usComp` its union (members, size, alignment). -/
+theorem alloca_arm_frontend : True := by
+  run_tac do
+    for f in [0, 1] do
+      expectOk ((stmtsOf "" (armSrc f)).map fun ss => ss.findSome? fun
+        | .ret (some e) => some (noLocV e == cE f)
+        | _ => none) (some true)
+      let .ok p := parse "" (armSrc f) | throwError "rejected"
+      let some c := p.composites[1]? | throwError "no composite 1"
+      let layout (c : Composite) := (c.isUnion, c.members, c.size, c.align, c.complete, c.hasFlexibleArray, c.packed)
+      unless layout c == layout usComp do throwError "composite 1 is not usComp"
+  trivial
+
+end Frontend
 
 end VerifiedCC.C.SemTestsVla

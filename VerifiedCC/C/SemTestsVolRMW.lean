@@ -1749,6 +1749,34 @@ theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
   .vmCompoundDrop (.inl ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩)
 
+/-- `__builtin_alloca(1)` with its operand evaluated: the frontend's
+native node (`IsAlloca`), a call ready (`CallReadyIn`). -/
+def readyA : RExpr :=
+  .op (.builtin (.alloca none none) #[rv (.mk (.int .ulong) {} none)] "__builtin_alloca" false)
+    (.mk (.pointer (.mk .void {} none)) {} none) [.val (.int 1) []]
+
+/-- `p -= 1` with its read held, and with the held read given up, its
+element size a ready `alloca`. -/
+def heldA : RExpr := .op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyA]
+def droppedA : RExpr := .op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyA]
+
+/-- **A ready `alloca` in the element size gives the held read up**
+(`Red.vmCompoundDrop`, by `CallReadyIn`'s `alloca` case), and the
+allocation comes after: while the read is held the read-modify-write is
+open (`RExpr.rmwOpen`, which `Step.alloca` asks to be false); once it is
+given up, `alloca` allocates its block, added to the function's
+outermost block (`Step.alloca`), wherever a placement holds it (C17
+6.5.16.2p3, 6.5.2.2p10: the read comes after the call). -/
+theorem vm_rmw_held_drop_alloca (L' : Linked) (E : EnvSpec) (log : List Event) (a : Act) (stk : List Frame) (m : Mem)
+    (hpl : ∃ pl, Mem.Consistent (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1 pl) :
+    RExpr.rmwOpen heldA = true ∧ Red ⟨L', a⟩ heldA m droppedA m ∧ RExpr.rmwOpen droppedA = false ∧
+      Step L' E log (.expr droppedA .discard (.endBlock [0] .stop) a stk m) none
+        (.expr (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.ptr (.blk m.next 0)) []])
+          .discard (.endBlock [0, m.next] .stop) a stk
+          (m.alloc (vlaBytes 1) allocaAlign .untyped [] (.object true) .unit false).1) :=
+  ⟨rfl, .vmCompoundDrop (.inr ⟨_, _, _, _, _, _, .hole [], .hole [], rfl, .here, by simp [RExpr.done]⟩), rfl,
+    .alloca (noConflict_le1 _ (by simp [droppedA, readyA, RExpr.touched, touchedList])) rfl rfl (.kid (i := 2) rfl .here) hpl⟩
+
 /-- The held read is a read-modify-write in progress, with its element
 size started too (`heldRead`): no call starts then. -/
 theorem vm_rmw_held_open :
