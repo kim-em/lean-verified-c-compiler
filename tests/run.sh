@@ -3954,7 +3954,10 @@ cp "$out/k.S" "$out/alias.S"
 #     (tests/driver/frozen-kernel.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
-for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do
+for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$root/tests/driver/probes.sh" \
+    "$root/tests/driver/ast-record.sh" "$root/tests/driver/frozen-ast.sh" "$root/tests/driver/image-ast.sh" \
+    "$root/tests/driver/frozen-kernel.sh"; do
+  t=${ts##*/}; t=${t%.sh}
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
     # Not a default target (lakefile.toml): built here once, for these tests only.
     if [ -z "$fixture_built" ]; then
@@ -3963,9 +3966,9 @@ for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; 
     fi
     if [ "$fixture_built" != yes ]; then
       fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
-    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else
-    "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   fi
   grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
@@ -3983,8 +3986,9 @@ if area build-systems; then
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).
-for t in run selftest; do
-  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
+for ts in "$root/tests/build-systems/run.sh" "$root/tests/build-systems/selftest.sh"; do
+  t=${ts##*/}; t=${t%.sh}
+  CMAKE_GENERATOR=Ninja "$ts" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems-$t.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/build-systems-$t.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems-$t.log")))
@@ -5657,17 +5661,12 @@ for n, l in enumerate(open(sys.argv[1]), 1):
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
-# difftest and abi are the areas of one loop, guarded on its first line.
-text = open(sys.argv[1]).read()
-loop = re.search(r"^for h in ([a-z -]+); do\n  area \"\$h\" \|\| continue\n", text, re.M)
-if loop: seen.update(loop[1].split())
-else: bad.append("no guarded harness loop")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
 PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
+  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
@@ -6092,7 +6091,7 @@ import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+        "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
@@ -7003,11 +7002,15 @@ fi # lake
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under
 #     test once it compiles C.
-for h in difftest abi; do
-  area "$h" || continue
-  "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
-  sub_harness "$h quick mode" "$h" "$out/$h-quick.log" "$hrc"
-done
+if area difftest; then
+"$root/tests/difftest/quick.sh" > "$out/difftest-quick.log" 2>&1; hrc=$?
+sub_harness "difftest quick mode" difftest "$out/difftest-quick.log" "$hrc"
+fi # difftest
+
+if area abi; then
+"$root/tests/abi/quick.sh" > "$out/abi-quick.log" 2>&1; hrc=$?
+sub_harness "abi quick mode" abi "$out/abi-quick.log" "$hrc"
+fi # abi
 
 echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"
 [ "$fails" -eq 0 ]

@@ -6,7 +6,7 @@
 Usage: python3 -I scripts/regate_plan.py changed CHECK BASE HEAD [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py plan BASE HEAD MAIN [--merge MERGE] [--repo DIR] [--manifest FILE]
        python3 -I scripts/regate_plan.py --selftest
-(Python 3.7 or later; Git 2.43 or later, for `git merge-tree --write-tree`
+(Python 3.8 or later; Git 2.43 or later, for `git merge-tree --write-tree`
 and `--attr-source`; plan checks the version.)
 DIR is the repository, a checkout or a bare one; by default the one
 holding the current directory. Files are read at the revisions named,
@@ -43,8 +43,10 @@ an error. The command prints one line per step, then its evidence:
                           merge: lake-manifest.json's or lean-toolchain's
                           tree entry, or lakefile.toml's [[require]]
                           entries, compared parsed (a lakefile.toml that
-                          changed and cannot be parsed counts, and so
-                          does a pin that is a link):
+                          changed and cannot be parsed counts), or a pin
+                          file is a symbolic link at BASE, HEAD, MAIN or
+                          the merge (its target cannot be compared; the
+                          evidence says so apart from changed pins):
                           the full gate. Every check line then says need,
                           and areas= names every area.
   build=need|skip (...)   R2: lake build.
@@ -95,7 +97,7 @@ What counts as a changed input of an entry:
   - for an entry with a closure (`closure`, `closure_lists`,
     `closure_files`, `closure_auto`), a .lean file counts only if its
     module is in the import closure of the roots, or the file matches
-    `lean_paths`, or (`closure_auto`) the test scripts name it. A
+    `lean_paths`, or (`closure_auto`) a reviewed line names it. A
     closure list's word that names a Lake target adds that target's roots
     (every module, for globs or an unreadable lakefile.toml). The import
     lines are read at every revision named, joined. An import of another
@@ -111,15 +113,30 @@ What counts as a changed input of an entry:
     every entry (a link can lead anywhere), and every closure is every
     module. So is every closure when lakefile.toml cannot be read (no
     TOML reader: Python before 3.11).
+
+closure_auto (an area's closure from what its scripts run). Soundness
+rests on string equality, not on reading shell or Python. From
+tests/run.sh, with every other area's `if area ...; then ... fi` blocks
+blanked, each file reached is cut into units (a Python logical line or
+comment line; elsewhere a line with its backslash continuations). A unit
+holding a trigger word (lake, LAKE, lean, lakefile, a .lean, .olean or
+.ilean name, import, LEAN_PATH, a script name built by an expansion or a
+glob, or the basename of a tracked file that holds one, to a fixed point)
+must appear verbatim in tests/area-lines.json, at the same revision, with
+its edges; it then adds them (none, all, default, target:T, module:M,
+lean:P, script:P, the last followed in turn). Any other such unit, an
+`all` edge, or an edge naming what the revision lacks makes the area's
+closure every module, and so does a missing tests/area-lines.json. The
+roots also take every executable's root and the imports of the .lean
+files under tests/ and scripts/. A listed line's edges are stated for
+the values its file gives its variables and the directory it runs in; a
+listed line whose edges are wrong or incomplete is a defect of the list.
 """
 
-import ast
-import collections
 import json
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -638,6 +655,7 @@ class Graph:
         self.repo, self.revs, self.edges, self.files = repo, list(revs), {}, {}
         self.unknown = set()  # modules whose header could not be read
         self.closures = {}  # Side.closure's, shared by the sides
+        self.reviewed = {}  # auto_roots': per revision, tests/area-lines.json, the inventory, run.sh's area blocks
         self.imports = {}  # blob to imports_of
         self.lake = []
         self.wide = False  # a link Lean or Lake may follow: every module counts
@@ -688,648 +706,189 @@ class Graph:
         return {f for m in seen for f in self.files.get(m, ())}
 
 
-EMBEDDED_IMPORT = re.compile(r"^[ \t]*(?:module|(?:(?:public|meta|private)[ \t]+)*import)\b", re.M)
-IMPORT_WORD = re.compile(r"\bimport[ \t]+(?:all[ \t]+)?(" + NAME.pattern + ")", re.U)
-MODULE_WORD = re.compile(r"(?<![\w.])[A-Z][\w']*(?:\.[\w']+)+")
-LEAN_PATH = re.compile(r"""["']([^"'\n]*\.lean)["']|([\w./-]+\.lean)(?![\w-])""")
-# The unit tests of the tools (tests/*_test.py, tests/workflow_check.py)
-# are run by the scripts, tracker and workflows areas: scripts and tracker
-# take every Lean file, and workflow_check.py builds and imports no Lean
-# (workflows' closure_auto is for run.sh's lean-cc preflight, which the
-# other test scripts' scan covers). tests/cerberus/ is run only by the
-# nightly workflow, by no area (the self-test checks that no scanned
-# script names it): its helper reads VerifiedCC.lean, the whole library.
-SCRIPT_FILE = re.compile(r"tests/(?!cerberus/)(?!(?:[^/]*_test|workflow_check)\.py\Z).*\.(?:sh|py)\Z")
-# lake, as a word or a variable holding it ($lake, ${LAKE}): not .lake/,
-# lake_run, lake-x or an assignment lake=...
-LAKE_WORD = re.compile(r"(?:(?<![\w./-])|(?<=[\w.-]/))(?:\$\{?)?(?:lake|LAKE)\}?(?![\w/=.-])")
-MESSAGE_CMDS = {"echo", "printf", "fail", "pass", "skip", "expect", "die", "note", "warn", "log", "say", "ok", "bad"}
-SH_WRAPPERS = {"env", "exec", "nice", "time", "then", "do", "else", "if", "elif", "while", "until", "!", "{"}
-REDIRECT = re.compile(r"\d*(?:>>?|<<?|>&|<&|&>>?|>\|)\Z")
-SPECIAL = re.compile(r"[$`*?\[\]{}~\\]")
-NO_TARGET = ("env", "lean", "clean", "update", "--version", "version", "help")
-CASE_ARM = re.compile(r"(?:(?<=\bin)|\A)[ \t]*\(?[^()\s;&|]*\)[ \t]*\Z")
-RUN_SCRIPT = re.compile(r"""(?:(?:bash|sh|python3?|py|exec)[ \t]+(?:-\S+[ \t]+)*)?(["']?)((?:\$\{?\w+\}?/|[\w.-]+/)*[\w.-]+\.(?:sh|py))\1""")
+# --- closure_auto: reviewed lines ---------------------------------------------
+#
+# Soundness rests on string equality, not on reading shell or Python. A
+# line of a script that can touch Lean or Lake, or name another script,
+# carries a trigger word (TRIGGER, or the name of a file of the
+# inventory). Each such line an area can reach must appear verbatim in
+# tests/area-lines.json with its edges (what it builds, runs, imports or
+# names), reviewed by hand; any other one widens the area to every
+# module. The edges of a listed line are stated as reviewed: for the
+# values its own file gives the variables it uses and the directory that
+# file runs it in (a loop over a literal list, `cc=...` bound above). A
+# line whose meaning a caller's environment can change says `all`. A
+# change to a line without a trigger word that rebinds such a variable is
+# not detected here; it is the reviewer's to catch with the line's edges.
+
+LINES = "tests/area-lines.json"
+# lake, lean, LAKE and lakefile as words (an underscore joins: lake_run,
+# LAKE_BIN, lean_prefix count; a hyphen does not: lean-cc is the
+# compiler, whose root every closure_auto area takes), a .lean, .olean or
+# .ilean name, import, LEAN_PATH, and a script name built by an expansion
+# or a glob ("$t.sh", bench/*-helper.py).
+TRIGGER = re.compile(r"(?<![A-Za-z0-9-])(?:lake|LAKE|lean|lakefile)(?![A-Za-z0-9-])|\.[io]?lean\b|\bimport\b|LEAN_PATH"
+                     r"|(?:[*?\]}]|\$\{?\w+\}?)[\w.-]*\.(?:sh|py)\b")
+EDGE = re.compile(r"(none|all|default)|(target|module|lean|script):(\S+)\Z")
+AREA_IF = re.compile(r"^[ \t]*if (area [a-z-]+(?: \|\| area [a-z-]+)*); then[ \t]*(?:#[^\n]*)?$", re.M)
 
 
-# The crude detector (settled ruling 15): a deliberately simple superset
-# match, independent of the scanner, over every script closure_auto reads.
-# Each hit must be text the scanner classified (its spans), or match an
-# allowlist entry (with its reason); any other hit fails the self-test.
-# (A hyphen joins a word: lean-cc, lake-nogc are other names, not lean or lake.)
-CRUDE = re.compile(r"(?<![\w-])(?:lake|lean|LAKE)(?![\w-])|\.lean\b|\bimport\b|LEAN_PATH")
-CRUDE_ALLOW = [  # (the script it applies to, or None for any; the text; the reason)
-    (None, re.compile(r"\.lake\b"), "Lake's build directory, by name: what reads it is classified where it runs"),
-    (None, re.compile(r"\.lean-cc-"), "the prefix of lean-cc's scratch directories, not a Lean file"),
-    (None, re.compile(r"#import <"), "a C preprocessor directive written to a C file"),
-    (None, re.compile(r"\bimport(?=[,\"'])"), "the word import ending a quoted string or before a comma: no module follows it"),
-    (None, re.compile(r"\blean\.h\b"), "Lean's C header, named in C text"),
-    (RUNSH, re.compile(r"-u LEAN_PATH\b"), "lake_run's env -u: the variable unset, for Lake's own"),
-    ("tests/driver/flags.sh", re.compile(r'"\$2\.sh"'), "flags.sh's readelf listing, a data file named $2.sh"),
-    (RUNSH, re.compile(r'cp "\$plt/repo/"\*\.sh'), "the pipefail lint's fixture scripts copied: data"),
-]
-# A script named through a variable or a glob: a crude hit too.
-VAR_SCRIPT = re.compile(r"(?:[*?}\]]|\$\{?\w+\}?)\.(?:sh|py)\b")
-
-
-TOOL_AREAS = {"scripts", "tracker", "theorems", "pipefail"}
-# The areas whose manifest entries take every file (no closure, nothing
-# excluded but the documents): their blocks of tests/run.sh run only when
-# they run, so closure_auto (every other area's) does not read them. The
-# self-test checks the entries.
-FULL_AREAS = {"scripts", "tracker", "theorems"}
-
-
-def area_blocks(t, areas):
-    """The spans of tests/run.sh's blocks (`if area ...; then` to its `fi`
-    at the start of a line) whose areas are all AREAS."""
-    out = []
-    for m in re.finditer(r"^if area [^\n]*\n(?:.*\n)*?fi\b", t, re.M):
-        names = set(re.findall(r"\barea ([a-z-]+)", t[m.start():t.find("\n", m.start())]))
-        if names and names <= areas:
-            out.append(m.span())
+def load_lines(s, label):
+    """tests/area-lines.json: {script: {edges: [line, ...]}}, as {script:
+    {line: [edge, ...]}}. EDGES is a space-separated list: none, all,
+    default (a bare `lake build`), target:T (a Lake target's roots),
+    module:M, lean:P (a tracked .lean file: it counts, and its imports),
+    script:P (a tracked file it runs, sources or reads as code: followed).
+    A line is its text with each physical line stripped of the blanks
+    around it (units)."""
+    try:
+        d = json.loads(s)
+    except ValueError as e:
+        raise PlanError(f"{label}: {e}")
+    out = {}
+    if not isinstance(d, dict):
+        raise PlanError(f"{label}: not an object")
+    for p, groups in d.items():
+        if not isinstance(groups, dict):
+            raise PlanError(f"{label}: {p}: not an object")
+        for edges, lines in groups.items():
+            es = edges.split()
+            if not es or not all(EDGE.match(e) for e in es) or not isinstance(lines, list) \
+                    or not all(isinstance(x, str) for x in lines):
+                raise PlanError(f"{label}: {p}: bad entry {edges!r}")
+            for x in lines:
+                if x in out.setdefault(p, {}):
+                    raise PlanError(f"{label}: {p}: listed twice: {x!r}")
+                out[p][x] = es
     return out
 
 
-def tool_blocks(t):
-    """The blocks that may run scripts/ tools (RUNSH_TOOLS)."""
-    return area_blocks(t, TOOL_AREAS)
+def is_python(p, t):
+    return p.endswith(".py") or bool(re.match(r"#![^\n]*\bpython", t))
 
 
-def runsh_scanned(t):
-    """tests/run.sh's text as closure_auto reads it: FULL_AREAS' blocks
-    blanked (lengths kept)."""
-    for a, b in area_blocks(t, FULL_AREAS):
-        t = t[:a] + re.sub(r"[^\n]", " ", t[a:b]) + t[b:]
-    return t
-
-
-def var_script_spans(p, t):
-    """The variable or glob script names of T (VAR_SCRIPT) the scanner
-    accounts for: under tests/ (outside tests/cerberus/), where every
-    script is scanned; under scripts/ from tests/run.sh (RUNSH_TOOLS); or
-    under $here, the directory of a script under tests/ that sets it from
-    $0."""
-    out = []
-    t2 = t.replace("\\\n", "  ")
-    code, _, docs, ok = shell_scan(t2) if not p.endswith(".py") else (None, None, None, False)
-    here = p.startswith("tests/") and re.search(r'^[ \t]*here=\$\((?:cd "?)?\$\(dirname "\$0"\)', t, re.M)
-    for m in VAR_SCRIPT.finditer(t):
-        a = m.start()
-        while a > 0 and (t[a - 1].isalnum() or t[a - 1] in "_./${}-\""):
-            a -= 1
-        x = t[a:m.end()].replace('"', "")
-        x = re.sub(r"^\$\{?root\}?/", "", x)
-        if (x.startswith("tests/") and not x.startswith("tests/cerberus/")) \
-                or (p == RUNSH and x.startswith("scripts/") and any(u <= a < v for u, v in tool_blocks(t))) \
-                or (here and re.match(r"\$\{?here\}?/[^/]*\Z", x)):
-            out.append((a, m.end()))
-        elif ok and code[m.start()] == "q":
-            head = seg_head(t2, code, m.start(), m.start())[1]
-            if head and head[0] in MESSAGE_CMDS:
-                out.append((a, m.end()))  # named in a message
-    return out
-PY_HEREDOC = re.compile(r"\bpython3?\b(?:[^\n]|\\\n)*?\s-(?:\s(?:[^\n]|\\\n)*?)?<<-?[ \t]*(['\"])(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2\n", re.S)
-EXEC_HEADS = {"bash", "sh", "eval", "xargs", "command", "sudo", "nohup", "parallel", "find", "watch", "ssh", "script", "source", "."}
-LEAN_WORD = re.compile(r"(?<![\w-])lean(?![\w-])")
-
-
-def seg_head(t2, code, i, w0):
-    """The command words before the word at W0 (I in it) of its simple
-    command: assignments and SH_WRAPPERS dropped, a case pattern skipped."""
-    ls = t2.rfind("\n", 0, i) + 1
-    j = i
-    while j > ls and code[j - 1] not in ";&|(\n`":
-        j -= 1
-    arm = CASE_ARM.search(code[j:w0])
-    if arm and (arm.start() > 0 or j == ls or code[j - 1] in ";|"):
-        j += arm.end()
-    return j, [w for w in code[j:w0].split() if "=" not in w and w not in SH_WRAPPERS]
-
-
-def lean_word_spans(p, t):
-    """The `lean` words of the script T the scanner classifies: in a shell
-    script, an argument of a command that does not run its arguments
-    (EXEC_HEADS do), an assignment's value, or the command itself when it
-    has a .lean operand (named: LEAN_PATH) or only --print-prefix,
-    --githash, --version or --help; in Python, an identifier."""
-    out = []
-    if p.endswith(".py"):
-        try:
-            tree = ast.parse(t)
-        except (SyntaxError, ValueError):
-            return out
-        offs = [0] + [i + 1 for i, c in enumerate(t) if c == "\n"]
-        for node in ast.walk(tree):
-            name = node.id if isinstance(node, ast.Name) else node.arg if isinstance(node, ast.arg) else None
-            if name == "lean":
-                a = offs[node.lineno - 1] + node.col_offset
-                out.append((a, a + 4))
-        return out
-    t2 = t.replace("\\\n", "  ")
-    code, _, docs, ok = shell_scan(t2)
-    if not ok:
-        return out
-    for m in LEAN_WORD.finditer(t2):
-        i = m.start()
-        if code[i] == " " or docs[i] != " ":
-            continue  # a comment, or a here-document's body: not classified here
-        ls = t2.rfind("\n", 0, i) + 1
-        le = t2.find("\n", i)
-        le = len(t2) if le < 0 else le
-        w0 = max(t2.rfind(" ", ls, i), t2.rfind("\t", ls, i)) + 1
-        if "=" in t2[w0:i]:
-            out.append(m.span())  # an assignment's value
-            continue
-        j, head = seg_head(t2, code, i, w0)
-        lake_env = len(head) == 1 and re.fullmatch(r"(?:\S*/)?lake|\$\{?lake\}?|\$\{?LAKE\}?|q+", head[0]) and \
-            LAKE_WORD.search(t2[j:w0])  # lake env lean, lake lean: lean is the command run
-        if head and not (head[0] == "timeout" and len(head) == 2) and not lake_env:
-            runs_args = head[0] in EXEC_HEADS or posixpath.basename(head[0]) in EXEC_HEADS
-            if head[0] == "find":
-                runs_args = bool(re.search(r"\s-(?:exec|execdir|ok|okdir)\b", t2[j:le]))
-            if not runs_args:
-                out.append(m.span())  # an argument of a command that does not run it
-            continue
-        k = i
-        while k < le and code[k] not in ";&|)`\n":
-            k += 1
-        rest = t2[m.end():k]
-        if LEAN_PATH.search(rest) or re.fullmatch(r"(?:\s+--(?:print-prefix|githash|version|help))+\s*(?:\d?>\S*\s*)*", rest):
-            out.append(m.span())  # lean on a named file, or asked only for its configuration
-    return out
-
-
-def comment_spans(p, t):
-    """(start, end) of each comment of the script T (shell `#`, Python tokens)."""
-    out = []
-    if p.endswith(".py"):
+def units(p, t):
+    """(first line, key) of each unit of the file P (text T): in Python,
+    a logical line (a statement with its continuation lines, or a comment
+    line); elsewhere a line with its backslash continuations. The key is
+    the unit's text, each physical line stripped of the blanks around it."""
+    lines = t.split("\n")
+    spans = []
+    if is_python(p, t):
         import io
         import tokenize
         try:
-            offs = [0] + [i + 1 for i, c in enumerate(t) if c == "\n"]
+            start = None
+            done = set()
             for tok in tokenize.generate_tokens(io.StringIO(t).readline):
-                if tok.type == tokenize.COMMENT:
-                    a = offs[tok.start[0] - 1] + tok.start[1]
-                    out.append((a, a + len(tok.string)))
+                if tok.type in (tokenize.ENCODING, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER):
+                    continue
+                if tok.type in (tokenize.NL, tokenize.COMMENT) and start is None:
+                    if tok.type == tokenize.COMMENT:
+                        spans.append((tok.start[0], tok.start[0]))
+                    continue
+                if start is None:
+                    start = tok.start[0]
+                if tok.type == tokenize.NEWLINE:
+                    spans.append((start, tok.end[0]))
+                    start = None
+            if start is not None:
+                spans.append((start, len(lines)))
+            # Lines no token covers (a string's inner lines are covered by the
+            # string's statement): kept alone, so nothing is missed.
+            for a, b in spans:
+                done.update(range(a, b + 1))
+            spans += [(i, i) for i in range(1, len(lines) + 1) if i not in done and lines[i - 1].strip()]
         except (tokenize.TokenError, IndentationError, SyntaxError):
-            pass
-        return out
-    code, _, docs, ok = shell_scan(t.replace("\\\n", "  "))
-    if not ok:
-        return out
-    for m in re.finditer(r"(?:^|(?<=[ \t;&|(]))#[^\n]*", t, re.M):
-        if code[m.start()] == " " and docs[m.start()] == " ":
-            out.append(m.span())
-    return out
+            spans = []
+    if not spans:
+        i = 0
+        while i < len(lines):
+            j = i
+            while lines[j].endswith("\\") and j + 1 < len(lines):
+                j += 1
+            spans.append((i + 1, j + 1))
+            i = j + 1
+    return [(a, "\n".join(l.strip() for l in lines[a - 1:b])) for a, b in sorted(set(spans))]
 
 
-# Mentions of a script that are data, not followed: (the mentioning
-# script, a regex for the text holding them, the reason). Kept small; the
-# self-test checks each still matches.
-MENTION_ALLOW = [
-    ("tests/bench-smoke.sh", re.compile(r"for f in bench/fetch\.sh [^;]*; do\n[ \t]*mode=\$\(git ls-files -s -- \"\$f\""),
-     "the entry points' file modes are checked; none is run"),
-]
-
-
-def script_mentions(t, names, skip):
-    """Each mention in T of a script named NAMES (basenames): (span, path
-    as written, with any directory before it), outside the spans SKIP
-    (comments)."""
+def name_tokens(names):
+    """A pattern for the file names NAMES (basenames), as words."""
     if not names:
-        return []
-    rx = re.compile(r"[\w./${}-]*?(?<![\w.-])(?:" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-                    + r")(?![\w-])")
-    return [(m.span(), m.group(0)) for m in rx.finditer(t) if not any(x <= m.start() < y for x, y in skip)]
-
-
-def resolve_mention(x, tree):
-    """The tracked scripts a mention X may name: X itself (variables before
-    it dropped, dot segments resolved), else those it ends, else those
-    with its basename (a variable in X: by basename)."""
-    x = re.sub(r"^(?:\$\{?\w+\}?/)+", "", x)
-    if "$" in x or "{" in x:
-        x = posixpath.basename(x)
-    x = posixpath.normpath(x)
-    hit = [f for f in tree if f == x or f.endswith("/" + x)]
-    return hit or [f for f in tree if posixpath.basename(f) == posixpath.basename(x)]
-
-
-def unclassified_hits(repo, graph, helpers):
-    """The crude detector: (hits, used, others). HITS are its hits in the
-    scripts closure_auto reads that neither the scanner classified nor
-    CRUDE_ALLOW admits: [(rev, path, line number, hit, line)], and each
-    helper edge auto_roots skipped other than tests/run.sh's to a tool's
-    unit test. USED are the CRUDE_ALLOW reasons that admitted a hit.
-    OTHERS are the other tracked scripts and workflows, each with why
-    closure_auto does not read it. HELPERS are the script names
-    (basenames) whose mention is a hit too."""
-    trace = {}
-    auto_roots(repo, graph, trace)
-    skipped = trace.pop("skipped", [])
-    hit_rx = re.compile(CRUDE.pattern + "|" + VAR_SCRIPT.pattern + ("|" + "|".join(r"(?<![\w.-])" + re.escape(h) + r"(?![\w-])"
-                                                         for h in sorted(helpers)) if helpers else ""))
-    mods = set(graph.files)
-    out, used = [], set()
-    for r, p, f in skipped:
-        if not (p == RUNSH and re.fullmatch(r"tests/(?:[^/]*_test|workflow_check)\.py", f)):
-            out.append((r, p, 0, f, f"followed no further: {f} (SCRIPT_FILE excludes it)"))
-    for (r, p), spans in sorted(trace.items()):
-        t = repo.show(r, p) or ""
-        if p == RUNSH:
-            spans = list(spans) + area_blocks(t, FULL_AREAS)  # read by no closure (FULL_AREAS)
-            t = runsh_scanned(t)
-        tree = repo.tree(r)
-        allf = {f for f in tree if f.endswith(".lean")}
-        sp = list(spans) + comment_spans(p, t)
-        for m in EMBEDDED_IMPORT.finditer(t):
-            try:
-                imps, end = header(t, m.start(), lean=False)
-            except ScanError:
-                imps, end = None, m.start()
-            if imps is not None and end > m.start():
-                sp.append((m.start(), end))  # the header as far as it was read
-        sp += [m.span() for m in IMPORT_WORD.finditer(t)]
-        sp += [m.span() for m in MODULE_WORD.finditer(t) if m.group(0) in mods]
-        sp += [span for span, _, kind in lean_paths(p, t, tree, allf) if kind is not None]
-        sp += [span for span, _ in script_mentions(t, helpers, [])]  # followed, or excluded with a reason
-        sp += lean_word_spans(p, t) + var_script_spans(p, t)
-        if not p.endswith(".py"):  # a Python program in a quoted here-document: read as Python
-            for m in PY_HEREDOC.finditer(t):
-                body, at, bsp = m.group(3), m.start(3), []
-                lake_uses_py(body, bsp)
-                sp += [(at + x, at + y) for x, y in bsp + lean_word_spans("heredoc.py", body)]
-        for m in hit_rx.finditer(t):
-            a, b = m.span()
-            if any(x <= a and b <= y for x, y in sp):
-                continue
-            ls = t.rfind("\n", 0, a) + 1
-            le = t.find("\n", a)
-            line = t[ls:le if le >= 0 else len(t)]
-            why = next((why for q, rx, why in CRUDE_ALLOW if q in (None, p)
-                        for x in rx.finditer(line) if x.start() <= a - ls and b - ls <= x.end()), None)
-            if why is not None:
-                used.add(why)
-                continue
-            out.append((r, p, t.count("\n", 0, a) + 1, m.group(0), line.strip()))
-    others = {}
-    scanned = {p for _, p in trace}
-    for r in graph.revs:
-        for f in repo.tree(r):
-            if f in scanned or f in others or not (f.endswith((".sh", ".py")) or f.startswith(".github/workflows/")):
-                continue
-            others[f] = ("a workflow: CI runs it, no area does" if f.startswith(".github/") else
-                         "excluded (SCRIPT_FILE): a tool's unit test, or tests/cerberus/" if f.startswith("tests/") else
-                         "mentioned by no script closure_auto reads (tests/run.sh's scripts/ tools: RUNSH_TOOLS)")
-    return out, used, others
-
-
-
-def lake_argv(words):
-    """What `lake WORDS...` builds: ("build", TARGETS), ("exe", [NAME]),
-    ("none", []) for a subcommand that builds no target (env, lean, clean
-    and the like: a .lean path is read separately), or None if this
-    cannot be read (another directory or lakefile, a word holding an
-    expansion, an unknown subcommand)."""
-    i, sub, args = 0, None, []
-    while i < len(words):
-        w = words[i]
-        if REDIRECT.match(w):
-            i += 2
-            continue
-        if w.isdigit() and i + 1 < len(words) and REDIRECT.match(words[i + 1]):
-            i += 1
-            continue
-        if w in (";", "&", "|", "&&", "||", "(", ")"):
-            break
-        if sub is None:
-            if w in ("-d", "--dir"):
-                if i + 1 >= len(words) or words[i + 1] not in ("$root", "${root}"):
-                    return None
-                i += 2
-                continue
-            if w.startswith(("-d", "--dir", "-f", "--file", "-R", "--reconfigure", "-K")):
-                return None
-            if w.startswith("-"):
-                i += 1
-                continue
-            if SPECIAL.search(w):
-                return None
-            sub = w
-            if sub in NO_TARGET:
-                return ("none", [])
-        elif not w.startswith("-"):
-            if SPECIAL.search(w):
-                return None
-            args.append(w)
-        i += 1
-    if sub is None or sub == "build":
-        return ("build", args)
-    if sub == "exe" and args:
-        return ("exe", args[:1])
-    return None
-
-
-def shell_words(seg):
-    """SEG split as the shell would (quotes removed), or None."""
-    try:
-        lx = shlex.shlex(seg, posix=True, punctuation_chars=";&|()<>")
-        lx.whitespace_split = True
-        return list(lx)
-    except ValueError:
         return None
+    return re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")(?![\w-])")
 
 
-def lake_uses_sh(path, t, spans=None):
-    """The `lake` invocations of the shell script T, each lake_argv's
-    answer, and the scripts it runs (paths as written), or None if one
-    cannot be read: a `lake` (or $lake) in code that is not a plain
-    command this reads, in quoted text other than a message's, in a
-    here-document a substitution expands, or in a quoted here-document.
-    SPANS, if given, gets the (start, end) of the text each occurrence it
-    classified covers (a command read, a message, a comment, a run), for
-    the crude detector (unclassified_hits)."""
-    spans = [] if spans is None else spans
-    t = t.replace("\\\n", "  ")
-    code, _, docs, ok = shell_scan(t)
-    if not ok:
-        return None
-    lake_run_ok = path == RUNSH and len(re.findall(r"\blake_run\(\)", t)) == 1 and re.search(
-        r'^[ \t]*lake_run\(\) \{\n[ \t]*lake_bg env -C "\$lk/pkg" ', t, re.M)
-    uses, runs = [], []
-    for m in RUN_SCRIPT.finditer(t):
-        i = m.start()
-        if code[i] == " " or (i and (t[i - 1].isalnum() or t[i - 1] in "_/.$-")):
-            spans.append(m.span())
-            continue  # a comment or here-document, or inside a longer word
-        j = i
-        while j > 0 and code[j - 1] not in ";&|(\n`":
-            j -= 1
-        head = [w for w in code[j:i].split() if "=" not in w and w not in SH_WRAPPERS]
-        if not head or (head[0] == "timeout" and len(head) == 2):
-            runs.append(m.group(2))  # run as a command (with bash, sh or python, or itself)
-            spans.append(m.span())
-        elif head[0] in MESSAGE_CMDS:
-            spans.append(m.span())  # named in a message
-    for m in LAKE_WORD.finditer(t):
-        i = m.start()
-        ls = t.rfind("\n", 0, i) + 1
-        le = t.find("\n", i)
-        le = len(t) if le < 0 else le
-        if code[i] == " " and docs[i] == " ":
-            if any(t[x] == "#" and code[x] == " " for x in range(ls, i)):
-                spans.append(m.span())
-                continue  # a comment
-            return None  # a quoted here-document's body: data, unless something runs it
-        if docs[i] != " ":
-            if "$(" in t[ls:i] or "`" in t[ls:i]:
-                return None
-            spans.append(m.span())
-            continue  # an expanding here-document's text
-        i0 = i - len(re.search(r"[\w./-]*$", t[ls:i]).group(0))  # the word's start: /usr/bin/lake
-        j = i0
-        while j > ls and code[j - 1] not in ";&|(\n`":
-            j -= 1
-        arm = CASE_ARM.search(code[j:i0])  # a case pattern's `)`: after `in`, or opening a segment after ;; or |
-        if arm and (arm.start() > 0 or j == ls or code[j - 1] in ";|"):
-            j += arm.end()
-        k = i
-        while k < le and code[k] not in ";&|)`\n":
-            k += 1
-        if k < le and code[k] == "`":
-            return None  # a backtick substitution in its words, or around it
-        qcmd = code[i0] == "q" and i0 > j and t[i0 - 1] in "\"'"  # a quoted word: "$lake", say
-        head = [w for w in code[j:i0 - 1 if qcmd else i0].split() if "=" not in w and w not in SH_WRAPPERS]
-        if code[i] == "q" and not (qcmd and not head and m.group(0).startswith("$")):
-            words = code[j:i].split()
-            cmd = next((w for w in words if "=" not in w and w not in SH_WRAPPERS), None)
-            if cmd in MESSAGE_CMDS or (path == RUNSH and re.match(r'[ \t]*"[a-z-]+: ', t[ls:])):
-                spans.append((m.start(), k))
-                continue  # a message, or an area_list item
-            return None
-        if head in (["command", "-v"], ["area"]):
-            spans.append(m.span())
-            continue
-        if head == ["lake_run"] and lake_run_ok:
-            argv = shell_words(t[i:k])
-            if argv is None or any(w.startswith(("-d", "--dir", "-f", "--file")) for w in argv):
-                return None
-            spans.append((j, k))
-            continue  # the lake area's scratch package
-        if head and not (head[0] == "timeout" and len(head) == 2):
-            return None  # lake as an argument of another command
-        start = i0 - 1 if qcmd else i0
-        argv = shell_words(t[start:k])
-        if not argv or posixpath.basename(argv[0]) not in ("lake", "$lake", "${lake}", "$LAKE", "${LAKE}"):
-            return None
-        r = lake_argv(argv[1:])
-        if r is None:
-            return None
-        uses.append(r)
-        if r[0] == "none":  # lake env CMD, lake lean FILE: only lake and its subcommand; what it runs is read apart
-            sub = re.match(r"(?:\s+(?:-[dfR]\s+\S+|-\S+))*\s+\S+", t[m.end():k])
-            spans.append((j, m.end() + (sub.end() if sub else 0)))
-        else:
-            spans.append((j, k))
-    return uses, runs
+def inventory(repo, r):
+    """The tracked files at R (but .lean files) that can lead to Lean: each
+    holding a trigger word, or the name of one that does (to a fixed
+    point), whatever its suffix. Returns their basenames' pattern."""
+    tree = repo.tree(r)
+    ent = [(p, o) for p, (mode, o) in tree.items() if not p.endswith(".lean") and mode != "160000"]
+    texts = dict(zip([p for p, _ in ent], repo.blobs([o for _, o in ent])))
+    inv = {p for p, t in texts.items() if TRIGGER.search(t)}
+    while True:
+        rx = name_tokens({posixpath.basename(p) for p in inv})
+        more = {p for p, t in texts.items() if p not in inv and rx is not None and rx.search(t)}
+        if not more:
+            return rx
+        inv |= more
 
 
-def _const(node):
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if sys.version_info < (3, 8) and isinstance(node, getattr(ast, "Str")):
-        return node.s
-    return None
-
-
-PROC_CALLS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "system", "popen",
-              "split", "execv", "execvp", "execl", "execlp", "spawnv", "spawnvp", "create_subprocess_exec",
-              "create_subprocess_shell"}
-
-
-def py_lines(t, node):
-    """The (start, end) offsets in T of NODE (its lines, where Python, 3.7,
-    gives no end column: the detector's check needs 3.8)."""
-    offs = [0] + [i + 1 for i, c in enumerate(t) if c == "\n"] + [len(t) + 1]
-    if getattr(node, "end_col_offset", None) is not None:
-        return offs[node.lineno - 1] + node.col_offset, offs[node.end_lineno - 1] + node.end_col_offset
-    a, b = node.lineno, getattr(node, "end_lineno", None) or node.lineno
-    return offs[a - 1], offs[min(b, len(offs) - 1)] - 1
-
-
-def lake_uses_py(t, spans=None):
-    """The `lake` invocations of the Python script T: each argument vector
-    of string literals whose first is "lake" (lake_argv's answer), or None
-    if one cannot be read: such a vector extended or with another element,
-    a "lake" literal anywhere else, or a string naming lake that a process
-    call (subprocess, os, shlex.split) takes. Other strings (messages,
-    docstrings) are no command. SPANS, as for lake_uses_sh: the lines of
-    each vector read, each other string naming lake, and each import
-    statement (Python's, not Lean's)."""
-    spans = [] if spans is None else spans
-    try:
-        tree = ast.parse(t)
-    except (SyntaxError, ValueError):
-        return None
-    parent = {}
-    for node in ast.walk(tree):
-        for c in ast.iter_child_nodes(node):
-            parent[id(c)] = node
-    uses, vec = [], set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and _const(node.elts[0]) == "lake":
-            vals = [_const(e) for e in node.elts]
-            up = parent.get(id(node))
-            r = None if any(v is None for v in vals) or isinstance(up, (ast.BinOp, ast.AugAssign, ast.Starred)) \
-                else lake_argv(vals[1:])
-            if r is None:
-                return None
-            uses.append(r)
-            vec.add(id(node.elts[0]))
-            spans.append(py_lines(t, node))
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            spans.append(py_lines(t, node))
-    for node in ast.walk(tree):
-        v = _const(node)
-        if v is None or id(node) in vec or not LAKE_WORD.search(v):
-            continue
-        if v.strip() == "lake":
-            return None
-        up, argv = parent.get(id(node)), True
-        while up is not None and not isinstance(up, ast.Call) and not isinstance(up, ast.stmt):
-            argv = argv and isinstance(up, (ast.List, ast.Tuple))
-            up = parent.get(id(up))
-        if isinstance(up, ast.Call):
-            f = up.func
-            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-            if name in PROC_CALLS:
-                return None
-        if not (argv and isinstance(up, (ast.Assign, ast.AnnAssign))):
-            spans.append(py_lines(t, node))  # a string naming lake that no process takes, not bound as a command: data
-    for node in ast.walk(tree):
-        if (_const(node) is None and not isinstance(node, ast.JoinedStr)) or id(node) in vec:
-            continue
-        up, argv = parent.get(id(node)), True
-        while up is not None and not isinstance(up, ast.Call) and not isinstance(up, ast.stmt):
-            argv = argv and isinstance(up, (ast.List, ast.Tuple))
-            up = parent.get(id(up))
-        f = up.func if isinstance(up, ast.Call) else None
-        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-        if name not in PROC_CALLS and not (argv and isinstance(up, (ast.Assign, ast.AnnAssign))):
-            spans.append(py_lines(t, node))  # a string no process call takes, not bound as a command: data
-    return uses, []
-
-
-# Variables the scanner knows hold scratch paths though no assignment
-# shows it: (script, variable, reason).
-SCRATCH_PARAMS = [("tests/run.sh", "lk", "lake_fixture's parameter: the lake area's scratch package, under $out")]
-
-
-def scratch_vars(p, t, tree):
-    """The variables of script P (text T) that hold scratch paths: every
-    assignment of each is a mktemp, or a path under another one or under
-    $root/tests/out (untracked: the harness's own output), or SCRATCH_PARAMS
-    names it."""
-    assigns = {}
-    for m in re.finditer(r"^[ \t]*(?:local[ \t]+|export[ \t]+)?(\w+)=(\S*)", t, re.M):
-        assigns.setdefault(m.group(1), []).append(m.group(2).strip('"\''))
-    out_tracked = any(f.startswith("tests/out/") for f in tree)
-    known = {v for q, v, _ in SCRATCH_PARAMS if q == p}
-    changed = True
-    while changed:
-        changed = False
-        for v, vals in assigns.items():
-            if v in known:
-                continue
-
-            def scratch(x):
-                if x.startswith("$(mktemp"):
-                    return True
-                m = re.match(r"\$\{?(\w+)\}?(?:/|\Z)", x)
-                if m and m.group(1) in known:
-                    return True
-                return not out_tracked and re.match(r"\$\{?root\}?/tests/out(?:/|\Z)", x) is not None
-            if all(scratch(x) for x in vals):
-                known.add(v)
-                changed = True
-    return known
-
-
-def lean_paths(p, t, tree, allf):
-    """Each .lean path script P (text T) names: (span, files, kind), kind
-    "file" (FILES: what it resolves to: exactly, else the files it ends,
-    else those with its basename), "scratch" (under a scratch variable, or
-    a name the script writes itself) or None (this cannot tell: closure_auto
-    takes every module, and the crude detector does not credit it)."""
-    sv = scratch_vars(p, t, tree)
-    here = posixpath.dirname(p) if re.search(r'^[ \t]*here=\$\((?:cd "?)?\$\(dirname "\$0"\)', t, re.M) else None
+def area_bodies(t, check_body=None):
+    """[(areas, first line, last line)] of each `if area A [|| area B]; then`
+    block of tests/run.sh's text T (1-based, the if and fi lines
+    included). Its end is the first line starting `fi` after which the
+    body alone is a complete command list for bash (bash -n): where bash
+    closes that if, whatever the indentation. A block with no such line is
+    not found (its lines then count for every area)."""
+    check_body = check_body or bash_complete
+    lines = t.split("\n")
     out = []
-    for m in LEAN_PATH.finditer(t):
-        n = m.group(1) or m.group(2)
-        span = m.span(1) if m.group(1) is not None else m.span(2)
-        pre = re.match(r"(?:\$\{?\w+\}?/)*", n).group(0)
-        vs = re.findall(r"\$\{?(\w+)\}?/", pre)
-        rest = n[len(pre):]
-        if posixpath.basename(rest) == ".lean":
-            out.append((span, set(), "scratch"))  # the suffix alone (f.endswith(".lean")): no file
-            continue
-        if re.search(r"\s", rest) and m.group(1) is not None:
-            last = re.search(r"[\w./-]+\.lean\Z", rest)  # a message ending in a name: the name
-            if last and not any(f == rest or f.endswith("/" + rest) for f in allf):
-                span, rest, pre, vs = (span[0] + last.start(), span[1]), last.group(0), "", []
-        if vs and vs[0] in sv:
-            out.append((span, set(), "scratch"))
-            continue
-        if vs and vs[0] == "here" and here is not None and len(vs) == 1:
-            rest = posixpath.join(here, rest)
-        elif vs and vs[0] not in ("root",):
-            out.append((span, set(), None))
-            continue
-        if re.search(r"\$|`|\{", rest):  # a substitution in the name: every tracked file it can be
-            wild = re.compile(r"(?:\A|.*/)" + "".join("[^/]*" if part.startswith(("$", "`", "{")) else re.escape(part)
-                                                      for part in re.split(r"(\$\{?\w+\}?|\$\([^)]*\)|`[^`]*`|\{[^}]*\})", rest)
-                                                      if part) + r"\Z")
-            hit = {f for f in allf if wild.match(f)}
-            out.append((span, hit, "file" if hit else None))
-            continue
-        rest = posixpath.normpath(rest)
-        hit = {f for f in allf if f == rest or f.endswith("/" + rest)} or {
-            f for f in allf if posixpath.basename(f) == posixpath.basename(rest)}
-        if hit:
-            out.append((span, hit, "file"))
-        elif re.search(r">[ \t]*[\"']?(?:\./)?" + re.escape(posixpath.basename(rest)) + r"\b", t):
-            out.append((span, set(), "scratch"))  # a file the script writes itself
-        else:
-            out.append((span, set(), None))
+    for m in AREA_IF.finditer(t):
+        a = t.count("\n", 0, m.start())
+        names = set(re.findall(r"area ([a-z-]+)", m.group(1)))
+        for b in range(a + 1, len(lines)):
+            if re.match(r"[ \t]*fi(?:[ \t]*(?:#.*)?)?\Z", lines[b]) and check_body("\n".join(lines[a + 1:b])):
+                out.append((names, a + 1, b + 1))
+                break
     return out
 
 
-def auto_roots(repo, graph, trace=None):
-    """For `closure_auto`: (roots, files). The roots are every executable's
-    root; the imports of the .lean files under tests/ and scripts/, of the
-    .lean files a test script names by path, and of Lean text embedded in
-    a script (read as a header from each line starting `module` or an
-    import, and each `import M` a script writes; every module if it cannot
-    be read); every module a script names; and what each `lake`
-    invocation of a test script builds (lake_uses_sh, lake_uses_py): a
-    target's roots (every module, for a library with `globs`), a module
-    (`+M`, whatever target has its name), the `defaultTargets` for a bare
-    build, an executable's root for `lake exe`, and every module for an
-    invocation or a word it cannot read. A test script is a .sh or .py
-    file under tests/, run.sh included, but not the tools' unit tests or
-    tests/cerberus/; and, followed from those, every tracked script one
-    mentions outside its comments (a superset of what it runs: by path, or
-    by name where the path holds a variable), but for MENTION_ALLOW's data
-    mentions and tests/run.sh's mentions of scripts/ (RUNSH_TOOLS). The
-    crude detector (unclassified_hits) checks the scan against the text. The files are the .lean files a script
-    names by path (quoted or not, dot segments resolved; a name relative
-    to the repository that no file has is matched by its last component;
-    one under another variable, $work/Main.lean say, is a scratch file)."""
+def bash_complete(body):
+    """Whether BODY is a complete command list for bash (bash -n)."""
+    r = subprocess.run(["bash", "-n"], input=("{\n" + body + "\n}\n").encode(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    return r.returncode == 0
+
+
+def runsh_for(t, area, bodies):
+    """tests/run.sh's text as AREA reaches it: every other area's blocks
+    blank (line numbers kept). A block runs only when one of its areas is
+    selected."""
+    lines = t.split("\n")
+    for names, a, b in bodies:
+        if area not in names:
+            for i in range(a - 1, b):
+                lines[i] = ""
+    return "\n".join(lines)
+
+
+def auto_roots(repo, graph, area, trace=None):
+    """For AREA's `closure_auto`: (roots, files). The roots are every
+    executable's root, and the imports of the .lean files under tests/ and
+    scripts/; then, from tests/run.sh as AREA reaches it (runsh_for), every
+    trigger line (TRIGGER or an inventory name) of every file reached is
+    looked up in tests/area-lines.json (at the same revision) and its edges
+    applied, script: edges followed. An unlisted trigger line, an `all`
+    edge, or an edge naming what the revision lacks: every module. The
+    files are the lean: edges' files. TRACE, a dict, gets the unlisted
+    lines ("unlisted": [(rev, path, line, text)])."""
     roots, named = set(), set()
     mods = set(graph.files)
+    unlisted = [] if trace is None else trace.setdefault("unlisted", [])
     for r, lf in zip(graph.revs, graph.lake):
-        allf = {f for f in repo.tree(r) if f.endswith(".lean")}
+        tree = repo.tree(r)
         targets = target_roots(lf)
         globbed = {target_name(t.get("name")) for t in targets_of(lf, "lean_lib") if "globs" in t}
         defaults = lf.get("defaultTargets") if lf is not None else None
@@ -1343,77 +902,64 @@ def auto_roots(repo, graph, trace=None):
         else:
             bare = set(mods)  # Lake's defaults when the list is absent: not followed here
         for t in targets_of(lf, "lean_exe"):
-            roots.update(targets.get(t.get("name"), []))
+            roots.update(targets.get(target_name(t.get("name")), mods))
         if lf is None:
             roots |= mods
-        tree = repo.tree(r)
         lean = [(p, o) for p, (mode, o) in tree.items() if p.endswith(".lean") and p.startswith(("tests/", "scripts/"))]
         for t in repo.blobs([o for _, o in lean]):
             imps = imports_of(t)
             roots |= mods if imps is None else set(imps)
-        script_files = [f for f, (mode, o) in tree.items() if f.endswith((".sh", ".py"))]
-        script_names = {posixpath.basename(f) for f in script_files}
-        queue = [p for p in tree if SCRIPT_FILE.match(p)]
-        seen = set(queue)
+        if r not in graph.reviewed:
+            ls = repo.show(r, LINES)
+            rt = repo.show(r, RUNSH)
+            graph.reviewed[r] = None if ls is None or tree.get(LINES, ("",))[0] == "120000" else (
+                load_lines(ls, f"{LINES} at {r[:12]}"), inventory(repo, r), area_bodies(rt or ""))
+        if graph.reviewed[r] is None:
+            roots |= mods
+            continue
+        listed, names, bodies = graph.reviewed[r]
+        queue, seen = [RUNSH], {RUNSH}
         while queue:
             p = queue.pop()
+            if p not in tree or tree[p][0] in ("120000", "160000"):
+                roots |= mods
+                continue
             t = repo.show(r, p) or ""
             if p == RUNSH:
-                t = runsh_scanned(t)
-            sp = [] if trace is None else trace.setdefault((r, p), [])
-            got = lake_uses_py(t, sp) if p.endswith(".py") else lake_uses_sh(p, t, sp)
-            if got is None:
-                roots |= mods
-                got = ([], [])
-            uses, runs = got
-            for kind, words in uses:
-                if kind == "build" and not words:
-                    roots |= bare
-                for w in words:
-                    if kind == "exe":
-                        w = target_name(w)
-                        roots |= set(targets[w]) if w in targets else mods
-                        continue
-                    if w.startswith("+"):  # a module, whatever target has its name
-                        w = target_name(w[1:].split(":")[0])
-                        roots |= {w} if w in mods else mods
-                        continue
-                    w = target_name(w.split(":")[0])
-                    if w in globbed:
+                t = runsh_for(t, area, bodies)
+            mine = listed.get(p, {})
+            for n, key in units(p, t):
+                if not (TRIGGER.search(key) or (names is not None and names.search(key))):
+                    continue
+                es = mine.get(key)
+                if es is None:
+                    unlisted.append((r, p, n, key))
+                    roots |= mods
+                    continue
+                for e in es:
+                    m = EDGE.match(e)
+                    kind, x = m.group(2), m.group(3)
+                    if m.group(1) == "all":
                         roots |= mods
-                    elif w in targets:
-                        roots.update(targets[w])
-                    elif w in mods:
-                        roots.add(w)
-                    else:
-                        roots |= mods  # a word this scan cannot classify
-            # Every script a script mentions (outside comments) is followed:
-            # a run, a source, a wrapper function, an option naming it, a
-            # link to it (a superset of what runs).
-            data = [m.span() for q, rx, _ in MENTION_ALLOW if q == p for m in rx.finditer(t)]
-            for (a, b), x in script_mentions(t, script_names, comment_spans(p, t) + data):
-                for f in resolve_mention(x, script_files):
-                    if p == RUNSH and f.startswith("scripts/"):
-                        continue  # the scripts, tracker, theorems and pipefail blocks' tools (RUNSH_TOOLS)
-                    if f.startswith("tests/") and not SCRIPT_FILE.match(f):
-                        if trace is not None:
-                            trace.setdefault("skipped", []).append((r, p, f))
-                        continue  # a tool's unit test, or tests/cerberus/ (SCRIPT_FILE)
-                    if f not in seen:
-                        seen.add(f)
-                        queue.append(f)
-            for m in EMBEDDED_IMPORT.finditer(t):
-                try:
-                    imps, _ = header(t, m.start(), lean=False)
-                except ScanError:
-                    imps = None
-                roots |= mods if imps is None else set(imps)
-            roots.update(w for w in MODULE_WORD.findall(t) if w in mods)
-            roots.update(name_parts(w) for w in IMPORT_WORD.findall(t))  # a header written by printf, say
-            for _, hit, kind in lean_paths(p, t, tree, allf):
-                if kind is None:
-                    roots |= mods  # a .lean path this cannot resolve
-                named |= hit
+                    elif m.group(1) == "default":
+                        roots |= bare
+                    elif kind == "target":
+                        x = target_name(x)
+                        roots |= mods if x in globbed or x not in targets else set(targets[x])
+                    elif kind == "module":
+                        x = target_name(x)
+                        roots |= {x} if x in mods else mods
+                    elif kind == "lean":
+                        if x in tree:
+                            named.add(x)
+                        else:
+                            roots |= mods
+                    elif kind == "script":
+                        if x not in tree:
+                            roots |= mods
+                        elif x not in seen:
+                            seen.add(x)
+                            queue.append(x)
     files = set(named)
     if files:
         for r in graph.revs:
@@ -1423,158 +969,6 @@ def auto_roots(repo, graph, trace=None):
                 imps = imports_of(t)
                 roots |= mods if imps is None else set(imps)
     return roots, files
-
-
-# --- Shell scripts -------------------------------------------------------------
-
-def shell_scan(text):
-    """(code, kept, docs, ok) for the shell script TEXT, each the same length
-    as TEXT with its line breaks: CODE keeps what the shell runs as code (at
-    the top or inside a command substitution), quoted text as `q`, comments
-    and here-document bodies as blanks; KEPT is TEXT with its comments and
-    the bodies of quoted here-documents (<<'X', <<"X") blanked; DOCS is the
-    bodies of unquoted here-documents, which the shell expands, and blanks
-    elsewhere. OK is false if a quote, substitution or here-document is
-    left open, or a line opens two here-documents."""
-    code, kept, docs = list(text), list(text), [c if c == "\n" else " " for c in text]
-    stack, pending, doc, i, n, ok = [], [], None, 0, len(text), True
-    line_start = True
-    while i < n:
-        if line_start and doc is not None:
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            l = text[i:j]
-            if (l.lstrip("\t") if doc[1] else l) == doc[0]:
-                doc = None
-                for k in range(i, j):
-                    code[k] = kept[k] = " "
-            else:
-                for k in range(i, j):
-                    code[k] = " "
-                    if doc[2]:
-                        kept[k] = " "
-                    else:
-                        docs[k] = text[k]
-            i = j
-            line_start = False
-            continue
-        line_start = False
-        c = text[i]
-        if c == "\n":
-            line_start = True
-            if pending and (not stack or isinstance(stack[-1], list)):
-                doc = pending.pop(0)
-                if pending:
-                    ok = False
-            i += 1
-            continue
-        top = stack[-1] if stack else None
-        if top == "'":
-            code[i] = "q"
-            if c == "'":
-                stack.pop()
-            i += 1
-        elif top == "$'":
-            code[i] = "q"
-            if c == "\\":
-                if i + 1 < n:
-                    code[i + 1] = "q"
-                i += 2
-                continue
-            if c == "'":
-                stack.pop()
-            i += 1
-        elif top == "`":
-            if c == "\\":
-                i += 2
-                continue
-            if c == "`":
-                stack.pop()
-            i += 1
-        elif top == '"':
-            if c == "\\":
-                code[i] = "q"
-                if i + 1 < n and text[i + 1] != "\n":
-                    code[i + 1] = "q"
-                i += 2
-            elif c == '"':
-                code[i] = "q"
-                stack.pop()
-                i += 1
-            elif text.startswith("$(", i):
-                stack.append(["(", 0, 0])
-                i += 2
-            elif c == "`":
-                stack.append("`")
-                i += 1
-            else:
-                code[i] = "q"
-                i += 1
-        else:
-            sub = isinstance(top, list)
-            if text.startswith("$'", i):
-                code[i] = code[i + 1] = "q"
-                stack.append("$'")
-                i += 2
-            elif c in "'\"":
-                code[i] = "q"
-                stack.append(c)
-                i += 1
-            elif c == "`":
-                stack.append("`")
-                i += 1
-            elif c == "\\":
-                i += 2
-            elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
-                j = text.find("\n", i)
-                j = n if j < 0 else j
-                for k in range(i, j):
-                    code[k] = kept[k] = " "
-                i = j
-            elif text.startswith("$((", i) or (text.startswith("((", i) and (i == 0 or text[i - 1] in " \t\n;&|(")):
-                # arithmetic: its << is a shift, not a here-document
-                j, d = i + (3 if text[i] == "$" else 2), 2
-                while j < n and d:
-                    d += {"(": 1, ")": -1}.get(text[j], 0)
-                    j += 1
-                if d:
-                    ok = False
-                i = j
-            elif text.startswith("$(", i):
-                stack.append(["(", 0, 0])
-                i += 2
-            elif text.startswith("${", i):
-                j = text.find("}", i)
-                i = n if j < 0 else j + 1
-            elif sub and text.startswith(("case", "esac"), i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_-")) \
-                    and not (i + 4 < n and (text[i + 4].isalnum() or text[i + 4] in "_-")):
-                top[2] += 1 if text.startswith("case", i) else -1 if top[2] else 0
-                i += 4
-            elif sub and c == "(":
-                top[1] += 1
-                i += 1
-            elif sub and c == ")":
-                if top[1]:
-                    top[1] -= 1
-                elif not top[2]:
-                    stack.pop()
-                i += 1  # with a case open in the substitution: an arm's )
-            elif text.startswith("<<<", i):
-                i += 3
-            elif text.startswith("<<", i):
-                m = re.match(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|([\w.-]+))", text[i:])
-                if m:
-                    quoted = m.group(4) is None
-                    pending.append((m.group(4) if not quoted else (m.group(2) if m.group(2) is not None else m.group(3)),
-                                    bool(m.group(1)), quoted))
-                    i += m.end()
-                else:
-                    i += 2
-            else:
-                i += 1
-    if stack or doc is not None or pending:
-        ok = False
-    return "".join(code), "".join(kept), "".join(docs), ok
 
 
 # --- Inputs ------------------------------------------------------------------
@@ -1606,7 +1000,7 @@ class Side:
             return False
         if f.endswith(".lean"):
             if any(e.get(k) for k in CLOSURE_KEYS) and not any(r.match(f) for r in rx["lean_paths"]) \
-                    and f not in self.closure(e):
+                    and f not in self.closure(e, name):
                 return False
         return True
 
@@ -1617,8 +1011,8 @@ class Side:
             self._links = any(mode == "120000" for r in self.graph.revs for mode, o in self.repo.tree(r).values())
         return self._links
 
-    def closure(self, e):
-        key = json.dumps([e.get(k) for k in CLOSURE_KEYS])
+    def closure(self, e, name):
+        key = json.dumps([e.get(k) for k in CLOSURE_KEYS] + [name if e.get("closure_auto") else None])
         if key not in self.graph.closures:
             roots, files = {module_name(x) for x in e.get("closure", [])}, set()
             for r, lf in zip(self.graph.revs, self.graph.lake):
@@ -1637,7 +1031,7 @@ class Side:
                         roots |= set(self.graph.files) if imps is None else set(imps)
                         files.add(p)
             if e.get("closure_auto"):
-                ar, af = auto_roots(self.repo, self.graph)
+                ar, af = auto_roots(self.repo, self.graph, name)
                 roots |= ar
                 files |= af
             if None in roots:  # a root this cannot read as a name: every module
@@ -1659,11 +1053,13 @@ def requires(repo, r):
 
 
 def pins(repo, base, revs):
-    """The pins that differ from BASE at some revision of REVS (R0)."""
+    """(the pins that differ from BASE at some revision of REVS, the pin
+    files that are a symbolic link at BASE or one of REVS): either takes
+    the full gate (R0; a link's target cannot be compared)."""
     out = set()
     tb = repo.tree(base)
-    for r in [base] + list(revs):
-        out.update(f + " (a link)" for f in PIN_FILES + ("lakefile.toml",) if repo.tree(r).get(f, ("",))[0] == "120000")
+    links = sorted({f for r in [base] + list(revs) for f in PIN_FILES + ("lakefile.toml",)
+                    if repo.tree(r).get(f, ("",))[0] == "120000"})
     for r in revs:
         t = repo.tree(r)
         out.update(f for f in PIN_FILES if t.get(f) != tb.get(f))
@@ -1671,7 +1067,7 @@ def pins(repo, base, revs):
             rb, rr = requires(repo, base), requires(repo, r)
             if rb != rr or isinstance(rb, tuple):
                 out.add("lakefile.toml ([[require]])")
-    return sorted(out)
+    return sorted(out), links
 
 
 # --- The commands ------------------------------------------------------------
@@ -1761,9 +1157,11 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout):
         es = repo.show(e, MANIFEST)
         known &= set(load_manifest(es, f"{MANIFEST} at {e[:12]}")["area"]) if es is not None else set()
     sh.areas = sm.areas = list(dict.fromkeys(runner + sorted(known)))
-    pin = pins(repo, b, revs[1:])
-    full = bool(pin)
-    lines = [f"full={'need' if full else 'skip'} ({'pins changed: ' + ', '.join(pin) if full else 'no pin changed'})"]
+    pin, links = pins(repo, b, revs[1:])
+    full = bool(pin or links)
+    why = ["pins changed: " + ", ".join(pin)] if pin else []
+    why += ["a pin file is a symbolic link: " + ", ".join(links)] if links else []
+    lines = [f"full={'need' if full else 'skip'} ({'; '.join(why) if full else 'no pin changed'})"]
     for c in CHECKS:
         x, z = sh.inputs(mans, "check", c), sm.inputs(mans, "check", c)
         if full:
@@ -1805,6 +1203,49 @@ def raises(f):
     return False
 
 
+
+def reviewed_problems(repo, r):
+    """(stale, unnamed) for tests/area-lines.json at R: the listed lines
+    that are not a trigger unit of their file there, and the Python
+    imports listed with no edge that name a module beside their file."""
+    tree = repo.tree(r)
+    listed = load_lines(repo.show(r, LINES) or "{}", LINES)
+    names = inventory(repo, r)
+    stale, unnamed = [], []
+    for p, ls in sorted(listed.items()):
+        t = repo.show(r, p) if p in tree else None
+        have = set() if t is None else {k for _, k in units(p, t)
+                                         if TRIGGER.search(k) or (names is not None and names.search(k))}
+        for x, es in ls.items():
+            if x not in have:
+                stale.append(f"{p}: {x!r}")
+            m = re.match(r"(?:from\s+(\.?[\w.]+)\s+import|import\s+([\w., ]+?)(?:\s+as\s+\w+)?\s*(?:#.*)?$)", x)
+            if es == ["none"] and is_python(p, t or "") and m:
+                d = posixpath.dirname(p)
+                for mod in re.split(r"\s*,\s*", m.group(1) or m.group(2)):
+                    top = mod.strip().lstrip(".").split(" ")[0].split(".")[0]
+                    if top and (posixpath.join(d, top + ".py") in tree or posixpath.join(d, top, "__init__.py") in tree):
+                        unnamed.append(f"{p}: {x!r} ({posixpath.join(d, top)})")
+    return stale, unnamed
+
+
+def check_reviewed(repo, r, check, label):
+    check(f"{LINES} ({label}): present, a regular file", repo.tree(r).get(LINES, ("",))[0] in ("100644", "100755"))
+    stale, unnamed = reviewed_problems(repo, r)
+    check(f"{LINES} ({label}): every listed line is a trigger line of its file" + (": stale " + "; ".join(stale[:8]) if stale else ""),
+          not stale)
+    check(f"{LINES} ({label}): a Python import listed with no edge names no module beside its file"
+          + (": " + "; ".join(unnamed[:8]) if unnamed else ""), not unnamed)
+    man = load_manifest(repo.show(r, MANIFEST) or "", MANIFEST)
+    gr = Graph(repo, [r])
+    counts = []
+    for a in sorted(a for a, e in man["area"].items() if e.get("closure_auto")):
+        tr = {}
+        auto_roots(repo, gr, a, tr)
+        counts.append(f"{a} {len(tr.get('unlisted', []))}")
+    check(f"{LINES} ({label}): unlisted trigger lines per closure_auto area, each widening it to every module: "
+          + ", ".join(counts), True)
+
 def selftest():
     results, fails = [], []
 
@@ -1835,95 +1276,28 @@ def selftest():
         except ImportError:
             tomllib = None
         if tomllib is not None:
-            check(f"{MANIFEST} reads the same with tomlsubset as with tomllib (Python 3.7 to 3.10)", tomllib.loads(mtext) == sub)
+            check(f"{MANIFEST} reads the same with tomlsubset as with tomllib (Python 3.8 to 3.10)", tomllib.loads(mtext) == sub)
         else:
             check(f"{MANIFEST} reads with tomlsubset, every check and area there (no tomllib here)",
                   isinstance(sub, dict) and not manifest_errors(load_manifest(mtext, MANIFEST),
                                                                 open(os.path.join(ROOT, RUNSH), encoding="utf-8").read()))
     except (PlanError, OSError, ValueError, ImportError) as e:
         check(f"{MANIFEST} loads: {e}", False)
-    # The crude detector (settled 15) over this repository's committed
-    # tree: every hit in a script closure_auto reads is classified, and
-    # every allowlist entry is still used.
+    # tests/area-lines.json against this repository's HEAD: every listed
+    # line is a trigger unit of its file there (no stale entry), a Python
+    # import listed with no edge names no sibling module, and the count of
+    # trigger lines each closure_auto area reaches unlisted (each widens
+    # that area to every module).
     try:
         rp = Repo(ROOT)
         hd = rp.rev("HEAD")
-        tr = rp.tree(hd)
-        helpers = {posixpath.basename(f) for f in tr if f.endswith((".sh", ".py"))}
-        hits, used, others = unclassified_hits(rp, Graph(rp, [hd]), helpers)
-        dead = [why for _, _, why in CRUDE_ALLOW if why not in used]
-        for q, rx, why in MENTION_ALLOW:
-            qt = rp.show(hd, q) or ""
-            if not any(script_mentions(qt[a:b], helpers, []) for a, b in (m.span() for m in rx.finditer(qt))):
-                dead.append(why)
-        if sys.version_info < (3, 8):
-            check("crude detector: needs Python 3.8's node positions (skipped here)", True)
-        else:
-            check(f"crude detector: every lake, LAKE, lean, .lean, import, LEAN_PATH and script-name hit in the scripts "
-                  f"closure_auto reads (this repository's HEAD) is classified by the scanner or admitted by an allowlist "
-                  f"entry, every entry admits one, and each other tracked script has its reason ({len(others)}: "
-                  + ", ".join(f"{n} {w.split(':')[0]}" for w, n in sorted(collections.Counter(others.values()).items())) + ")"
-                  + "".join(f"; {p}:{n}: {h}" for _, p, n, h, _ in hits[:8]) + ("; dead: " + ", ".join(dead) if dead else ""),
-                  not hits and not dead)
-        # FULL_AREAS' blocks are not read by closure_auto: their entries take every file.
+        check_reviewed(rp, hd, check, "this repository's HEAD")
         man_now = load_manifest(rp.show(hd, MANIFEST) or "", MANIFEST)
-        notfull = [a for a in sorted(FULL_AREAS) if a not in man_now["area"] or man_now["area"][a].get("paths") != ["**"]
-                   or any(man_now["area"][a].get(k) for k in CLOSURE_KEYS)
-                   or not set(man_now["area"][a].get("exclude", [])) <= {"*.md", "docs/**/*.md"}]
-        check("closure_auto: FULL_AREAS' (" + ", ".join(sorted(FULL_AREAS)) + ") entries take every file but the documents, "
-              "so their blocks of tests/run.sh need no closure" + (f": not {notfull}" if notfull else ""), not notfull)
         bench_lp = man_now["area"].get("bench", {}).get("lean_paths", [])
         check("manifest: bench's lean_paths take bench/embench's Lean entries (bench/run.py checks them)",
               any(glob_re(g).match("bench/embench/Probe.lean") for g in bench_lp))
     except (PlanError, OSError) as e:
-        check(f"crude detector: this repository: {e}", False)
-    # closure_auto does not follow tests/run.sh into scripts/ (RUNSH_TOOLS):
-    # that holds while run.sh mentions a script there (outside comments)
-    # only in the scripts, tracker and theorems blocks (which take every
-    # Lean file) and the pipefail block (pipefail-lint.sh reads no Lean),
-    # and elsewhere only scripts/dep_pins.py (which reads no Lean) and the
-    # area_list declaration's descriptions.
-    try:
-        with open(os.path.join(ROOT, RUNSH), encoding="utf-8") as f:
-            rtext = f.read()
-        script_names = set()
-        for d, _, fs in os.walk(os.path.join(ROOT, "scripts")):
-            script_names |= {f for f in fs if f.endswith((".sh", ".py"))}
-
-        def tool_mentions(text):
-            """The scripts/ tools TEXT mentions outside comments (what auto_roots would follow)."""
-            return {x for _, x in script_mentions(text, script_names, comment_spans(RUNSH, text))
-                    if any(f.startswith("scripts/") for f in resolve_mention(x, ["scripts/" + n for n in script_names]))}
-        bad, outside, block, names = [], [], [], None
-        decl = re.search(r"^area_list=\(\n.*?^\)\n", rtext, re.M | re.S)
-        for line in (rtext[:decl.start()] + rtext[decl.end():] if decl else rtext).split("\n"):
-            if names is None and line.startswith("if area "):
-                names, block = set(re.findall(r"\barea ([a-z-]+)", line)), [line]
-            elif names is not None:
-                block.append(line)
-                if re.match(r"fi\b", line):
-                    runs = tool_mentions("\n".join(block) + "\n")
-                    if runs and not names <= {"scripts", "tracker", "theorems", "pipefail"}:
-                        bad.append(f"{'/'.join(sorted(names))}: {sorted(runs)}")
-                    names = None
-            else:
-                outside.append(line)
-        runs = {posixpath.basename(x) for x in tool_mentions("\n".join(outside) + "\n")}
-        if not decl or not runs <= {"dep_pins.py"}:
-            bad.append(f"setup: {sorted(runs) if decl else 'no area_list declaration'}")
-        check("tests/run.sh mentions a script under scripts/ only in the scripts, tracker, theorems and pipefail blocks, and elsewhere "
-              "only scripts/dep_pins.py and area_list's descriptions (RUNSH_TOOLS)" + ("" if not bad else ": " + "; ".join(bad)), not bad)
-        named = []
-        for d, _, fs in os.walk(os.path.join(ROOT, "tests")):
-            for fn in fs:
-                rel = posixpath.relpath(os.path.join(d, fn), ROOT).replace(os.sep, "/")
-                if (SCRIPT_FILE.match(rel) or rel == RUNSH) and "cerberus" in open(os.path.join(d, fn), encoding="utf-8",
-                                                                                    errors="replace").read():
-                    named.append(rel)
-        check("no script closure_auto scans names tests/cerberus/ (SCRIPT_FILE)" + ("" if not named else ": " + ", ".join(named)),
-              not named)
-    except OSError as e:
-        check(f"tests/run.sh and tests/ read: {e}", False)
+        check(f"{LINES}: this repository: {e}", False)
 
     check("imports: the header's imports, not a commented one, not one after the header",
           imports_of("/-! doc\nimport X -/\nmodule\nimport A.B\n-- import C\n/- import D -/\nimport E -- c\n"
@@ -2084,6 +1458,7 @@ fi # intake
 
 if area driver; then
 echo driver 1
+bash "$root/tests/tool.sh"
 :
 :
 :
@@ -2094,6 +1469,16 @@ if area lint; then
 echo lint
 fi # lint
 '''
+
+RUN_LINE = 'bash "$root/tests/tool.sh"'
+
+
+def reviewed(entries, run=True):
+    """The planted tests/area-lines.json: ENTRIES, and run.sh's RUN_LINE unless not RUN."""
+    d = {RUNSH: {"script:tests/tool.sh": [RUN_LINE]}} if run else {}
+    for p, grp in entries.items():
+        d.setdefault(p, {}).update(grp)
+    return json.dumps(d, indent=1, ensure_ascii=False) + "\n"
 
 PLANT_LAKE = ('name = "p"\ndefaultTargets = ["drv", "Alias"]\n\n[[require]]\nname = "Dep"\nrev = "aaa" # pin\n\n[[lean_exe]]\nname = "drv"\nroot = "Drv.Main"\n\n'
               '[[lean_lib]]\nname = "Tests"\nsrcDir = "tests/lean"\nroots = ["T1"]\n\n'
@@ -2169,7 +1554,7 @@ def selftest_repo(scratch, check):
         "Tool/U.lean": "def u := 1\n", "Tool/W.lean": "def w := 1\n", "Tool/X.lean": "def x := 1\n", "Solo.lean": "def solo := 1\n",
         "tests/lean/T1.lean": "def t1 := 1\n", "tests/tool.sh": "echo\n",
         "golden/s.txt": "s\n", "mc.py": "x = 1\n", "README.md": "a\n", "NOTES.md": "n1\n\n\n\nn2\n", "notes/x.txt": "x\n",
-        "tests/run.sh": PLANT_RUNSH, "draft.txt": "def dr := 1\n"}, "base")
+        "tests/run.sh": PLANT_RUNSH, LINES: reviewed({}), "draft.txt": "def dr := 1\n"}, "base")
     repo = Repo(repo_dir)
 
     def branch(name, files, frm=None):
@@ -2254,98 +1639,169 @@ def selftest_repo(scratch, check):
     m_imp = branch("m-imp", {"Drv/Core.lean": "import Proof.Q\ndef core := 1\n"})
     h_q = branch("h-q", {"Proof/Q.lean": "def q := 2\n"})
     check("plan: a module the other side imports into the closure counts", plan(h_q, m_imp)["areas"] == "intake,driver")
-    # closure_auto, one way in at a time
+    # closure_auto: run.sh's driver block runs tests/tool.sh (RUN_LINE);
+    # each trigger line an area reaches must be listed, with its edges, in
+    # tests/area-lines.json.
     h_w = branch("h-w", {"Tool/W.lean": "def w := 2\n"})
-    m_alias = branch("m-alias", {"tests/tool.sh": "lake build Alias\n"})
-    m_galias = branch("m-galias", {"tests/tool.sh": "lake build \u00abAlias\u00bb\n"})
-    pcheck("plan: closure_auto reads a guillemet target name (`\u00abAlias\u00bb` is Alias)",
-           plan(branch("h-w", {"Tool/W.lean": "def w := 2\n"}), m_galias)["areas"] == "driver"
-           and plan(branch("h-x2", {"Tool/X.lean": "def x := 2\n"}), m_galias)["areas"] == "none")
-    pcheck("plan: closure_auto follows a `lake build` of a target to its roots (driver); closure does not (intake)",
-          plan(h_w, m_alias)["areas"] == "driver")
     h_tx = branch("h-tx", {"Tool/X.lean": "def x := 2\n"})
-    m_bare1 = branch("m-bare1", {"tests/tool.sh": "lake build\n"})
-    pcheck("plan: a target outside the defaults is not built by a bare `lake build`", plan(h_tx, m_bare1)["areas"] == "none")
-    m_echo = branch("m-echo", {"tests/tool.sh": 'echo "building"; lake -d "$root" build \\\n  Xtra\n'})
-    pcheck("plan: closure_auto reads `lake -d DIR build`, a continued line, and a build after a message",
-          plan(h_tx, m_echo)["areas"] == "driver")
-    m_py = branch("m-py", {"tests/tool.py": 'subprocess.run(["lake", "build", "Xtra"])\n'})
-    pcheck("plan: closure_auto reads a Python argument vector", plan(h_tx, m_py)["areas"] == "driver")
-    for k, (label, body) in enumerate((("`lake \"build\" X`", 'lake "build" Xtra\n'), ("a target from a backtick substitution",
-                        "lake build `echo Xtra`\n"), ("a build in an expanding here-document",
-                        "cat <<EOF\n$(lake build Xtra)\nEOF\n"), ("a build piped from a word lake_run",
-                        "printf lake_run | lake build Xtra\n"))):
-        pcheck(f"plan: closure_auto counts {label}",
-               plan(h_tx, branch(f"m-form{k}", {"tests/tool.sh": body}))["areas"] == "driver")
-    m_pf = branch("m-pf", {"tests/tool.sh": "printf 'import Solo\\n#eval 1\\n' > t.lean\nlake env lean t.lean\n"})
-    m_ap = branch("m-ap", {"tests/tool.sh": "printf '%s\\n' \"we're building\"; lake build Alias\n"})
-    pcheck("plan: closure_auto reads a build after a message holding an apostrophe", plan(h_w, m_ap)["areas"] == "driver")
+    h_solo = branch("h-solo", {"Solo.lean": "def solo := 2\n"})
+    h_u = branch("h-u", {"Tool/U.lean": "def u := 2\n"})
+
+    def auto(name, files, entries, run=True):
+        """A branch with FILES and tests/area-lines.json listing ENTRIES
+        ({path: {edges: [line]}}), with run.sh's RUN_LINE unless not RUN."""
+        return branch(name, dict(files, **{LINES: reviewed(entries, run)}))
+
+    def at(rv, area="driver"):
+        """(every module?, roots, files, the unlisted lines) of AREA's closure_auto at RV alone."""
+        gr, tr = Graph(repo, [rv]), {}
+        roots, files = auto_roots(repo, gr, area, tr)
+        return roots >= set(gr.files), roots, files, [u[3] for u in tr.get("unlisted", [])]
+
+    def tool(body, edges=None, path="tests/tool.sh"):
+        """tests/tool.sh (or PATH) holding BODY, its one line listed with EDGES (None: unlisted)."""
+        files = {path: body}
+        if path != "tests/tool.sh":
+            files["tests/tool.sh"] = f'python3 "$root/{path}"\n'
+        ent = {"tests/tool.sh": {f"script:{path}": [f'python3 "$root/{path}"']}} if path != "tests/tool.sh" else {}
+        if edges is not None:
+            ent.setdefault(path, {})[edges] = [body.rstrip("\n")]
+        return files, ent
+
+    m_x = auto("m-x", *tool("lake build Xtra\n", "target:Xtra"))
+    pcheck("plan: closure_auto: a listed `lake build Xtra` with edge target:Xtra counts Xtra's roots and nothing more",
+           plan(h_tx, m_x)["areas"] == "driver" and plan(h_solo, m_x)["areas"] == "none" and not at(m_x)[0])
+    m_xu = auto("m-xu", *tool("lake build Xtra\n"))
+    check("plan: closure_auto: the same line unlisted widens the area to every module",
+          plan(h_solo, m_xu)["areas"] == "driver" and at(m_xu)[0] and at(m_xu)[3] == ["lake build Xtra"])
+    m_xr = auto("m-xr", *tool("lake build Xtra\n", "target:Xtra"), run=False)
+    check("plan: closure_auto: run.sh's line naming a script that holds a trigger word, unlisted, widens",
+          at(m_xr)[0] and at(m_xr)[3] == [RUN_LINE])
+    m_xo = auto("m-xo", {"tests/tool.sh": "lake build Xtra\n"}, {"tests/other.sh": {"target:Xtra": ["lake build Xtra"]}})
+    check("plan: closure_auto: a line is listed per file (the same text under another file widens)",
+          at(m_xo)[0] and at(m_xo)[3] == ["lake build Xtra"])
+    m_x2 = auto("m-x2", {"tests/tool.sh": "lake build  Xtra\n"}, tool("lake build Xtra\n", "target:Xtra")[1])
+    check("plan: closure_auto: a listed line is its exact text (an extra blank inside widens)", at(m_x2)[0])
+    m_x3 = auto("m-x3", {"tests/tool.sh": "   lake build Xtra   \n"}, tool("lake build Xtra\n", "target:Xtra")[1])
+    pcheck("plan: closure_auto: the blanks around a line are not part of it", not at(m_x3)[0])
+    m_bare = auto("m-bare", *tool("lake build\n", "default"))
+    pcheck("plan: closure_auto: edge default takes the default targets (drv, Alias), not Xtra",
+           plan(h_w, m_bare)["areas"] == "driver" and plan(h_tx, m_bare)["areas"] == "none")
+    m_mod = auto("m-mod", *tool("lake build +Solo\n", "module:Solo"))
+    pcheck("plan: closure_auto: edge module:M counts M's closure",
+           plan(h_solo, m_mod)["areas"] == "driver" and plan(h_w, m_mod)["areas"] == "none")
+    m_lean = auto("m-lean", *tool("lake env lean --run Tool/U.lean\n", "lean:Tool/U.lean"))
+    pcheck("plan: closure_auto: edge lean:P counts the file P and its imports",
+           plan(h_u, m_lean)["areas"] == "driver" and plan(h_solo, m_lean)["areas"] == "none"
+           and at(m_lean)[2] == {"Tool/U.lean"})
+    m_g = auto("m-g", *tool("lake build \u00abAlias\u00bb\n", "target:\u00abAlias\u00bb"))
+    pcheck("plan: closure_auto: a guillemet target name in an edge is the name Lake decodes (`\u00abAlias\u00bb` is Alias)",
+           plan(h_w, m_g)["areas"] == "driver" and plan(h_tx, m_g)["areas"] == "none")
+    m_exe = auto("m-exe", {"lakefile.toml": PLANT_LAKE + '\n[[lean_exe]]\nname = "\u00abRunner\u00bb"\nroot = "Tool.U"\n'}, {})
+    pcheck("plan: closure_auto takes the root of an executable whose name is in guillemets (F04)",
+           not at(m_exe)[0] and "Tool.U" in at(m_exe)[1])
+    m_help = auto("m-help", {"tests/tool.sh": 'bash "$root/bench/helper.sh"\n', "bench/helper.sh": "lake build Xtra\n"},
+                  {"tests/tool.sh": {"script:bench/helper.sh": ['bash "$root/bench/helper.sh"']},
+                   "bench/helper.sh": {"target:Xtra": ["lake build Xtra"]}})
+    pcheck("plan: closure_auto follows an edge script:P into a helper outside tests/, and reads its lines",
+           plan(h_tx, m_help)["areas"] == "driver" and plan(h_solo, m_help)["areas"] == "none")
+    sib = {"tests/tool.sh": 'python3 "$root/tests/tool.py"\n', "tests/tool.py": "import sib\nsib.go()\n",
+           "tests/sib.py": 'import subprocess\nsubprocess.run(["lake", "build", "Xtra"])\n'}
+    sib_ent = {"tests/tool.sh": {"script:tests/tool.py": ['python3 "$root/tests/tool.py"']},
+               "tests/sib.py": {"none": ["import subprocess"], "target:Xtra": ['subprocess.run(["lake", "build", "Xtra"])']}}
+    m_sib = auto("m-sib", sib, dict(sib_ent, **{"tests/tool.py": {"script:tests/sib.py": ["import sib"]}}))
+    pcheck("plan: closure_auto follows a sibling Python import only by its listed edge (F11)",
+           plan(h_tx, m_sib)["areas"] == "driver" and plan(h_solo, m_sib)["areas"] == "none")
+    m_sibn = auto("m-sibn", sib, dict(sib_ent, **{"tests/tool.py": {"none": ["import sib"]}}))
+    check("reviewed lines: a Python import listed with no edge that names a module beside its file is reported (F11)",
+          reviewed_problems(repo, m_sibn)[1] == ["tests/tool.py: 'import sib' (tests/sib)"]
+          and reviewed_problems(repo, m_sib) == ([], []))
+    m_st = auto("m-st", *tool("lake build Xtra\n", "target:Xtra"))
+    g("checkout", "-q", "-B", "m-st2", m_st)
+    m_st2 = commit({LINES: reviewed(dict(tool("lake build Xtra\n", "target:Xtra")[1],
+                                         **{"tests/gone.sh": {"none": ["lake --version"]}}))}, "stale")
+    check("reviewed lines: a listed line its file no longer has is reported (a stale entry)",
+          reviewed_problems(repo, m_st) == ([], []) and reviewed_problems(repo, m_st2)[0] == ["tests/gone.sh: 'lake --version'"])
+    for k, (label, ed) in enumerate((("all", "all"), ("a target the revision lacks", "target:Nope"),
+                                     ("a module the revision lacks", "module:No.Such"),
+                                     ("a .lean file the revision lacks", "lean:No/Such.lean"),
+                                     ("a script the revision lacks", "script:tests/nope.sh"))):
+        check(f"plan: closure_auto: an edge {label} widens", at(auto(f"m-edge{k}", *tool("lake build Xtra\n", ed)))[0])
+    m_nol = branch("m-nol", {"tests/tool.sh": "lake build Xtra\n", LINES: None})
+    check(f"plan: closure_auto: no {LINES} at the revision widens", at(m_nol)[0] and plan(h_solo, m_nol)["areas"] == "driver")
+    # tests/run.sh's blocks: another area's block is blank for this one.
+    m_ib = auto("m-ib", {RUNSH: PLANT_RUNSH.replace("echo intake 1", "lake build Xtra")}, {})
+    pcheck("plan: closure_auto: an unlisted line in another area's block does not widen this one",
+           not at(m_ib)[0] and at(m_ib, "intake")[0])
+    m_sb = auto("m-sb", {RUNSH: PLANT_RUNSH.replace("if area lint; then\necho lint\n", "if area lint || area driver; then\nlake build Xtra\n")}, {})
+    m_su = auto("m-su", {RUNSH: PLANT_RUNSH.replace("shared=1", "lake build Xtra")}, {})
+    check("plan: closure_auto: an unlisted line in a block shared with the area, or in the setup, widens",
+          at(m_sb)[0] and at(m_su)[0])
+    m_uc = auto("m-uc", {RUNSH: PLANT_RUNSH.replace("if area intake; then\necho intake 1", "if area intake; then\nlake build Xtra\nif true; then")}, {})
+    check("plan: closure_auto: a block bash does not close is not a block (its lines count for every area)",
+          at(m_uc)[0] and at(m_uc)[3] == ["lake build Xtra"])
+    check("area blocks: an inner if's fi does not end the block; an indented fi does; names joined by ||; an unclosed block is none",
+          area_bodies("if area a; then\nif x; then\n:\nfi\nlake build\nfi # a\n") == [({"a"}, 1, 6)]
+          and area_bodies("if area a || area b; then\n  :\n  fi\n") == [({"a", "b"}, 1, 3)]
+          and area_bodies("if area a; then\n:\n") == [])
+    # Each form below widens while unlisted: the forms the scanner this
+    # replaced read wrongly (round 9: F02, F03, F05-F10, F12-F14, F17, F18).
+    forms = {
+        "F02 a descriptor redirection before the target": ("lake build 2>&1 Xtra\n", "lake build 2>&1 Xtra"),
+        "F03 a non-ASCII string before a Python vector": ('label = "\u00e9\u00e9"; subprocess.run(["lake", "build", "Xtra"])\n', None),
+        "F05 a Python `lake env lean` of a source": ('subprocess.run(["lake", "env", "lean", "source"])\n', None),
+        "F06 LEAN_PATH assigned before lake": ('LEAN_PATH="$root/foo" lake env lean Tool/X.lean\n', None),
+        "F07 lean as a variable's value": ('runner=lean\n"$runner" "$file"\n', "runner=lean"),
+        "F08 lean as a Python executable": ('lean = shutil.which("lean"); subprocess.run([lean, source])\n', None),
+        "F09 a Python argv completed later": ('cmd = ["lake", "build"]\ncmd.append("Xtra")\nsubprocess.run(cmd)\n', 'cmd = ["lake", "build"]'),
+        "F10 a formatted import": ('printf "import Foo%s\\n" "$suffix" > main.lean\n', None),
+        "F13 a glob before the suffix": ('for f in bench/*-helper.sh; do bash "$f"; done\n', None),
+        "F13 an expansion before the suffix": ('bash "$root/bench/${tool}-helper.sh"\n', None),
+        "F14 a variable script name": ('bash "$root/tests/$tool.py"\n', None),
+        "F17 a scratch variable reassigned": ('work=$(mktemp -d); work=$root/Tool\nlean --run "$work/Xtra.lean"\n', 'lean --run "$work/Xtra.lean"'),
+        "F18 a path with an expansion inside": ('lean --run "$root/Tool/${sub}/Xtra.lean"\n', None),
+    }
+    missed = []
+    for k, (label, (body, line)) in enumerate(forms.items()):
+        py = "Python" in label
+        files, ent = tool(body, path="tests/tool.py" if py else "tests/tool.sh")
+        w, _, _, un = at(auto(f"m-form{k}", files, ent))
+        if not w or (line or body.rstrip("\n")) not in un:
+            missed.append(label)
+    m_pre = auto("m-pre", {"tests/tool.sh": 'bash "$root/bench/prepare"\n', "bench/prepare": "#!/bin/sh\nlake build Xtra\n"}, {})
+    if not (at(m_pre)[0] and 'bash "$root/bench/prepare"' in at(m_pre)[3]):
+        missed.append("F12 a helper without a suffix")
+    check("plan: closure_auto: each form the old scanner misread widens while unlisted (" + "; ".join(forms) +
+          "; F12 a helper without a suffix)" + (f": not {missed}" if missed else ""), not missed)
+    # F15, F16: a scripts/ tool reached from a block is followed like any other.
+    tl = {RUNSH: PLANT_RUNSH.replace("echo driver 2", 'python3 "$root/scripts/t.py"'),
+          "scripts/t.py": 'import subprocess\nsubprocess.run(["lake", "build", "Xtra"])\n'}
+    m_tl = auto("m-tl", tl, {})
+    m_tl2 = auto("m-tl2", tl, {RUNSH: {"script:scripts/t.py": ['python3 "$root/scripts/t.py"']},
+                               "scripts/t.py": {"none": ["import subprocess"],
+                                                "target:Xtra": ['subprocess.run(["lake", "build", "Xtra"])']}})
+    check("plan: closure_auto: a scripts/ tool a block runs widens unless listed (F15, F16)", at(m_tl)[0])
+    pcheck("plan: closure_auto: listed, its lines count (F15, F16)", plan(h_tx, m_tl2)["areas"] == "driver"
+           and plan(h_solo, m_tl2)["areas"] == "none")
+    trig = ["lake_run lake --version", "LAKE_BIN=x", "x.olean", "lean_prefix=1", "import x", "LEAN_PATH=y", 'bash "$d/$t.sh"']
+    notrig = ["lean-cc --help", "echo cleanup", "leaner", "my-lake", "bash tests/x.sh"]
+    check("trigger words: lake, LAKE, lean, lakefile joined by an underscore count, by a hyphen do not; .olean, import, "
+          "LEAN_PATH and an expansion-built script name count",
+          all(TRIGGER.search(x) for x in trig) and not any(TRIGGER.search(x) for x in notrig))
+    check("units: a shell line with its backslash continuations, stripped; a Python logical line and a comment line",
+          units("x.sh", "  a \\\n   b\nc") == [(1, "a \\\nb"), (3, "c")]
+          and units("x.py", "f(1,\n   2)\n# c\nx = '''\nlake\n'''") == [(1, "f(1,\n2)"), (3, "# c"), (4, "x = '''\nlake\n'''")])
+    check(f"{LINES}: a bad edge, a line listed twice, or a group that is not a list is an error",
+          raises(lambda: load_lines('{"a": {"bogus": ["x"]}}', "t")) and raises(lambda: load_lines('{"a": {"none": ["x"], "all": ["x"]}}', "t"))
+          and raises(lambda: load_lines('{"a": {"none": "x"}}', "t")) and raises(lambda: load_lines("[]", "t"))
+          and load_lines('{"a": {"target:T module:M": ["x"]}}', "t") == {"a": {"x": ["target:T", "module:M"]}})
     m_thm = branch("m-thm", {"thms.txt": "Spec.Stmt Spec.Stmt.s\nAlias\n", "golden/s.txt": "t\n"})
     m_gold = branch("m-gold", {"golden/s.txt": "t\n"})
     check("plan: a closure list's word naming a target counts that target's roots (deps)",
           step(plan(h_w, m_thm), "deps") == "need" and step(plan(h_w, m_gold), "deps") == wide("skip", "need"))
-    h_solo = branch("h-solo", {"Solo.lean": "def solo := 2\n"})
-    m_emb = branch("m-emb", {"tests/tool.sh": "cat <<EOF\nimport Solo\nEOF\n"})
-    pcheck("plan: closure_auto follows Lean text embedded in a script", plan(h_solo, m_emb)["areas"] == "driver")
-    m_pyh = branch("m-pyh", {"tests/tool.sh": "python3 - <<'EOF'\nimport re, sys\nprint(1)\nEOF\n"})
-    pcheck("plan: a Python here-document's `import re, sys` is read as its names, not as every module",
-          plan(h_solo, m_pyh)["areas"] == wide("none", "driver"))
-    h_u = branch("h-u", {"Tool/U.lean": "def u := 2\n"})
-    m_path = branch("m-path", {"tests/tool.sh": "lake env lean --run Tool/U.lean\n"})
-    pcheck("plan: closure_auto counts a .lean file a script names by path", plan(h_u, m_path)["areas"] == "driver")
-    m_bare = branch("m-bare", {"tests/tool.sh": 'lake build "$t"\n'})
-    pcheck("plan: closure_auto takes every module for a `lake build` of a variable", plan(h_solo, m_bare)["areas"] == "driver")
-    pcheck("plan: closure_auto reads a header a script writes with printf", plan(h_solo, m_pf)["areas"] == "driver")
-    m_sub = branch("m-sub", {"tests/tool.sh": 'echo "$(lake build Xtra)"\n'})
-    m_abs = branch("m-abs", {"tests/tool.sh": 'out=$(/usr/bin/lake build Xtra)\n'})
-    pcheck("plan: closure_auto reads a build in a command substitution inside a message, and lake by its path",
-          plan(h_tx, m_sub)["areas"] == "driver" and plan(h_tx, m_abs)["areas"] == "driver")
-    m_forced = branch("m-forced", {"tests/tool.sh": "lake build +Solo\n"})
-    pcheck("plan: closure_auto reads `+M` as a module", plan(h_solo, m_forced)["areas"] == "driver"
-          and plan(h_w, m_forced)["areas"] == wide("none", "driver"))
-    m_bare0 = branch("m-bare0", {"tests/tool.sh": "lake build\n"})
-    pcheck("plan: closure_auto takes the default targets for a bare `lake build`",
-          plan(h_w, m_bare0)["areas"] == "driver" and plan(h_solo, m_bare0)["areas"] == wide("none", "driver"))
-    m_embm = branch("m-embm", {"tests/tool.sh": "cat <<EOF\nmodule\npublic import\n  Solo\nEOF\n"})
-    pcheck("plan: closure_auto reads an embedded header with module, public and a line break", plan(h_solo, m_embm)["areas"] == "driver")
     m_needs = branch("m-needs", {"lakefile.toml": PLANT_LAKE.replace('root = "Drv.Main"\n', 'root = "Drv.Main"\nneeds = ["+Solo"]\n'),
                                  "tests/x.txt": "1\n"})
     check("plan: a target's `needs` makes every module count", plan(h_solo, m_needs)["areas"] == wide("intake,driver", "intake,driver,lint"))
-    m_msg = branch("m-msg", {"tests/tool.sh": 'echo "run lake build $x"\nfail "lake build failed"\n  # lake build $z\n'})
-    pcheck("plan: closure_auto skips `lake build` in a message and a comment",
-          plan(h_solo, m_msg)["areas"] == wide("none", "driver"))
-    m_lr = branch("m-lr", {"tests/tool.sh": 'lake_run() { "$@"; }\nlake_run lake build Xtra\n'})
-    pcheck("plan: lake_run is the lake area's scratch wrapper only in tests/run.sh, as defined there",
-          plan(h_tx, m_lr)["areas"] == "driver")
-    # Read exactly: Xtra counts (h_tx), and nothing else does (h_solo).
-    for k, (label, body) in enumerate((
-            ("redirections before the target", 'lake build 2>&1 Xtra\nlake build >"$log" Xtra\n'),
-            ("`lake -d \"$root\" build`", 'lake -d "$root" build Xtra\n'),
-            ("a Python vector over several lines", 'import subprocess\nsubprocess.run([\n    "lake",\n    "build",\n    "Xtra",\n])\n'),
-            ("a build inside a case arm in a substitution", 'x=$(case $a in b) lake build Xtra ;; esac)\n'))):
-        f = "tests/tool.py" if "Python" in label else "tests/tool.sh"
-        mb = branch(f"m-exact{k}", {f: body})
-        pcheck(f"plan: closure_auto reads {label} exactly", plan(h_tx, mb)["areas"] == "driver" and plan(h_solo, mb)["areas"] == "none")
-    # Unreadable: every module counts.
-    for k, (label, body) in enumerate((
-            ("an ANSI-C quoted subcommand", "lake $'build' Xtra\n"),
-            ("another directory", 'lake -d "$work" build Xtra\n'),
-            ("a Python vector built by addition", 'import subprocess\nsubprocess.run(["lake", "build"] + targets)\n'))):
-        f = "tests/tool.py" if "Python" in label else "tests/tool.sh"
-        pcheck(f"plan: closure_auto takes every module for {label}",
-               plan(h_solo, branch(f"m-wide{k}", {f: body}))["areas"] == "driver")
-    for k, body in enumerate(("cat <<EOF\nimport all Solo\nEOF\n", "printf 'import \u00abSolo\u00bb\\n' > t.lean\n")):
-        pcheck(f"plan: closure_auto reads {('`import all M`', 'a guillemet name')[k]}",
-               plan(h_solo, branch(f"m-imp{k}", {"tests/tool.sh": body}))["areas"] == "driver")
-    m_dots = branch("m-dots", {"tests/tool.sh": 'work=$(mktemp -d)\nlake env lean "$root/tests/../Tool/U.lean"\nlake env lean "$work/U.lean"\n'})
-    pcheck("plan: closure_auto resolves a quoted path's dot segments, and skips a scratch file under a mktemp variable",
-           plan(h_u, m_dots)["areas"] == "driver" and plan(h_solo, m_dots)["areas"] == "none")
-    m_repo = branch("m-repo", {"tests/tool.sh": 'repo=$PWD\nlean --run "$repo/Xtra.lean"\n'})
-    pcheck("plan: closure_auto widens for a .lean path under a variable it cannot read (`repo=$PWD`)",
-           plan(h_solo, m_repo)["areas"] == "driver")
-    m_help = branch("m-help", {"tests/tool.sh": 'bash "$root/bench/helper.sh"\n', "bench/helper.sh": "lake build Xtra\n"})
-    pcheck("plan: closure_auto follows a test script into a helper outside tests/",
-           plan(h_tx, m_help)["areas"] == "driver" and plan(h_solo, m_help)["areas"] == "none")
     # docs, includes, symlinks
     m_doc = branch("m-doc", {"CHANGES.md": "c\n"})
     check("plan: documents on both sides: docs only", steps(plan(h_doc, m_doc)) == ("skip",) * 5 + ("need", "none"))
@@ -2362,34 +1818,6 @@ def selftest_repo(scratch, check):
     check("plan: tests/run.sh or tests/area-inputs.toml as a symbolic link is an error, not its target's name read as text",
           raises(lambda: plan(h_solo, m_rl)) and raises(lambda: plan(h_solo, m_ml, manifest=None))
           and raises(lambda: plan(h_solo, m_ml)))
-    # The crude detector's controls: each new form below is a hit the
-    # scanner does not classify (red); the clean script has none (green).
-    def crude(files):
-        rv = branch("m-crude", files)
-        tr = repo.tree(rv)
-        helpers = {posixpath.basename(f) for f in tr if f.endswith((".sh", ".py"))}
-        return [h for h in unclassified_hits(repo, Graph(repo, [rv]), helpers)[0] if h[1] in files]
-    red = {"lean on a variable": 'lean "$f"\n', "an import of a variable": "printf 'import %s\\n' \"$m\" > t.lean\n",
-           "a script named by a variable outside tests/": 'bash "$root/bench/$x.sh"\n',
-           "lake in a here-document's Python": "python3 - <<'EOF'\nimport subprocess\ncmd = 'lake build Xtra'\nsubprocess.run(cmd, shell=True)\nEOF\n",
-           "$LAKE on a variable target": '"$LAKE" build "$t"\n', "lake env lean on a variable": 'lake env lean "$file"\n',
-           "an embedded import this cannot read": "printf 'import \u2118\\n' > t.lean\n",
-           "a script named by a positional parameter": 'exec "$2.sh"\n'}
-    missed = [k for k, body in red.items() if not crude({"tests/tool.sh": body})]
-    missed += ["a lake command string bound to a name (Python)"] if not crude(
-        {"tests/tool.py": "import subprocess\ncmd = 'lake build Xtra'\nsubprocess.run(cmd, shell=True)\n"}) else []
-    missed += ["Python statements on one line"] if not crude(
-        {"tests/tool.py": "import subprocess; cmd = 'lake build Xtra'; subprocess.run(cmd, shell=True)\n"}) else []
-    missed += ["a scripts/ path under a variable in a non-tool block of tests/run.sh"] if not crude(
-        {RUNSH: PLANT_RUNSH.replace("echo driver 1", 'python3 "$root/scripts/$x.py"')}) else []
-    missed += ["a chain into tests/cerberus through bench/"] if not crude(
-        {"tests/tool.sh": 'bash "$root/bench/h.sh"\n', "bench/h.sh": 'bash "$root/tests/cerberus/c.sh"\n',
-         "tests/cerberus/c.sh": "lake build Xtra\n"}) else []
-    clean = crude({"tests/tool.sh": 'lake build Xtra\necho "lean-cc: lake build failed"\nfor w in gcc lean; do :; done\n'
-                                    'bash "$root/tests/other.sh"\n# lean "$f"\n', "tests/other.sh": "echo\n"})
-    check("crude detector: a new unclassified form turns it red (" + ", ".join(red) + ", a bound lake string); a script "
-          "the scanner reads whole has no hit" + (f": missed {missed}" if missed else "") + (f": clean has {clean}" if clean else ""),
-          not missed and not clean)
     m_ga = branch("m-ga", {".gitattributes": "*.txt text\n"})
     m_gc = branch("m-gc", {"notes/y.txt": "y\n"})  # the controls: a file no check takes, and a document no area takes
     pg, pc = (lambda h: plan(h, m_ga)), (lambda h: plan(h, m_gc))
@@ -2416,6 +1844,11 @@ def selftest_repo(scratch, check):
     for label, files in pin_cases:
         p = plan(branch("h-pin", files), m_doc)
         check(f"plan: {label} changed on one side: the full gate", steps(p) == ("need",) * 6 + ("intake,driver,lint",))
+    c_pl = branch("c-pl", {"tc-real": "v1\n", "lean-toolchain": ("link", "tc-real")})
+    p = plan(branch("h-pl", {"README.md": "b\n"}, c_pl), branch("m-pl", {"CHANGES.md": "c\n"}, c_pl), b=c_pl)
+    check("plan: a pin file that is the same link throughout: the full gate, said as a link, not as a changed pin (F19)",
+          step(p, "full") == "need" and "a pin file is a symbolic link: lean-toolchain" in p["full"]
+          and "pins changed" not in p["full"])
     h_d2 = branch("h-d2", {"README.md": "c\n"})
     rc, mg = merged(h_doc, h_d2, {"README.md": "resolved\n", "lean-toolchain": "v3\n"})
     check("plan: a pin changed in the merge's resolution: the full gate", rc != 0 and step(plan(h_doc, h_d2, merge=mg), "full") == "need")
@@ -2516,8 +1949,8 @@ def selftest_repo(scratch, check):
         check("plan: a git older than GIT_MIN is an error", raises(lambda: plan(h_mc, h_doc)))
     finally:
         globals()["GIT_MIN"] = saved_min
-    rc, mg = merged(h_mc, m_alias, {})
-    check("plan: a clean merge git made itself adds nothing", rc == 0 and plan(h_mc, m_alias, merge=mg) == plan(h_mc, m_alias))
+    rc, mg = merged(h_mc, m_x, {})
+    check("plan: a clean merge git made itself adds nothing", rc == 0 and plan(h_mc, m_x, merge=mg) == plan(h_mc, m_x))
     check("plan: --merge of a commit that is not the merge of HEAD and MAIN is an error", raises(lambda: plan(h_doc, h_d2, merge=h_mc)))
     check("plan: an empty --merge is an error (exit 2)", cli("plan", base, h_doc, m_doc, "--merge", "", "--manifest", man)[0] == 2)
     check("plan: a BASE that is not an ancestor of both tips is an error", raises(lambda: plan(base, h_mc, b=h_doc)))
@@ -2541,6 +1974,9 @@ def selftest_repo(scratch, check):
 
 
 def main(argv):
+    if sys.version_info < (3, 8):
+        print("regate_plan: needs Python 3.8 or later", file=sys.stderr)
+        return 2
     opts, rest, i = {}, [], 0
     while i < len(argv):
         if argv[i] in ("--manifest", "--merge", "--repo"):

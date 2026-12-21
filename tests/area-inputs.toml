@@ -42,14 +42,14 @@
 #             globs of Lean files whose imports are more roots; the files
 #             themselves are in the closure (inputs if the globs admit them);
 #   closure_auto
-#             true: the roots are what the test scripts use (regate_plan.py's
-#             docstring lists them: the executables, the `lake build`
-#             targets of the scripts, the imports of tests/ and scripts/
-#             Lean files and of Lean text in a script, the modules and
-#             .lean paths a script names; the scripts are those under
-#             tests/ and every script they mention; a crude self-test
-#             detector checks that the scan classifies every lake, lean,
-#             .lean, import, LEAN_PATH and script name in them);
+#             true: the roots are what the area's scripts use, read from
+#             tests/area-lines.json (regate_plan.py's docstring gives the
+#             rules): every executable's root, the imports of the .lean
+#             files under tests/ and scripts/, and the edges of each
+#             trigger line (lake, LAKE, lean, lakefile, a .lean name,
+#             import, LEAN_PATH, a script name) in tests/run.sh's blocks
+#             for the area and the scripts they reach. A trigger line not
+#             listed there verbatim makes the closure every module;
 #   lean_paths
 #             globs of .lean files that are inputs even outside the closure;
 # Three rules hold whatever an entry says: any change to tests/run.sh
@@ -116,9 +116,10 @@ paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
 #
 # The end-to-end areas run lean-cc (Driver.Main and its import closure), the
 # test executables and the modules the test scripts build or name
-# (closure_auto), the Lean files under tests/ and directly under scripts/
-# (lean_paths; the automatic closure follows the imports of every Lean
-# file under scripts/), and their own
+# (closure_auto, from the lines listed in tests/area-lines.json), the
+# Lean files under tests/ and directly under scripts/ (lean_paths; the
+# automatic closure follows the imports of every Lean file under tests/
+# and scripts/), and their own
 # scripts and fixtures. They read no Markdown document (checked by reading
 # the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
 # the mutation harness. "The documents" are the Markdown files at the top
