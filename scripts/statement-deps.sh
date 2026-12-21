@@ -27,32 +27,40 @@ mt_list=scripts/main-statements.txt; . scripts/main-theorems.sh
 for m in "${th_mods[@]}"; do case " ${mt_mods[*]} " in *" $m "*) ;; *) mt_mods+=("$m") ;; esac; done
 mt_names=("${th_names[@]}" "${mt_names[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
-# The probe module (#1186). A file already at its path is not this run's,
-# so it is neither overwritten nor deleted: the run is refused. Otherwise
-# the run claims the path by one exclusive create, open(2) with O_CREAT,
-# O_EXCL and O_NOFOLLOW, which fails on anything there, a symbolic link
-# (dangling or to a device) or a FIFO included, and so cannot take over a
-# file created after the test above it. The cleanup removes the probe only
-# when this run created it (`owned`), and is registered before the claim.
-# HUP, INT and TERM are deferred in the script across the claim (`sig`),
-# and the claiming process (exec'd in the command substitution, so no
-# intermediate shell a group signal could stop) blocks them before it
-# creates the file and reports success once open(2) has created it. So a run
-# stopped there either has not created the probe or records that it owns
-# it. A probe left by SIGKILL makes later runs refuse until it is removed by
-# hand.
+# The probe module (#1186). An entry already at its path is not this run's
+# (another run's probe, or a file that is not a probe at all), so it is
+# neither overwritten nor deleted: the run is refused. Otherwise the run
+# claims the path by one exclusive create, open(2) with O_CREAT, O_EXCL and
+# O_NOFOLLOW, which fails on anything there, a symbolic link (dangling or to
+# a device) or a FIFO included; so the early -L/-e test below only refuses
+# sooner, and an entry made after it is not taken over either. `owned`
+# records that this run's create succeeded; the later writes and the
+# cleanup assume the probe then stays in place. The cleanup, registered
+# before the claim, removes the probe only when `owned` is set, the probe's
+# build outputs first and its source last (so that no other run can claim
+# the path while this one still removes outputs under its name), and
+# ignores HUP, INT and TERM from its first line, so that a signal during
+# teardown cannot cut it short. Across the claim those three are deferred
+# in the script (`sig`), and the claiming process (exec'd in the command
+# substitution, so no intermediate shell a group signal could stop) blocks
+# them before it creates the file and reports success once open(2) has
+# created it: a run stopped there either has not created the probe or
+# records that it owns it. A probe can still be left by SIGKILL, or by a
+# signal the script inherited as ignored (bash cannot trap it); later runs
+# then refuse until it is removed by hand.
 probe=VerifiedCC/StatementDepsProbe.lean
 owned=0; scratch=; sig=
 cleanup() {
-  if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+  trap '' HUP INT TERM
   if [ "$owned" = 1 ]; then
-    rm -f "$probe"
     rm -rf .lake/build/lib/lean/VerifiedCC/StatementDepsProbe.* .lake/build/ir/VerifiedCC/StatementDepsProbe.*
+    rm -f "$probe"
   fi
+  if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
 }
 trap cleanup EXIT
 occupied() {
-  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is: move it away and run again" >&2
+  echo "statement-deps: $probe already exists; it is not this run's probe, so it is left as it is. If another statement-deps.sh run is active in this tree, it is that run's probe: wait for it to finish. Otherwise move the entry away and run again" >&2
   exit 2
 }
 if [ -L "$probe" ] || [ -e "$probe" ]; then occupied; fi

@@ -4449,26 +4449,28 @@ else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/log
 # --- statement-deps.sh leaves a file it did not create at its probe path
 #     as it is (#1186). Over a regular file, a FIFO, or a symbolic link
 #     (dangling, to a device, to a regular file) it refuses to run (exit 2,
-#     naming the path), starts no build, and leaves the entry (the same
-#     inode, held by a hard link) and a link's target as they were; with
-#     VerifiedCC/ missing it reports that it cannot create the probe. With
+#     naming the path), starts no build, and leaves the entry as it was (the
+#     same inode, held by a hard link): the dangling link's target stays
+#     absent and the regular file keeps its bytes (the device link is checked
+#     as a link only). With VerifiedCC/ missing it reports that it cannot
+#     create the probe, and why. With
 #     the path free it creates the probe (a fake `lake` on PATH sees a
 #     regular file there at the first build, which it fails) and removes it
-#     when it stops; if its scratch directory cannot be made after the claim,
+#     when it stops; if its scratch directory cannot be made after the claim
+#     (a fake `mktemp` sees the claimed probe),
 #     it stops before any build and removes the probe too. Each run is a
 #     copy of the script and its theorem lists in a scratch tree (absolute,
 #     under $TMPDIR), read by bash, under a deadline.
 sd_case() {  # run the copy: its exit status in sdr, its output in $sd/out
-  env -u mt_list -u mt_stmt TMPDIR="$sdp" PATH="$sd/bin:$PATH" timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
+  env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$sd/tmp" PATH="$sd/bin:$PATH" timeout -k 10 120 bash "$sd/scripts/statement-deps.sh" > "$sd/out" 2>&1; sdr=$?
 }
 sd_log() { : > "$sd/lake.log" && [ -f "$sd/lake.log" ]; }       # a fresh, empty Lake log
 sd_nobuild() { [ -f "$sd/lake.log" ] && [ ! -s "$sd/lake.log" ]; }  # no Lake command ran
-sd_id() { stat -c %d:%i -- "$1"; }                                 # the entry itself (a link not followed)
 sd=; sdp=; sd_ok=0
 if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
    && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
   sd_ok=1
-  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" \
+  mkdir -p "$sd/scripts" "$sd/VerifiedCC" "$sd/bin" "$sd/tmp" \
     && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh \
       "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$sd/scripts/" \
     && printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then c=claimed; else c=unclaimed; fi\necho "$1 $c" >> %s\nexit 1\n' "$(sq "$sd/lake.log")" > "$sd/bin/lake" \
@@ -4480,7 +4482,9 @@ if [ "$sd_ok" = 1 ]; then
   # sd_refused WHAT: the run refused, naming the path, with no build, and the
   # entry is the one held at $sd/hold.
   sd_refused() {
-    if [ "$sdr" -eq 2 ] && has -F "$refusal" < "$sd/out" && sd_nobuild && [ "$(sd_id "$sp")" = "$(sd_id "$sd/hold")" ]; then return 0; fi
+    local a b
+    a=$(stat -c %d:%i -- "$sp" 2>/dev/null) && b=$(stat -c %d:%i -- "$sd/hold" 2>/dev/null) && [ -n "$a" ] && [ "$a" = "$b" ] || a=
+    if [ "$sdr" -eq 2 ] && has -F "$refusal" < "$sd/out" && sd_nobuild && [ -n "$a" ]; then return 0; fi
     fail "#1186: statement-deps.sh over $1 at its probe path: exit $sdr: $(head -2 "$sd/out")"; return 1
   }
   # A regular file: the same file with the same bytes.
@@ -4507,7 +4511,7 @@ if [ "$sd_ok" = 1 ]; then
              "$sd/sentinel") [ -f "$tgt" ] && [ ! -L "$tgt" ] && cmp -s "$tgt" "$sd/sentinel.orig" ;;
              *) [ ! -e "$tgt" ] && [ ! -L "$tgt" ] ;;
            esac; then
-          pass "#1186: statement-deps.sh refuses to run over a symbolic link at its probe path ($(case "$tgt" in /dev/null) echo "to /dev/null" ;; "$sd/sentinel") echo "to a regular file" ;; *) echo dangling ;; esac)), and leaves it and its target as they were"
+          pass "#1186: statement-deps.sh refuses to run over a symbolic link at its probe path ($(case "$tgt" in /dev/null) echo "to /dev/null: the link kept" ;; "$sd/sentinel") echo "to a regular file: the link kept, the file's bytes unchanged" ;; *) echo "dangling: the link kept, its target still absent" ;; esac))"
         else fail "#1186: statement-deps.sh over a link to $tgt: the link or its target changed"; fi
       fi
     else fail "#1186: setup: a link to $tgt at the probe path"; fi
@@ -4516,9 +4520,9 @@ if [ "$sd_ok" = 1 ]; then
   # VerifiedCC/ missing: a creation error, not an occupied path, and no build.
   if [ ! -e "$sp" ] && [ ! -L "$sp" ] && mv "$sd/VerifiedCC" "$sd/VerifiedCC.away" && sd_log; then
     sd_case
-    if [ "$sdr" -eq 2 ] && has -F "cannot create the probe VerifiedCC/StatementDepsProbe.lean" < "$sd/out" \
+    if [ "$sdr" -eq 2 ] && has -F "cannot create the probe VerifiedCC/StatementDepsProbe.lean: No such file or directory" < "$sd/out" \
        && ! has -F "already exists" < "$sd/out" && sd_nobuild && [ ! -e "$sd/VerifiedCC" ]; then
-      pass "#1186: statement-deps.sh that cannot create its probe (no VerifiedCC/) says so, and starts no build"
+      pass "#1186: statement-deps.sh that cannot create its probe (no VerifiedCC/) says so, with the reason (ENOENT), and starts no build"
     else fail "#1186: statement-deps.sh with VerifiedCC/ missing: exit $sdr: $(head -2 "$sd/out")"; fi
     mv "$sd/VerifiedCC.away" "$sd/VerifiedCC" || fail "#1186: setup: VerifiedCC/ restored"
   else fail "#1186: setup: VerifiedCC/ moved away"; fi
@@ -4530,10 +4534,12 @@ if [ "$sd_ok" = 1 ]; then
       pass "#1186: statement-deps.sh with its probe path free creates the probe before its first build and removes it when it stops"
     else fail "#1186: statement-deps.sh with its probe path free: exit $sdr, lake saw '$(head -2 "$sd/lake.log" | tr '\n' ' ')', probe $( { [ -e "$sp" ] || [ -L "$sp" ]; } && echo left || echo removed): $(head -2 "$sd/out")"; fi
     # Its scratch directory cannot be made: stopped before any build, the probe removed.
-    if printf '#!/usr/bin/env bash\nexit 1\n' > "$sd/bin/mktemp" && chmod +x "$sd/bin/mktemp" && sd_log; then
+    if printf '#!/usr/bin/env bash\nif [ -f VerifiedCC/StatementDepsProbe.lean ] && [ ! -L VerifiedCC/StatementDepsProbe.lean ]; then echo claimed; else echo unclaimed; fi >> %s\nexit 1\n' "$(sq "$sd/mktemp.log")" > "$sd/bin/mktemp" \
+       && chmod +x "$sd/bin/mktemp" && : > "$sd/mktemp.log" && sd_log; then
       sd_case
-      if [ "$sdr" -eq 2 ] && has -F "mktemp -d failed" < "$sd/out" && sd_nobuild && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
-        pass "#1186: statement-deps.sh whose scratch directory cannot be made stops before any build and removes the probe it created"
+      if [ "$sdr" -eq 2 ] && has -F "mktemp -d failed" < "$sd/out" && sd_nobuild && [ "$(cat "$sd/mktemp.log")" = claimed ] \
+         && [ ! -e "$sp" ] && [ ! -L "$sp" ]; then
+        pass "#1186: statement-deps.sh whose scratch directory cannot be made (after the claim) stops before any build and removes the probe it created"
       else fail "#1186: statement-deps.sh with mktemp failing: exit $sdr: $(head -2 "$sd/out")"; fi
     else fail "#1186: setup: a failing mktemp"; fi
   else fail "#1186: setup: the probe path freed"; fi
