@@ -17,7 +17,9 @@ proofs use: `MemberRepr` never flags an access `lvRepr` does not flag
 designation (`MemberRepr_of_not_desig`), and it is `false` on a member
 designation in an untyped or unknown block (`MemberRepr_untyped`,
 `MemberRepr_unknown`) and where the declared type has the scalar there
-(`MemberRepr_declared`).
+(`MemberRepr_declared`). It reads only the block's declared type
+(`MemberRepr_congr`), which a store, a reveal and a pick keep
+(`update_ty`, `reveal_ty`, `revealMore_ty`, `pickAt_ty`).
 -/
 
 namespace VerifiedCC.Frontend.MemberReprFacts
