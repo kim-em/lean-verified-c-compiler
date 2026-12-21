@@ -329,6 +329,11 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
+  /-- A variadic function's initial offsets are its parameters'
+  (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):
+  the variadic slots' places then do not overlap (`IR.fvaFixed_fp`), and
+  are where a caller passing the arguments the external way puts them. -/
+  vaFix : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params
 
 /-- The code of a running activation has no dynamic allocation form
 (`ProgOk.static`). -/

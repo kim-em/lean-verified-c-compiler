@@ -91,6 +91,35 @@ def VaTyFits (c : CType) (t : Sty) : Prop :=
   ∀ k ch, vaClass LeanCFrontend.Target.x86_64_linux c = some k →
     chunkOf LeanCFrontend.Target.x86_64_linux c = some ch → k = vaClassOfSty t ∧ VaChunkFits ch t
 
+/-- The cursors (`gp_offset`, `fp_offset`, overflow offset) past
+parameters of IR types `ts`, placed as `vaNext` places arguments of
+their classes (`vaClassOfSty`), from `gp`, `fp` and `o`. -/
+def fvaFix : Nat → Nat → Nat → List Sty → Nat × Nat × Nat
+  | gp, fp, o, [] => (gp, fp, o)
+  | gp, fp, o, t :: ts =>
+    fvaFix (vaNext gp fp o (vaClassOfSty t)).2.1 (vaNext gp fp o (vaClassOfSty t)).2.2.1
+      (vaNext gp fp o (vaClassOfSty t)).2.2.2 ts
+
+/-- **A variadic function's initial offsets, from its parameters' IR
+types** (`Bridge.ProgOk.vaFix`): `vaNext` over their classes from
+`(0, vaGpEnd, 0)`, as `C.vaFixed` computes them from the named
+parameters' C types (Lower's `vaOf`), and as a caller passing every
+argument the external way places them. -/
+def fvaFixed (ps : List (SlotId × Sty)) : Nat × Nat × Nat := fvaFix 0 vaGpEnd 0 (ps.map (·.2))
+
+/-- The SSE cursor only grows. -/
+theorem fvaFix_fp : ∀ (gp fp o : Nat) (ts : List Sty), fp ≤ (fvaFix gp fp o ts).2.1
+  | _, _, _, [] => Nat.le_refl _
+  | gp, fp, o, t :: ts => by
+    simp only [fvaFix]
+    refine Nat.le_trans ?_ (fvaFix_fp _ _ _ ts)
+    unfold vaNext vaClassOfSty
+    split <;> (try split) <;> simp_all <;> omega
+
+/-- The SSE cursor of a variadic function's offsets is past the INTEGER
+registers' bytes. -/
+theorem fvaFixed_fp (ps : List (SlotId × Sty)) : vaGpEnd ≤ (fvaFixed ps).2.1 := fvaFix_fp _ _ _ _
+
 /-- `VaTyFits` pointwise: the trailing arguments' C types against the
 trailing parameters' IR types, as many of each. -/
 inductive VaTysFit : List CType → List Sty → Prop
