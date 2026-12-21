@@ -2321,21 +2321,32 @@ def layoutOf (c : Composite) :=
 def izA : Act :=
   { unit := 0, fn := default, body := izFBody, locals := (fun x => if x = "t" then some 0 else none), va := none }
 
+/-- **`t`'s members are `unsigned` destinations** (`IntDestOK`): member
+`j` of `struct rec` at offset `4 j`, readable as 4 bytes aligned to 4 in
+a block of at least 8 bytes readable so at offset 0. -/
+theorem iz_dest {a : Act} (ha : a.unit = 0) {blk : Block} (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) (j : Nat)
+    (hj : j < 2) :
+    IntDestOK izL a blk izRec 8 #[.member 1 j] := by
+  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
+  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
+    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
+  unfold IntDestOK; rw [ha]
+  match j, hj with
+  | 0, _ => exact ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩
+  | 1, _ => exact ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩
+
 /-- **`struct rec t = { 0, 0 };`** leaves `t`'s 8 bytes zero, in a live
 object block of at least 8 bytes, recorded alignment a multiple of 4,
 with no volatile range (`ReadOK` at each member). -/
 theorem t_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
     (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
     Exec izL E log (fun st => st = .stmt .null k izA stk (zeroMem m 0 8)) (.stmt (.init "t" izSteps) k izA stk m) := by
-  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
-  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
-    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
-  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [izSteps]) rfl rfl hblk hal hsz ?_ (.done rfl)
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [izSteps]) rfl rfl hblk hok.2.1 hsz ?_ (.done rfl)
   intro s hs
   simp only [izSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl
-  · exact .inr ⟨_, _, rfl, ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩, rfl⟩
-  · exact .inr ⟨_, _, rfl, ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩, rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 0 (by decide), rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 1 (by decide), rfl⟩
 
 /-! `struct rec t = { 0u, 0u };`: the values already have the members'
 type, so the frontend adds no conversion (`convAtWrite` is false) and the
@@ -2355,6 +2366,11 @@ def iuSteps : Array InitStep := #[.store #[.member 1 0] (iuZero 80), .store #[.m
 def iuFBody : FunctionBody := { params := #[], locals := #[izLv], body := .block #["t"] #[.init "t" iuSteps] }
 
 #guard iuBody? == some iuFBody
+
+-- The `{ 0u, 0u }` unit's `struct rec` is laid out as `izComp` too.
+#guard (match parse' "s.c" iuSrc with
+  | .ok p => p.composites[1]?.map layoutOf
+  | .error _ => none) == some (layoutOf izComp)
 
 /-- The first value is evaluated early, its write held back
 (`Step.initEarly`). -/
@@ -2387,15 +2403,12 @@ order of its values' evaluations, `Step.initSlotsEarly`'s included. -/
 theorem t_initU {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} {blk : Block}
     (hblk : m.blocks 0 = some blk) (hok : ReadOK blk 0 4 4) (hsz : 8 ≤ blk.size) :
     Exec izL E log (fun st => st = .stmt .null k izAu stk (zeroMem m 0 8)) (.stmt (.init "t" iuSteps) k izAu stk m) := by
-  obtain ⟨-, hal, hobj, -, hdv, -, -, hvol⟩ := hok
-  have hok' : ∀ off, 4 ∣ off → off + 4 ≤ 8 → ReadOK blk off 4 4 := fun off h4 hle =>
-    ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
-  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [iuSteps]) rfl rfl hblk hal hsz ?_ (.done rfl)
+  refine exec_initZeros (lv := izLv) rfl rfl rfl (by simp [iuSteps]) rfl rfl hblk hok.2.1 hsz ?_ (.done rfl)
   intro s hs
   simp only [iuSteps, List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl
-  · exact .inr ⟨_, _, rfl, ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩, rfl⟩
-  · exact .inr ⟨_, _, rfl, ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩, rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 0 (by decide), rfl⟩
+  · exact .inr ⟨_, _, rfl, iz_dest rfl hok hsz 1 (by decide), rfl⟩
 
 end InitZeros
 
@@ -2541,10 +2554,11 @@ example {m m' m₂ : Mem} (hf : Mem.Fresh m) (hp : Pushed m m' 2) (h : KeepsP m'
   have := KeepsP.callN (fresh_setMem hf b 0 bs) (hp.setMem hb 0 bs) (h.setMem (by rw [hp.next]; bomega) 0 bs)
   rwa [setMem_next] at this
 
-/-- Recorded constraints are forgotten: a memory observed after a kept
-one is still kept but for constraints. -/
-example {m m₂ m₃ : Mem} (h : Keeps m m₂) (ho : Observed m₂ m₃) : KeepsP m m₃ :=
-  (KeepsP.of_keeps h).of_observed ho
+/-- Recorded constraints are forgotten: a frame kept (`h`), then a call's
+frame kept and observed after (`h'`, `ho`), compose to one kept but for
+constraints (`KeepsP.of_keeps_trans`). -/
+example {m m₁ m₂ m₃ : Mem} (h : Keeps m m₁) (h' : Keeps m₁ m₂) (ho : Observed m₂ m₃) : KeepsP m m₃ :=
+  KeepsP.of_keeps_trans h ((KeepsP.of_keeps h').of_observed ho)
 
 end KeepsPFrames
 
