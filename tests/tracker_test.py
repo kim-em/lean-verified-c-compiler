@@ -414,9 +414,10 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
-# pinned compiler): an array shape, a floating type or a function type
-# beside another restricted feature counts too; pragma text and names
-# (quoted, but not types) add nothing.
+# pinned compiler): an array shape or a function type beside another
+# restricted feature counts too; a floating type (in the slice, qualified
+# or not, since #870), pragma text and names (quoted, but not types) add
+# nothing.
 check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
       ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
       and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]

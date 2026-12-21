@@ -2750,10 +2750,28 @@ theorem range_float_op_rejected : True := by
   | some p => let ms := ((checkAt fl p).toList.filter (·.id == "slice.type")).map (·.message)
       ms.any (·.contains "one-dimensional arrays of them") && ms.any (!·.contains "one-dimensional arrays of them")
   | none => false
+-- Each checker on its own (Codex #1016 round 5), for each spelling: an
+-- aligned typedef's `double`, a pointer to it, and a pointer realigned at
+-- its declarator, at both flags. `checkTy` refuses each with its message
+-- (no structures), `checkObjTy` with its own (structures and their
+-- arrays), both with the alignment clause.
+#guard [QualType.mk (.float .double) { align := 16 } none,
+    .mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none,
+    .mk (.pointer dblQ) { align := 16 } none].all fun q => [true, false].all fun fl =>
+  let t := (checkTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  let o := (checkObjTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  !t.isEmpty && !o.isEmpty &&
+    (t ++ o).all (·.endsWith "not volatile, without GNU type alignment)") &&
+    t.all (!·.contains "one-dimensional arrays of them") && o.all (·.contains "one-dimensional arrays of them")
 -- Off the floats slice, qualified floating arrays and pointees are
 -- storage and addresses as the unqualified ones are (#869's Q1), and a
 -- floating element's designator is refused even under `&`.
 #guard idsAt? false "const double *f(void) { static const double a[2]; return a + 1; }" == some []
+-- and `Typed` admits them too (Codex #1016 round 5).
+#guard (elab? "const double *f(void) { static const double a[2]; return a + 1; }").map
+  (VerifiedCC.Frontend.Typed.checkAt false) == some true
+#guard (elab? "static const double a[2][3]; int f(void) { const double (*p)[3] = a; return p + 1 != a; }").map
+  (VerifiedCC.Frontend.Typed.checkAt false) == some true
 #guard idsAt? false "const double *f(void) { static const double a[2]; return &a[1]; }" == some ["slice.type"]
 -- `&*p` of a pointer to `const double`, null included (C17 6.5.3.2p3).
 #guard idsAt? true "const double *f(const double *p) { return &*p; } const double *g(void) { return f(0); }" == some []

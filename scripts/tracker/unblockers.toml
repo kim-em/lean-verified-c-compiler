@@ -83,12 +83,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types beyond the slice: floating variadic arguments"
+title = "Floating types beyond the slice: floating variadic arguments, and static initialisers folding a floating result that is not unique"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692, 868]
+issues = [692, 868, 1036]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
