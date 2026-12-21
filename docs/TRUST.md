@@ -1246,6 +1246,20 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   primitives reachable from the executable (PLAN.md, *Proofs*) is not
   needed for `spike_correct`; it is owed for the milestone-3 theorems and
   not written yet (see section 6).
+- **The embedded AST documents** (`ast_document%`,
+  `VerifiedCCSpec/Frontend/Embed.lean`). The contract libraries' header
+  units (`VerifiedCCSpec/C/Libc/Glibc/Headers.lean`, #238) and the
+  tracker's program modules (`TrackerTheorems/*/Program.lean`) are terms
+  that this elaborator builds from an AST document at elaboration time,
+  using the frontend's decoder (`Ast.JsonCodec.decodeString`) and freezer
+  (`LeanCFrontend.Embed.freezeLit`, `ToExpr`). The kernel checks that each
+  term is a well-typed program, not that it is the document's decoding.
+  So the decoder and freezer are trusted, and since the header units are
+  part of `VerifiedCCSpec`, they are in the specification's trusted
+  closure. That each document is the one `lean-cc` records for its source
+  on the listed headers is checked by `scripts/libc/headers.py --check`
+  (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
+  --check` (the `theorems` area).
 
 ## 2. Semantics
 
