@@ -356,6 +356,8 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   cases h <;> simp only [Good, NoWait] at hg ⊢
   case call => exact good_callStep (by assumption)
   case retOut => exact fun _ => (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
+  case retOutMem => exact fun _ => (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
+  case retOutMemMissing => exact fun _ => (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
   case envIdle => exact hg
   case envStep => exact fun _ => envClosed_envOps (by assumption) (hg trivial)
   case asmEnter => exact fun hm => envClosed_asmShare hm (by assumption)
@@ -404,6 +406,8 @@ theorem retOut_envClosed {log : List Event} {s : State} {r : Option AbiVal} {sn 
   cases h
   case call h' => cases h'
   case retOut => exact (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
+  case retOutMem => exact (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
+  case retOutMemMissing => exact (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption))).recordRet
 
 /-! ### Executions -/
 

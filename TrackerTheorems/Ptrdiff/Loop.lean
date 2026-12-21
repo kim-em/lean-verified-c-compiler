@@ -102,6 +102,7 @@ theorem localVar (h : MAct u b a) {x : String} (hx : x = "end" ∨ x = "v" ∨ x
 
 theorem unit (h : MAct u b a) : a.unit = u := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 theorem fn (h : MAct u b a) : a.fn = mainDecl := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
+theorem resDest (h : MAct u b a) : a.resDest = none := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 theorem body (h : MAct u b a) : a.body = mainBody := by rcases h with rfl | ⟨c, rfl⟩ <;> rfl
 
 /-- A pass's block binds `at` afresh. -/

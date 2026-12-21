@@ -346,7 +346,7 @@ theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn : Snap
     Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7)) sn))
         (.wait (recordEv [] (.retOut (some (.mk 32 7)) (Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
-  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hrs hsn,
+  ⟨.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hrs hsn,
     .enum rfl rfl (.int (n := 1) rfl)⟩
 
 /-- An activation of unit 1, of a function returning its enum 1 (`enum s`,
@@ -365,12 +365,13 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ m₄ : Mem} {sn :
       (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
   have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
       (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
-  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl hrs hsn, rfl, fun h => ?_⟩
+  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) rfl hr hcl hrs hsn, rfl, fun h => ?_⟩
   have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ hno => exact hno ⟨_, _, _, hr, hcl⟩
+  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr, hcl⟩
+  | retOutMemShareUB _ hd => cases hd
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
 (`CallStep.external`, `take(get())` with unit 1's table): the event is

@@ -237,12 +237,14 @@ memory with no parameters: whatever the call in reaches binds (a
 conditional guarantee; `admits_no_target`). -/
 theorem fn_admits {L : Linked} {n : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn 0 n = some (d, body)) (hp : body.params = #[]) : CallAdmits L EnvSpec.any (fnMem n) 64 [] [] := by
-  intro u d' body' m₁ m₂ vs ht _ hops hd
+  intro u d' body' m₁ m₂ vs dest ht _ hops hd
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ht
-  rw [hp] at hd ⊢
-  cases hd
-  exact ⟨_, _, _, .nil⟩
+  cases hd with
+  | scalar _ hd =>
+    rw [hp] at hd ⊢
+    cases hd
+    exact ⟨_, _, _, .nil⟩
 
 theorem hMem_block {b : BlockId} {blk : Block} (h : hMem.blocks b = some blk) :
     b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true := by
@@ -264,7 +266,7 @@ theorem h_runs (log : List Event) :
       (.wait [] m', log ++ [hCall, .retOut (some seven) sn]) := by
   have h1 : (openLTS LH EnvSpec.any).step (.wait [] hMem, log) (some hCall)
       (.stmt hBody.body (.endBlock [] .stop) hAct [] hMem, log ++ [hCall]) :=
-    ⟨Step.callIn (bs := []) trivial callIn_knr_ok (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+    ⟨Step.callIn (bs := []) trivial callIn_knr_ok (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LH EnvSpec.any).step (.stmt hBody.body (.endBlock [] .stop) hAct [] hMem, log ++ [hCall]) none
       (.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct [] hMem, log ++ [hCall]) :=
     ⟨Step.retSome, by simp⟩
@@ -279,7 +281,7 @@ theorem h_runs (log : List Event) :
   have h5 : (openLTS LH EnvSpec.any).step (.ret (.int 7) (.endBlock [] .stop) hAct [] hMem, log ++ [hCall])
       (some (.retOut (some seven) (Proof.CStep.snapOf hMem)))
       (.wait [] hMem.recordRet, log ++ [hCall, .retOut (some seven) (Proof.CStep.snapOf hMem)]) := by
-    refine ⟨Step.retOut (by simp) (.val (.int rfl)) ?_ (.done (sharedResolved_of_placed fun b blk hb => ?_))
+    refine ⟨Step.retOut (by simp) rfl (.val (.int rfl)) ?_ (.done (sharedResolved_of_placed fun b blk hb => ?_))
       (Proof.CStep.snapOK_snapOf (fnMem_minv _)), by simp⟩
     · refine .done fun b blk hr hb => ?_
       obtain ⟨rfl, rfl⟩ := hMem_block hb
@@ -363,9 +365,11 @@ theorem stepOut {E log stk m l s'} (hs : CallerStack stk)
       (l = none ∧ s' = .refused) := by
   cases h
   all_goals try (simp [CallerStack] at hs; done)
+  case retOutMem | retOutMemShareUB | retOutMemRefused => exact nomatch ‹Val.int 7 = Val.agg _›
+  case retOutMemGone => exact nomatch ‹hAct.resDest = some _›
   case retOut =>
-    obtain ⟨rfl, rfl⟩ := toAbiRet7.mp (by assumption)
-    exact .inl ⟨_, rfl, _, _, rfl, by assumption, by assumption⟩
+    obtain ⟨rfl, rfl⟩ := toAbiRet7.mp ‹ToAbiRet _ _ _ _ _ _ _ _›
+    exact .inl ⟨_, rfl, _, _, rfl, ‹Mem.ExposeClosure _ _ _›, ‹Mem.RevealShared _ _›⟩
   case retOutUB h =>
     exact absurd ⟨_, _, toAbiRet7.mpr ⟨rfl, rfl⟩⟩ h
   case retOutShareUB h =>
@@ -411,17 +415,21 @@ theorem stepWaitCallIn {E log stk m fa args ops lo top s'} (h : Step LH E log (.
   case envPlaceUB hf hn hr _ _ =>
     cases hr
     exact .inr (.inl ⟨rfl, hf, hn⟩)
-  case callIn _ _ hb ht hd hops _ _ =>
-    obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
-    cases hd; cases hb
-    exact .inr (.inr ⟨rfl, _, hops, rfl⟩)
-  case callInVol hv _ ht _ _ _ _ =>
-    obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
-    cases hv
-  case callInUB hb ht hd _ _ _ =>
-    obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
+  case callIn =>
+    obtain ⟨rfl, rfl, rfl⟩ := target_LH ‹CallInTarget _ _ _ _ _ _›
+    rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hd⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
+    cases hd; cases ‹BindParams _ _ _ _ _ _ _ _›
+    exact .inr (.inr ⟨rfl, _, ‹Mem.EnvOps _ _ _ _›, rfl⟩)
+  case callInVol =>
+    obtain ⟨rfl, rfl, rfl⟩ := target_LH ‹CallInTarget _ _ _ _ _ _›
+    cases ‹hasVolParam _ = true›
+  case callInUB =>
+    obtain ⟨rfl, rfl, rfl⟩ := target_LH ‹CallInTarget _ _ _ _ _ _›
+    rcases ‹InArgs _ _ _ _ _ _ _ _ _› with ⟨-, hd⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
     cases hd
-    exact absurd ⟨_, _, _, .nil⟩ hb
+    exact absurd ⟨_, _, _, .nil⟩ ‹¬ ∃ a' m₃ bs, BindParams _ _ _ _ _ a' m₃ bs›
 
 /-! ### Totality and invariant preservation for `h` -/
 
@@ -554,9 +562,9 @@ theorem run_has_step {stk m s n log} (hs : CallerStack stk) (hw : MInv m) (hi : 
       intro e c k' a' stk' he; subst he; exact hs
     by_cases hr : ∃ m₄, m.RevealShared m₄
     · obtain ⟨m₄, hr⟩ := hr
-      exact ⟨_, _, Step.retOut hns (toAbiRet7.mpr ⟨rfl, rfl⟩) (expose_done hi) hr
+      exact ⟨_, _, Step.retOut hns rfl (toAbiRet7.mpr ⟨rfl, rfl⟩) (expose_done hi) hr
         (Proof.CStep.snapOK_snapOf (Proof.CStep.revealShared_pres hr hw).1)⟩
-    · exact ⟨_, _, Step.retOutRefused hns (toAbiRet7.mpr ⟨rfl, rfl⟩) (expose_done hi) hr⟩
+    · exact ⟨_, _, Step.retOutRefused hns rfl (toAbiRet7.mpr ⟨rfl, rfl⟩) (expose_done hi) hr⟩
 
 theorem run_not_final {stk m s n} {l : List Event} (hr : Run stk m s n) :
     ¬ S.ub (s, l) ∧ ¬ S.envBad (s, l) ∧ s ≠ .halted ∧ s ≠ .trapped ∧ ¬ S.final (s, l) ∧ ¬ S.trap (s, l) := by
@@ -813,7 +821,7 @@ theorem h_callIn_overlap :
         (.stmt hBody.body (.endBlock [] .stop) hAct [] (hMem2 stkBuf)) := by
   refine ⟨.envBad (.inr ⟨_, .nil, .inr ⟨0, hF, hBody, hMem2_target _, by decide, rfl⟩,
       .inr (.inr (.inr stkBuf_meets))⟩), fun s h => ?_,
-    Step.callIn (bs := []) trivial (hMem2_target _) (by decide) .nil .nil rfl .nil stkBuf_below⟩
+    Step.callIn (bs := []) trivial (hMem2_target _) (by decide) .nil (.scalar rfl .nil) rfl .nil stkBuf_below⟩
   cases h
   all_goals try rfl
   case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
@@ -831,15 +839,17 @@ theorem h_symAddr_of {m ops} (ht : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops 
 every address, with every argument list and operations. -/
 theorem h_admits_any (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) :
     CallAdmits LH EnvSpec.any m fa args ops := by
-  intro u d body m₁ m₂ vs ht _ _ hd
+  intro u d body m₁ m₂ vs dest ht _ _ hd
   obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
-  cases hd
+  rcases hd with ⟨-, hl⟩ | ⟨hm⟩
+  all_goals try exact nomatch hm
+  cases hl
   exact ⟨_, _, _, .nil⟩
 
 /-- `CallAdmits` is conditional: it holds where no call in reaches a
 definition (nothing is at 80 in `hMem`), with no binding to check. -/
 theorem admits_no_target : CallAdmits LH EnvSpec.any hMem 80 [] [] := by
-  intro u d body m₁ m₂ vs ht _ hops
+  intro u d body m₁ m₂ vs dest ht _ hops
   cases hops
   obtain ⟨b, blk, f, hb, -, -, ha, -⟩ := ht
   obtain ⟨rfl, rfl⟩ := hMem_block hb
@@ -854,7 +864,7 @@ theorem h_to_ret {m m₁ ops} (log : List Event) (ht : CallInTarget LH m₁ 64 0
       (.ret (.int 7) (.endBlock [] .stop) hAct [] m₁, log ++ [.callIn 64 [] ops 0 0]) := by
   have h1 : S.step (.wait [] m, log) (some (.callIn 64 [] ops 0 0))
       (.stmt hBody.body (.endBlock [] .stop) hAct [] m₁, log ++ [.callIn 64 [] ops 0 0]) :=
-    ⟨Step.callIn (bs := []) trivial ht (by decide) hops .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+    ⟨Step.callIn (bs := []) trivial ht (by decide) hops (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : S.step (.stmt hBody.body (.endBlock [] .stop) hAct [] m₁, log ++ [.callIn 64 [] ops 0 0]) none
       (.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct [] m₁, log ++ [.callIn 64 [] ops 0 0]) :=
     ⟨Step.retSome, by simp⟩
@@ -877,7 +887,7 @@ theorem h_runs_from {m m₁ m₃ ops} (log : List Event) (ht : CallInTarget LH m
   have h5 : S.step (.ret (.int 7) (.endBlock [] .stop) hAct [] m₁, log ++ [.callIn 64 [] ops 0 0])
       (some (.retOut (some seven) (Proof.CStep.snapOf m₃)))
       (.wait [] m₃.recordRet, log ++ [.callIn 64 [] ops 0 0, .retOut (some seven) (Proof.CStep.snapOf m₃)]) :=
-    ⟨Step.retOut (by simp) (.val (.int rfl)) hx (.done (sharedResolved_of_placed hp))
+    ⟨Step.retOut (by simp) rfl (.val (.int rfl)) hx (.done (sharedResolved_of_placed hp))
       (Proof.CStep.snapOK_snapOf ((Proof.CStep.exposeClosure_pres hx) hw).1), by simp⟩
   simpa using Star.trans (h_to_ret log ht hops) (Star.step h5 (.refl _))
 
@@ -915,7 +925,7 @@ this memory.) -/
 theorem h_share_ub_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (hMem2 hugeBlk) [] 64 [] [] 0 0 := by
   intro hT
   have hst : S.step (.ret (.int 7) (.endBlock [] .stop) hAct [] (hMem2 hugeBlk), [hCall]) none (.wrong, [hCall]) :=
-    ⟨Step.retOutShareUB (fun _ _ _ _ _ h => nomatch h) rfl ⟨_, _, toAbiRet7.mpr ⟨rfl, rfl⟩⟩
+    ⟨Step.retOutShareUB (fun _ _ _ _ _ h => nomatch h) rfl rfl ⟨_, _, toAbiRet7.mpr ⟨rfl, rfl⟩⟩
       (fun ⟨_, _, m₃, h₁, hx⟩ => by obtain ⟨rfl, rfl⟩ := toAbiRet7.mp h₁; exact no_expose_huge hx), by simp⟩
   obtain ⟨_, _, _, _, hw, -⟩ := hT.safe [hCall] _ none _ (h_to_ret [] (hMem2_target _) .nil) hst
     ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
@@ -1300,7 +1310,7 @@ open SemTestsEnumAbi in
 premise): it holds of a call in to `cb` in `ucMem`, although the
 argument decodes and no binding exists (`uc_decodes_no_bind`). -/
 theorem admits_uncovered : CallAdmits LUc EnvSpec.any ucMem 64 [.mk 32 7] [] := by
-  intro u d body m₁ m₂ vs ht hcov hops _
+  intro u d body m₁ m₂ vs dest ht hcov hops _
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := ucMem_target ht
   exact absurd hcov (by decide +kernel)
@@ -1342,10 +1352,12 @@ theorem p_decode {m m₂ vs} (h : OfAbiList LP.target (LP.comps 0) (LP.enums 0) 
 "p"`, `n`'s object can be placed at 128, so the call in at 64 with the
 argument 7 binds it. -/
 theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
-  intro u d body m₁ m₂ vs ht _ hops ha
+  intro u d body m₁ m₂ vs dest ht _ hops ha
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := fn_target p_def ht
-  obtain ⟨rfl, rfl⟩ := p_decode ha
+  rcases ha with ⟨-, hl⟩ | ⟨hm⟩
+  all_goals try exact nomatch hm
+  obtain ⟨rfl, rfl⟩ := p_decode hl
   have hc : Mem.Consistent ((fnMem "p").alloc 4 4 (LP.declTy 0 pN.var.type) [] (localKind intTy) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
     · by_cases h0 : b = 0
@@ -1424,7 +1436,7 @@ theorem pU_decode : OfAbiList LP.target (LP.comps 0) (LP.enums 0) pUMem
 `pUMem` (`Step.callInUB`). -/
 theorem pU_callInUB (log : List Event) :
     Step LP EnvSpec.any log (.wait [] pUMem) (some (.callIn 64 [.mk 32 7] [] 0 0)) .wrong :=
-  .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil pU_decode pU_no_bind
+  .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil (.scalar rfl pU_decode) pU_no_bind
     (Mem.not_envMeets_zero _ _)
 
 /-- `void pv(void *n)`. -/
@@ -1468,7 +1480,7 @@ counter), and its parameter cannot be placed (`pv_no_bind`), so the call
 is not admitted. Asked only of decodings that leave the memory alone, it
 would hold. -/
 theorem pv_not_admits : ¬ CallAdmits LPV EnvSpec.any pvMem 64 [.mk 64 0] [] := fun h => pv_no_bind
-  (h 0 pvF pvBody pvMem _ _ ⟨0, _, "pv", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil pv_decode)
+  (h 0 pvF pvBody pvMem _ _ _ ⟨0, _, "pv", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil (.scalar rfl pv_decode))
 
 /-- **Binding is from the memory after the operations** (`CallAdmits`
 decodes in `m₁`): in `pUMem`, the environment's allocation of one byte
@@ -1476,7 +1488,7 @@ at 65 takes block 1 there, so `n`'s object is block 2, which can be
 placed at 68 (one witness; its address stays unrevealed), and the call
 binds; from `pUMem` itself it would not (`pU_no_bind`). -/
 theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 65 1] := by
-  intro u d body m₁ m₂ vs ht _ hops ha
+  intro u d body m₁ m₂ vs dest ht _ hops ha
   cases hops with
   | alloc _ _ hb _ _ hrest =>
     cases hrest
@@ -1488,7 +1500,9 @@ theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 6
     obtain ⟨rfl, rfl⟩ := hk
     rw [p_def] at hdef'
     cases hdef'
-    obtain ⟨rfl, rfl⟩ := p_decode ha
+    rcases ha with ⟨-, hl⟩ | ⟨hm⟩
+    all_goals try exact nomatch hm
+    obtain ⟨rfl, rfl⟩ := p_decode hl
     refine ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨fun b => if b = 0 then 64 else if b = 1 then 65 else 68,
       fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
@@ -1564,7 +1578,7 @@ the call's own read shares it, and then the argument 7 has no binding
 (`rk_no_bind`), so the admission condition fails. Judged before the
 read, it would hold vacuously. -/
 theorem rk_not_admits : ¬ CallAdmits LP EnvSpec.any rkMem 64 [.mk 32 7] [.read 128 64] := fun h => by
-  obtain ⟨a', m₃, bs, hb⟩ := h 0 pF pBody rkMem₂ rkMem₂ [.int 7] rk_target (by decide +kernel) (.read rk_read .nil) rk_decode
+  obtain ⟨a', m₃, bs, hb⟩ := h 0 pF pBody rkMem₂ rkMem₂ [.int 7] _ rk_target (by decide +kernel) (.read rk_read .nil) (.scalar rfl rk_decode)
   exact rk_no_bind ⟨a', m₃, bs, hb⟩
 
 /-- A specification whose precondition admits only calls with the
@@ -1592,7 +1606,7 @@ theorem p_admits_used : CImplementsFrom LP EnvSpec.any (· = pUMem) pSym pUSpec 
   have hfa := pUMem_target (hT _ .nil).1
   subst hfa
   have ht' : CallInTarget LP pUMem 64 0 pF pBody := ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩
-  exact absurd (hadm 0 pF pBody pUMem pUMem [.int 7] ht' (by decide +kernel) .nil pU_decode) pU_no_bind
+  exact absurd (hadm 0 pF pBody pUMem pUMem [.int 7] _ ht' (by decide +kernel) .nil (.scalar rfl pU_decode)) pU_no_bind
 
 /-! ### `_Noreturn int h() { return 7; }` -/
 
@@ -1611,7 +1625,7 @@ theorem hN_runs :
   have h1 : (openLTS LN EnvSpec.any).step (.wait [] hMem, []) (some hCall)
       (.stmt hBody.body (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "h", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LN EnvSpec.any).step (.stmt hBody.body (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall])
       none (.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall]) :=
     ⟨Step.retSome, by simp⟩
@@ -1683,7 +1697,7 @@ theorem g_diverges : ¬ CImplements LGd EnvSpec.any gSym anySpec := by
   have hs : (openLTS LGd EnvSpec.any).step (.wait [] (fnMem "g"), []) (some (.callIn 64 [] [] 0 0))
       (.stmt gBody.body (.endBlock [] .stop) (Act.start 0 gF gBody) [] (fnMem "g"), [.callIn 64 [] [] 0 0]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "g", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h1 : Star (openLTS LGd EnvSpec.any) (.wait [] (fnMem "g"), []) [.callIn 64 [] [] 0 0] (gSt 0, [.callIn 64 [] [] 0 0]) :=
     Star.single hs
   refine hT.total _ h1 gLoop (fun k => ?_) (fun i D _ => ⟨0, fun k _ ⟨hw, _⟩ => ?_⟩)
@@ -2081,8 +2095,8 @@ reveals `o` at 68 (`o5_read68`), where `n` has no placement
 the condition fails for the call. With one outcome with a binding
 sufficing it would hold. -/
 theorem o5_not_admits : ¬ CallAdmits LP EnvSpec.any (oMemOf oBlk cs5 (fun _ => none)) 64 [.mk 32 7] [.read 128 68] :=
-  fun h => o5_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
-    (.read o5_read68 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+  fun h => o5_no_bind (h 0 pF pBody _ _ [.int 7] _ ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
+    (.read o5_read68 .nil) (.scalar rfl (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)))
 
 /-- A recorded comparison putting block 2, the next block, at 65. -/
 def cs6 : List PlaceCon := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩]
@@ -2153,8 +2167,8 @@ the read reveals `p` at 64 (`fuc_read64`), where it cannot bind
 for the call. Asked only of targets callable in every outcome it would
 hold. -/
 theorem fuc_not_admits : ¬ CallAdmits LP EnvSpec.any fucMem 64 [.mk 32 7] [.read 128 64] :=
-  fun h => fuc_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
-    (.read fuc_read64 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+  fun h => fuc_no_bind (h 0 pF pBody _ _ [.int 7] _ ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
+    (.read fuc_read64 .nil) (.scalar rfl (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)))
 
 /-- An invariant of the user's: block 2, whenever it exists, is at 68
 (it holds of a memory with no block 2). -/
@@ -2311,8 +2325,8 @@ with the argument 7 has two candidates: `k`, whose parameter binds
 fails.
 With one target that binds sufficing it would hold. -/
 theorem pk_not_admits : ¬ CallAdmits LPK EnvSpec.any pkMem 64 [.mk 32 7] [] := fun h => pk_p_no_bind
-  (h 0 pF pBody pkMem pkMem [.int 7] ⟨1, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
-    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+  (h 0 pF pBody pkMem pkMem [.int 7] _ ⟨1, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
+    (.scalar rfl (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)))
 
 /-- `void q2(int a, int b)`. -/
 def qA : Param := ⟨{ name := "a", type := intTy, align := 4, loc := default }, intTy, false, none⟩
@@ -2359,9 +2373,9 @@ parameter can be placed, its second cannot (`q2_no_bind`), so a call in
 at 64 with the arguments 7 and 8 is not admitted. With the first
 parameter alone it would be. -/
 theorem q2_not_admits : ¬ CallAdmits LQ2 EnvSpec.any q2Mem 64 [.mk 32 7, .mk 32 8] [] := fun h => q2_no_bind
-  (h 0 q2F q2Body q2Mem q2Mem [.int 7, .int 8] ⟨0, _, "q2", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
-    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl)
-      (.cons (OfAbi.int (k := .int) (n := 4) (v := 8) (by decide) rfl rfl) .nil)))
+  (h 0 q2F q2Body q2Mem q2Mem [.int 7, .int 8] _ ⟨0, _, "q2", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
+    (.scalar rfl (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl)
+      (.cons (OfAbi.int (k := .int) (n := 4) (v := 8) (by decide) rfl rfl) .nil))))
 
 /-- Two units that both define an external `h`: no `Linked.WF`, which
 `CImplementsFrom` does not assume. -/
@@ -2423,7 +2437,7 @@ theorem q_stuck_rejected : ¬ CallInTotal LQ EnvSpec.any anySpec [] (fnMem "q") 
   have h1 : (openLTS LQ EnvSpec.any).step (.wait [] (fnMem "q"), []) (some hCall)
       (.stmt qBody.body (.endBlock [] .stop) (Act.start 0 qF qBody) [] (fnMem "q"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "q", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   refine hT.noStuck [] _ (Star.step h1 (.refl _)) (by simp [InCall, invDepth])
     ⟨by simp [openLTS], by simp [openLTS], id, by simp [openLTS], by simp [openLTS], fun l s' hs => ?_⟩
   exact q_no_step hs.1
@@ -2462,7 +2476,7 @@ theorem t_runs :
   have h1 : (openLTS LT EnvSpec.any).step (.wait [] (fnMem "t"), []) (some hCall)
       (.stmt tBody.body (.endBlock [] .stop) (Act.start 0 tF tBody) [] (fnMem "t"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "t", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LT EnvSpec.any).step
       (.stmt tBody.body (.endBlock [] .stop) (Act.start 0 tF tBody) [] (fnMem "t"), [hCall])
       none (.expr (.src tTrap) .discard (.endBlock [] .stop) (Act.start 0 tF tBody) [] (fnMem "t"), [hCall]) :=
@@ -2496,7 +2510,7 @@ theorem x_to_block :
   have h1 : (openLTS LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
       (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LX EnvSpec.any).step
       (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
       (xWait, [hCall, .asm xInfo []]) := by
@@ -2637,7 +2651,7 @@ theorem y_runs :
   have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
+      (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LY Eno).step
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
       (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,

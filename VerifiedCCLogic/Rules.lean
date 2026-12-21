@@ -376,16 +376,21 @@ theorem Exec.both {R : State → Prop} {s : State} (h₁ : Exec L E log Q s) (h�
     | step _ _ hn₂ => exact .step hp hl fun s' hs => ih s' hs (hn₂ s' hs)
 
 /-- A return to the environment ends what `Exec` can say: its only
-silent steps are undefined, or the placement refusal. -/
+silent steps are undefined, the placement refusal, or (a result object that
+is gone, `Step.retOutMemGone`) the environment's violation. -/
 theorem exec_ret_top {v : Val} {k a m} (h : Exec L E log Q (.ret v k a [] m)) (hw : ¬ Q .wrong)
-    (hf : ¬ Q .refused) : Q (.ret v k a [] m) := by
+    (hwe : ¬ Q .envWrong) (hf : ¬ Q .refused) : Q (.ret v k a [] m) := by
   cases h with
   | done hq => exact hq
   | step hp _ hn =>
     obtain ⟨s', hs⟩ := hp
-    have : s' = .wrong ∨ s' = .refused := by cases hs <;> first | exact .inl rfl | exact .inr rfl | simp_all
-    rcases this with rfl | rfl
+    have : s' = .wrong ∨ s' = .envWrong ∨ s' = .refused := by
+      cases hs <;> first | exact .inl rfl | exact .inr (.inl rfl) | exact .inr (.inr rfl) | simp_all
+    rcases this with rfl | rfl | rfl
     · exact absurd rfl ((hn _ hs).not_wrong hw)
+    · cases hn _ hs with
+      | done hq => exact absurd hq hwe
+      | step hp' _ _ => obtain ⟨_, h⟩ := hp'; cases h
     · exact absurd rfl ((hn _ hs).not_refused hf)
 
 /-- **Two postconditions of returns to the environment agree**: if every
@@ -398,10 +403,12 @@ theorem exec_ret_agree {R : State → Prop} {s : State} (h₁ : Exec L E log Q s
   rcases hc with ⟨hq, hr⟩ | ⟨hr, hq⟩
   · obtain ⟨v, k, a, m, he⟩ := hQ _ hq
     rw [he] at hq hr
-    exact ⟨_, hq, exec_ret_top hr hwR fun h => by obtain ⟨_, _, _, _, h⟩ := hR _ h; cases h⟩
+    exact ⟨_, hq, exec_ret_top hr hwR (fun h => by obtain ⟨_, _, _, _, he⟩ := hR _ h; cases he)
+      fun h => by obtain ⟨_, _, _, _, he⟩ := hR _ h; cases he⟩
   · obtain ⟨v, k, a, m, he⟩ := hR _ hr
     rw [he] at hq hr
-    exact ⟨_, exec_ret_top hq hwQ (fun h => by obtain ⟨_, _, _, _, h⟩ := hQ _ h; cases h), hr⟩
+    exact ⟨_, exec_ret_top hq hwQ (fun h => by obtain ⟨_, _, _, _, he⟩ := hQ _ h; cases he)
+      (fun h => by obtain ⟨_, _, _, _, he⟩ := hQ _ h; cases he), hr⟩
 
 /-! ### The rules with computed values
 

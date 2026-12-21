@@ -187,6 +187,13 @@ theorem funBlocks_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : Of
   | nil => exact hp
   | cons h _ ih => exact ih (funBlocks_ofAbi h hp)
 
+
+/-- A call in's arguments (`InArgs`) keep `FunBlocks`. -/
+theorem funBlocks_inArgs {m m' : Mem} {u d body args vs dest} (h : InArgs L m u d body args m' vs dest)
+    (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | scalar _ h => exact funBlocks_ofAbiList h hp
+  | mem _ ha _ _ _ _ _ _ h => exact funBlocks_ofAbiList h (funBlocks_ofAbi ha hp)
 theorem funBlocks_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
   | void => exact hp

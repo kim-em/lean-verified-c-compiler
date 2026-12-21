@@ -116,8 +116,8 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   value of it (`Red.floatConst`). -/
   | floatConst {n ty cat loc fk f v} : ty.ty = .float fk → fltFmt L.target fk = some f → fltConst f n = some v →
       GE L a (.mk (.floatConst n) ty cat loc)
-  | sizeofType {t v ty cat loc} : GE L a (.mk (.sizeofType t v) ty cat loc)
-  | alignofType {t v ty cat loc} : GE L a (.mk (.alignofType t v) ty cat loc)
+  | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
+  | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
       (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
 
@@ -251,6 +251,9 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/
   inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
+  /-- It has no result object (`Act.resDest`): no function of the units
+  returns a structure (`InArgs.scalar_of_notComp`). -/
+  resDest : a.resDest = none
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
@@ -299,7 +302,7 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodCAt fl L P a B c ∧ GoodKAt fl P a B k
   | .ret _ k a stk m => MemOKAt fl L m k.scopes stk ∧ noAbiTy L.target a.fn.type.ret.ty = false ∧
-      ∀ c, a.fn.type.ret.ty ≠ .composite c
+      (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none
   | .wait stk m => MemOKAt fl L m [] stk
   | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => SInvAt fl L s

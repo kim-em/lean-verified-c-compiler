@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Goto
+import VerifiedCC.Proof.CStep.RetMem
 
 /-!
 # Every step keeps the progress invariant
@@ -194,7 +195,7 @@ theorem enter_fun (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
-    af.inj (fun _ _ _ h => by cases h) fun _ _ h => by cases h⟩, P, pnames body,
+    af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), af.resDest⟩, P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
@@ -338,7 +339,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     exact ⟨hm, hact, P, B, hP, hg, .inl hk⟩
-  | nullStop => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1⟩
+  | nullStop => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1, hs.2.1.resDest⟩
   | exprS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -351,7 +352,8 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     have af := allocLocals_facts hal hm.1
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
     refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound),
-      by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1)⟩, P, xs.toList ++ B,
+      by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
+      af.resDest.trans hact.resDest⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
@@ -612,7 +614,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | switchEnterUB | switchUB => trivial
-  | retNone => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1⟩
+  | retNone => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1, hs.2.1.resDest⟩
   | retSome =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -703,7 +705,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, hw, .inl hk⟩
   | condUB => trivial
-  | retV => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1⟩
+  | retV => exact ⟨hs.1, act_retNoAbi hU hs.2.1, act_retNotComp hU hs.2.1, hs.2.1.resDest⟩
   | retMissingUB => trivial
   | initV _ _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
@@ -751,7 +753,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk hsk, P, B, hP, rest⟩
   | retIndetUB => trivial
-  | retOut _ hto hcl hrs =>
+  | retOut _ _ hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
     obtain ⟨hm₃, -⟩ := hm₂.pres ((exposeClosure_pres hcl).trans (revealShared_pres hrs))
@@ -759,6 +761,17 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | retOutRefused => trivial
   | retOutUB => trivial
   | retOutShareUB => trivial
+  | retOutMem _ _ _ _ _ _ hst hf hto hcl =>
+    obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hf)).trans (toAbi_pres hto))
+    obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
+    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    exact (hm₃.recordEv _).recordRet
+  | retOutMemMissing _ _ hcl =>
+    obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hs.1)
+    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    exact (hm₃.recordEv _).recordRet
+  | retOutMemShareUB | retOutMemMissingShareUB => trivial
+  | retOutMemGone => trivial
   | trap => trivial
   -- The environment.
   | extRet _ hops hof hp =>
@@ -773,8 +786,9 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
-  | callIn _ ht _ hops hof _ hbind =>
+  | callIn _ ht _ hops hin _ hbind =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
+    obtain ⟨hof, rfl⟩ := hin.scalar_of_notComp (def_retNotComp hU hdef)
     obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
     exact enter_fun hU hdef (hm'.recordEv _) hbind
   | callInUB => trivial

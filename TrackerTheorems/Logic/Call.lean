@@ -233,8 +233,9 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
   | retIndetUB h => exact absurd hpass h
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
-  | retOutShareUB hne => exact absurd rfl (hne _ _ _ _ _)
-  | retOutRefused hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutShareUB hne | retOutRefused hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
+    | retOutMemMissingShareUB hne | retOutMemGone hne | retOutMemRefused hne | retOutMemMissingRefused hne =>
+    exact absurd rfl (hne _ _ _ _ _)
   | retNoreturnUB h => exact absurd h hnr
 
 theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}

@@ -74,12 +74,12 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
           obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
           by_cases hrs : ∃ m₄, m₃.RevealShared m₄
           · obtain ⟨m₄, hrs⟩ := hrs
-            exact ⟨_, _, .retOut hne hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+            exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
               ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
-          · exact ⟨_, _, .retOutRefused hne hto hcl hrs⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
-      · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
-          simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
+          · exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hrs⟩
+        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
+      · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
+          simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs

@@ -1,0 +1,101 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+
+/-!
+# Results returned in memory, excluded for the units
+
+In a covered x86-64 call in, the C semantics returns a structure result
+that `retInMem` puts in memory to the environment through the object the call in provides (`retInMem`,
+`InArgs.mem`, `Act.resDest`, `Step.retOutMem`; psABI §3.2.3). No
+function of the slice returns a structure or union, so for its
+definitions the call in has the scalar arguments and no result object:
+the one-line exclusions the proofs use.
+-/
+
+namespace VerifiedCC.C
+
+open LeanCFrontend LeanCFrontend.Ast
+
+/-- A type that is no structure or union is not returned in memory. -/
+theorem retInMem_of_notComp {T : Target} {cs : Array Composite} {t : CType} (h : ∀ c, t ≠ .composite c) :
+    retInMem T cs t = false := by
+  cases t <;> simp only [retInMem]
+  exact absurd rfl (h _)
+
+/-- The start of a call in without a result object is `Act.start`. -/
+@[simp] theorem Act.startIn_none {u : Nat} {d : FunctionDecl} {body : FunctionBody} :
+    Act.startIn u d body none = Act.start u d body := rfl
+
+/-- The activation `Act.start` begins has no result object. -/
+@[simp] theorem Act.start_resDest {u : Nat} {d : FunctionDecl} {body : FunctionBody} :
+    (Act.start u d body).resDest = none := rfl
+
+/-- The arguments of a call in to a definition whose result is not
+returned in memory are its parameters', with no result object. -/
+theorem InArgs.scalar_of_retInMem {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {args : List AbiVal} {m₂ : Mem} {vs : List Val} {dest : Option Ptr}
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false) (h : InArgs L m u d body args m₂ vs dest) :
+    OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧
+      dest = none := by
+  cases h with
+  | scalar _ h => exact ⟨h, rfl⟩
+  | mem hm => rw [hr] at hm; cases hm
+
+/-- **The arguments of a call in to a definition whose result is no
+structure or union** are its parameters', with no result object. -/
+theorem InArgs.scalar_of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {args : List AbiVal} {m₂ : Mem} {vs : List Val} {dest : Option Ptr}
+    (hc : ∀ c, d.type.ret.ty ≠ .composite c) (h : InArgs L m u d body args m₂ vs dest) :
+    OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧
+      dest = none :=
+  h.scalar_of_retInMem (retInMem_of_notComp hc)
+
+/-- Whether or not the result is returned in memory, the parameters'
+types have an `OfAbiList` derivation ending in `m₂` and `vs`, from some
+argument list and memory that this lemma does not relate to `args` and
+`m`. -/
+theorem InArgs.params {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {args : List AbiVal} {m₂ : Mem} {vs : List Val} {dest : Option Ptr} (h : InArgs L m u d body args m₂ vs dest) :
+    ∃ m' args', OfAbiList L.target (L.comps u) (L.enums u) m' (body.params.toList.map (·.incoming.ty.nonAtomic))
+      args' m₂ vs := by
+  cases h with
+  | scalar _ h => exact ⟨_, _, h⟩
+  | mem _ _ _ _ _ _ _ _ h => exact ⟨_, _, h⟩
+
+/-- A call in with no arguments has no result object: its address
+would be the first. -/
+theorem InArgs.nil {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {m₂ : Mem} {vs : List Val} {dest : Option Ptr} (h : InArgs L m u d body [] m₂ vs dest) :
+    OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) [] m₂ vs ∧
+      dest = none := by
+  cases h with
+  | scalar _ h => exact ⟨h, rfl⟩
+
+/-- And conversely. -/
+theorem InArgs.of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {args : List AbiVal} {m₂ : Mem} {vs : List Val}
+    (hc : ∀ c, d.type.ret.ty ≠ .composite c)
+    (h : OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
+    InArgs L m u d body args m₂ vs none :=
+  .scalar (retInMem_of_notComp hc) h
+
+/-- The argument shapes of a call in to a definition whose result is not
+returned in memory are its parameters'. -/
+theorem inShapes_of_retInMem {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false) :
+    inShapes L u d body =
+      body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) := by
+  simp [inShapes, hr]
+
+/-- The argument shapes of a call in to such a definition are its
+parameters'. -/
+theorem inShapes_of_notComp {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    (hc : ∀ c, d.type.ret.ty ≠ .composite c) :
+    inShapes L u d body =
+      body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) := by
+  simp [inShapes, retInMem_of_notComp hc]
+
+end VerifiedCC.C

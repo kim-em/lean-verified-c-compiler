@@ -697,7 +697,7 @@ theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {�
           · exact hd x hx
           · obtain ⟨lb, blk, pre, hb, hbody, -⟩ := hsuf
             obtain ⟨-, hF, -, -⟩ := lineariseFunc_spec hck
-            have := hF.slots lb blk (lookup_mem hb) (.alloc ss) (by rw [hbody]; simp [allocs, hm]) x hx
+            have := hF.alloc_static (lookup_mem hb) (ss := ss) (by rw [hbody]; simp [allocs, hm]) hx
             exact slotDecl_of_mem this
       have hnoE : ¬ ∃ a' m' k', Lc.Enter a m fs K a' m' k' := by
         rintro ⟨a', m', k', hE⟩
