@@ -243,6 +243,37 @@ C source, one trusts:
 - every external-function contract: foreign code keeps the boundary's
   conventions (the open semantics' assumptions).
 
+**Known frontend defects.** The frontend's elaboration is trusted
+(above), and these are its known miscompiles of defined programs at the
+pinned lean-c-frontend (docs/TOOLCHAIN.md): units whose elaborated
+program behaves differently from the source. The theorems still hold of
+the elaborated program; what fails is applying them to the source text.
+Each is refused by the driver (`Driver/FrontendDefect.lean`, ledger 173
+F) with a scan of the preprocessed unit's tokens, system headers
+included, more broadly than the defect, until the fix that lifts it is
+pinned. The scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
+*Frozen units*), whose intake runs no check that needs tokens
+(`Driver/FrozenIntake.lean`), is not covered: that its program is the
+source's is the inputs' account.
+
+| Issue | Defect | Refusal that guards it | Fix that lifts the refusal |
+|---|---|---|---|
+| #899 (lean-c-frontend#462) | GNU `__alignof__` of an indirection through a pointer cast of a cast pointer offset gives the cast type's alignment, not GCC's (`__alignof__(*(char *)(long *)((char *)p + 8))` with `long *p` is 1, GCC 8; also with `- 8`, `&((char *)p)[8]`, a subscript and a `short *` outer cast) | `driver.alignof-expr`: a GNU `__alignof__` or `__alignof` of an expression whose operand has a cast, a compound literal or another parenthesised type name, a parenthesised group followed by a token that can begin an operand (a cast to a name the scan does not take as a type), a `?`, an assignment operator or a call. Plain names, members, subscripts and `*&a` are admitted. Earlier hooks catch the forms of `driver.alignof-comma` and #980's codes first | lean-c-frontend#462, not yet pinned |
+
+The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
+v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's
+first form (`__alignof__` of an object declared with another alignment,
+`__alignof__(a)` and `__alignof__(*&a)`, #844's v10) by
+lean-c-frontend#356 at the pin of #978, `a467f1b8`
+(tests/intake/accept/alignof-expr-aligned.c); they need no
+refusal: their reproducers give GCC's values, or are refused by the
+slice (#829's volatile compound literals now reach it, `slice.type`).
+This was checked against GCC 11 on 21 Dec, and again at the pin of #978.
+The other differences these issues record are not miscompiles: #829's
+override of a non-volatile literal's member keeps a value C17 allows
+(DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
+GCC 14.
+
 **Future work, not trusted yet because not done yet.** Inline assembly
 and the slices after the first are not accepted, so they have no contracts yet; the data flow of
 the driver's IO and the native edges (#110) are trusted rather than
@@ -936,21 +967,23 @@ and `Typed`, are the language the compiler accepts, defined as the `true`
 instances: the pin lives in the two definitions `Slice.check := checkAt
 true` and `Typed.check := checkAt true`, which are what to read to know
 whether floats are in the accepted language. They are: `float` and
-`double` objects, parameters and results, unqualified in the elaborated
-AST (a `const double` object or named parameter is `slice.type`), with their
+`double` objects, parameters and results, with the slice's qualifiers
+in the elaborated AST (`const` or `restrict`, never `volatile`, since
+#870; a `volatile double` object is `slice.type`), with their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`), a variadic call's trailing `double` arguments
 among them since #868 (`Slice.checkVaArgTy`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), qualified floating types (a `const double`
-object, element or pointee), the run-time floating
+`sizeof`, stays in), `volatile` floating types (#1004; since #870
+`const` and `restrict` ones are in, with the slice's qualifiers,
+`Slice.sliceQuals`), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
 and `sqrt` from `<math.h>` are ordinary external calls), and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
 any pragma in a function body (`slice.pragma`). Inside it: since #869,
-arrays of unqualified `float` and `double`, to any depth, and pointers
+arrays of `float` and `double`, to any depth, and pointers
 to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
 `QualType.object?`, `QualType.elem?`), with their element accesses, and
 a structure's or a union's floating array member, defined, initialised
@@ -2898,8 +2931,17 @@ written, `Driver.VisAttr`, below). What is trusted:
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
   reads typed initialisers, so a reference only there (`_Bool b = s;`)
   to a hidden `s` that no unit defines is admitted by `Linked.WF` and
-  has no resolution; the driver refuses
-  every such initialiser (`Driver.BoolInit`). Resolving units whose
+  has no resolution. Sketch; the docstrings are normative
+  (`Driver.BoolInit.boolInitPtrs`, `Driver.BoolInit.compInitBad`): the
+  driver's source path refuses some such initialisers in the unit it
+  checks, with two gates: `Driver.BoolInit` (a `_Bool`'s `s`, and the
+  integer objects' and members' initialisers it scans) and the slice
+  check, which refuses some forms `Driver.BoolInit` passes
+  (`slice.builtin` for an overflow predicate in a pointer member). Not
+  all: a pointer condition stays in the typed initialiser
+  (lean-c-frontend#367), so a pointer object's or pointer member's
+  `(a + 1) ? &b : 0` keeps `a` there only and passes both gates
+  (tests/run.sh's `ri-922-cond`; issue #922). Resolving units whose
   only attributes are visibilities, on their primary entries (`globals`,
   `functions`; the shared-name entries' are not erased), with no
   inline-only definition, merged zero runs, not `Linked.plain`, in an

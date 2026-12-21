@@ -305,12 +305,17 @@ structure Mem where
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
   `off` of block `b` holds an argument that the call from unit `u` passed
   with the promoted type `t`, and it is the next argument when the
-  `va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` at offset `o`
-  of block `bo` (the call's overflow area), recorded as `(u, t, gp, bo, o)`. The semantics keeps this record so that
-  `va_arg` can check that it reads the next argument, in the call's order,
-  and its type against the argument's (C11 7.16.1.1p2). The bytes of the
+  `va_list`'s `gp_offset` is `gp`, its `fp_offset` `fp` and its
+  `overflow_arg_area` at offset `o` of block `bo` (the call's overflow
+  area), recorded as `(u, t, gp, fp, bo, o)`. The semantics keeps this record so that
+  `va_arg` can check that it reads the next argument of its class, in the call's order,
+  and its type against the argument's (C11 7.16.1.1p2). Every `va_arg`
+  rule reading a slot with a record, from the registers or the overflow
+  area, compares its own bank's
+  register offset and the overflow cursor, which the two classes share,
+  and ignores the other bank's register offset. The bytes of the
   argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × BlockId × Nat)
+  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
   and no `va_end` has ended since: the one at offset `off` of block `b`.
   C makes that state abstract: after `ap` is passed to a function that

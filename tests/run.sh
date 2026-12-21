@@ -3356,9 +3356,9 @@ for f in "$root"/tests/intake/accept/*.c; do
   # Two representative units whose code the optional rules (`Rules.opt`)
   # change, also at -O1, the level that selects them (others, memcpy.c
   # among them, have eligible accesses too; the -O1 harness over every
-  # fixture is PR 1b's), and float-arrays.c, whose floating element
-  # accesses (#869) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays)
+  # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
+  # floating element accesses (#869, #870) the same rules see.
+  case $n in const-left|ptr-scaled|float-arrays|float-quals)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -4330,14 +4330,20 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
-# above. Another names its control in its comment.
+# above, or, while driver.alignof-expr (#899, lean-c-frontend#462) refuses
+# that neighbour too, driver-reject/NAME-neighbour.c, which includes it
+# the same way and is refused for driver.alignof-expr at a line of the
+# included file. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
+    # A neighbour's refusal is located in the file it includes.
+    loc=$f; inc=$(sed -n 's/^#include "\([a-z0-9-]*\.c\)"$/\1/p' "$f")
+    [ -n "$inc" ] && loc=${f%/*}/$inc
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
-    elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+    elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$loc:" | has -F -- "outside the verified subset"; then
       pass "intake: the driver refuses $n ($id)"
     else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
     continue
@@ -4353,11 +4359,15 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
     pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
   else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
-  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"
-  if [ -f "$nb" ] && has -xF "#include \"../driver-reject/$b\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"; nd=accept
+  if ! [ -f "$nb" ]; then
+    nb="$root/tests/intake/driver-reject/${b%.c}-neighbour.c"; ninc=$b; nd=driver-reject
+    if ! has -F 'expect: driver.alignof-expr' < "$nb" 2>/dev/null; then nb=; fi
+  fi
+  if [ -n "$nb" ] && [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
      && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
-    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
-  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
+    pass "intake: $n has its neighbour, $nd/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c (or driver-reject/ one refused as driver.alignof-expr) including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
@@ -4405,6 +4415,13 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
+# refused at the va_copy itself, line 11, not only at the va_end that
+# pairs it. From the loop's run.
+f="$root/tests/intake/reject/va-copy-env.c"; e="$out/reject-va-copy-env.c.err"
+if [ -f "$e" ] && grep -F -- "$f:11:" "$e" | has -F -- "the varargs builtins are outside the slice [slice.expr]"; then
+  pass "intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)"
+else fail "intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' "$e" 2>/dev/null | head -3)"; fi
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
 # which the frontend records as _Noreturn, the same way.
@@ -5173,10 +5190,29 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # the frontend folds pointer arithmetic, its overflow and references to
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
+# The ri-agg cases are milestone 12's RC-1b (issue #807): a structure or
+# union's integer members are scanned the same way, through designators
+# and nested braces (ri-agg-tls a thread-local union's, before its
+# thread-storage refusal; ri-agg-lit the earlier of a compound literal's
+# object and a later member's token).
+# ri-922 is issue #922's form: C.usedSyms takes no symbol from a typed
+# static initialiser, so a name the typed initialiser keeps and the flat
+# form drops (a _Bool's folded byte) would get no startup block and
+# InitExprsOK would hold vacuously; the scan refuses the name.
+# ri-agg-922 is the same name in an overridden member of an object
+# holding only integers (dropped from the typed initialiser too, c17-848-1),
+# refused as every element of such an object is scanned (but a string
+# literal, strElem, where no typed scalar is placed). DriverTests'
+# bool_init_typed_only_refs checks example shapes: a pointer member's
+# plain address and an overridden member keep no such name, but a
+# pointer condition does (lean-c-frontend#367 keeps it in the typed
+# form), which RC-1b admits in a pointer member as main admits it in a
+# pointer object: ri-922-cond (below) records both as admitted, #922's
+# case; ri-922-slice (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
-# _Bool one): they pass under both; the fallback's own case is
+# _Bool one): both scans refuse them; the fallback's own case is
 # ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
 # ri-block-td's. Since lean-c-frontend#357 the frontend refuses null and
 # out-of-bounds arithmetic itself, an overflowing index is its
@@ -5199,12 +5235,86 @@ for t in 'ri-null|enum { I = 0 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };|3:26' \
          'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }|2:70' \
          'ri-pragma|enum { I = 0 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-agg-null|struct { int x; } s = { (int)((char *)0 + 0) };|1:38' \
+         'ri-agg-and|extern int missing;\nstruct { int x; } s[2] = { [1] = { .x = 0 && &missing } };|2:47' \
+         'ri-agg-obj|int x;\nstruct S { unsigned long n; } s = { (unsigned long)&x };|2:53' \
+         'ri-agg-tls|int x;\n_Thread_local union U { unsigned long n; } u = { .n = (unsigned long)&x };|2:71' \
+         'ri-agg-lit|struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };|2:37' \
+         'ri-922|extern int a[2];\n_Bool f = a + 100;|2:11' \
+         'ri-agg-922|extern int a[2];\nstruct { int x, y; } s = { .x = a + 100 != 0, .x = 1 };|2:33' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
   if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
-  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
+  # The path and position as a literal prefix (a checkout path may hold
+  # regex characters: Codex round 12 on PR #848), through ENVIRON, not awk
+  # -v, which would read escapes in the path (round 13), then the reason.
+  else P="lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer" awk \
+      'index($0, ENVIRON["P"]) == 1 && / \[driver\.bool-init\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
     && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+# Issue #922's form behind the slice, not BoolInit: a pointer member's
+# overflow predicate keeps `x` only in the typed initialiser (the flat
+# form is a null pointer), and the full intake refuses it (slice.builtin;
+# Codex round 10 on PR #848).
+printf 'extern int x;\nstruct { int *p; } s = { __builtin_add_overflow_p(0, 0, x) };\nint main(void) { return 0; }\n' > "$out/ri-922-slice.c"
+if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake: ri-922-slice.c must be refused (slice.builtin)"
+else P="$out/ri-922-slice.c:2:50: error: the overflow predicates" awk \
+    'index($0, ENVIRON["P"]) == 1 && / \[slice\.builtin\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
+  && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
+# Issue #922's open case, admitted today: a pointer condition stays in
+# the typed initialiser (lean-c-frontend#367) and names `a`, which the
+# flat form drops, so with `a` only declared it gets no startup block
+# and InitExprsOK does not reach the misaligned conversion (C17
+# 6.3.2.3p7). Both forms pass the full intake, in a structure's pointer
+# member and in a pointer object, as on main (Codex round 17 on PR #848,
+# ruled pre-existing: #922's fix). This records the behaviour; when
+# #922 lands it changes.
+for t in 'ri-922-cond|extern int a[2];\nint b;\nstruct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };' \
+         'ri-922-cond-obj|extern int a[2];\nint b;\nint *p = (int *)((char *)a + 1) ? &b : 0;'; do
+  n=${t%%|*}; body=${t#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's open case)"
+  else fail "intake: $n.c: expected admission (issue #922's open case), got: $(head -3 "$out/s1.err")"; fi
+done
+# The overflow gate runs before BoolInit's: a member's overflow the
+# frontend reports (const.overflow) is refused as driver.overflow, not
+# driver.bool-init (Codex round 17 on PR #848; the unreported companion,
+# `(int)(void *)((2147483647 + 1) ? 0 : 0)`, is BoolInit's, in
+# DriverTests' bool_init_comp).
+printf 'struct { int x; } s = { (int)(void *)(2147483647 + 1) };\nint main(void) { return 0; }\n' > "$out/ri-agg-ovf.c"
+if "$cc" -fsyntax-only "$out/ri-agg-ovf.c" 2>"$out/s1.err"; then fail "intake: ri-agg-ovf.c must be refused (driver.overflow)"
+else grep -q '\[driver\.overflow\]$' "$out/s1.err" && ! grep -q 'driver\.bool-init' "$out/s1.err" \
+  && pass "intake: ri-agg-ovf.c refused as driver.overflow, before BoolInit" || fail "intake: ri-agg-ovf.c: $(head -3 "$out/s1.err")"; fi
+# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's
+# module doc): a member initialiser failing both is refused as
+# driver.folded-rem, at its `%` (Codex round 12 on PR #848).
+printf 'struct { int i; } s = { sizeof((_Bool)1) + 7 %% 3 };\nint main(void) { return 0; }\n' > "$out/ri-agg-rem.c"
+if "$cc" -fsyntax-only "$out/ri-agg-rem.c" 2>"$out/s1.err"; then fail "intake: ri-agg-rem.c must be refused (driver.folded-rem)"
+else P="lean-cc: $out/ri-agg-rem.c:1:46: a '%' (or '%=') that the program does not evaluate at run time" awk \
+    'index($0, ENVIRON["P"]) == 1 && / \[driver\.folded-rem\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
+  && ! grep -q 'driver\.bool-init' "$out/s1.err" \
+  && pass "intake: ri-agg-rem.c refused at 1:46 as driver.folded-rem, before BoolInit" || fail "intake: ri-agg-rem.c: $(head -3 "$out/s1.err")"; fi
+# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,
+# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its
+# token with its code: #899's GNU __alignof__ of an expression with a
+# cast (lean-c-frontend#462), also with the cast in a macro (the scan
+# reads the preprocessed unit). The near miss, __alignof__ of a type
+# keyword, a file-scope typedef name and expressions with no conversion,
+# compiles with -c.
+for t in 'fd-alignof|long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }|2:22|alignof-expr' \
+         'fd-alignof-macro|long *p;\n#define P ((char *)(long *)((char *)p + 8))\nint f(void) { return __alignof__(*P); }|3:22|alignof-expr'; do
+  n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
+  else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
+    && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+for t in 'fd-ok-alignof|typedef long T;\nlong arr[4], *p = arr;\nint f(void) { long a = 0; return (int)a + __alignof__(long) + __alignof__(T) + __alignof__(*p) + __alignof__(p[1]) + __alignof__(arr) - 1; }'; do
+  n=${t%%|*}; body=${t#*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
+    || fail "intake: $n.c must compile: $(head -3 "$out/s1.err")"
 done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
@@ -6436,23 +6546,21 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
-# Each row with proofs, its program said to be in another module (one of
-# the library's shared modules, a different one for each row, so the
-# rows stay distinct): each proof is refused, as about another module's
-# program.
-taken = {r.get(k) for r in rows for k in ("ast", "file")}
-others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
-          if f"TrackerTheorems/{m}.lean" not in taken]
+# Each row with proofs, its program said to be in another module: the
+# next proved row's program module (the rows' modules rotated, so each
+# row names a different one, however many rows there are), or, for a
+# single proved row, a shared module of the library. Each proof is
+# refused, as about another module's program.
+proved = [r for r in rows if r.get("proofs")]
+if len(proved) >= 2:
+    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
+else:
+    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
 out, expect = [], []
-for r in rows:
-    if not r.get("proofs"):
-        continue
-    if not others:
-        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
-    m = others.pop(0)
-    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
+for r, w in zip(proved, wrong):
+    r = dict(r, ast=w)
     out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
+    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
                       f"{ns}.program is not declared in {mod}\n")
