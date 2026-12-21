@@ -51,8 +51,9 @@ This design does three things:
 * it restates the totality conclusion as the resolution of every
   interface name, data included: which input provides it (a regular
   provider, or the merged allocation of the commons), what the
-  source requires of it, at what address, and that the symbol's value
-  there is what every modelled reference uses. Opaque foreign code's
+  source requires of it, at what address, and that the symbol has that
+  value with one label (whether each reference's encoding fits is the
+  encoder's and the image check's, section 3). Opaque foreign code's
   references are a premise; dynamic binding is refused for the names
   our units contribute a common to, a foreign regular winner included,
   and follows the existing rules for other names (section 9).
@@ -66,8 +67,8 @@ Under `-fcommon` (#1055; the default stays `-fno-common`, GCC's since
 GCC 10), and for the `common` attribute, the source rule applies at the
 end of each translation unit, after C17 6.9.2.
 
-* **Eligible tentative definitions.** An external tentative definition
-  with no initialiser in its unit (6.9.2p2 makes it a definition with a
+* **Eligible tentative definitions.** A tentative definition with
+  external linkage and no initialiser in its unit (6.9.2p2 makes it a definition with a
   zero initialiser) whose frontend entry is common is emitted as
   `.comm name, size, align`.
   * "Common" means the frontend's resolved decision, `GlobalVar.common`,
@@ -85,8 +86,9 @@ end of each translation unit, after C17 6.9.2.
     tests the frontend's decision (#1077). The
     admitted slice already excludes weak, TLS and named-section
     definitions.
-  * The symbol is `STB_GLOBAL` and, in GNU `as`'s default encoding,
-    `STT_OBJECT` (`--elf-stt-common=yes` gives `STT_COMMON`), with `st_shndx =
+  * The symbol is `STB_GLOBAL` and, in the tested GNU `as` configuration's
+    default encoding (a build-time `--enable-elf-stt-common` can change
+    it), `STT_OBJECT` (`--elf-stt-common=yes` gives `STT_COMMON`), with `st_shndx =
     SHN_COMMON` (a reserved index: no input section holds it),
     `st_size = size` and `st_value = align`. The input has no allocated
     bytes for it.
@@ -196,8 +198,9 @@ structure InputDefId where
   nth : Nat
 
 inductive Resolution
-  /-- The definition `provider` (the unique strong one, or the first weak
-  one) supplies the storage or code. -/
+  /-- The definition `provider` supplies the storage or code: the unique
+  strong one, or, when the name has neither a strong definition nor a
+  common request, the first weak one. -/
   | regular (provider : InputDefId)
   /-- The linker allocates one object for the commons of the name, of
   the largest size and the largest alignment requested; the design
@@ -417,7 +420,8 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
 
 -- RefinesAt, for example:
   LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
-  Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) tags) s₀ prof → …
+  let F := Open.ifaceOf (srcAt T units foreign) tags
+  Open.LinkLoaded L st F s₀ prof → …
   ∃ c₀, ImageStart T units (srcAt T units foreign) L s₀ c₀ ∧
     RefinesBy (abiRel …) (Open.lts (Open.image L st F)) (Open.init s₀) (C.openLTS (srcAt T units foreign) E) c₀
 ```
@@ -524,7 +528,8 @@ d`) only when it is an object (`func = false`; `SymDef.func` defaults to
 positive power-of-two alignment, and its component `c` has no label of
 its name. `LinkError.badCommon name` refuses any other, foreign or ours.
 GNU `as` and `ld` accept `.comm x,0,8`, which the model refuses (a
-completeness limit; no C object has size zero). `SymDef.common` (#1054)
+completeness limit; no object of the admitted C17 slice has size zero,
+6.2.6.1p2, 6.7.6.2p1; GNU zero-length arrays are a separate extension). `SymDef.common` (#1054)
 is dropped.
 
 `Component.contributions` maps each definition to a `Contribution`:
@@ -613,7 +618,8 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
   inside RELRO stays refused (section 6).
 * **`Linked.symbols`** gets, for each common allocation, the output
   symbol `{ name := n, weak := false, func := false, size := s }`.
-  `LinkCheck`'s symbol comparison, the object-fit checks and
+  `LinkCheck`'s symbol comparison (which reads an allocated `STT_COMMON`
+  final row as an object, section 8), the object-fit checks and
   `Open.footprint` read it like any other symbol. A sized strong regular winner
   that preempts common requests has its input size as its output row; an
   unsized strong regular winner over a common of ours is refused by the
@@ -667,8 +673,8 @@ removed (section 6).
 transfer shifts the common bases with the component pieces: the bias
 adds to each entry of `commons`. Every winning common alignment must
 divide every admitted bias. The image's `biasAlign` (`Elf.lean`; for a PIE, its `loadAlign`) is the
-modulus every admitted bias is a multiple of, so the condition is
-`biasAlign % a = 0` for each winning common alignment `a`, foreign
+modulus every admitted bias is a multiple of, so the enforced sufficient condition
+is `biasAlign % a = 0` for each winning common alignment `a`, foreign
 requests included. `biasAlignProblems` gets the common alignments and
 refuses one that fails it. The resolution and
 `SymbolValue` relations carry through the biased link. The rebased
@@ -691,11 +697,11 @@ tail coordinates from the rebased ones: #1075, #1076.)
 | An invalid common definition | static resolution | `LinkError.badCommon` (new) |
 | A missing, duplicate or misaligned common base, or a base for a name with no common resolution (a regular winner, or no winner) | static resolution | `LinkError.commonBase` (new) |
 | Incompatible C types of one name's declarations in our units | the source | `WF.sameObjType` (two object declarations), `WF.oneKind` (an object against a function), `WF.sameFunType` with `knrProto` (two function declarations); C17 6.2.7p2, 6.7.6.3p15; as today |
-| Our units' declarations of one name with different byte sizes, compatible types included | the source (a model restriction, a completeness limit under decision 72) | `WF.sameSize`, as today |
+| Our units' declarations of one name with different known byte sizes (an incomplete declaration has none to compare), compatible types included | the source (a model restriction, a completeness limit under decision 72) | `WF.sameSize`, as today |
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | over `srcJ` (totality): `WF.commons` over the commons that survive its rewrite, and `alignDef` over every declaration against the definition (a strong definition aligned for both requests admits two differently aligned commons it shadows); over `srcAt` (refinement): after a foreign override both commons are declarations, and the loader checks the winning address against every source declaration's alignment (`declsFit`); as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check, on the common entries that survive the rewrites (today's slice refuses volatile globals in any case) | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
 | An invalid foreign common definition, shadowed or not | the totality premise | `ForeignFor` form validity (new), the same predicate as `badCommon`'s |
-| A foreign provider of the wrong kind, too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent meeting the `.rodata` hull; the piece-kind requirement is `providerFits`' and `declsFit`'s) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
+| A foreign provider of the wrong kind (an allocated `STT_COMMON` row is an object, section 8), too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent meeting the `.rodata` hull; the piece-kind requirement is `providerFits`' and `declsFit`'s) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
@@ -933,7 +939,12 @@ AST and profile comparison. So the handoff checks that a source proof
 (safety, startup) is about the same `srcAt` as the file verdict (the
 same overridden names), or requires a proved transport to it; a proof
 indexed by the raw source alone does not discharge the premise for a
-link that overrides one of its commons (PR 3; the paired regression,
+link that overrides one of its commons. The identity is beside, not
+instead of, the existing image-specific premises: two foreign winners
+initialised to `0` and `-1` give the same overridden names and
+different startup safety, so a safety or startup proof also discharges
+its premises for the verdict's `L`, loaded bytes and environment where
+the statement uses them (PR 3; the paired regression,
 identical frozen units under different resolutions: #1076). The evidence structure,
 the input witness and its model-to-input association, the replay
 checkability and partial-discard rules, and the tests are PR 2's spec
@@ -942,7 +953,15 @@ checkability and partial-discard rules, and the tests are PR 2's spec
 **Attack claim: the opaque reconstruction is sound for objects our units
 only declare.** Reviewers should try to break this. (A function our
 units only declare is checked as today: `declsFit` requires code, so a
-foreign `.comm f` is refused.) An object name `n` our units only declare
+foreign `.comm f` is refused. For that to hold the final row's kind must
+be read faithfully: the gABI keeps an allocated `STT_COMMON` symbol's
+type, so the reader treats an allocated `STT_COMMON` row as an object,
+and the checker infers a function kind from a contract only for an
+`STT_NOTYPE` row; a `.comm f` assembled with `--elf-stt-common=yes` and
+placed in executable memory is then refused on kind, not admitted as
+code. The same reading applies to the output-row comparison (section 4)
+and the wrong-kind refusal (section 6); the regression, executable
+placement and the contract fixed while the symbol type varies: #1068.) An object name `n` our units only declare
 and use (no unit defines it, strongly or as a common, so
 `n ∉ ourCommonNames units` and it is not unit-owned) needs no
 provenance. (A name some unit defines strongly, when no unit
@@ -1040,8 +1059,8 @@ PR 2.
   evidence, so the first implementation's full model verdicts refuse every case
   in which the binding of one of those names would be dynamic (a driver
   link on a documented unchecked path, such as `-z lazy`, is not such a
-  verdict), and a common-bearing `lib` check is refused
-  unconditionally. The
+  verdict), and a `lib` check with nonempty `ourCommonNames units` is
+  refused unconditionally. The
   refusals are at the image-check and driver layer, not in
   `Link.linkWith`, whose static resolution of a `lib` link is the same as
   an executable's. They are keyed by name, for every name in
@@ -1181,6 +1200,10 @@ is):
   (DRIVER.md, the explicit `--c-unit` path and `-fvcc-require-image-check`
   included; LINKING.md; TRUST.md), which gain the kept common-only unit
   as a third case (with PR 2);
+* DRIVER.md's *Lean's Lake* standalone-link guarantee (checks for GNU
+  ld and lld outputs), qualified by the evidence requirement for units
+  that contribute commons, so an otherwise checkable lld image may be
+  refused (with PR 2);
 * TRACKER.md's `common` unblocker row and summary, which point to the
   `driver.option` refusal of `-fcommon`, and tests/MANIFEST's WinQuake
   entry, which names that refusal as the blocker (with PR 5);
@@ -1287,5 +1310,6 @@ reviewed under that PR's code rounds against real code: PR 1 #1075, PR 2
    to all C inputs; a link mixing `-fcommon` and `-fno-common` units is
    replayed from per-unit recorded options); the `common` unblocker retired. Test obligations: #1055.
 
-**#1054** is closed as superseded once PR 4 opens; its branch is kept
-until then. **#1055** stays a draft until PR 4 exists.
+**#1054** is closed as superseded by this design; its branch `q7-comm`
+is kept at d3f6f1bd3 for PR 4 to reuse (the material carried from it,
+above). **#1055** stays a draft until it is restacked onto PR 4.
