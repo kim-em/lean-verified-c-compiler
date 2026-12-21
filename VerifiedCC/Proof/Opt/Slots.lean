@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Proof.Linearise.Goto
+import VerifiedCC.Proof.Linearise.LA
 
 /-!
 # A slot discipline gives fresh allocations
@@ -204,17 +205,21 @@ theorem ActDisc.take {n : Nat} {a : Act} {term : Term} {e : Edge} (h : ActDisc n
 parameters bound, at its entry block. -/
 theorem start_disc {fn : Func} (hfn : FuncDisc fn) (hfo : FuncOk fn) {u₀ : Nat} {m : Mem} {vs : List Val} {σ : SlotId → Option BlockId}
     {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn u₀ (fun _ => none) m fn.params vs σ m' bs)
+    {T : LeanCFrontend.Target} {u₁ : Nat} {tys : List LeanCFrontend.Ast.CType} {vs' : List Val} {vf : Option C.VaFrame}
+    {bs' : List BlockId} {m'' : Mem} (hva : VaEntry T u₁ fn.va tys vs' m' bs vf bs' m'')
     {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) :
-    ActDisc m'.next (Act.start u fn σ bs) eb.body eb.term := by
+    ActDisc m''.next { Act.start u fn σ bs' with va := vf } eb.body eb.term := by
   obtain ⟨A, hA⟩ := hfn
-  obtain ⟨-, hnd, hsl⟩ := bindParams_fresh hbp
+  obtain ⟨-, -, hsl⟩ := bindParams_fresh hbp
+  obtain ⟨hk, hf⟩ := Compile.Linearise.bindParams_fresh hbp
+  obtain ⟨hk', hf'⟩ := Compile.Linearise.vaEntry_fresh hva hk.next hf
   have hok := Compile.Linearise.start_ok hbp u fn
-  refine ⟨⟨A, hA, A fn.entry, funcOk_block hA heb, fun s hs _ => ?_⟩, hok.1, fun b hb => ?_, hnd, hfo,
+  refine ⟨⟨A, hA, A fn.entry, funcOk_block hA heb, fun s hs _ => ?_⟩,
+    fun x b hx => Nat.lt_of_lt_of_le (hok.1 x b hx) hk'.next, fun b hb => (hf'.2 b hb).2.1, hf'.1, hfo,
     hfo.allocs _ _ (Bridge.CallStep.lookup_mem' heb)⟩
-  · have : σ s = none := by
-      rw [hsl s fun hp => hs (funcOk_params hA s hp)]
-    simp [Act.instances, Act.start, this]
-  · exact ((VerifiedCC.Bridge.LiveOwner.bindParams hbp).2 b hb).1
+  have : σ s = none := by
+    rw [hsl s fun hp => hs (funcOk_params hA s hp)]
+  simp [Act.instances, Act.start, this]
 
 /-! ## Preservation -/
 
@@ -230,7 +235,7 @@ theorem funcIn_disc (hg : ∀ g ∈ gs, SlotDisc g) {u : Nat} {sym : String} {fn
 
 theorem callInTarget_disc (hg : ∀ g ∈ gs, SlotDisc g) {m : Mem} {fa u : Nat} {fn : Func}
     (h : Cfg.CallInTarget gs m fa u fn) : FuncDisc fn := by
-  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, hf, -⟩ := h
   exact funcIn_disc hg hf
 
 theorem funcIn_ok (hok : ∀ g ∈ gs, Cfg.Ok g) {u : Nat} {sym : String} {fn : Func}
@@ -243,7 +248,7 @@ theorem funcIn_ok (hok : ∀ g ∈ gs, Cfg.Ok g) {u : Nat} {sym : String} {fn : 
 
 theorem callInTarget_ok (hok : ∀ g ∈ gs, Cfg.Ok g) {m : Mem} {fa u : Nat} {fn : Func}
     (h : Cfg.CallInTarget gs m fa u fn) : FuncOk fn := by
-  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, hf, -⟩ := h
   exact funcIn_ok hok hf
 
 /-- A declared dynamic slot is one of the function's dynamic slots. -/
@@ -293,9 +298,10 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
   | volUB => trivial
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ hf _ _ hbp heb =>
-      have hn := (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1.next
-      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp heb _, ?_⟩
+    | internal _ _ _ _ _ _ hf _ _ hbp hva heb =>
+      have hn := Nat.le_trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1.next
+        (VerifiedCC.Bridge.LiveOwner.vaEntry hva (VerifiedCC.Bridge.LiveOwner.bindParams hbp).2).1.next
+      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp hva heb _, ?_⟩
       intro fr hf'
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.op.mono hn
@@ -438,7 +444,9 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     exact ⟨(ActDisc.setDst hfr _ _).mono hn, stk_mono (fun fr hf => h fr (List.mem_cons_of_mem _ hf)) hn⟩
   | callIn _ hct hops hoa hbp heb =>
     have hn := (((OwnK.envOps hops).trans (OwnK.ofAbiList hoa)).trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1).next
-    exact ⟨start_disc (callInTarget_disc hg hct) (callInTarget_ok hok hct) hbp heb _, stk_recordEv (stk_mono h hn) _⟩
+    exact ⟨start_disc (callInTarget_disc hg hct) (callInTarget_ok hok hct) hbp
+      (VaEntry.ofNone (T := LeanCFrontend.Target.x86_64_linux) (u := 0) (tys := []) (vs := []) hct.va) heb _,
+      stk_recordEv (stk_mono h hn) _⟩
   | callInUB => trivial
   | exit => trivial
   | abort => trivial

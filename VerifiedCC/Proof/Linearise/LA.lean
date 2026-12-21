@@ -71,6 +71,20 @@ theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (k : 
   ⟨by simp [Mem.alloc, Mem.update], fun b hlt ⟨blk, h1, h2⟩ =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h1], h2⟩⟩
 
+theorem setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : KeepA m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · rename_i blk hb; exact update hb rfl rfl rfl
+  · exact refl m
+
+theorem vaInstall (m : Mem) (R O : BlockId) (l : List VaSlot) : KeepA m (m.vaInstall R O l) := by
+  induction l generalizing m with
+  | nil => exact refl m
+  | cons x l ih =>
+    simp only [Mem.vaInstall]
+    refine KeepA.trans ?_ (ih _)
+    exact (setAt m _ _ x.bytes).trans (ofEq rfl rfl)
+
 /-- Freeing a block that is not the units' keeps every live object of
 theirs. -/
 theorem freeOther {m : Mem} {b : BlockId} {blk : C.Block} (hb : m.blocks b = some blk) (ho : blk.owner ≠ .unit) :
@@ -287,6 +301,20 @@ theorem allocSlots_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {
     obtain ⟨hk, hf⟩ := ih
     exact ⟨(KeepA.alloc _ _ _ _ _ _ _).trans hk, (fresh_alloc m _ _ _ _ _).cons hf hk⟩
 
+/-- Fresh blocks stay fresh past a change that keeps the live objects. -/
+theorem Fresh.keep {m m₁ m' : Mem} {bs : List BlockId} (h : Fresh m m₁ bs) (hk : KeepA m₁ m') : Fresh m m' bs :=
+  ⟨h.1, fun b hb => ⟨(h.2 b hb).1, Nat.lt_of_lt_of_le (h.2 b hb).2.1 hk.next, hk.live b (h.2 b hb).2.1 (h.2 b hb).2.2⟩⟩
+
+/-- Fresh blocks, then more fresh blocks after them. -/
+theorem Fresh.append {m m₁ m' : Mem} {bs cs : List BlockId} (h₁ : Fresh m m₁ bs) (hn : m.next ≤ m₁.next)
+    (h₂ : Fresh m₁ m' cs) (hk : KeepA m₁ m') : Fresh m m' (bs ++ cs) := by
+  refine ⟨List.nodup_append.2 ⟨h₁.1, h₂.1, fun x hx y hy e => ?_⟩, fun b hb => ?_⟩
+  · subst e; exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (h₁.2 x hx).2.1 (h₂.2 x hy).1)
+  · rcases List.mem_append.1 hb with hb | hb
+    · exact (h₁.keep hk).2 b hb
+    · obtain ⟨h1, h2, h3⟩ := h₂.2 b hb
+      exact ⟨Nat.le_trans hn h1, h2, h3⟩
+
 theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     (h : Cfg.BindParams f u σ m ps vs σ' m' bs) : KeepA m m' ∧ Fresh m m' bs := by
@@ -302,6 +330,25 @@ theorem bindParams_fresh {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {
     exact ⟨(KeepA.alloc _ _ _ _ _ _ _).trans hk', hf₁.cons hf hk⟩
 
 /-! ### The invariant -/
+
+/-- A variadic entry (`IR.VaEntry`) keeps the live objects and adds its
+two areas, fresh, after the parameters' blocks. -/
+theorem vaEntry_fresh {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × Nat × Nat)}
+    {tys : List LeanCFrontend.Ast.CType} {vs : List Val} {m₀ m : Mem} {bs : List BlockId} {vf : Option VaFrame}
+    {bs' : List BlockId} {m' : Mem} (h : VaEntry T u va tys vs m bs vf bs' m') (hn : m₀.next ≤ m.next)
+    (hf : Fresh m₀ m bs) : KeepA m m' ∧ Fresh m₀ m' bs' := by
+  cases h with
+  | plain => exact ⟨KeepA.refl _, hf⟩
+  | @va gp fp o tys vs m bs lay osz =>
+    have h₁ := KeepA.alloc m vaRegSaveSize 16 .untyped [] (.object true) .unit (rl := false)
+    have h₂ := KeepA.alloc (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1 (max osz 1) 16 .untyped []
+      (.object true) .unit (rl := false)
+    have h₃ := KeepA.vaInstall (vaAlloc m osz).1 (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 lay
+    have hR := fresh_alloc (rl := false) m vaRegSaveSize 16 .untyped [] true
+    have hO := fresh_alloc (rl := false) (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1
+      (max osz 1) 16 .untyped [] true
+    have hRO : Fresh m (vaAlloc m osz).1 [(vaAlloc m osz).2.1, (vaAlloc m osz).2.2] := hR.cons hO h₂
+    exact ⟨(h₁.trans h₂).trans h₃, hf.append hn (hRO.keep h₃) ((h₁.trans h₂).trans h₃)⟩
 
 /-- **The invariant**: the live lists of the activations hold each block
 once, below `next`, and each a live object of the units'. -/
@@ -362,10 +409,11 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | volUB => exact hnil
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ hbp _ =>
+    | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>
       obtain ⟨hk, hf⟩ := bindParams_fresh hbp
+      obtain ⟨hk', hf'⟩ := vaEntry_fresh hva hk.next hf
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct, Cfg.Act.start] at h ⊢
-      exact LA.fresh h hk hf
+      exact LA.fresh h (hk.trans hk') hf'
     | _ =>
       rename_i hta _ hec
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct] at h ⊢

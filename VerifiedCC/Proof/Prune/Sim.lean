@@ -148,7 +148,7 @@ theorem step_inv {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {s : 
   | vol => exact ⟨hi.1.tail, frames_recordEv _ _ hi.2⟩
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ _ he =>
+    | internal _ _ _ _ _ _ _ _ _ _ _ he =>
       refine ⟨CodeIn.entry he, ?_⟩
       intro fr hfr
       rcases List.mem_cons.mp hfr with rfl | hfr
@@ -205,11 +205,11 @@ theorem callInTarget_pr {m : C.Mem} {fa u : Nat} {fn' : Func} :
     CallInTarget (gs.map prune) m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = pruneFunc fn := by
   simp only [CallInTarget, funcIn_prune]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     obtain ⟨fn, hf, rfl⟩ := Option.map_eq_some_iff.mp h6
-    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf⟩, rfl⟩
-  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl⟩
+    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, by simpa using h7⟩, rfl⟩
+  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, by simpa using h7⟩
 
 theorem callInShape_pr {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
     CallInShape (gs.map prune) m fa args ↔ CallInShape gs m fa args := by
@@ -343,11 +343,12 @@ theorem callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body term st
     (h : CallStep instrSem gs log a dst f sig args body term stk m l s) :
     CallStep instrSem (gs.map prune) log (prAct a) dst f sig args body term (stk.map prFrame) m l (prState s) := by
   cases h with
-  | @internal p vs b blk u sym fn σ m' bs eb hp hv hn hb ha hkd hf hs hi hbp he =>
+  | @internal p vs b blk u sym fn σ m' bs eb va bva m'' hp hv hn hb ha hkd hf hs hi hbp hva he =>
     exact CallStep.internal (u := u) (fn := pruneFunc fn) (eb := eb)
       (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
-      (by rw [funcIn_prune, hf]; rfl) (by rw [pruneFunc_sig]; exact hs) hi
-      (by rw [pruneFunc_params]; exact bindParams_pr.mpr hbp) (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
+      (by rw [funcIn_prune, hf]; rfl) (by rw [pruneFunc_sig, pruneFunc_va]; exact hs) hi
+      (by rw [pruneFunc_params, pruneFunc_va]; exact bindParams_pr.mpr hbp)
+      (by rw [pruneFunc_params, pruneFunc_va]; exact hva) (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
   | external hp hv hn hb ha hkd hsig habi hl hx =>
     exact CallStep.external (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
       (by rw [decls_prune]; exact hsig) habi hl hx
@@ -356,14 +357,14 @@ theorem callStep_back {log : List C.Event} {a : Act} {dst f sig args body term s
     (h : CallStep instrSem (gs.map prune) log (prAct a) dst f sig args body term (stk.map prFrame) m l s') :
     ∃ s, CallStep instrSem gs log a dst f sig args body term stk m l s ∧ s' = prState s := by
   cases h with
-  | internal hp hv hn hb ha hkd hf hs hi hbp he =>
+  | internal hp hv hn hb ha hkd hf hs hi hbp hva he =>
     rw [ctx_pr] at hp hv
     rw [funcIn_prune] at hf
     obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
     rw [pruneFunc_entry, pruneFunc_block_entry] at he
-    rw [pruneFunc_params] at hbp
-    rw [pruneFunc_sig] at hs
-    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi (bindParams_pr.mp hbp) he, rfl⟩
+    rw [pruneFunc_params, pruneFunc_va] at hbp hva
+    rw [pruneFunc_sig, pruneFunc_va] at hs
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi (bindParams_pr.mp hbp) hva he, rfl⟩
   | external hp hv hn hb ha hkd hsig habi hl hx =>
     rw [ctx_pr] at hp hv
     rw [decls_prune] at hsig

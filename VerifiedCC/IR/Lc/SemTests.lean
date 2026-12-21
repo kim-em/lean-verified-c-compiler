@@ -1074,7 +1074,7 @@ def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next :
 a call-in at 100 runs `f`, one at 200 runs nothing. -/
 theorem lc_callIn_by_address :
     CallInTarget [unitF] memF 100 0 fnF ∧ ¬ ∃ u fn, CallInTarget [unitF] memF 200 u fn := by
-  refine ⟨⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
   rintro ⟨u, fn, b, blk, f, hb, -, -, ha, -⟩
   by_cases h : b = 0
   · subst h; simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkF] at ha

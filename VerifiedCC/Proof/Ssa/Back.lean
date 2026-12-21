@@ -303,7 +303,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [h.same.fn, h.same.slots, h.same.unit] at ha
       have ha' := allocSlots_congr (func_slotDecl _) ha
       refine .inl ⟨_, 0, .alloc ha', .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
-      exact ⟨h.same.unit, rfl, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+      exact ⟨h.same.unit, rfl, by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
     | allocUB hsome hno =>
       obtain ⟨rest, rfl, rfl⟩ := h.alloc_inv
       refine .inl ⟨_, 0, .allocUB (fun s hs' => by have := hsome s hs'; rwa [h.same.fn] at this) ?_, .wrong⟩
@@ -314,13 +314,13 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       refine .inl ⟨_, 0, .free, ?_⟩
       rw [h.instances_eq]
       refine .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs
-      exact ⟨h.same.unit, h.same.slots, by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+      exact ⟨h.same.unit, h.same.slots, by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
     | dynAlloc h1 h2 h3 =>
       obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
       rw [h.eval_inst (fun y hy => hy)] at h1
       rw [h.same.fn] at h2
       refine .inl ⟨_, 0, .dynAlloc h1 h2 h3, .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
-      exact ⟨h.same.unit, by simp only; rw [h.same.slots], by simp only; rw [h.same.live], h.same.fn, h.same.ok⟩
+      exact ⟨h.same.unit, by simp only; rw [h.same.slots], by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
     | dynAllocUB h1 h2 =>
       obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
       rw [h.same.fn] at h1
@@ -420,7 +420,7 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
     | callIn hc ht hops hof hbp heb' hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       have hok : ok fn = true := by
-        obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht'
+        obtain ⟨_, _, _, _, _, _, _, _, hfi, -⟩ := ht'
         exact hall _ _ _ hfi
       rw [contractOK_rel hs] at hc
       obtain ⟨eb, heb⟩ := entry_of_ok hok

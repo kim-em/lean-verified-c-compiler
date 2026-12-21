@@ -536,17 +536,18 @@ theorem callInTarget_lc (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl p
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
       Lower.func Target.x86_64_linux P d body fl = .ok fn ∧ DefOKAt fl P d body fn := by
-  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
+  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn, hva⟩ := h
   obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcInAt hl hfn
   have hok := hD u sym P d body fn hP hdef hf
-  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
+  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, (func_va_none hf).1 hva⟩,
+    hf, hok⟩
 
 /-- Where `Lc` has no function to call, C has none either. -/
 theorem noTarget_c (hl : ps.mapM (lowerAt fl) = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
     (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
-  rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
-  obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefInAt hl hdef
-  exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
+  rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, hv⟩
+  obtain ⟨P, fn, -, hfn, hf⟩ := funcIn_of_funDefInAt hl hdef
+  exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn, (func_va_none hf).2 hv⟩
 
 /-- The shape rule for a call in, in `Lc`, gives C's: the callee and
 its parameters' shapes are the same. -/

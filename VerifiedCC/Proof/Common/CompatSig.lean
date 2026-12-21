@@ -449,7 +449,8 @@ signature, so they are one. -/
 theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
     (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) (hp : fty.prototyped = true) {args : Array Expr}
-    {sig : Sig} (hsig : sigOf? T (Frontend.Slice.callType fty args) fl = some sig) (decls : List (List Lc.FuncDecl))
+    {sig : Sig} (hsig : sigOf? T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [] })
+    (hvt : fty.variadic = false → sig.vaTys = []) (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ L.funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧ sigOf? T x.2.type fl = some d.sig ∧
         d.variadic = x.2.type.variadic) :
@@ -470,7 +471,10 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
   cases hfv : fty.variadic
   · rw [hvar, hfv]
     rw [Frontend.Slice.callType_of_not_variadic hfv hp, hs] at hsig
-    simpa using hds.trans (Option.some.inj hsig)
+    have hv := hvt hfv
+    have e := hds.trans (Option.some.inj hsig)
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [e]; cases sig; simp only at hv; subst hv; rfl
   · rw [hvar, hfv]
     exact ⟨hds ▸ hpre, hds ▸ hret, hds ▸ hfpre, hds ▸ hfret⟩
 

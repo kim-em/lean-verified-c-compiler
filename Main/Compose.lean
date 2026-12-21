@@ -346,10 +346,41 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
   obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
   exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
-/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and no
-dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim). -/
+/-- **No function of a lowered unit is variadic** (varargs-defs 1a-i):
+the definitions `Typed` accepts are not (`Proof.Lower.vaOf_typed`, the one
+use of the slice's refusal of variadic definitions), so their lowerings
+record no variadic entry (`Lc.Func.va`). `Bridge.ProgOk.plain` asks it
+until the back end has a variadic entry (varargs-defs 1a-ii). -/
+theorem va_none_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) : ∀ fn ∈ U.funcs, fn.va = none := by
+  intro fn hfn
+  obtain ⟨-, ht, hunit⟩ := Proof.Lower.lower_ok h
+  obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
+  have htf : Frontend.Typed.func Target.x86_64_linux p f b true = true := by
+    have := ht.funcs f hf; rw [hb] at this; exact this
+  have hva := Proof.Lower.func_va hfb
+  rw [Proof.Lower.vaOf_typed htf] at hva
+  injection hva with hva; exact hva.symm
+
+/-- No function of a pipeline's units after the passes is variadic
+(`va_none_of_lower`; the passes keep `Cfg.Func.va`, `Proof.Opt.postFunc_va`). -/
+theorem plain_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) :
+    ∀ u fn, (u, fn) ∈ Bridge.funcsOf (middles (units.map (·.1)) lcs) → fn.va = none := by
+  intro u fn hf
+  obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
+  obtain ⟨u', U, hU, rfl⟩ := mem_middles hg
+  obtain ⟨fn₀, hfn₀, rfl⟩ := mem_middleAt_funcs.1 hfn
+  rw [postFunc_va]
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
+  exact va_none_of_lower hlow fn₀ hfn₀
+
+/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim),
+and no variadic function (`Bridge.ProgOk.plain`, varargs-defs 1a-i's
+interim). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
-    (hs : Bridge.StaticProg gs) :
+    (hs : Bridge.StaticProg gs) (hpl : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → fn.va = none) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
       (∀ d ∈ fn.slots, 0 < d.size ∧ 0 < d.align ∧ 16 % d.align = 0) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
@@ -359,7 +390,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hpl⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
@@ -368,10 +399,12 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
 sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
-`ShapeExtra`, `staticProg_of_shapeExtra`). -/
+`ShapeExtra`, `staticProg_of_shapeExtra`; no variadic function,
+`ProgOk.plain`, `plain_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
-  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp))
+  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (plain_of_pipeline hp)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'

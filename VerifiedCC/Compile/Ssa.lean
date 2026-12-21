@@ -597,6 +597,8 @@ theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_va (f : IR.Lc.Func) : (middleFunc f).va = f.va := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_tables (f : IR.Lc.Func) : (middleFunc f).tables = f.tables := by

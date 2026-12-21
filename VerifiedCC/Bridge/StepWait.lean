@@ -1064,7 +1064,7 @@ units at that address. -/
 theorem callInTarget_spec {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (hfun : FunInv (genvOf gs) gs FL ta m)
     {fa u : Nat} {fn : Func} (h : CallInTarget gs m fa u fn) :
     (u, fn) ∈ funcsOf gs ∧ FL.symAddr (symOfRef u fn.name) = some fa := by
-  obtain ⟨b, blk, x, hb, -, -, hadd, hk, hf⟩ := h
+  obtain ⟨b, blk, x, hb, -, -, hadd, hk, hf, -⟩ := h
   obtain ⟨-, -, s, -, hta, -, fn₁, hfd, hf₁⟩ := hfun b blk _ x hb hk
   rw [hf] at hf₁; cases hf₁
   unfold findDef at hfd

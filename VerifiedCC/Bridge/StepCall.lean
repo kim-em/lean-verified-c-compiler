@@ -317,15 +317,23 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
     by_cases hex : ∃ l s', CallStep instrSem gs log ca dst g sig args body term stk m l s'
     · obtain ⟨ls, s', hcs⟩ := hex
       cases hcs with
-      | @internal p vs b blk u x fn σ m' bs eb hc hev hn hb hal hk hfi' hsig hind hbp hent =>
+      | @internal p vs b blk u x fn σ m' bs eb va bva m'' hc hev hn hb hal hk hfi' hsig hind hbp hva hent =>
         obtain ⟨sym, hres, fn₀, hfd, hfi₀⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
         rw [hfi'] at hfi₀; cases hfi₀
+        -- No function of the units is variadic (`ProgOk.plain`, until
+        -- varargs-defs 1a-ii): the entry is the plain one.
+        have hpl := hok.plain u fn (findDef_mem hfd)
+        rw [hpl, sigFits_none] at hsig
+        rw [hpl, namedArgs_none] at hbp
+        rw [hpl] at hva
+        cases hva
         obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
         have hfev' : fa.evalList FL args = some fvs := hfev
         obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
         have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
             (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') :=
-          Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hent)
+          Step.call (CallStep.internal hc hev hn hb hal hk hfi' (by rw [hpl, sigFits_none]; exact hsig) hind
+            (by rw [hpl, namedArgs_none]; exact hbp) (by rw [hpl]; exact .plain) hent)
         have hent' : fn.blocks.lookup fn.entry = some eb := hent
         cases hst with
         | call hcall =>

@@ -67,11 +67,11 @@ theorem entry'_of_ok {fn : Func} (h : ok fn = true) : ∃ eb', (func fn).block (
 /-- A fresh activation of `func fn` and one of `fn`, as related states. -/
 theorem sr_start {fn : Func} (hok : ok fn = true) {eb eb' : Block} (heb : fn.block fn.entry = some eb)
     (heb' : (func fn).block (func fn).entry = some eb') (u : Nat) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) {stk' stk : List Frame} (hs : StkRel stk' stk) (m : C.Mem) :
-    ∃ j, SR j (.run eb'.body eb'.term (Act.start u (func fn) σ bs) stk' m)
-      (.run eb.body eb.term (Act.start u fn σ bs) stk m) := by
-  rcases start_rel hok heb heb' (a' := Act.start u (func fn) σ bs) (a := Act.start u fn σ bs)
-    ⟨rfl, rfl, rfl, rfl, hok⟩ rfl rfl rfl with h | h
+    (bs : List C.BlockId) {va : Option C.VaFrame} {stk' stk : List Frame} (hs : StkRel stk' stk) (m : C.Mem) :
+    ∃ j, SR j (.run eb'.body eb'.term { Act.start u (func fn) σ bs with va } stk' m)
+      (.run eb.body eb.term { Act.start u fn σ bs with va } stk m) := by
+  rcases start_rel hok heb heb' (a' := { Act.start u (func fn) σ bs with va }) (a := { Act.start u fn σ bs with va })
+    ⟨rfl, rfl, rfl, rfl, hok, rfl⟩ rfl rfl rfl with h | h
   · exact ⟨0, .run h hs⟩
   · exact ⟨1, .start h hs⟩
 
@@ -105,14 +105,15 @@ theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk
     ∃ s, CallStep instrSem gs log a dst g sig args rest term stk m lb s ∧ ∃ j, SR j s' s := by
   have hsu := h.susp
   cases hc with
-  | internal hp hvs hn hb hal hk hf hsig hind hbp heb' =>
+  | internal hp hvs hn hb hal hk hf hsig hind hbp hva heb' =>
     rw [h.callee] at hp
     rw [h.callArgs] at hvs
     obtain ⟨fn, hfn, rfl⟩ := funcIn_back hf
     have hok := hall _ _ _ hfn
     obtain ⟨eb, heb⟩ := entry_of_ok hok
     obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (.cons (.internal ⟨_, _, _, hsu⟩) hs) _
-    exact ⟨_, .internal hp hvs hn hb hal hk hfn hsig hind (bindParams_congr (func_slotDecl fn) hbp) heb, j, hj⟩
+    rw [h.same.unit] at hva
+    exact ⟨_, .internal hp hvs hn hb hal hk hfn hsig hind (bindParams_congr (func_slotDecl fn) hbp) hva heb, j, hj⟩
   | external hp hvs hn hb hal hk hsig hab hlen hex =>
     rw [h.callee] at hp
     rw [h.callArgs] at hvs
@@ -128,14 +129,13 @@ theorem callStep_fwd (hall : AllOk gs) {stk' stk : List Frame} {m : C.Mem}
     ∃ s', CallStep instrSem (gs.map ssa) log a' dst' (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig
       (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done)))) rest' term' stk' m lb s' := by
   cases hc with
-  | internal hp hvs hn hb hal hk hf hsig hind hbp heb =>
+  | @internal _ _ _ _ _ _ fn _ _ _ _ _ _ _ hp hvs hn hb hal hk hf hsig hind hbp hva heb =>
     rw [← h.callee] at hp
     rw [← h.callArgs] at hvs
-    rename_i fn _ _ _ _
     have hok := hall _ _ _ hf
     obtain ⟨eb', heb'⟩ := entry'_of_ok hok
     exact ⟨_, .internal (fn := func fn) hp hvs hn hb hal hk (by rw [funcIn_ssa, hf]; rfl) hsig hind
-      (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
+      (bindParams_congr (func_slotDecl fn).symm hbp) (by rw [h.same.unit]; exact hva) heb'⟩
   | external hp hvs hn hb hal hk hsig hab hlen hex =>
     rw [← h.callee] at hp
     rw [← h.callArgs] at hvs

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
+import VerifiedCC.IR.VaEntry
 import VerifiedCCSpec.C.Step
 
 /-!
@@ -324,9 +325,12 @@ structure Act where
   slots : SlotId → Option BlockId
   /-- The slot instances still allocated: the most recently allocated
   scope first, each scope's instances in allocation order, the
-  parameters last (as the C semantics' `Cont.scopes`). -/
+  parameters last (as the C semantics' `Cont.scopes`), a variadic
+  activation's areas after them (`IR.VaEntry`). -/
   live : List BlockId
   temps : Temps
+  /-- A variadic activation's areas and initial offsets (`Lc.Act.va`). -/
+  va : Option C.VaFrame := none
 
 def Act.ctx (gs : List Unit) (a : Act) : Ctx := { sym := resolve gs a.unit, slot := a.slots }
 
@@ -453,13 +457,15 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   asks for identical types), no argument indeterminate (the C
   semantics' explicit restriction), the parameters allocated and
   assigned; the callee starts at its entry block. -/
-  | internal {p vs b blk u sym fn σ m' bs eb} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  | internal {p vs b blk u sym fn σ m' bs eb va bva m''} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      funcIn gs u sym = some fn → fn.sig = sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn u (fun _ => none) m fn.params vs σ m' bs → fn.block fn.entry = some eb →
+      funcIn gs u sym = some fn → SigFits fn.va fn.sig sig → (∀ v ∈ vs, ¬ v.Indet) →
+      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
+      fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
-        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term a :: stk) m')
+        (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term a :: stk) m'')
   /-- A call to a function of the environment: the arguments become ABI
   values at their types (exposing the blocks of pointers), everything
   reachable from them is shared, and the environment has control. As in
@@ -479,10 +485,13 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
-environment (as `C.CallInTarget`). -/
+environment, of a function that is not variadic (as `C.CallInTarget`). -/
 def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
-    blk.kind = .function (some u) f ∧ funcIn gs u f = some fn
+    blk.kind = .function (some u) f ∧ funcIn gs u f = some fn ∧ fn.va = none
+
+theorem CallInTarget.va {m : Mem} {fa u : Nat} {fn : Func} (h : CallInTarget gs m fa u fn) : fn.va = none :=
+  let ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; h
 
 /-- The shape rule for a return (`C.RetShape`): with a pending call, its
 result type's (`RetFits`); with none, any result but an `unread` one. -/

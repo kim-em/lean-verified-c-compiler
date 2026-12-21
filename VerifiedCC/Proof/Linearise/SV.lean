@@ -125,9 +125,10 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | volUB => trivial
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ hbp _ =>
-      have hn := (bindParams hbp).1.next
-      refine ⟨start_ok hbp _ _, ?_⟩
+    | @internal _ _ _ _ u _ fn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbp hva _ =>
+      have hv := (vaEntry hva (bindParams hbp).2).1.next
+      have hn := Nat.le_trans (bindParams hbp).1.next hv
+      refine ⟨actOK_slots ((start_ok hbp u fn).mono hv) rfl, ?_⟩
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.mono hn

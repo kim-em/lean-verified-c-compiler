@@ -203,6 +203,13 @@ structure Sig where
   ret : Option Sty
   fnParams : List Bool := []
   fnRet : Bool := false
+  /-- For a call through a variadic function type, the C types of its
+  trailing arguments, past the type's named parameters, after the default
+  argument promotions (C17 6.5.2.2p7): what a call into a variadic
+  definition of the units records for each variadic argument
+  (`C.VaArg.ty`, `IR.VaEntry`). Empty for every other signature, a
+  definition's or a declaration's included. -/
+  vaTys : List LeanCFrontend.Ast.CType := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- How a `load` reads (`Instr.load`, `LoadAt`): `plain` at its type's

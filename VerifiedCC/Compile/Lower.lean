@@ -12,6 +12,7 @@ import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.Compile.LowerPos
+import VerifiedCCSpec.C.Varargs
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -213,6 +214,26 @@ def sigOf? (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := d
   match f.ret.ty with
   | .void => pure { params := ps, ret := none, fnParams := fns }
   | t => pure { params := ps, ret := some (← styOf? T t floats), fnParams := fns, fnRet := isFnPtr t }
+
+/-- The C types of a call's trailing arguments through the function type
+`fty`, past its named parameters, for a variadic prototype `fty`
+(`Sig.vaTys`): what `C.CallStep.internalVa` records for each variadic
+argument (`C.vaArgsOf`); none for any other type (a call through it
+enters no variadic definition: the types would not be compatible, C17
+6.7.6.3p15). -/
+def vaTysOf (fty : FunType) (args : Array Expr) : List CType :=
+  if fty.prototyped && fty.variadic then (args.toList.drop fty.params.length).map (·.ty.ty) else []
+
+/-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
+the initial `gp_offset`, `fp_offset` and overflow offset past its named
+parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
+types they are passed at, `Param.incoming`); `none` for any other. -/
+def vaOf (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
+  if f.type.variadic then
+    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) with
+    | some r => pure (some r)
+    | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
+  else pure none
 
 def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   match sigOf? T f floats with
@@ -775,15 +796,17 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
     -- A variadic call passes its trailing arguments at their own types
-    -- (`Slice.callType`).
+    -- (`Slice.callType`), and records their C types, which a variadic
+    -- definition of the units it enters records for each slot
+    -- (`Sig.vaTys`, `IR.VaEntry`, `vaTysOf`).
     let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
-      emitI (.call none callee sig vs)
+      emitI (.call none callee { sig with vaTys := vaTysOf fty args } vs)
       pure none
     | some t =>
       let x ← fresh t
-      emitI (.call (some ⟨t, x⟩) callee sig vs)
+      emitI (.call (some ⟨t, x⟩) callee { sig with vaTys := vaTysOf fty args } vs)
       pure (some ⟨t, .temp x⟩)
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
@@ -1291,6 +1314,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
     (sigOf? T (Frontend.Slice.defType f body) floats)
+  -- A variadic definition records its named parameters' initial offsets
+  -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
+  let va ← vaOf f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
@@ -1301,7 +1327,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   -- which no semantics reads.
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
-         tables := { target := T, comps := P.composites, enums := P.enums }, params, body := b,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised

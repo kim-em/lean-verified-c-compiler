@@ -219,6 +219,7 @@ variable {f : Func}
 @[simp] theorem pruneFunc_sig (f : Func) : (pruneFunc f).sig = f.sig := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_slots (f : Func) : (pruneFunc f).slots = f.slots := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_params (f : Func) : (pruneFunc f).params = f.params := by unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_va (f : Func) : (pruneFunc f).va = f.va := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_entry (f : Func) : (pruneFunc f).entry = f.entry := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_declPos (f : Func) : (pruneFunc f).declPos = f.declPos := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_tables (f : Func) : (pruneFunc f).tables = f.tables := by unfold pruneFunc; split <;> rfl

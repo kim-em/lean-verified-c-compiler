@@ -180,6 +180,7 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m 
   | cons h₁ h₂ h₃ _ ih => exact .cons h₁ h₂ h₃ ih
 
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
+@[simp] theorem mapFunc_va (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).va = f.va := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
 
@@ -359,11 +360,11 @@ theorem RwOk.callInTarget {m : C.Mem} {fa u : Nat} {fn' : Func} :
     CallInTarget gs' m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = mapFunc (K u fn) fn := by
   simp only [CallInTarget, hK.funcIn]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     obtain ⟨fn, hf, rfl⟩ := Option.map_eq_some_iff.mp h6
-    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf⟩, rfl⟩
-  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl⟩
+    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, h7⟩, rfl⟩
+  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, h7⟩
 
 theorem RwOk.callInShape {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
     CallInShape gs' m fa args ↔ CallInShape gs m fa args := by
@@ -528,10 +529,10 @@ theorem RwOk.callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body te
     CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
       (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l (rwState K s) := by
   cases h with
-  | @internal p vs b blk u sym fn σ m' bs eb hp hv hn hb ha hkd hf hs hi hbp he =>
+  | @internal p vs b blk u sym fn σ m' bs eb va bva m'' hp hv hn hb ha hkd hf hs hi hbp hva he =>
     refine CallStep.internal (u := u) (fn := mapFunc (K u fn) fn) (eb := mapBlock (K u fn) eb)
       (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
-      (by rw [hK.funcIn, hf]; rfl) hs hi ((bindParams_map _).mpr hbp) (by rw [mapFunc_entry, block_map, he]; rfl)
+      (by rw [hK.funcIn, hf]; rfl) hs hi ((bindParams_map _).mpr hbp) hva (by rw [mapFunc_entry, block_map, he]; rfl)
   | external hp hv hn hb ha hkd hsig habi hl hx =>
     refine CallStep.external (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
       (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx
@@ -541,13 +542,13 @@ theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body t
       (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l s') :
     ∃ s, CallStep instrSem gs log a dst f sig args body term stk m l s ∧ s' = rwState K s := by
   cases h with
-  | internal hp hv hn hb ha hkd hf hs hi hbp he =>
+  | internal hp hv hn hb ha hkd hf hs hi hbp hva he =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.funcIn] at hf
     obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
     rw [mapFunc_entry, block_map] at he
     obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
-    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi ((bindParams_map _).mp hbp) he', rfl⟩
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi ((bindParams_map _).mp hbp) hva he', rfl⟩
   | external hp hv hn hb ha hkd hsig habi hl hx =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.decls] at hsig; rw [mapArgs_fst] at habi

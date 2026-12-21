@@ -164,7 +164,8 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
     (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [] })
+    (hvt : sig.vaTys = vaTysOf fty cargs)
     (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true)
     (hcd : ∀ p b blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 → m₁.blocks b = some blk →
       blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
@@ -179,7 +180,13 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     -- The call's signature is the definition's: through compatible
     -- prototypes, or at the type the definition is entered at
     -- (`Slice.CallDefOK`).
+    -- A call into a definition that is not variadic is through a type
+    -- that is not a variadic prototype (C17 6.7.6.3p15), so it records no
+    -- trailing argument type.
+    have hvt' : sig.vaTys = [] := by
+      rw [hvt, vaTysOf_nil fun hp => Proof.Common.compatTy_fun_not_variadic hcomp hok.variadic hp]
     have hsg : fn.sig = sig := by
+      refine Eq.trans ?_ (sig_noVa hvt')
       rcases hcd _ _ _ _ _ _ _ rfl hn hb hk hdef with ⟨hdp, hfp⟩ | ⟨b', hb', hc'⟩
       · -- A call into a definition of the units is through a type that is
         -- not variadic (the definition is not), so it passes its
@@ -197,14 +204,17 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (declTy_of_func hP hf) (by rw [hcs]; exact hok.entry.params) hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
+    have hva : fn.va = none := (func_va_none hf).2 hok.variadic
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
-      hfi hsg (fun x hx => passable_not_indet (hpass x hx)) hbl'⟩
+      hfi (by rw [hva, sigFits_none]; exact hsg) (fun x hx => passable_not_indet (hpass x hx))
+      (by rw [hva, namedArgs_none]; exact hbl') (by rw [hva]; exact .plain)⟩
   · have hta' := (toAbiList_c habi hta).ext m'.extDefs
     rw [hm₁] at hta'
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
     have hproto : fty.prototyped = true := hcx _ _ _ _ rfl hn hb hk
-    have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
+    have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig
+      (fun hv => by rw [hvt, vaTysOf_nil fun _ => hv]) (us.map (·.decls))
       (decls_protoAt hS.lower sym)
     exact ⟨_, _, .external (w := 0) hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hes hta' hlen (hx.ext _)⟩
@@ -229,7 +239,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
-    hev, habi, hfits, hsig, hdst, hco, hXE, hXV, hsusp⟩
+    hev, habi, hfits, hsig, hvt, hdst, hco, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
@@ -292,10 +302,10 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
   | vol hv => cases hv
   | volUB hv => cases hv
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hcd hcx hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hft hcd hcx hinfo) hno
   | call hcall => ?_
   cases hcall with
-  | internal hcv' hev' hcb hfi hsg _ hb =>
+  | internal hcv' hev' hcb hfi hsg _ hb hva =>
     rw [hcv] at hcv'; cases hcv'
     rw [hev] at hev'; cases hev'
     rcases hinfo with ⟨p, b, blk, u, sym, d, body, -, -, -, rfl, hncf, hn, hbk, hal', hk, hdef, hcomp, hargs, hpass,
@@ -304,6 +314,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
+      have hpl := (func_va_none hf).2 hok.variadic
+      rw [hpl, sigFits_none] at hsg
+      rw [hpl, namedArgs_none] at hb
+      rw [hpl] at hva
+      cases hva
       rw [hok.variadic, hok.incoming_nonAtomic] at hargs
       have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
         (params_not_bool htf)
@@ -345,9 +360,11 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (by rw [hS.units.target, ← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
         hlen (hx.ext m₁.extDefs)) hrmw
+      have hab : sig.abiRet = sig.ret.map (abiOf (Frontend.Slice.callType fty cargs).ret.ty) :=
+        sigOf?_abiRet (s := { sig with vaTys := [] }) hsig
       exact .inr ⟨i, (_, log ++ [.extCall _ _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
-        (.cons (by rw [sigOf?_abiRet hsig, Frontend.Slice.callType_ret fty cargs]
-                   exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)
+        (.cons (by rw [hab, Frontend.Slice.callType_ret fty cargs]
+                   exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig (sig := { sig with vaTys := [] }) hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
 

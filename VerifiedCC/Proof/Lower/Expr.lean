@@ -550,6 +550,40 @@ theorem styOf?_mono {T : Target} {c : CType} {x : Sty} (h : styOf? T c = some x)
   | int k => cases k <;> simpa [styOf?] using h
   | _ => simp [styOf?] at h ⊢ <;> exact h
 
+/-- A function type's signature records no trailing argument type (a
+call's does, `Sig.vaTys`). -/
+theorem sigOf?_vaTys {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.vaTys = [] := by
+  unfold sigOf? at h
+  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  | none => simp [hp] at h
+  | some ps =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+      cases h; rfl
+
+/-- A call's signature with its trailing argument types dropped is the
+signature of the function type it passes its arguments at. -/
+theorem sigOf?_call {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s)
+    (tys : List CType) : sigOf? T f fl = some { ({ s with vaTys := tys } : Sig) with vaTys := [] } := by
+  have hv := sigOf?_vaTys h
+  rw [h]; cases s; simp only at hv; subst hv; rfl
+
+/-- A signature that records no trailing argument type is itself with
+none recorded. -/
+theorem sig_noVa {s : Sig} (h : s.vaTys = []) : ({ s with vaTys := [] } : Sig) = s := by
+  cases s; simp only at h; subst h; rfl
+
+/-- A call through a type that is not a variadic prototype records no
+trailing argument type. -/
+theorem vaTysOf_nil {fty : FunType} {args : Array Ast.Expr} (h : fty.prototyped = true → fty.variadic = false) :
+    vaTysOf fty args = [] := by
+  unfold vaTysOf
+  cases hp : fty.prototyped
+  · rfl
+  · rw [h hp]; rfl
+
 /-- A signature at either flag is the flag-on one. -/
 theorem sigOf?_atTrue {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
     sigOf? T f true = some s := by

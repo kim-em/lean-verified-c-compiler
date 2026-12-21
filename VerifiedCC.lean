@@ -185,6 +185,7 @@ import VerifiedCC.Proof.Emit.Place
 import VerifiedCC.Proof.Emit.FrameFacts
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem

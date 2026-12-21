@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -94,6 +95,9 @@ structure Act where
   fn : Func
   slots : Slots
   temps : Cfg.Temps
+  /-- A variadic activation's areas and initial offsets (`C.Act.va`,
+  `IR.VaEntry`); `none` for every other. -/
+  va : Option C.VaFrame := none
 
 /-- The evaluation context of an activation. -/
 def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
@@ -259,16 +263,22 @@ variable (us : List Unit) (E : EnvSpec)
 function of the units (no event), or to the environment (`C.CallStep`). -/
 inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → Instr → Option Event → State → Prop
   /-- A call of a function defined by one of the units (C11 6.5.2.2p4–10):
-  the call's signature must be the definition's (6.5.2.2p9; the slice asks
-  for identical types); no argument may be indeterminate (an explicit
-  restriction); the parameters are allocated and assigned. -/
-  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs} :
+  the call's signature must fit the definition's (`IR.SigFits`: be it,
+  6.5.2.2p9, the slice asking for identical types; for a variadic
+  definition, start with it); no argument may be indeterminate (an
+  explicit restriction); the named parameters are allocated and assigned,
+  and, for a variadic definition, the rest laid out as
+  `C.CallStep.internalVa` lays them out (`IR.VaEntry`, whose blocks the
+  activation's outermost scope holds after the parameters'). -/
+  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs va bva m''} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
-      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
-      (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs →
+      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → SigFits fn.va fn.sig sig →
+      (∀ x ∈ vs, ¬ x.Indet) →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ' m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
       CallStep log a k stk m (.call dst f sig args) none
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
+        (.stmt fn.body (.scope bva .stop) { Act.start u fn with slots := σ', va } (.internal dst k a :: stk) m'')
   /-- A call of a function of the environment: the arguments become ABI
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
@@ -297,10 +307,15 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
 
 /-- The function at address `fa` the environment may call
 (`C.CallInTarget`): a live function block of the units revealed at `fa`,
-shared with the environment. -/
+shared with the environment, of a function that is not variadic
+(`C.CallInTarget` asks `d.type.variadic = false`: a call in to a variadic
+definition is the no-target violation). -/
 def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
-    blk.kind = .function (some u) f ∧ funcIn us u f = some fn
+    blk.kind = .function (some u) f ∧ funcIn us u f = some fn ∧ fn.va = none
+
+theorem CallInTarget.va {m : Mem} {fa u : Nat} {fn : Func} (h : CallInTarget us m fa u fn) : fn.va = none :=
+  let ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; h
 
 /-- The shape rule for a return (`C.RetShape`): with a pending call, its
 result type's (`Cfg.RetFits`); with none, any result but an `unread`

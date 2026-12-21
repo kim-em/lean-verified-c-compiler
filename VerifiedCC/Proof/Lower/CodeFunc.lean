@@ -47,6 +47,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h
   obtain ⟨sig, hsig, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨b, hb, h⟩ := bind_ok h
   cases h
   have hsig' := liftOpt_ok hsig
@@ -59,6 +60,35 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
+/-- A lowered function's variadic record is `Lower.vaOf`'s. -/
+theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : vaOf f body = .ok fn.va := by
+  unfold func at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨va, hva, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; exact hva
+
+/-- A definition's lowering records no variadic entry exactly when it
+is not variadic (`Lower.vaOf`). -/
+theorem vaOf_none_iff {f : FunctionDecl} {body : FunctionBody} : vaOf f body = .ok none ↔ f.type.variadic = false := by
+  unfold vaOf
+  cases hv : f.type.variadic
+  · simp; rfl
+  · simp only [↓reduceIte, reduceCtorEq, iff_false]
+    split <;> simp [pure, Except.pure]
+
+/-- A lowered function records no variadic entry exactly when its
+definition is not variadic. -/
+theorem func_va_none {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : fn.va = none ↔ f.type.variadic = false := by
+  rw [← vaOf_none_iff, func_va h]
+  constructor
+  · intro h'; rw [h']
+  · intro h'; injection h'
+
 /-- A lowered function has no dynamic slot (milestone 9: the lowering
 makes no dynamic form yet). -/
 theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
@@ -67,6 +97,7 @@ theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : Function
   obtain ⟨slots, -, h⟩ := bind_ok h
   obtain ⟨params, -, h⟩ := bind_ok h
   obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨b, -, h⟩ := bind_ok h
   cases h; rfl
 
@@ -77,6 +108,7 @@ theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : Functi
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h
   obtain ⟨sig, hsig, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨b, hb, h⟩ := bind_ok h
   cases h
   rfl

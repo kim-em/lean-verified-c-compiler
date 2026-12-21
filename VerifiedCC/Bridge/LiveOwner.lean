@@ -66,6 +66,20 @@ theorem alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (k : 
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
+theorem setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : OwnK m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · rename_i blk hb; exact update hb rfl
+  · exact refl m
+
+theorem vaInstall (m : Mem) (R O : BlockId) (l : List VaSlot) : OwnK m (m.vaInstall R O l) := by
+  induction l generalizing m with
+  | nil => exact refl m
+  | cons x l ih =>
+    simp only [Mem.vaInstall]
+    refine OwnK.trans ?_ (ih _)
+    exact (setAt m _ _ x.bytes).trans (ofEq rfl rfl)
+
 theorem free {m : Mem} {b : BlockId} {blk : C.Block} (hb : m.blocks b = some blk) : OwnK m (m.free b blk) :=
   ⟨by simp [Mem.free, Mem.update], fun b' blk'' _ h => by
     by_cases e : b' = b
@@ -293,6 +307,23 @@ theorem bindParams {f : Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Me
     refine ⟨(OwnK.alloc _ _ _ _ _ _ _).trans hk', ?_⟩
     exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align _ d.volatile (.object d.writable)).mono hk') hg
 
+/-- A variadic entry (`IR.VaEntry`) keeps the blocks and allocates its
+two areas for the units. -/
+theorem vaEntry {T : LeanCFrontend.Target} {u : Nat} {va : Option (Nat × Nat × Nat)} {tys : List LeanCFrontend.Ast.CType} {vs : List Val} {m : Mem}
+    {bs : List BlockId} {vf : Option VaFrame} {bs' : List BlockId} {m' : Mem}
+    (h : VaEntry T u va tys vs m bs vf bs' m') (hg : Good m bs) : OwnK m m' ∧ Good m' bs' := by
+  cases h with
+  | plain => exact ⟨OwnK.refl _, hg⟩
+  | @va gp fp o tys vs m bs lay osz =>
+    have h₁ := OwnK.alloc m vaRegSaveSize 16 .untyped [] (.object true) .unit (rl := false)
+    have h₂ := OwnK.alloc (m.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1 (max osz 1) 16 .untyped []
+      (.object true) .unit (rl := false)
+    have h₃ := OwnK.vaInstall (vaAlloc m osz).1 (vaAlloc m osz).2.1 (vaAlloc m osz).2.2 ‹_›
+    have hk : OwnK m (vaAlloc m osz).1 := h₁.trans h₂
+    refine ⟨hk.trans h₃, Good.append ((hg.mono hk).mono h₃) (Good.append (L₁ := [_]) ?_ ?_)⟩
+    · exact ((good_alloc m vaRegSaveSize 16 .untyped [] (.object true)).mono h₂).mono h₃
+    · exact (good_alloc _ (max osz 1) 16 .untyped [] (.object true)).mono h₃
+
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
   simp [stkLive]
@@ -327,11 +358,12 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | volUB => exact good_nil _
   | call hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ hbp _ =>
+    | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>
       obtain ⟨hk, hg⟩ := bindParams hbp
+      obtain ⟨hk', hg'⟩ := vaEntry hva hg
       show Good _ (_ ++ stkLive (_ :: _))
       rw [stkLive_cons]
-      exact hg.append (h.mono hk)
+      exact hg'.append ((h.mono hk).mono hk')
     | _ =>
       rename_i hta _ hec
       show Good _ (stkLive (_ :: _))

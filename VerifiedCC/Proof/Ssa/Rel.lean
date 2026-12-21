@@ -95,6 +95,7 @@ structure Same (a' a : Act) : Prop where
   live : a'.live = a.live
   fn : a'.fn = func a.fn
   ok : ok a.fn = true
+  va : a'.va = a.va
 
 /-- Running activations at a point of block `l` of `pre a.fn`, after the
 instructions `done`. -/
@@ -221,14 +222,14 @@ theorem callInTarget_ssa {m : C.Mem} {fa u : Nat} {fn' : Func} :
     CallInTarget (gs.map ssa) m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = func fn := by
   simp only [CallInTarget, funcIn_ssa]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     cases hf : funcIn gs u f with
     | none => rw [hf] at h6; cases h6
     | some fn =>
       rw [hf] at h6; cases h6
-      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf⟩, rfl⟩
-  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl⟩
+      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, h7⟩, rfl⟩
+  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, h7⟩
 
 theorem callInTarget_ex {m : C.Mem} {fa : Nat} :
     (∃ u fn, CallInTarget (gs.map ssa) m fa u fn) ↔ ∃ u fn, CallInTarget gs m fa u fn := by

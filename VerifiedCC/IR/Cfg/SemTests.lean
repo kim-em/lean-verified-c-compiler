@@ -59,7 +59,8 @@ the rules this file tests, all of them `Cfg`'s own:
   another function, the trace the five events, and `FreshDynAllocs`'s
   conclusion at the site again);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
-  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
+  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `call_va_enters`
+  (`CallStep.internal` into a variadic definition: `VaEntry.va`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
   (`Step.envIdle`: no finite violation);
@@ -301,9 +302,87 @@ theorem call_internal_silent (E : EnvSpec) :
     Step R [unitG] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) voidSig [])] (.ret none) callerG [] memGH) none
       (.run [] (.ret none) (Act.start 0 gFn (fun _ => none) []) [.internal none [] (.ret none) callerG] memGH) := by
   refine .call (.internal (p := .blk 1 0) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gFn)
-    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl rfl
-    (by simp) .nil rfl)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl (by simp [SigFits, gFn])
+    (by simp) .nil .plain rfl)
   decide
+
+/-- `g`, now variadic with no named parameter: its entry frame starts
+at `gp_offset` 0, `fp_offset` 48 and overflow offset 0. -/
+def gVa : Func := { gFn with va := some (0, C.vaGpEnd, 0) }
+
+def unitGVa : Unit := { unitG with funcs := [gVa] }
+
+/-- The layout of `g(5)`'s variadic argument. -/
+def layG : List C.VaSlot :=
+  match C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (C.vaArgsOf 0 [.int .int] [.int 5]) with
+  | some (l, _) => l
+  | none => []
+
+/-- A memory with no constraints, all of whose blocks are below `N ≤ 1024`,
+small, aligned to a divisor of 256 and unplaced, is placed by putting
+block `b` at `256 * (b + 1)`. -/
+theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints = [])
+    (hout : ∀ b, N ≤ b → m.blocks b = none)
+    (hin : ∀ b blk, m.blocks b = some blk → blk.size ≤ 256 ∧ blk.align ∣ 256 ∧ blk.addr = none) :
+    m.Consistent (fun b => 256 * (b + 1)) := by
+  have key : ∀ b blk, m.blocks b = some blk → b < N ∧ blk.size ≤ 256 ∧ blk.align ∣ 256 ∧ blk.addr = none := by
+    intro b blk hb
+    refine ⟨?_, hin b blk hb⟩
+    by_cases h : N ≤ b
+    · rw [hout b h] at hb; cases hb
+    · exact Nat.lt_of_not_le h
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩
+  · obtain ⟨h₁, h₂, h₃, h₄⟩ := key b blk hb
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 256 * (x + 1) by omega) b
+    refine ⟨h0, hpos, C.Block.fits_of_le h0 hpos ?_ (by simp [h₄]), by simp [h₄]⟩
+    exact (fun (x s : Nat) (_ : x < N) (_ : s ≤ 256) => show 256 * (x + 1) + s ≤ Mem.addrBound from
+      Nat.le_trans (by omega : 256 * (x + 1) + s ≤ 2 ^ 20) (by decide)) b _ h₁ h₂
+  · obtain ⟨-, h₂, -⟩ := key b blk hb
+    obtain ⟨-, h₂', -⟩ := key b' blk' hb'
+    have : ∀ x y s s' : Nat, x ≠ y → s ≤ 256 → s' ≤ 256 →
+        256 * (x + 1) + s ≤ 256 * (y + 1) ∨ 256 * (y + 1) + s' ≤ 256 * (x + 1) := by intros; omega
+    exact this b b' _ _ hne h₂ h₂'
+
+/-- `memGH` with `g`'s variadic frame allocated (blocks 2 and 3) is
+placed. -/
+theorem vaAlloc_consistent : ∃ pl, Mem.Consistent (vaAlloc memGH 0).1 pl := by
+  refine ⟨_, consistent_fin _ 4 (by decide) rfl (fun b hb => ?_) (fun b blk hb => ?_)⟩
+  · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+    have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
+    have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
+    simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂, h₃]
+  · by_cases h₀ : b = 0
+    · subst h₀; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₁ : b = 1
+    · subst h₁; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₂ : b = 2
+    · subst h₂; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    by_cases h₃ : b = 3
+    · subst h₃; simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb; decide
+    simp [vaAlloc, memGH, Mem.alloc, Mem.update, Mem.empty, h₀, h₁, h₂, h₃] at hb
+
+/-- **A variadic definition is entered with its frame** (`VaEntry.va`):
+`g(5)`, `g` variadic with no named parameter, starts with the register
+save area and the overflow area (blocks 2 and 3) as its last live
+blocks, and the frame `⟨2, 3, 0, 48, 0⟩` (the offsets past the named
+parameters, here none), with the `int` 5 at offset 0 of the register
+save area. -/
+theorem call_va_enters (E : EnvSpec) :
+    ∃ m'', Step R [unitGVa] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with vaTys := [.int .int] }
+        [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
+      (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
+        [.internal none [] (.ret none) callerG] m'') ∧
+      (m''.blocks 2).map (Mem.getBytes · 0 4) = some (([5, 0, 0, 0] : List (BitVec 8)).map .int) := by
+  have hlay : C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0
+      (C.vaArgsOf 0 [.int .int] [.int 5]) = some (layG, 0) := rfl
+  refine ⟨_, .call (.internal (p := .blk 1 0) (b := 1) (vs := [.int 5]) (u := 0) (sym := "g") (fn := gVa)
+    (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl rfl rfl rfl rfl rfl
+    (by simp [SigFits, gVa, gFn, voidSig]) (by simp [Val.Indet]) .nil (.va hlay vaAlloc_consistent) rfl), ?_⟩
+  · decide
+  · decide
 
 /-- A call to a function of the environment is an `extCall` event. -/
 theorem call_external_event :
@@ -1225,7 +1304,7 @@ theorem callIn_stale :
     Step R [unitStale] EnvSpec.any [] (.wait [] memS) (some cinG)
       (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) []) [] memS) :=
   .callIn (u := 0) (fn := staleG) (m₁ := memS) (m₂ := memS) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-    ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _)
+    ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _)
 
 /-- **The stale-binding sequence from startup**: the environment calls
 `g` (`callIn`), whose entry block runs `alloc [0]` (block 3), `dynAlloc
@@ -1350,13 +1429,13 @@ theorem callback_steps :
   have hL : SpreadA memL := memS_spread.allocDyn (by decide) _
   refine ⟨_, _, _, _, _, _,
     .callIn (u := 0) (fn := loopG) (m₁ := memS) (m₂ := memS) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-      ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
+      ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spreadA hL⟩,
     .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl
       (by intro ds hds d hd; simp [unitLoopK, unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl
       (memL_closed [] (by simp))),
     .callIn (u := 0) (fn := kFn) (m₁ := memL) (m₂ := memL) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
-      ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
+      ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
     .retOut (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed [.void] (by simp [Mem.ValReach])) memL_snap,
     .extRet .nil .void ?_, .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl

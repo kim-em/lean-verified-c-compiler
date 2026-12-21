@@ -2009,15 +2009,26 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
         ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
     | .error _ => none
 
+/-- `extSigsAny` with the calls' trailing argument types (`Sig.vaTys`)
+dropped, and those types' shapes apart: whether each is a pointer. -/
+def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × List (List Bool)) :=
+  (extSigsAny src d f).map fun (ds, cs) =>
+    (ds, cs.map ({ · with vaTys := [] }), cs.map fun s => s.vaTys.map fun | .pointer _ => true | _ => false)
+
 -- A variadic one's: the declaration marks its named parameters, the call
 -- its arguments too, a pointer to a function passed through `...` among
--- them (C17 6.5.2.2p7).
-#guard extSigsAny "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
+-- them (C17 6.5.2.2p7); the call records the trailing argument's C type,
+-- a pointer (`Sig.vaTys`, for `IR.VaEntry`).
+#guard extSigsVa "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
   some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
-    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }])
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }], [[true]])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }
   some ([s], [s])
+-- A call through a type that is not variadic records no trailing type.
+#guard extSigsVa "int pick(int, int); int g(int a) { return pick(a, a); }" "pick" "g" =
+  let s : Sig := { params := [.cint, .cint], ret := some .cint, fnParams := [false, false] }
+  some ([s], [s], [[]])
 
 end VerifiedCC.IR.Lc.LowerTests

@@ -120,7 +120,9 @@ theorem header_runFunc_middle (o : Opts) (lc : Lc.Unit) (f : Lc.Func) :
 @[simp] theorem postFunc_tables (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).tables = f.tables :=
   (Proof.Prune.pruneFunc_tables _).trans ((congrArg (·.2.2.2.1) (header_runFunc_middle o lc f)).trans (middleFunc_tables f))
 @[simp] theorem postFunc_params (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).params = f.params :=
-  (Proof.Prune.pruneFunc_params _).trans ((congrArg (·.2.2.2.2.2) (header_runFunc_middle o lc f)).trans (middleFunc_params f))
+  (Proof.Prune.pruneFunc_params _).trans ((congrArg (·.2.2.2.2.2.1) (header_runFunc_middle o lc f)).trans (middleFunc_params f))
+@[simp] theorem postFunc_va (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).va = f.va :=
+  (Proof.Prune.pruneFunc_va _).trans ((congrArg (·.2.2.2.2.2.2) (header_runFunc_middle o lc f)).trans (middleFunc_va f))
 
 /-- **The middle end's output at options `o`**, as `middle_eq`: the
 unit's fields, each function after the passes and the prune, and the
