@@ -13882,11 +13882,15 @@ over-approximation, and refuses more than the programs it is for:
   accesses through them to the same bytes are to one object, and an
   unsequenced pair is undefined in C17 too (a whole structure access
   beside its member's, `(g.s = src, g.s.x)`, is kept placed by
-  `Slice.checkAggPlaced` and sequenced); it may still meet the next
-  clause (`(p->c = 1) + p->c` with a character member). Also a full expression with a member access to
+  `Slice.checkAggPlaced` and sequenced), except where the environment
+  hands over pointers to two distinct instances of one union type that
+  overlap inside a union of its own, `(p->x = 1u) + (q->x = 2u)` (*Not
+  yet kept out*, *Pointers the environment hands over*, #1097); it may
+  still meet the next clause (`(p->c = 1) + p->c` with a character
+  member). Also a full expression with a member access to
   a union, a dereference, a write, other than at its root, through a
-  union member or a dereference, and an access of character type
-  through a union member or a dereference (`((g.i = 2) != 0) + *q`,
+  union member or a dereference, and an access of character type or of
+  `_Bool` through a union member or a dereference (`((g.i = 2) != 0) + *q`,
   `g.i = (*q = 1)`, `*q = (g.i = 2)` with an `unsigned char *q`): `q`
   may be the address of `g`'s byte member that the environment computed
   from `&g`, which the units' code cannot see, and a character access
@@ -14658,7 +14662,18 @@ profile refusal):
   stays refused, as do two distinct members named by the expression;
   with no member access, character writes through converted pointers
   were already admitted (the #455 entries of tests/lean/IntakeTests).
-  Fix issue: #1097 (a type-classed `Touch.Same`).
+  The same holds for two instances of one union type the units name,
+  handed over from inside a union the environment defines (`union {
+  union I a; union I b; } u` passing `&u.a` and `&u.b` to a function
+  with `(p->x = 1u) + (q->x = 2u)`): every member access selects `(I,
+  x)`, which `slice.union-unseq` admits, yet the two stores are to
+  distinct overlapping objects (digest-185 second opinion, finding 3;
+  a type-classed `Touch.Same` does not separate them, the types being
+  equal). A `_Bool` access counts as a character one there (finding 2:
+  `(p->x = 1u) + (*q = 0)` with a `_Bool *q` holding `&u.b` of `union {
+  union I i; _Bool b; } u` stays refused).
+  Fix issue: #1097 (a type-classed `Touch.Same`, and object identity for
+  the same-type spelling).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an

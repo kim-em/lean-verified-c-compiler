@@ -678,9 +678,9 @@ d72_msgs = [
      "where C17 has two, and the check does not tell whether the accesses overlap or are sequenced "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.union-unseq", "an expression with a union member access, a dereference, a write, not at its root, through a union "
-     "member or a pointer, and a character access through a union member or a pointer: the semantics may "
-     "take a character access for one to the representation of another member, where C17 has distinct "
-     "objects, and the check does not tell whether the accesses overlap or are sequenced "
+     "member or a pointer, and a character or `_Bool` access through a union member or a pointer: the "
+     "semantics may take such a byte access for one to the representation of another member, where C17 has "
+     "distinct objects, and the check does not tell whether the accesses overlap or are sequenced "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
      "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "

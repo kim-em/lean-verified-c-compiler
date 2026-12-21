@@ -3856,12 +3856,15 @@ the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
-/-- The lvalue is of a character type, which may access any object's
-representation (6.5p7), and may share bytes with an object distinct
-from it (`Expr.mayOverlap`). -/
+/-- The lvalue is of a type whose accesses `Touch.Same` treats as byte
+accesses: a character type, which may access any object's
+representation (6.5p7), or `_Bool` (a `_Bool` member of a union the
+environment defines may share a byte with a member the units name); and
+it may share bytes with an object distinct from it (`Expr.mayOverlap`). -/
 def Expr.reprAccess (cs : Array Composite) (e : Expr) : Bool :=
   (match e.ty with
-   | .mk (.int .char) _ _ | .mk (.int .schar) _ _ | .mk (.int .uchar) _ _ => true
+   | .mk (.int .char) _ _ | .mk (.int .schar) _ _ | .mk (.int .uchar) _ _
+   | .mk (.int .bool) _ _ => true
    | _ => false) && Expr.mayOverlap cs e
 
 mutual
@@ -4286,7 +4289,11 @@ initialiser's value).
   When every member access selects the same member, two scalar accesses
   through them to the same bytes are to one object, and an unsequenced
   pair is undefined in C17 too (a whole structure access beside its
-  member's is kept placed and sequenced by `Slice.checkAggPlaced`). Also refused: a member access to a union, a dereference, a
+  member's is kept placed and sequenced by `Slice.checkAggPlaced`),
+  unless the environment hands over pointers to two distinct instances
+  of one union type that overlap inside a union of its own (`(p->x = 1u)
+  + (q->x = 2u)`): the gap *Pointers the environment hands over* (#1097),
+  not kept out here. Also refused: a member access to a union, a dereference, a
   write, other than at the root, through a union member or a
   dereference, and an access of character type through a union member
   or a dereference (`((g.i = 2) != 0) + *q` with `q` an `unsigned char
@@ -4300,10 +4307,11 @@ initialiser's value).
   6.3.2.3p1, p5 and p6, 6.5.2.3p3), designates a member other than the
   one the expression names: the documented gaps *Pointers the
   environment hands over* and a member reached through a converted
-  pointer (#455), not kept out here. `_Bool` accesses, which `Touch.Same`
-  also treats as byte accesses, need no clause: the slice has no `_Bool`
-  member at any depth (`Slice.memberOk`), and a `_Bool` access through a
-  pointer into another type's member is undefined in C17 (6.5p7).
+  pointer (#455), not kept out here. A `_Bool` access, which `Touch.Same`
+  also treats as a byte access, counts as a character one: the slice has
+  no `_Bool` member in the units (`Slice.memberOk`), but a union the
+  environment defines may hold one beside a union the units name
+  (`union { union I i; _Bool b; } u` handing over `&u.i` and `&u.b`).
 * `[slice.call-order]`: a write other than at the root with another
   access unsequenced with it that may be to the same object
   (`mayMeet`), and a call (or a builtin) whose body may run between
@@ -4372,7 +4380,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
       "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else if !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a union member access, a dereference, a write, not at its root, through a union member or a pointer, and a character access through a union member or a pointer: the semantics may take a character access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a union member access, a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

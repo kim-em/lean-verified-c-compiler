@@ -1291,6 +1291,9 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { g.i = ++*q; }") (some ["slice.union-unseq"])
   -- refused: a character write through a pointer at the root, a member's write nested
   run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { *q = (g.i = 2); }") (some ["slice.union-unseq"])
+  -- refused: a `_Bool` store through a pointer beside a member's store: the environment's
+  -- `union { union I i; _Bool b; } u` may hand over `&u.i` and `&u.b` (digest-185 second opinion, finding 2)
+  run_tac expectEq (ids? "union I { unsigned x; int y; }; int f(union I *p, _Bool *q) { return (p->x = 1u) + (*q = 0); }") (some ["slice.union-unseq"])
   -- refused: a scalar character member read, beside a write through a pointer
   run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; int f(unsigned *p) { return (*p = 2) + g.c; }") (some ["slice.union-unseq"])
   -- refused: a plain and a signed character read through a pointer
