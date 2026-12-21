@@ -57,6 +57,8 @@ static void bump(int by) { counter += by; }
 static int *second(int *a) { return a + 1; }
 /* A pointer to double is a pointer value in a signature (#869). */
 static double *dnext(double *a) { return a + 1; }
+/* And a pointer to const float, a qualified floating pointee. */
+static const float *fnext(const float *a) { return a + 1; }
 
 int main(void) {
   if (ops[0](3, 4) != 7 || ops[1](3, 4) != -1 || ops[2](3, 4) != 12 || ops[3](7, 4) != 3) return 1;
@@ -112,6 +114,9 @@ int main(void) {
   double darr[2];
   double *(*dp)(double *) = dnext;
   if (dp(darr) != darr + 1) return 17;
+  float farr[2];
+  const float *(*cfp)(const float *) = fnext;
+  if (cfp(farr) != farr + 1) return 26;
   int (*cp)(int) = 0;
   __builtin_memcpy(&cp, &fp, sizeof cp);
   if (cp != fp || cp(21) != 42) return 13;

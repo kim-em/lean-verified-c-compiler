@@ -75,55 +75,66 @@ theorem callStep_blk {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {
       valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 := by
   cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
 
+/-- The operands of a call whose callee and arguments are evaluated: the
+callee's value `.ptr q`, then the arguments' values `rest`. -/
+def callKids (q : Ptr) (fp : Footprint) (rest : List (Val × Footprint)) : List RExpr :=
+  .val (.ptr q) fp :: rest.map fun (v, f) => .val v f
+
+theorem callKids_val {q : Ptr} {fp : Footprint} {rest : List (Val × Footprint)} {x : RExpr}
+    (h : x ∈ callKids q fp rest) : ∃ v f, x = .val v f := by
+  simp only [callKids, List.mem_cons, List.mem_map] at h
+  rcases h with rfl | ⟨⟨v, f⟩, -, rfl⟩
+  · exact ⟨_, _, rfl⟩
+  · exact ⟨_, _, rfl⟩
+
+theorem callKids_ptr {q : Ptr} {fp : Footprint} {rest : List (Val × Footprint)} {p : Ptr} {vs fps}
+    (h : valsOf (callKids q fp rest) = some (.ptr p :: vs, fps)) : p = q := by
+  simp only [callKids, valsOf, Option.map_eq_some_iff] at h
+  obtain ⟨_, -, h⟩ := h
+  simp only [Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
+  exact h.1.1.symm
+
+theorem rmwOpen_vals (rest : List (Val × Footprint)) :
+    rmwOpenList (rest.map fun (v, f) => RExpr.val v f) = false := by
+  induction rest with
+  | nil => rfl
+  | cons x xs ih => simp only [List.map, rmwOpenList, ih, Bool.or_false]; rfl
+
 /-- **A call through a function pointer with empty provenance** (`.addr
 a`: no block, as for an address the environment supplied of a function
-the units neither refer to nor were given), its operand evaluated, has
-no call step: `Step.callUB` makes it undefined. -/
+the units neither refer to nor were given), its callee and arguments
+evaluated (any number of them, `rest`), has no call step: `Step.callUB`
+makes it undefined. -/
 theorem anon_call_ub {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
-    {ty : QualType} {a fp} :
-    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp]) c k act stk m l s := by
+    {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
+    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m l s := by
   rintro ⟨l, s, h⟩
   obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hv, hn⟩ := callStep_blk h
   cases hp with
-  | here =>
-    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-    obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn
+  | here => rw [callKids_ptr hv] at hn; simp [Mem.norm] at hn
   | kid hi hk =>
-    have hm := List.mem_of_getElem? hi
-    simp only [List.mem_singleton] at hm
-    subst hm
+    obtain ⟨v, f, rfl⟩ := callKids_val (List.mem_of_getElem? hi)
     cases hk
 
 /-- **A call through a function pointer with empty provenance goes
-`wrong`**, its operand evaluated (`Step.callUB`). -/
+`wrong`**, its callee and arguments evaluated (`Step.callUB`). -/
 theorem anon_call_wrong {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
-    {ty : QualType} {a fp} :
-    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp]) c k act stk m) none .wrong := by
+    {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
+    Step L E log (.expr (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m) none .wrong := by
   have hn : ∀ b, m.norm (.addr a) ≠ .blk b 0 := by intro b; simp [Mem.norm]
-  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp])) ?_ ?_ ?_ ?_ anon_call_ub (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
-  · rintro ⟨_, _, _, b, _, hv, -, h, -⟩
-    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-    obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    exact hn b h
-  · rintro ⟨_, _, _, b, _, _, _, _, _, hv, -, h, -⟩
-    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-    obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    exact hn b h
+  have hv : ∀ p vs fps, valsOf (callKids (.addr a) fp rest) = some (.ptr p :: vs, fps) → p = .addr a :=
+    fun _ _ _ h => callKids_ptr h
+  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest))) ?_ ?_ ?_ ?_
+    anon_call_ub (by simp [RExpr.rmwOpen, heldRead, rmwOpenList, callKids, rmwOpen_vals])
+  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
   · refine ⟨Or.inr ?_, ?_⟩
-    · rintro ⟨_, _, _, b, _, hv, -, h, -⟩
-      simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-      obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      exact hn b h
-    · rintro ⟨_, _, _, b, _, _, _, _, _, hv, -, h, -⟩
-      simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-      obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      exact hn b h
+    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
   · intro x hx
-    simp only [List.mem_singleton] at hx
-    subst hx
+    obtain ⟨v, f, rfl⟩ := callKids_val hx
     rfl
 
 /-- No function block of `m` is exposed. -/
@@ -247,39 +258,14 @@ theorem witness_load : Mem.Decode wMem .fnPtr wBytes wMem (.ptr (.addr 0x1000)) 
   exact h
 
 /-- **And a call through it goes `wrong`**, its argument evaluated, as
-`p(43)` or `q(41)`, whatever the argument's value `a` (`Step.callUB`). -/
+`p(43)` or `q(41)`, whatever the argument's value `a` (`Step.callUB`):
+`anon_call_wrong` with one argument. -/
 theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
     {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
     {ty : QualType} {fp fa : Footprint} {a : Val} :
     Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp, .val a fa])
-      c k act stk m) none .wrong := by
-  have hn : ∀ b, m.norm (.addr 0x1000) ≠ .blk b 0 := by intro b; simp [Mem.norm]
-  have hv : ∀ p vs fps, valsOf [.val (.ptr (.addr 0x1000)) fp, .val a fa] = some (.ptr p :: vs, fps) →
-      p = .addr 0x1000 := by
-    intro p vs fps h
-    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
-    exact h.1.1.symm
-  have hcs : ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp,
-      .val a fa]) c k act stk m l s := by
-    rintro ⟨l, s, h⟩
-    obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hk, hb⟩ := callStep_blk h
-    cases hp with
-    | here => exact hn b (hv p vs fps hk ▸ hb)
-    | kid hi hk' =>
-      have hm := List.mem_of_getElem? hi
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
-      rcases hm with rfl | rfl <;> cases hk'
-  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty
-      [.val (.ptr (.addr 0x1000)) fp, .val a fa])) ?_ ?_ ?_ ?_ hcs
-    (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
-  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-  · refine ⟨Or.inr ?_, ?_⟩
-    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
-  · intro x hx
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-    rcases hx with rfl | rfl <;> rfl
+      c k act stk m) none .wrong :=
+  anon_call_wrong (rest := [(a, fa)])
 
 
 /-! ### c17-155: a function pointer holding an indeterminate byte

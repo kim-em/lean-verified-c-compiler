@@ -365,12 +365,15 @@ if [ "$real_slice" -eq 1 ]; then
   # $SLICE_CHECK, else lean-cc), so the verdict and the cause are one
   # checker's: the verdict, then the checker's whole standard error, run
   # as slice_check runs it (slice_check's own text is cut for display).
+  # The second line is that run's own exit status, so the location and
+  # code below are read from a run that itself refused (exit 1).
   py -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness
 a = harness.slice_argv(); v, _ = harness.slice_check(a, sys.argv[2]); print(v)
 st, _, err = harness.run(a + ["-fsyntax-only", sys.argv[2]] + harness.CODE_MODEL_CC, timeout=120)
+print(st)
 print(err.decode(errors="replace") if isinstance(err, bytes) else err)' "$here" "$out/fnptr3.c" > "$out/fnptr3.err" 2>&1
   if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log" \
-     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] \
+     && [ "$(head -n 1 "$out/fnptr3.err")" = out ] && [ "$(sed -n 2p "$out/fnptr3.err")" = 1 ] \
      && dt_lines=$(grep -n 'dt_apply(' "$out/fnptr3.c" | cut -d: -f1) && [ -n "$dt_lines" ] \
      && [ "$(for L in $dt_lines; do grep -F "$out/fnptr3.c:$L:" "$out/fnptr3.err" || true; done \
            | grep -c ': error: .*\[slice\.type\]$')" -ge 1 ]
