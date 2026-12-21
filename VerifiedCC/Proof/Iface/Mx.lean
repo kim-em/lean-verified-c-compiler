@@ -513,10 +513,10 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   · rw [h] at h2; cases h2
 
 /-- The lowered units' interface has no object with a volatile part
-(`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). This is
-where the chain's emptiness facts come from (`Main.vols_in`,
-`Main.vols_correspond`, through `Main.ifaceOf_vols`): volatile part (c), c-2, lifts
-the refusal and replaces their proofs (issue #998). -/
+(`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). The chain
+no longer uses it: `Main.vols_in` and `Main.vols_correspond` are proved
+for any volatile objects (`volsOf_mem`); volatile part (c), c-2b-ii,
+lifts the refusal (issue #998). -/
 theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
     (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.flatMap_eq_nil_iff,
@@ -532,6 +532,37 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
     rw [global_noVol hgy] at hc
     exact absurd hc.1 (by simp)
   · rfl
+
+/-- **An object the lowered units' interface lists as volatile**
+(`Open.volsOf`) is a kept global `g` of a unit `u` with a volatile part,
+lowered to a global `y` of the unit's lowering, at its label (its symbol
+for external linkage, `localLabel` of the unit's tag otherwise), with
+extent `.size y.size`: `Lower.global` gives a lowered global its type's
+size (`global_ok`), so the interface's other extents (`completeSize`,
+`.elems`) are not reached. -/
+theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : String} {x : VerifiedCC.Target.Open.VolExtent}
+    (h : (l, x) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols) :
+    ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : GlobalVar) (y : Lc.Global), ps[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
+      C.hasVolatile g.type = true ∧ kept P g = true ∧
+      Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
+      l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = .size y.size := by
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
+    List.mem_filterMap] at h
+  obtain ⟨⟨P, tag⟩, hz, g, hg, he⟩ := h
+  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hz
+  rw [List.getElem?_zip_eq_some] at hu
+  obtain ⟨hP, ht⟩ := hu
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+  split at he
+  · next hc =>
+    rw [Bool.and_eq_true] at hc
+    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+    obtain ⟨-, hsz, -, -⟩ := global_ok hgy
+    cases he
+    refine ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hc.2, hgy, hy, rfl, ?_⟩
+    have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz
+    rw [hs]; rfl
+  · cases he
 
 /-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
