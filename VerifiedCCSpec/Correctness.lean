@@ -611,9 +611,11 @@ define, `foreignSyms`), at any placement apart from them (`Placed`),
 and the link exports exactly the functions the units define
 (`definedFuns`), as an executable or as a shared object (`Link.Profile`;
 a shared object's link asks no return label of the foreign components,
-`ForeignFor.envRetLabel`); and the objects define, strongly and with its kind,
-every name the units define, so it wins resolution in every link of
-them, and no other name (so a symbol the units leave to foreign code
+`ForeignFor.envRetLabel`); and the objects define, with its kind, every
+name the units define, strongly or as a common definition (a weak symbol,
+`Link.SymDef.common`; every foreign definition of the name is weak,
+`ForeignFor.weakOfDefined`, and the objects come first in the link), so
+it wins resolution in every link of them, and no other name (so a symbol the units leave to foreign code
 resolves to foreign code). The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
@@ -628,7 +630,7 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
   ∀ units : List (Opts × Ast.Program), (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) →
     (units.map (·.1.unitTag)).Nodup → (srcOf Target.x86_64_linux units).WF →
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
-      (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+      (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ (d.weak = false ∨ d.common = true) ∧
         (d.func = true ↔ n ∈ definedFuns units)) ∧
       (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
       ∀ (prof : Link.Profile) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
