@@ -32,7 +32,20 @@ theorem jumpFree_labels : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → st.label
     simp [IR.Lc.Stmt.labels, jumpFree_labels h.1, jumpFree_labels h.2]
   | .block b, h | .loop b, h | .scope _ b, h => by
     simp only [IR.Lc.Stmt.jumpFree] at h; simp [IR.Lc.Stmt.labels, jumpFree_labels h]
-  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [IR.Lc.Stmt.jumpFree] at h
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by
+    simp [IR.Lc.Stmt.jumpFree] at h
+
+/-- A jump-free statement is static (`Lc.Stmt.jumpFree` refuses the
+dynamic statements). -/
+theorem jumpFree_static : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → st.isStatic = true
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [IR.Lc.Stmt.jumpFree, Bool.and_eq_true] at h
+    simp [IR.Lc.Stmt.isStatic, jumpFree_static h.1, jumpFree_static h.2]
+  | .block b, h | .loop b, h | .scope _ b, h => by
+    simp only [IR.Lc.Stmt.jumpFree] at h; simp [IR.Lc.Stmt.isStatic, jumpFree_static h]
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h | .dynAlloc .., h | .dynFree _, h
+  | .alloca .., h | .dynExit .., h => by simp [IR.Lc.Stmt.jumpFree] at h
 
 theorem jumpFree_gotosOk (B : IR.Lc.Stmt) : ∀ {S : List IR.SlotId} {st : IR.Lc.Stmt}, st.jumpFree = true →
     IR.Lc.Stmt.gotosOk B S st = true
@@ -41,9 +54,10 @@ theorem jumpFree_gotosOk (B : IR.Lc.Stmt) : ∀ {S : List IR.SlotId} {st : IR.Lc
   | _, .seq a b, h | _, .ite _ a b, h => by
     simp only [IR.Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [IR.Lc.Stmt.gotosOk, jumpFree_gotosOk B h.1, jumpFree_gotosOk B h.2]
-  | _, .block b, h | _, .loop b, h | _, .scope _ b, h | _, .dynExit _ b, h => by
+  | _, .block b, h | _, .loop b, h | _, .scope _ b, h => by
     simp only [IR.Lc.Stmt.jumpFree] at h; simp [IR.Lc.Stmt.gotosOk, jumpFree_gotosOk B h]
-  | _, .label .., h | _, .case .., h | _, .dflt .., h | _, .goto .., h | _, .switch .., h => by
+  | _, .label .., h | _, .case .., h | _, .dflt .., h | _, .goto .., h | _, .switch .., h
+  | _, .dynExit .., h => by
     simp [IR.Lc.Stmt.jumpFree] at h
 
 /-- The statement has no `goto`. -/
@@ -67,9 +81,10 @@ theorem jumpFree_gotoFree : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → gotoFr
   | .seq a b, h | .ite _ a b, h => by
     simp only [IR.Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [gotoFree, jumpFree_gotoFree h.1, jumpFree_gotoFree h.2]
-  | .block b, h | .loop b, h | .scope _ b, h | .dynExit _ b, h => by
+  | .block b, h | .loop b, h | .scope _ b, h => by
     simp only [IR.Lc.Stmt.jumpFree] at h; simp [gotoFree, jumpFree_gotoFree h]
-  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [IR.Lc.Stmt.jumpFree] at h
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h | .dynExit .., h => by
+    simp [IR.Lc.Stmt.jumpFree] at h
 
 theorem jumpFree_caseRanges : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → caseRangesLc st = []
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _
@@ -79,7 +94,8 @@ theorem jumpFree_caseRanges : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → case
     simp [caseRangesLc, jumpFree_caseRanges h.1, jumpFree_caseRanges h.2]
   | .block b, h | .loop b, h | .scope _ b, h => by
     simp only [IR.Lc.Stmt.jumpFree] at h; simp [caseRangesLc, jumpFree_caseRanges h]
-  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [IR.Lc.Stmt.jumpFree] at h
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by
+    simp [IR.Lc.Stmt.jumpFree] at h
 
 theorem gotoFree_gotosOk (B : IR.Lc.Stmt) : ∀ {S : List IR.SlotId} {st : IR.Lc.Stmt}, gotoFree st = true →
     IR.Lc.Stmt.gotosOk B S st = true

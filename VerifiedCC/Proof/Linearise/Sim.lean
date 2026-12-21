@@ -337,7 +337,7 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
 /-! ### Calls -/
 
 /-- The `Cfg` call of a linearised activation is the `Lc` call. -/
-theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term env}
+theorem callStep_cfg (hok : ∀ U ∈ us, OkS U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term env}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l c}
     (hck : a.fn.check = true) (hk : KI a.fn.body (lineariseFunc a.fn) a.slots env k (body, term))
     (hsuf : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk')
@@ -354,7 +354,8 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body) (k := .scope bs .stop)
       (a := { Lc.Act.start u lf with slots := σ }) (stk := .internal dst body term (cact a k.scopes) :: stk)
       (stk' := .internal dst k a :: stk') (m := m') (env := []) hlf
-      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h10) (params_nodup hlf)), stmtOK_body hlf, hbuilt, rfl⟩
+      ⟨_, _, .top (bindParams_slots (bindParams_iff.1 h10) (params_nodup hlf)) (static_of_funcIn hok h7),
+        stmtOK_body hlf (static_of_funcIn hok h7), hbuilt, rfl⟩
       (Suffix.blk hentry) (.cons (.internal hck hk hsuf) hs)
     have hc : cact { Lc.Act.start u lf with slots := σ } (Lc.Cont.scope bs .stop).scopes =
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
@@ -374,7 +375,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
 variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
-theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
+theorem callStep_lc (hok : ∀ U ∈ us, OkS U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l s'}
     (h : Lc.CallStep us lg a k stk' m (.call dst f sig args) l s') :
     ∃ c, Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c := by
@@ -870,7 +871,7 @@ open VerifiedCC.IR VerifiedCC.C VerifiedCC.Sem
 variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 
 /-- **A `Cfg` step of running code is matched.** -/
-theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {a : Lc.Act}
+theorem step_run (hok : ∀ U ∈ us, OkS U) : ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {a : Lc.Act}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m : Mem} {env : List Ctl} {t : Tail},
     msize s k < n → a.fn.check = true → SlotsInj a.slots → SI a.fn.body (lineariseFunc a.fn) a.slots env s k t →
     Suffix (lineariseFunc a.fn) t → StackR stk stk' → ∀ {lg l c},
@@ -1013,7 +1014,7 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
       cases hstep
       exact Goal.step .trapped .trap
     -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
-    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.static (by simp [Lc.Stmt.isStatic])
     | label l' b =>
       have ht : (go (.label l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep

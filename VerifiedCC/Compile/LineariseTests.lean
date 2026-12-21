@@ -205,4 +205,59 @@ theorem lc_goto_checked :
 theorem lin_trap (env : List Linearise.Ctl) (k : Linearise.Tail) (st : Linearise.St) :
     (Linearise.go .trap env k st).1 = ([], .trap) := rfl
 
+/-! ### The dynamic stack discipline (`Lc.Func.DynScoped`) -/
+
+def n4 : Expr .size := .const (BitVec.ofNat 64 4)
+
+/-- A function with the dynamic slot 9 (and 8). -/
+def dynFn (body : Lc.Stmt) : Lc.Func := { fnOf body with dyns := [⟨8, true⟩, ⟨9, true⟩] }
+
+/-- `Lc.Func.DynScoped`'s counterexamples (docs/design/VLA.md section
+4.1), each beside an accepted control: two instances of one slot live at
+once; a `goto` into the region of an allocation (its label's stack has
+the instance, the `goto`'s has not); a `switch` dispatch into such a
+region; a second `dynFree` of an ended instance; a `dynExit` of one; a
+`ret` in the region without a `dynExit`; and the controls `dynAlloc 9;
+dynFree [9]; ret`, the `goto` and `switch` targets before the
+allocation, and `dynExit [9] ret` in the region. A jump's fall-through
+(unreachable) keeps the stack it starts with, so the region's closing
+`dynFree` follows it, as in structured code. -/
+theorem dynScoped_cases :
+    ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9, 9]) (.ret none))))).DynScoped ∧
+      (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.ret none)))).DynScoped ∧
+      ¬ (dynFn (.seq (.goto 0 []) (.seq (.dynAlloc 9 n4) (.label 0 (.seq (.dynFree [9]) (.ret none)))))).DynScoped ∧
+      (dynFn (.seq (.goto 0 []) (.label 0 (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.ret none)))))).DynScoped ∧
+      ¬ (dynFn (.switch (.temp x0) (.seq (.dynAlloc 9 n4) (.case 0 0 0 (.dynFree [9]))))).DynScoped ∧
+      (dynFn (.switch (.temp x0) (.case 0 0 0 (.seq (.dynAlloc 9 n4) (.dynFree [9]))))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.seq (.dynFree [9]) (.ret none))))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9]) (.dynExit [9] (.ret none))))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 9 n4) (.ret none))).DynScoped ∧
+      (dynFn (.seq (.dynAlloc 9 n4) (.seq (.dynExit [9] (.ret none)) (.dynFree [9])))).DynScoped := by
+  decide
+
+/-- Innermost first: `dynAlloc 8; dynAlloc 9` is ended by `dynFree [9, 8]`
+and by `dynExit [9, 8] ret`, not in the other order; an `exit` out of a
+`loop` from the region of an allocation inside it needs a `dynExit`. -/
+theorem dynScoped_order :
+    (dynFn (.seq (.dynAlloc 8 n4) (.seq (.dynAlloc 9 n4) (.seq (.dynFree [9, 8]) (.ret none))))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 8 n4) (.seq (.dynAlloc 9 n4) (.seq (.dynFree [8, 9]) (.ret none))))).DynScoped ∧
+      (dynFn (.seq (.dynAlloc 8 n4) (.seq (.dynAlloc 9 n4)
+        (.seq (.dynExit [9, 8] (.ret none)) (.dynFree [9, 8]))))).DynScoped ∧
+      ¬ (dynFn (.seq (.dynAlloc 8 n4) (.seq (.dynAlloc 9 n4)
+        (.seq (.dynExit [8, 9] (.ret none)) (.dynFree [9, 8]))))).DynScoped ∧
+      ¬ (dynFn (.block (.loop (.seq (.dynAlloc 9 n4) (.seq (.exit 1) (.dynFree [9])))))).DynScoped ∧
+      (dynFn (.block (.loop (.seq (.dynAlloc 9 n4) (.seq (.dynExit [9] (.exit 1)) (.dynFree [9])))))).DynScoped := by
+  decide
+
+/-- `Lc.Func.check` (`Lc.Ok`) admits the dynamic statements with their
+declaration facts: a `dynAlloc` of a slot not in `dyns`, a dynamic slot
+whose identifier is a static slot's, and a `dynExit` whose second part
+is not a jump are refused. -/
+theorem lc_dyn_checked :
+    (dynFn (.seq (.dynAlloc 9 n4) (.dynExit [9] (.ret none)))).check = true ∧
+      (dynFn (.seq (.dynAlloc 7 n4) (.dynExit [7] (.ret none)))).check = false ∧
+      ({ fnOf (.seq (.dynAlloc 3 n4) (.dynExit [3] (.ret none))) with dyns := [⟨3, true⟩] } : Lc.Func).check = false ∧
+      (dynFn (.seq (.dynAlloc 9 n4) (.dynExit [9] .skip))).check = false := by
+  decide
+
 end VerifiedCC.Compile.LineariseTests

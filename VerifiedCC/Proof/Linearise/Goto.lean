@@ -248,13 +248,13 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
   generalize hSdef : scopeSlots env = S at hord hin ⊢
   generalize hPdef : (lineariseFunc a.fn).params.map (·.1) = P
   obtain ⟨hl, -, -, hbuilt⟩ := lineariseFunc_spec hck
-  have hB := stmtOK_body hck
+  have hB := body_binders hck
   have hmem := Lc.mem_of_seek hseek
   have hsub := Lc.mem_cands_binders hmem.1
   have hfnd : (Lc.PathFrame.scopes fs₀).flatten.Nodup :=
-    (hB.nodup.sublist hsub).sublist (List.sublist_append_left _ _)
+    (hB.1.sublist hsub).sublist (List.sublist_append_left _ _)
   have hfP : ∀ x ∈ (Lc.PathFrame.scopes fs₀).flatten, x ∉ P := fun x hx => by
-    rw [← hPdef]; exact hB.par x (hsub.subset (List.mem_append_left _ hx))
+    rw [← hPdef]; exact hB.2 x (hsub.subset (List.mem_append_left _ hx))
   have hsc := hk.scopes_eq
   rw [hSdef, hPdef] at hsc
   obtain ⟨bs, hbase, hbs⟩ := hk.base
@@ -341,10 +341,10 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     have hall := hbkpre.append hbk'
     rw [← hfs, hbase] at hall
     have htop : KI a.fn.body (lineariseFunc a.fn) a'.slots [] (.scope bs .stop) ([], .ret none []) := by
-      refine .top ?_
+      refine .top ?_ hk.static
       rw [hPdef, ← hbs]
       exact List.map_congr_left fun x hx => hout x fun h => hfP x (hrestF x (mem_frameSlots.1 h)) hx
-    obtain ⟨env', kt', st', hk', hs', hb'⟩ := cands_si hl a.fn.body htop hB hbuilt hmem.1 hall
+    obtain ⟨env', kt', st', hk', hs', hb'⟩ := cands_si hl a.fn.body htop (stmtOK_body hck hk.static) hbuilt hmem.1 hall
     obtain ⟨t₀, st₀, hcode, -⟩ := label_code hl (labelId_of_hits hmem.2) hb'
     exact ⟨env', kt', st', hk', hs', hb', hcode.symm⟩
   · rw [hnot]

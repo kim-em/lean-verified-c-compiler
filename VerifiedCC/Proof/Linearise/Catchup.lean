@@ -180,7 +180,7 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | scope ss b => simp [go, goto] at ht
     | ret r => simp [go, goto] at ht
     | trap => simp [go, goto] at ht
-    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.static (by simp [Lc.Stmt.isStatic])
     | label l' b =>
       have hll : l = l' := by simp only [go] at ht; exact goto_inj ht
       subst hll
@@ -252,7 +252,7 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       simp only [go] at ht; rw [h2] at ht; simp [goto] at ht
     | loop body => simp [go, goto] at ht
     | trap => simp [go] at ht
-    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.static (by simp [Lc.Stmt.isStatic])
     | instr i => simp [go] at ht
     | ite c a b => simp [go] at ht
     | scope ss b => simp [go] at ht
