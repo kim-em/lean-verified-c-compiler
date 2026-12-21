@@ -66,7 +66,14 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
   is undefined, by the field's bits; `s.f` beside a volatile member `s.v`
   touches nothing, even when the two share a byte (`BFTouch`: the field
-  is judged, not the byte);
+  is judged, not the byte); `bf_union_alt_read_ub`: `(*p).f` through a
+  `struct s2 *` to `u.a` of a `volatile union { volatile struct s2 a;
+  struct s2 b; } u` is undefined, by the bits;
+* the designation tests (`subscript_member_not_touch` and the rest in
+  `SemTestsVolatile`, `char_trip_designation` and the rest here) judge
+  their accesses on a block each of whose bits is volatile
+  (`SemTestsVolatile.vB`), so that an access whose designation were lost
+  would touch one;
 * `agg_vol_ub`: a whole read or assignment of a structure through a
   non-volatile lvalue of a volatile object (`RedUB.volAgg`, by its
   candidate referents, `Block.VolAggAt`);
@@ -1141,6 +1148,39 @@ its bits volatile) is undefined, by the field's bits. -/
 theorem bf_vol_read_ub : RedUB XB (bfRead starP) (memB vsbTy) :=
   .volBitField rfl rfl (bfAt0 _) rfl (Block.volBits_of_volAtB 0 0 (by decide) (by decide) (by decide) (by decide +kernel))
     (.load rfl rfl)
+
+/-- `struct s2 { unsigned f : 3; }` and `union ua { volatile struct s2 a;
+struct s2 b; }`. -/
+def s2Comp : Composite :=
+  { tag := some "s2", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false, members := #[{ name := some "f", type := uintTy, offset := 0, bitField := some bfF0, align := 4 }] }
+def uaComp : Composite :=
+  { tag := some "ua", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "a", type := .mk (.composite 0) { volatile := true } none, offset := 0, align := 4 },
+      { name := some "b", type := .mk (.composite 0) {} none, offset := 0, align := 4 }] }
+
+def s2PtrTy : QualType := .mk (.pointer sbTy) {} none
+
+def XBU : Ctx :=
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitB with composites := #[s2Comp, uaComp] }] },
+    { unit := 0, fn := default, va := none, locals := fun _ => none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "p", type := s2PtrTy, align := 8, loc := default }] } }⟩
+
+/-- Block 0, `u`, of `XBU`'s declared type `t`. -/
+def memBU (t : QualType) : Mem :=
+  { blocks := fun b => if b = 0 then some { blk 4 with ty := XBU.L.declTy 0 t } else none, next := 1, clock := 1,
+    retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **A read of `(*p).f` for `struct s2 *p` pointing to `u.a`, of a
+`volatile union ua u`**, through the non-volatile bit-field lvalue
+(`unsigned`), is undefined: both alternatives' `f` bits are volatile
+(`RedUB.volBitField`, by the bits, the designation lost). In a plain
+`union ua` each is also `u.b.f`'s, and the read is defined
+(`SemTestsVolBits.bf_union_alt_ptr_defined`). -/
+theorem bf_union_alt_read_ub : RedUB XBU (bfRead starP) (memBU (.mk (.composite 1) { volatile := true } none)) :=
+  .volBitField rfl rfl ⟨_, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩ rfl
+    (Block.volBits_of_volAtB 0 0 (by decide) (by decide) (by decide) (by decide +kernel)) (.load rfl rfl)
 
 def ldQT : QualType := .mk (.float .longDouble) {} none
 

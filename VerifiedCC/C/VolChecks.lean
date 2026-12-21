@@ -606,6 +606,12 @@ def containsB (O : ObjType) (off n : Nat) (v : Bool) (it : Item) : Bool :=
   | some s => decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s) && it.2.2.volatile == v
   | none => false
 
+/-- Not holding the `n` bytes at `off`. -/
+def notContainsB (O : ObjType) (off n : Nat) (it : Item) : Bool :=
+  match O.size it.2.1.ty with
+  | some s => !(decide (it.1 ≤ off) && decide (off + n ≤ it.1 + s))
+  | none => true
+
 /-- Not holding the `n` bytes at `off`, or volatile. -/
 def notContainsOrVolB (O : ObjType) (off n : Nat) (it : Item) : Bool :=
   match O.size it.2.1.ty with
@@ -698,6 +704,20 @@ theorem notAggContain {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (n
     · exact noAggAt D hno hex'
     · simp [hall p o q t' s hs hsz he.1.1 he.1.2] at he
   · cases he
+
+/-- No exact candidate and no subobject containing the access, by the
+walk: neither case of `Block.VolAggAt` holds. -/
+theorem notAggNone {O : ObjType} {sz off n : Nat} (D : Nat) (hno : allSubB (notAggAtB O off n) O sz D = true)
+    (hnc : allSubB (notContainsB O off n) O sz D = true) :
+    ¬ (((∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub O sz p off t' q → t'.ty = .composite c → O.size t'.ty = some n → q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub O sz p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub O sz p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub O sz p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s → q.volatile = true)) := by
+  rintro (⟨hex, -⟩ | ⟨-, ⟨p, o, q, t', s, hs, hsz, h1, h2⟩, -⟩)
+  · exact noAggAt D hno hex
+  · have h := sub_of_allSubB hnc hs
+    simp [notContainsB, hsz, h1, h2] at h
 
 /-- `VolTouchAgg` of an lvalue naming no object is `Block.VolAggAt`
 (whatever its definition). -/

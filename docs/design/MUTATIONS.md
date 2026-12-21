@@ -6751,8 +6751,8 @@ was run once and killed by its named test.
 | `m4vc1-volranges-member` | C/Volatile | volRanges: a structure's members are not looked at | C/SemTestsVolatile `volRanges_member` | not measured |
 | `m4vc1-volranges-offset` | C/Volatile | volRanges: a member's ranges are not shifted to its offset | C/SemTestsVolatile `volRanges_member` | not measured |
 | `m4vc1-volranges-elems` | C/Volatile | volRanges: only an array's first element's ranges count | C/SemTestsVolatile `volRanges_member_array` | not measured |
-| `m4vc1-volobj-nohit` | C/Expr | VolTouch: any non-volatile access through a pointer is undefined, whether or not it touches a volatile bit | C/SemTestsVolatile `other_member_read_not_volObj` | not measured |
-| `m4vc1-named-designation` | C/Expr | VolTouch: a named lvalue is decided by its bits too, so u.i over a volatile u.v is undefined | C/SemTestsVolatile `union_member_not_touch` | not measured |
+| `m4vc1-volobj-nohit` | C/Expr | VolTouch: an access whose lvalue names no object (namedObj = none) touches, whatever the block's bits | C/SemTestsVolatile `other_member_read_not_volObj` | not measured |
+| `m4vc1-named-designation` | C/Expr | VolTouch: the designation is ignored, every access is judged by the block's volatile bits | C/SemTestsVolatile `union_member_not_touch` | not measured |
 | `m4vc1-named-member-vol` | C/Expr | namedObj: a member declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
 | `m4vc1-named-root-vol` | C/Expr | namedObj: a local declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
 | `m4vc1-named-desc` | C/Expr | VolTouch: a named object's own volatile subobjects are not looked at | C/SemTestsVolatile `named_touch` | not measured |
@@ -6816,7 +6816,7 @@ was run once and killed by its named test.
 | `m4vc1-ptrobj-trip` | C/Expr | ptrObj: a round trip through `void *` hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
 | `m4vc1-addrobj-any-ptr` | C/Expr | addrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
 | `m4vc1-addrobj-void` | C/Expr | addrObj: a conversion to `void *` hides the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
-| `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `identity_cast_designation` | not measured |
+| `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation, so *(int *)(union uv *)&u.i is u.i | C/SemTestsVolatile `union_ptr_cast_bits` | not measured |
 | `m4vc1-ptrobj-pend` | C/Expr | ptrObj: a conversion above `&e` is not judged | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
 | `m4vc1-voltable-deps` | C/Volatile | volTable: the structures and unions a member holds are not computed | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-compmemo-base` | C/Volatile | compMemo: the fallback past the levels is not kept, so the entry that needs it reads none | C/SemTestsVolatile `compMemo_base_kept` | not measured |
@@ -6839,7 +6839,7 @@ was run once and killed by its named test.
 | `m4vc1-volva-arg` | C/Expr | vaAccessed: va_arg accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-sameobj-array` | C/Expr | sameObjTy: array types with one bound unknown (`int [2]`, `int []`, compatible) are not the same object type; unequal constant bounds are incompatible, C17 6.7.6.2p6 | C/SemTestsVolCases `array_compat_designation` | not measured |
 | `m4vc1-volagg` | C/Expr | RedUB.volAgg never applies | C/SemTestsVolCases `agg_vol_ub` | not measured |
-| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged by its members' volatile parts, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
+| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged also by the block's volatile bits in its volatile ranges, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
 | `m4vc1-ptrobj-comma` | C/Expr | ptrObj: `*(0, &u.i)` loses the designation of `u.i` | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-addrobj-comma` | C/Expr | addrObjP: `(0, &u.i)` names no object | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-ptrobj-char-trip` | C/Expr | ptrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
@@ -6879,7 +6879,7 @@ was run once and killed by its named test.
 | `m4vc1-first-member-zero-width` | C/Expr | firstMemberObjs: a leading zero-width bit-field is the initial member | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-addrobj-comp-comp` | C/Expr | addrObjP: `(union U *)&u.s` names `u.s`, though it may point to an enclosing object | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-addrobj-decay-comp-comp` | C/Expr | addrObjP: `(union U *)u.a`, for an array of structures, names `u.a` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
-| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile parts are this unit's layout alone, not also the block's volatile bits | C/SemTestsVolatile `nested_member_not_touch` | not measured |
+| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile ranges touch where the access's mask meets them, whether or not the block's bits there are volatile | C/SemTestsVolatile `named_union_whole_not_touch` | not measured |
 | `m4vc1-ptrobj-add-first` | C/Expr | ptrObj: `*(int *)(u.a + 1)` loses the designation of `u.a[1]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-ptrobj-qual-conv` | C/Expr | ptrObj: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-sign-pointee` | C/Expr | convAcc: a conversion to a pointer to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
@@ -8154,7 +8154,7 @@ ones.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `vb-volbits-mask` | C/Mem | Block.VolBits: the access's mask is ignored, so a bit-field beside a volatile one in its byte touches it | C/SemTestsVolBits `bf_beside_vol_ptr_defined` | not measured |
-| `vb-voltouch-fallback` | C/Expr | VolTouch: an access whose designation is lost never touches a volatile bit | C/SemTestsVolBits `union_wholly_volatile_ptr_ub` | not measured |
+| `vb-voltouch-fallback` | C/Expr | VolTouch: an access whose lvalue names no object (namedObj = none) never touches, whatever the block's bits | C/SemTestsVolBits `union_wholly_volatile_ptr_ub` | not measured |
 | `vb-volaggat-some` | C/Expr | Block.VolAggAt: some exact candidate volatile suffices, so a union with a non-volatile sibling is undefined | C/SemTestsVolBits `agg_union_same_type_sibling_defined` | not measured |
 | `vb-volaggat-size` | C/Expr | Block.VolAggAt: every structure or union at the offset is a candidate, of any size, so the enclosing non-volatile one wins | C/SemTestsVolBits `agg_vol_member_ptr_ub` | not measured |
 | `vb-bftouch-mask` | C/Expr | BFTouch: a bit-field whose designation is lost is judged by all the bits of its bytes | C/SemTestsVolBits `bf_beside_vol_ptr_defined` | not measured |

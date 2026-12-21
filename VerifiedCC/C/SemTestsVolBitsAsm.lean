@@ -47,17 +47,15 @@ theorem asm_ret_vol_int_ub (log : List Event) (k : Cont) (a : Act) :
     (x_resolve _) rfl (Block.volBits_255 0 (by decide) (by decide) (by decide +kernel))
 
 /-- **For `union { volatile int v; int i; } x` the store is defined**:
-the block's end stores the output, and no step goes wrong, as
-`Step.asmRetVolUB` finds no volatile bit. -/
+the block's end stores the output, whose four bytes `x` then holds (1),
+and no step goes wrong, as `Step.asmRetVolUB` finds no volatile bit. -/
 theorem asm_ret_union_defined (log : List Event) (k : Cont) (a : Act) :
     (∃ m', Step SemTestsAsm.L .any log (waitX (SemTestsVolBits.compT 0) k a) (some (.asmRet [.mk 32 1] [] none))
-      (.stmt .null k a [] m')) ∧
+      (.stmt .null k a [] m') ∧
+      (m'.blocks 0).map (fun b => Mem.getBytes b 0 4) = some (([1, 0, 0, 0] : List (BitVec 8)).map .int)) ∧
     ¬ Step SemTestsAsm.L .any log (waitX (SemTestsVolBits.compT 0) k a) (some (.asmRet [.mk 32 1] [] none)) .wrong := by
-  have hst : ∃ m₃, AsmStores SemTestsAsm.L.target (xMem (SemTestsVolBits.compT 0)) [(.blk 0 0, SemTestsAsm.intTy)]
-      [.int 1] m₃ :=
-    ⟨_, .cons rfl (.mk (x_resolve _) rfl (by writable_bytes) rfl) .nil⟩
-  obtain ⟨m₃, hs⟩ := hst
-  refine ⟨⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil) hs⟩, fun h => ?_⟩
+  refine ⟨⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil)
+    (.cons rfl (.mk (x_resolve _) rfl (by writable_bytes) rfl) .nil), by decide⟩, fun h => ?_⟩
   cases h with
   | envPlaceUB h => cases h
   | asmStoreUB _ hops hof hno =>
