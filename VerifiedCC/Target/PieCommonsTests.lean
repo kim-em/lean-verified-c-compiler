@@ -111,34 +111,51 @@ theorem pie_tail_disjoint :
 /-! ## Two GCC objects' `.data.rel.ro` in one PIE (settled item 13)
 
 The layout GNU ld 2.41 gives `gcc -O2 -fPIE -c a.c b.c; gcc -pie -o t
-a.o b.o -Wl,-z,relro,-z,now` (GCC 11.5), where `a.c` is `int a_v; int
-*const a_p = &a_v;` and `b.c` the same with `b`: the link map places
-`a.o`'s `.data.rel.ro.local` (`a_p`, 8 bytes) at `0x3db8` and `b.o`'s at
-`0x3dc0`, and `readelf -l` gives `PT_GNU_RELRO` at `0x3da0`, `0x260`
+a.o b.o -Wl,-z,relro,-z,now` (GCC 11.5), where `a.c` is
+
+    int a_v; int *const a_p = &a_v; int fa(void) { return *a_p; }
+
+and `b.c` is
+
+    int b_v; int *const b_p = &b_v; int fb(void) { return *b_p; }
+    int fa(void); int main(void) { return fa() + fb(); }
+
+The link map places `a.o`'s `.data.rel.ro.local` (`a_p`, 8 bytes) at
+`0x3db8` and `b.o`'s at `0x3dc0`, and `readelf -l` gives the PIE
+(`ET_DYN`, with `PT_INTERP`) a `PT_GNU_RELRO` at `0x3da0` of `0x260`
 bytes. The candidate the check reads from that header
 (`ImageCheck.relroRanges`, both ends rounded down to pages) is `[0x3000,
-0x4000)`, over both objects' pieces. As one foreign component's range
-over another foreign component's piece, `linkWith` keeps it and
-`Link.link` drops it. -/
+0x4000)`, over both objects' pieces. Our unit, at the PIE's text, has
+the unreferenced common requests `a_p` and `b_p` (an `int *const a_p;`
+tentative definition each), which the objects' strong definitions
+preempt. As one foreign component's range over another foreign
+component's piece, `linkWith` keeps it and `Link.link` (without our
+commons) drops it. -/
 
-/-- The candidate of that `PT_GNU_RELRO` header. -/
-theorem gcc_relro_range : ImageCheck.relroRanges (ImageTests.relroFile 0x3da0 (sz := 0x260)) = [(0x3000, 0x4000)] := by
+/-- The PIE's `PT_GNU_RELRO` header: `ET_DYN`, interpreted. -/
+def gccFile : Elf.File :=
+  let f := ImageTests.relroFile 0x3da0 (sz := 0x260)
+  { f with header := { f.header with type := Elf.ET_DYN } }
+
+/-- The candidate of that header. -/
+theorem gcc_relro_range : ImageCheck.relroRanges gccFile = [(0x3000, 0x4000)] := by
   decide +kernel
 
-/-- `a.o`, with the file's candidate range, and `b.o`, at their link-map
-addresses, after our unit's and the environment's code, placed in the
-PIE's text at `0x1000` and `0x1010`. -/
-def gccPie : List Component :=
-  [{ ourC [] [] with pieces := (ourC [] []).pieces.map ({ · with base := 0x1000 }) },
+/-- Our unit with the requests `ours`, and the environment's code, in
+the PIE's text at `0x1000` and `0x1010`; `a.o`, with the file's
+candidate range, and `b.o`, at their link-map addresses. -/
+def gccPie (ours : List SymDef := [comm "a_p" 8 8, comm "b_p" 8 8]) : List Component :=
+  [{ ourC ours [] with pieces := (ourC ours []).pieces.map ({ · with base := 0x1000 }) },
    { libc with pieces := libc.pieces.map ({ · with base := 0x1010 }) },
-   fc [{ name := "a_p", func := false, size := 8 }] [opaquePiece .data 0x3db8 8 [("a_p", 0)]]
-     (ImageCheck.relroRanges (ImageTests.relroFile 0x3da0 (sz := 0x260))),
+   fc [{ name := "a_p", func := false, size := 8 }] [opaquePiece .data 0x3db8 8 [("a_p", 0)]] (ImageCheck.relroRanges gccFile),
    fc [{ name := "b_p", func := false, size := 8 }] [opaquePiece .data 0x3dc0 8 [("b_p", 0)]]]
 
 theorem gcc_relro_kept :
-    errors (linkWith [] gccPie envRetL) = [] ∧ relroOf (linkWith [] gccPie envRetL) = [(0x3000, 0x4000)] ∧
-      relroOf (link gccPie envRetL) = [] := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+    errors (linkWith [] (gccPie) envRetL) = [] ∧
+      resOf (linkWith [] (gccPie) envRetL) "a_p" = some (.regular ⟨2, "a_p", 0⟩) ∧
+      resOf (linkWith [] (gccPie) envRetL) "b_p" = some (.regular ⟨3, "b_p", 0⟩) ∧
+      relroOf (linkWith [] (gccPie) envRetL) = [(0x3000, 0x4000)] ∧
+      relroOf (link (gccPie []) envRetL) = [] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 end VerifiedCC.Target.PieCommonsTests
-

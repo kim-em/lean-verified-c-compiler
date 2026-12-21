@@ -658,7 +658,9 @@ Design notes: `docs/design/LINKING.md`. A linked program is again one
 `Image`, so `X64.Step` is unchanged: only where the boundary's labels lie
 changes.
 
-**Pieces and components.** A `Piece` is one placed input section: its
+**Pieces and components.** A `Piece` is one placed input section, or
+storage the link with commons generates for a common allocation
+(`Link.commonPiecesFor`: our prefix and the foreign rest): its
 kind (`SecKind`: `.text`, `.rodata`, `.data`, `.bss`), its load address
 `base`, and its laid-out directives (`Kraken.Sized Directive`). A
 `Component` is one of our compiled units (`foreign = false`) or a foreign

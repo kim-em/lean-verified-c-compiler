@@ -577,8 +577,8 @@ is gone: *Totality's link conjunct*, below):
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item other than a CFI directive or a `.loc` line entry has its
-    model directive, in order: a Kraken directive is itself, in
+  - each item other than a CFI directive, a `.loc` line entry or a
+    `.comm` item has its model directive, in order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment

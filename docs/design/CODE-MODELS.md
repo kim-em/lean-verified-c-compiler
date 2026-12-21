@@ -1811,7 +1811,8 @@ PLT-specific exception.
   ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
   and refused by the image check. The link with commons
   (`Link.linkWith`, docs/design/COMMONS.md, settled items 13 and 14)
-  drops a candidate only where it meets a nonempty piece of another
+  first drops empty and reversed candidates, then a nonempty one only
+  where it meets a nonempty piece of another
   component that is not foreign, or a nonforeign common piece
   (`Linked.relroCandidatesWith`), classifying each piece by its placed
   owner, so a range of one foreign object over another foreign

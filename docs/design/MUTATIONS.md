@@ -8236,8 +8236,9 @@ The rules are `SymDef.commonValid`, `expectedResolution`,
 `.comm` item,
 `commonBaseErrors`, `commonPiecesFor`, `commonTailFor`,
 `Linked.relroCandidatesWith`, `Object.Models`' `noCommonLabel` and
-`SymDef.FormModels`; each mutation in the table weakens one of them, as
-its Change column says. `m53-obj-nocommon` now weakens the local-common
+`SymDef.FormModels`; each mutation in the table changes one of them, as
+its Change column says (most weaken a rule; `m53-obj-comm-item` and
+`q7-multi-common` instead refuse a valid input). `m53-obj-nocommon` now weakens the local-common
 guard (`noLocalCommon`) that replaced `noCommon`, and the mutations of
 `Link.link` whose text `linkWith` repeats carry enough context to name
 `Link.link`'s copy. Registered and run once on the PR.

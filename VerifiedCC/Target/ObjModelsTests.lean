@@ -387,8 +387,8 @@ theorem anchors_weak_rejected :
     obtain ⟨_, hs, -, hb, -⟩ := h.anchors _ (List.mem_singleton_self _)
     simp only [List.mem_singleton] at hs; subst hs; simp [symF] at hb
 
-/-- A local common symbol allocates storage in the object's own `.bss`,
-outside the sections: refused, though the object models without it
+/-- A local common symbol: GNU `as` allocates its storage in the object's
+own `.bss`, outside the item layout the model describes: refused, though the object models without it
 (`object_models`). -/
 theorem localCommon_rejected :
     ¬ Object.Models { asmV with symbols := [symS, symF "buf" .local .object (some (.common 8 8))] } [objA] [] :=
@@ -474,6 +474,20 @@ theorem common_models_inline :
     · simp only [objA, List.mem_cons, List.not_mem_nil, or_false] at hx
       rcases hx with rfl | rfl <;> simp [symX, symF]
   anchors := by simp [symS, symF, objA]
+
+/-- The `.comm` item moves no offset: between a byte and `.align 2`
+(padding to 4), the padding is the same 3 bytes as without it, and the
+byte after is at offset 4. -/
+def secPad (comm : Bool) : Section X86Asm.x86_64 :=
+  { name := .data, items := [.kraken (.label "s"), .kraken (.byteArray ⟨#[1]⟩)] ++
+      (if comm then [.comm "x"] else []) ++ [.align 2 .explicit, .kraken (.byteArray ⟨#[2]⟩)] }
+
+def objPad : ObjSection :=
+  { kind := .data, start := "s", dirs := [⟨.label "s", 0⟩, ⟨.byteArray ⟨#[1]⟩, 1⟩, Link.blank 3, ⟨.byteArray ⟨#[2]⟩, 1⟩],
+    align := 4 }
+
+theorem common_item_offset : objPad.Models (secPad true) ∧ objPad.Models (secPad false) :=
+  ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl⟩⟩
 
 /-- A common of the wrong size. -/
 theorem common_size_rejected : ¬ Object.Models { asmV with symbols := [symS, symX] } [objA] [{ defX with size := 4 }] :=

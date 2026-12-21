@@ -1155,6 +1155,26 @@ theorem common_storage :
         ((false, .bss, 0x405000, 0x405004, ["x"]), none), ((true, .bss, 0x405004, 0x405010, []), none)]) = true := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
+/-- A second unit of ours, `aux` at `0x401100`, with the definitions
+`cds`. -/
+def ourAux (cds : List SymDef) : Component where
+  relro := []
+  foreign := false
+  pieces := [{ foreign := false, kind := .text, base := 0x401100, dirs := [⟨.label "aux", 0⟩, ⟨.instr retI, 1⟩] }]
+  defs := { name := "aux", size := 1 } :: cds
+
+/-- Two nonforeign requests, 4 and 8 bytes, and a foreign 16: our part of
+the allocation is the largest of ours, 8 bytes, in either order of our
+units, and the split tail is the rest. -/
+theorem common_ours_max :
+    let r := linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], ourAux [comm "x" 8 8], libc, fc [comm "x" 16 16]] envRetL
+    let r' := linkWith [("x", 0x405000)] [ourC [comm "x" 8 8] ["x"], ourAux [comm "x" 4 4], libc, fc [comm "x" 16 16]] envRetL
+    errors r = [] ∧ commonsOf r = [(false, .bss, 0x405000, 0x405008, ["x"]), (true, .bss, 0x405008, 0x405010, [])] ∧
+      tailsOf r = [(0x405008, 0x405010)] ∧
+    errors r' = [] ∧ commonsOf r' = [(false, .bss, 0x405000, 0x405008, ["x"]), (true, .bss, 0x405008, 0x405010, [])] ∧
+      tailsOf r' = [(0x405008, 0x405010)] := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
 /-- Only foreign requests: the whole allocation is one foreign piece
 labelled `x`, and it is no split tail. -/
 theorem common_foreign_only :
@@ -1254,6 +1274,19 @@ theorem erase_weak_either_side :
         [opaquePiece .data 0x403000 4 [("x", 0)]]] envRetL) "x" = some 0x403000) := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- Two foreign components, each with one weak `x`: the first component's
+row wins in either order, its label survives and is the address. -/
+theorem res_first_weak_component :
+    let wA := fc [{ name := "x", weak := true, func := false, size := 4 }] [opaquePiece .data 0x403000 4 [("x", 0)]]
+    let wB := fc [{ name := "x", weak := true, func := false, size := 8 }] [opaquePiece .data 0x403100 8 [("x", 0)]]
+    let r := linkWith [] [ourC [] ["x"], libc, wA, wB] envRetL
+    let r' := linkWith [] [ourC [] ["x"], libc, wB, wA] envRetL
+    errors r = [] ∧ resOf r "x" = some (.regular ⟨2, "x", 0⟩) ∧ (provOf r "x").map (·.size) = some 4 ∧
+      addrOf r "x" = some 0x403000 ∧
+    errors r' = [] ∧ resOf r' "x" = some (.regular ⟨2, "x", 0⟩) ∧ (provOf r' "x").map (·.size) = some 8 ∧
+      addrOf r' "x" = some 0x403100 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
 /-- No definition: a successful link with no resolution of `x`, and our
 reference is `undefinedRef`. -/
 theorem res_none_undefined :
@@ -1289,6 +1322,13 @@ theorem bad_common_guards :
       [[.badCommon "x"], [.badCommon "x"], [.badCommon "x"], [.badCommon "x"], [.badCommon "x"]] ∧
       errors (linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc] envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- An invalid request merged with a valid larger one is still refused:
+`(16, 16)` and `(4, 3)` of `x`, with a base valid for the merge. -/
+theorem bad_common_merged :
+    errors (linkWith [("x", 0x405000)] [ourC [] ["x"], libc, fc [comm "x" 16 16], fc [comm "x" 4 3]] envRetL) =
+      [.badCommon "x"] := by
+  decide +kernel
 
 /-- A common backed by a same-name label of its component is refused
 (foreign: a common names no label). -/
@@ -1474,6 +1514,25 @@ theorem relro_placed_owner :
       [{ opaquePiece .data 0x403900 4 [("mark", 0)] with foreign := false }]]
     relroOf (linkWith [] cs envRetL) = [(0x403800, 0x403c00)] ∧ relroOf (link cs envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A foreign range over the foreign tail of a split allocation, from the
+split boundary, or over a wholly foreign common, survives (the
+generated foreign pieces do not drop it). -/
+theorem relro_over_foreign_common_kept :
+    relroOf (linkWith [("x", 0x405000)] [ourC [comm "x" 4 4] ["x"], libc, fc [comm "x" 16 16] [] [(0x405004, 0x405010)]] envRetL) =
+      [(0x405004, 0x405010)] ∧
+    relroOf (linkWith [("x", 0x405000)] [ourC [] ["x"], libc, fc [comm "x" 8 8] [] [(0x405000, 0x405008)]] envRetL) =
+      [(0x405000, 0x405008)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- `linkWith`'s second RELRO filter: a range the owner filter keeps (it
+meets only a foreign piece) is dropped when it meets a foreign object
+our unit may modify, and the link still succeeds. -/
+theorem relro_with_writable_dropped :
+    errors (linkWith [] [unitW [("table", 4)], libcD] envRetL) = [] ∧
+      relroOf (linkWith [] [unitW [("table", 4)], libcD] envRetL) = [] ∧
+      relroOf (linkWith [] [unitA, libcD] envRetL) = [(0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
 
 /-- Another foreign component's piece does not drop a range under
 `linkWith` (it does under `link`, `relro_other_foreign_dropped`); our

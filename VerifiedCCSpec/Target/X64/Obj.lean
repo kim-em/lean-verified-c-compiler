@@ -217,8 +217,9 @@ no local common (`.local` then `.comm`), whose storage the assembler
 allocates in the object's own `.bss`, outside the model's items, and
 each section's start label is a symbol it keeps. The correspondence is
 exact for a program whose symbols have distinct names, as
-`Object.checked` gives (`Program.check`); the bare predicate lets one
-symbol witness the name of two rows. -/
+`Object.checked` gives (`Program.check`); in the bare predicate, two
+program symbols of one name may both be accounted for by one model row
+(`globals`), whose form and size `syms` checks against only one of them. -/
 structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
     (defs : List Link.SymDef) : Prop where
   length : sections.length = asm.sections.length

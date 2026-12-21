@@ -81,8 +81,9 @@ commons: it resolves each name as GNU ld does (a strong definition, else
 the common storage of the largest size and alignment, else the first
 weak definition; `expectedResolution`), takes the allocation of each
 common storage as a parameter (`commons`), and places it as split pieces
-(`commonPiecesFor`). Our compiler still emits no common (tentative
-definitions are compiled as `.bss` definitions), and the correctness
+(`commonPiecesFor`). Our compiler still emits no common (a tentative
+definition is compiled as a regular, section-backed definition, in the
+section its kind selects, `globalKind`), and the correctness
 statements of `VerifiedCCSpec/Correctness.lean` read `Link.link`.
 -/
 
@@ -165,8 +166,9 @@ def opaquePiece (kind : SecKind) (base size : Nat) (syms : List (Label × Nat)) 
 4). A `regular` definition is at a label of its component, where its
 storage or code is. A `common align` definition is a common request
 (`.comm name, size, align`; in the object, `SHN_COMMON` with
-`STT_OBJECT`, GNU `as`'s default, or `STT_COMMON` under
-`--elf-stt-common=yes`): it names no label, and the linker allocates one object for all
+`STT_OBJECT` under GNU `as`'s `--elf-stt-common=no`, or `STT_COMMON`
+under `--elf-stt-common=yes`; which is the default is chosen when `as`
+is configured): it names no label, and the linker allocates one object for all
 the commons of the name, of the largest size and the largest alignment
 requested, unless a strong regular definition preempts them
 (`expectedResolution`). Only `linkWith` reads the form; `link` reads
@@ -423,8 +425,10 @@ inductive LinkError where
   | defNotLabel (comp : Nat) (name : Label)
   /-- A label defined twice in the linked program (local labels and static
   symbols of different units must have distinct names; the compiler
-  qualifies them per unit), or, in `linkWith`, twice in one foreign
-  component before erasure, though erasure would blank one. -/
+  qualifies them per unit). In `linkWith`, a foreign component's
+  repeated label of a name it loses is reported before erasure, which
+  blanks all its labels of that name; one of a name it wins survives
+  erasure and is reported after it (`Linked.wfErrors`). -/
   | duplicateLabel (name : Label)
   /-- The piece at `base` comes after one (the previous in the list)
   whose exclusive end exceeds `base` (an overlap, a decreasing address,
@@ -482,7 +486,7 @@ inductive LinkError where
   whose resolution is common storage has no base, more than one, or one
   that is not a multiple of the allocation's alignment, or a base is
   given for a name whose resolution is not common storage (a regular
-  winner, or no definition at all). -/
+  winner, a conflict of strong definitions, or no definition at all). -/
   | commonBase (name : Label)
   deriving DecidableEq, Repr
 
@@ -999,15 +1003,16 @@ theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     · simp [Linked.labelFrom]
     · simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
 
-/-- The first filter of `Linked.relroKept` for `link`: the nonempty
-candidates that meet no other component's piece. -/
+/-- The candidates `link` passes to `Linked.relroKept`: the nonempty
+ranges that meet no other component's piece (an empty or reversed range
+is dropped). -/
 def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
   cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
     lo < hi &&
       !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
-/-- The first filter of `Linked.relroKept` for `linkWith`
-(docs/design/COMMONS.md, section 4): the nonempty candidates that meet
+/-- The candidates `linkWith` passes to `Linked.relroKept`
+(docs/design/COMMONS.md, section 4): the nonempty ranges that meet
 no nonempty piece of another component that is not foreign
 (`Component.foreign`, the placed owner's classification, whatever the
 input piece's own flag) and no nonforeign common piece of the link
@@ -1247,8 +1252,8 @@ def commonAllocs (commons : List (Label × Nat)) (cs : List Component) : List (L
 /-- **The common bases' errors** (`LinkError.commonBase`): a name that
 resolves to common storage with no base, more than one, or one that is
 not a multiple of the allocation's alignment; and each name with a base
-that does not resolve to common storage (a regular winner, or no
-definition). -/
+whose resolution is not common storage (a regular winner, a conflict of
+strong definitions, or no definition). -/
 def commonBaseErrors (commons : List (Label × Nat)) (cs : List Component) : List LinkError :=
   ((commonResolved cs).filterMap fun (n, _, a) =>
     match commons.filter (·.1 == n) with
@@ -1272,8 +1277,9 @@ weak definition) in place of `winner`:
 * a foreign component with two labels of one name is refused before
   erasure (`duplicateLabel`): same-name rows of a foreign component share
   its one label. Each repeated occurrence is reported once: here when
-  erasure would blank it (so `Linked.wfErrors` cannot see it), else by
-  `Linked.wfErrors`, which sees it after erasure;
+  the component loses the name, so erasure blanks all its labels of it
+  (and `Linked.wfErrors` cannot see them), else, when it wins and they
+  survive, by `Linked.wfErrors` after erasure;
 * the common bases must match the resolution (`commonBaseErrors`); each
   allocation is added as the pieces `commonPiecesFor`
   (`Linked.commonPieces`, its split tail in `Linked.commonTails`), placed

@@ -2194,11 +2194,23 @@ theorem pie_bias_align : True := by
   run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 16] (some alignAF)) []
   trivial
 
+/-- An interpreted `ET_DYN` file (a PIE) with one load segment aligned to
+`a`. -/
+def pieAlignF (a : Nat) : Elf.File :=
+  { ImageTests.relocFile 2 with
+    header := { (ImageTests.relocFile 2).header with type := Elf.ET_DYN }
+    segments := [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 },
+      { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := a }] }
+
 /-- **Rule 3, for the winning common alignments** (docs/design/COMMONS.md,
 section 5): an allocation aligned to 16 passes under `loadAlign` 4096;
 one aligned to 8192 is refused, and passes with a segment aligned to
-8192. -/
+8192; the same in a PIE (`ET_DYN` with a program interpreter). -/
 theorem pie_bias_align_commons : True := by
+  run_tac expectEq (ImageCheck.biasAlignProblems (pieAlignF 4096) [] none [("x", 16)]) []
+  run_tac (expectEq (ImageCheck.biasAlignProblems (pieAlignF 4096) [] none [("x", 8192)])
+    [.biasAlign "the common allocation x" 8192])
+  run_tac expectEq (ImageCheck.biasAlignProblems (pieAlignF 8192) [] none [("x", 8192)]) []
   run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 16)]) []
   run_tac (expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [] none [("x", 8192)])
     [.biasAlign "the common allocation x" 8192])
