@@ -573,12 +573,14 @@ def liveU : Mem :=
       else none,
     next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- `x` is live, `saved` is a live shared object at `0x1010`, and `x` is
+/-- `x` is live, unplaced, unshared and unexposed, `saved` is a live
+shared object at `0x1010`, and `x` is
 unreachable by the environment from the call's root `&saved`: the lone
 byte in the shared `saved` does not reach it. -/
-theorem live_unreachable : liveU.isAlive 2 ∧ liveU.SharedAt 0x1010 1 savedShared 0x1010 ∧
-    ¬ liveU.Reachable [.ptr (.blk 1 0)] 2 := by
-  refine ⟨⟨_, rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+theorem live_unreachable : liveU.isAlive 2 ∧
+    (liveU.blocks 2).map (fun b => (b.addr, b.shared, b.exposed)) = some (none, false, false) ∧
+    liveU.SharedAt 0x1010 1 savedShared 0x1010 ∧ ¬ liveU.Reachable [.ptr (.blk 1 0)] 2 := by
+  refine ⟨⟨_, rfl, rfl⟩, rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
   rintro ⟨-, ⟨blk, hb, he⟩ | ⟨v, hv, hr⟩ | ⟨b', blk', i, hb', -, -, hi, -⟩⟩
   · simp [liveU, objN] at hb; subst hb; simp at he
   · simp only [List.mem_singleton] at hv; subst hv

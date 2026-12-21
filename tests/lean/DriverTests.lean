@@ -1087,6 +1087,11 @@ theorem fortify_refused : True := by
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-U_FORTIFY_SOURCE", "x.c"]) (some false)
   run_tac expectEq (macroRefused ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-U__OPTIMIZE__", "x.c"]) (some true)
   run_tac expectEq (fortifyArg? ["-D__OPTIMIZE__", "-D", "_FORTIFY_SOURCE=2"]) (some "-D_FORTIFY_SOURCE=2")
+  -- A malformed `-U` keeps its own diagnostic with the pair present.
+  run_tac expectEq ((ok ["-D__OPTIMIZE__=1", "-D_FORTIFY_SOURCE=2", "-UFOO/*", "x.c"]).map fun o =>
+    match frontendOptions o with
+    | .error e => (e.splitOn "unterminated comment").length == 2
+    | .ok _ => false) (some true)
   trivial
 
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,

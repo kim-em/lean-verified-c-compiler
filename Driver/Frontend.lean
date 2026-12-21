@@ -974,16 +974,17 @@ def hiddenCallTarget (P : Ast.Program) : Option String :=
 /-- The refusal of a unit `path` that defines `n`, a name of
 `C.ldAssigned` (issue #984; `ldDefinedName?`, `CUnit.ldAssignedSymbol`). -/
 def ldAssignedRefusal (path n : String) : String :=
-  s!"lean-cc: {path}: the unit defines the symbol {n}, a name lean-cc reserves because GNU ld may assign it or make it itself (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object may not be the one its references reach, depending on the link (issue #984); give it another name, or internal linkage"
+  s!"lean-cc: {path}: the unit defines the symbol {n}, a name lean-cc reserves because GNU ld may assign it or make it itself (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object may not be the one its references reach, depending on the link (issue #984); give it another name"
 
 /-- A name of `C.ldAssigned` that the unit `P` defines with external
-linkage (a function with a body, an object that is not a declaration):
-refused by the intake (`frontendSliceFull`, before the hidden-library
-check, whose visibility advice would not resolve it), so `-fsyntax-only`
-refuses it too; the emitted object is checked again by
-`CUnit.ldAssignedSymbol`. -/
+linkage (an external function definition, not an inline-only one, C17
+6.7.4p7; an object that is not a declaration): refused by the intake of
+a fresh compile (`frontendSliceFull` with `fresh`, before the visibility
+and hidden-library checks, whose advice would not resolve it), so
+`-fsyntax-only` refuses it too; the replay of a unit record does not run
+it. The emitted object is checked again by `CUnit.ldAssignedSymbol`. -/
 def ldDefinedName? (P : Ast.Program) : Option String :=
-  (P.functions.toList.find? fun f => f.linkage == .external && f.body.isSome &&
+  (P.functions.toList.find? fun f => f.linkage == .external && f.definition == .external &&
       VerifiedCC.C.ldAssigned.contains f.symbol).map (·.symbol) <|>
   (P.globals.toList.find? fun g => g.linkage == .external && g.status != .declaration &&
       VerifiedCC.C.ldAssigned.contains g.symbol).map (·.symbol)
@@ -1025,7 +1026,8 @@ eleventh review). `getEnv` reads the environment (the tests give
 another). The result names every stage (`Intake`); `frontendSlice` is its
 unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
+    (fresh : Bool := true) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -1180,6 +1182,11 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   | some (.stmtExprAttr, pos) =>
     return .error (subsetRefusal .stmtExprAttr (toString pos) "this statement expression, whose last block item, past null statements, static assertions and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend may take the attribute statement for a null statement and give the statement expression the type of that expression, where GCC 14 gives it the type void after a fallthrough or assume attribute statement, and the scan cannot rule that out here (issue #997; refused until lean-c-frontend fixes it)")
   | none => pure ()
+  -- A definition of a name GNU ld assigns or makes (issue #984), on a
+  -- fresh compile only (`fresh`), before the visibility and
+  -- hidden-library checks, whose advice would not resolve it.
+  if fresh then
+    if let some n := ldDefinedName? p then return .error (ldAssignedRefusal path n)
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
@@ -1201,8 +1208,6 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
-  -- A definition of a name GNU ld assigns or makes (issue #984).
-  if let some n := ldDefinedName? q then return .error (ldAssignedRefusal path n)
   if let some n := hiddenCallTarget p then
     return .error (subsetRefusal .hiddenLibrary path s!"the visibility(\"hidden\") of {n} is " ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))")
   if let some n := prunedHiddenRef p q then
@@ -1245,8 +1250,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
 /-- Elaborate the C file `path` and check it against the first slice
 (`frontendSliceFull`): the unit compiled, or why there is none. -/
 def frontendSlice (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
+    (fresh : Bool := true) :
     IO (Except String Ast.Program) :=
-  return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)
+  return (← frontendSliceFull fo path getEnv macroMaps fresh).map (·.unit)
 
 end Driver

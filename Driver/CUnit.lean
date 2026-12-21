@@ -689,7 +689,9 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
     (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    -- A replay, not a fresh compile: the #984 intake check is not run
+    -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.
