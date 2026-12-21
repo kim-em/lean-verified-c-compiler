@@ -203,13 +203,15 @@ def hidden_state(d):
             diff = [pth for pth, a, b in zip(paths, got, blobs) if a != b]
             if diff:
                 out.append(f"a tracked file's bytes are not its blob at HEAD (first: {diff[0]!r}), though git status may call it clean")
-    # No partial clone: in one, git may fetch a missing object from the
-    # promisor remote (GIT_NO_LAZY_FETCH is honoured only from git 2.45).
+    # A partial clone (Lake makes them) only with a git that honours
+    # GIT_NO_LAZY_FETCH (2.45 or later): an older one may fetch a missing
+    # object from the promisor remote rather than report it.
     rc, pc, err = git(d, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$")
     if rc not in (0, 1):
         return out + [f"git config failed in the checkout ({err})"]
-    if rc == 0 and pc:
-        return out + [f"the checkout is a partial clone ({pc.splitlines()[0]!r}): git may fetch the pinned objects rather than read them"]
+    if rc == 0 and pc and not no_lazy_fetch(d):
+        return out + [f"the checkout is a partial clone ({pc.splitlines()[0]!r}) and git is older than 2.45: "
+                      "it may fetch the pinned objects rather than read them"]
     # Each of HEAD's blobs read whole from the object store, without
     # fetching, and its bytes hashed (readers of the pinned objects, such
     # as scripts/mutation_check.py, need them intact).
@@ -244,6 +246,13 @@ def hidden_state(d):
         elif r.returncode != 0:
             out.append(f"git cat-file failed in the checkout ({os.fsdecode(r.stderr).strip()})")
     return out
+
+
+def no_lazy_fetch(d):
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    rc, v, _ = git(d, "version")
+    m = re.match(r"git version (\d+)\.(\d+)", v)
+    return rc == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
 
 
 def special_entries(d):
@@ -644,7 +653,18 @@ def selftest_cases():
         os.rename(obj + ".away", obj)
         expect("the blob back, passes again", root)
         g("config", "remote.origin.promisor", "true")
-        expect("a partial clone fails (git may fetch from its promisor)", root, "the checkout is a partial clone")
+        if no_lazy_fetch(pkg):
+            expect("a partial clone passes with a git that honours GIT_NO_LAZY_FETCH", root)
+            real_nlf = no_lazy_fetch
+            globals()["no_lazy_fetch"] = lambda d: False
+            try:
+                expect("a partial clone fails with an older git (it may fetch from its promisor)", root,
+                       "the checkout is a partial clone")
+            finally:
+                globals()["no_lazy_fetch"] = real_nlf
+        else:
+            expect("a partial clone fails with a git older than 2.45 (it may fetch from its promisor)", root,
+                   "the checkout is a partial clone")
         g("config", "--unset", "remote.origin.promisor")
         put(pkg, {".lake/build/A.olean": "x"})
         expect_s("with --strict, the checkout's own .lake passes")

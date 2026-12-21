@@ -162,7 +162,8 @@ default ACL on one; a umask leaving the owner every bit; HOME, TMPDIR
 and LAKE_CACHE_DIR, when set, absolute; and scripts/dep_pins.py
 --strict (no ignored file in a dependency checkout but its .lake/, real
 directories, no FIFO, socket or device, no directory it cannot list,
-executable bits compared, no partial clone, and every blob the
+executable bits compared, a partial clone only with git 2.45 or later
+(which honours GIT_NO_LAZY_FETCH), and every blob the
 checkouts' commits name read whole from the local object store and
 hashed).
 The environment it reads NUL-delimited, a record per variable. So
