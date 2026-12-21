@@ -22,6 +22,9 @@ beside those of `SemTestsWritable.lean`, each able to fail:
 * `bf_writable_e_b`, `not_bf_writable_e_a`: a bit-field whose storage unit
   is at offset 4 and whose bits cross from byte 4 into byte 5, beside a
   `const` bit-field in byte 4 (`Block.BFWritable`).
+* `store_ptr_to_const`, `no_store_const_ptr`, `ptr_qual_views`: a store
+  to a `const int *` steps and one to an `int *const` has none, and the
+  contracts' views show the first writable and the second read-only.
 -/
 
 namespace VerifiedCC.C.SemTestsWritable
@@ -230,5 +233,43 @@ theorem not_bf_writable_e_a : ¬ eBlk.BFWritable (bfL 4 0 6) 0 := by
     rw [e] at hs; cases hs; simp [eX] at h2
   · rfl
   · simp [memberHasBit, eB, bfL] at hb
+
+/-! ### A pointer's own qualifier, not its referent's (C17 6.7.6.1p1) -/
+
+/-- `const int *p`: a writable pointer to `const int`. -/
+def pcBlk : Block :=
+  SemTests.blk0 (SemTests.fixTy (SemTests.fxPtr (SemTests.fxQ .int { const := true }))) 8 8 (.object true) .unit none false
+
+/-- `int *const q`: a `const` pointer to `int`. -/
+def cpBlk : Block :=
+  SemTests.blk0 (SemTests.fixTy (.mk (.pointer (SemTests.fxQ .int)) { const := true } none)) 8 8 (.object true) .unit
+    none false
+
+/-- **A store to `p` steps**: the `const` of its referent does not make
+the pointer object's bytes `const`. -/
+theorem store_ptr_to_const (v : Int) : ∃ m', (mem1 pcBlk).Store (.int 8 true) 8 (.blk 0 0) (.int v) 0 0 m' :=
+  ⟨_, .mk (.blk rfl rfl rfl (by decide)
+    (SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
+
+/-- **No store to any byte of `q`**, of any positive size (C17 6.7.3p7). -/
+theorem no_store_const_ptr (c : Chunk) (al : Nat) (v : Val) (j b off : Nat) (m' : Mem) (hc : 0 < c.size) :
+    ¬ (mem1 cpBlk).Store c al (.blk 0 j) v b off m' := by
+  rintro ⟨hr, hb, hw, -⟩
+  cases hr with
+  | blk hb' _ _ hle =>
+    rw [hb'] at hb; cases hb
+    simp only [mem1, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+    have hle' : j + c.size ≤ 8 := hle
+    exact Block.not_writableBytes_of_constAt (j := j) (k := 0) (Nat.le_refl _) (by omega) (by decide)
+      (Block.constAt_scalar rfl (by intro c h; cases h) (by intro e l h; cases h) (s := 8) rfl rfl (by omega)
+        (by show j < 8; omega) (by decide)) hw
+
+/-- **The contracts' views agree**: `p` is writable storage to an `asm`
+block's contract and to an external one, `q` read-only
+(`Block.viewKind`, `Block.shKind`). -/
+theorem ptr_qual_views :
+    pcBlk.viewKind = .object true ∧ cpBlk.viewKind = .object false ∧
+    pcBlk.shKind = .object true .unit ∧ cpBlk.shKind = .object false .unit := by
+  decide
 
 end VerifiedCC.C.SemTestsWritable
