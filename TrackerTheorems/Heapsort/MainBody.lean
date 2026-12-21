@@ -108,27 +108,34 @@ abbrev pcCall (pcT pcP : QualType) (e : Expr) (l : List SrcPos) : Expr :=
 
 /-! ### The fill loop -/
 
+/-- `(seed * 1103515245UL + 12345UL) & 0x7fffffffUL`. -/
+abbrev seedRhs (l : List SrcPos) : Expr :=
+  .mk (.arith .bitAnd (.unsigned 64)
+    (.mk (.arith .add (.unsigned 64)
+      (.mk (.arith .mul (.unsigned 64) (rdUL "seed" l[1]! l[2]!) (cUL 1103515245 l[3]!) false) tULong .rvalue l[4]!)
+      (cUL 12345 l[5]!) false) tULong .rvalue l[6]!)
+    (cUL 2147483647 l[7]!) false) tULong .rvalue l[8]!
+
 /-- `seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL`. -/
-abbrev seedStep (l : List SrcPos) : Expr :=
-  .mk (.assign (lvUL "seed" l[0]!)
-    (.mk (.arith .bitAnd (.unsigned 64)
-      (.mk (.arith .add (.unsigned 64)
-        (.mk (.arith .mul (.unsigned 64) (rdUL "seed" l[1]! l[2]!) (cUL 1103515245 l[3]!) false) tULong .rvalue l[4]!)
-        (cUL 12345 l[5]!) false) tULong .rvalue l[6]!)
-      (cUL 2147483647 l[7]!) false) tULong .rvalue l[8]!)) tULong .rvalue l[9]!
+abbrev seedStep (l : List SrcPos) : Expr := .mk (.assign (lvUL "seed" l[0]!) (seedRhs l)) tULong .rvalue l[9]!
+
+/-- `(unsigned)(seed >> 16) % 1000u`. -/
+abbrev keyRhs (l : List SrcPos) : Expr :=
+  .mk (.arith .rem (.unsigned 32)
+    (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!) (cI 16 l[5]!) false) tULong .rvalue
+      l[6]!) true false) tUInt .rvalue l[7]!)
+    (cU 1000 l[8]!) false) tUInt .rvalue l[9]!
 
 /-- `heap[i].key = (unsigned)(seed >> 16) % 1000u`. -/
 abbrev keyAsg (lh l : List SrcPos) : Expr :=
-  .mk (.assign (memH (rdI "i" l[0]! l[1]!) 0 lh l[2]!)
-    (.mk (.arith .rem (.unsigned 32)
-      (.mk (.conv .cast (.mk (.arith .shr (.unsigned 64) (rdUL "seed" l[3]! l[4]!) (cI 16 l[5]!) false) tULong .rvalue
-        l[6]!) true false) tUInt .rvalue l[7]!)
-      (cU 1000 l[8]!) false) tUInt .rvalue l[9]!)) tUInt .rvalue l[10]!
+  .mk (.assign (memH (rdI "i" l[0]! l[1]!) 0 lh l[2]!) (keyRhs l)) tUInt .rvalue l[10]!
+
+/-- `(unsigned)i`. -/
+abbrev serRhs (l : List SrcPos) : Expr := .mk (.conv .cast (rdI "i" l[3]! l[4]!) true false) tUInt .rvalue l[5]!
 
 /-- `heap[i].serial = (unsigned)i`. -/
 abbrev serAsg (lh l : List SrcPos) : Expr :=
-  .mk (.assign (memH (rdI "i" l[0]! l[1]!) 1 lh l[2]!)
-    (.mk (.conv .cast (rdI "i" l[3]! l[4]!) true false) tUInt .rvalue l[5]!)) tUInt .rvalue l[6]!
+  .mk (.assign (memH (rdI "i" l[0]! l[1]!) 1 lh l[2]!) (serRhs l)) tUInt .rvalue l[6]!
 
 /-- **The fill loop**: `for (i = 0; i < N; i++) { ... }`, after its
 `i = 0`. -/
@@ -183,14 +190,16 @@ abbrev serAdd (l lh : List SrcPos) : Expr :=
   .mk (.compoundAssign .add (.unsigned 64) (lvUL "serials" l[0]!) (toUL (serE (rdI "i" l[1]! l[2]!) lh) l[3]!) tULong
     .usualArith .assign false) tULong .rvalue l[4]!
 
+/-- `(sum * 31u + heap[i].key) & 0xffffffffUL`. -/
+abbrev sumRhs (l lh : List SrcPos) : Expr :=
+  .mk (.arith .bitAnd (.unsigned 64)
+    (.mk (.arith .add (.unsigned 64)
+      (.mk (.arith .mul (.unsigned 64) (rdUL "sum" l[1]! l[2]!) (toUL (cU 31 l[3]!) l[4]!) false) tULong .rvalue l[5]!)
+      (toUL (keyE (rdI "i" l[6]! l[7]!) lh) l[8]!) false) tULong .rvalue l[9]!)
+    (cUL 4294967295 l[10]!) false) tULong .rvalue l[11]!
+
 /-- `sum = (sum * 31u + heap[i].key) & 0xffffffffUL`. -/
-abbrev sumStep (l lh : List SrcPos) : Expr :=
-  .mk (.assign (lvUL "sum" l[0]!)
-    (.mk (.arith .bitAnd (.unsigned 64)
-      (.mk (.arith .add (.unsigned 64)
-        (.mk (.arith .mul (.unsigned 64) (rdUL "sum" l[1]! l[2]!) (toUL (cU 31 l[3]!) l[4]!) false) tULong .rvalue l[5]!)
-        (toUL (keyE (rdI "i" l[6]! l[7]!) lh) l[8]!) false) tULong .rvalue l[9]!)
-      (cUL 4294967295 l[10]!) false) tULong .rvalue l[11]!)) tULong .rvalue l[12]!
+abbrev sumStep (l lh : List SrcPos) : Expr := .mk (.assign (lvUL "sum" l[0]!) (sumRhs l lh)) tULong .rvalue l[12]!
 
 /-- **The check loop**: `for (i = 0; i < N; i++) { ... }`, after its
 `i = 0`. -/
