@@ -11,7 +11,8 @@ A member access whose structure or union is reached through a converted
 pointer is flagged by the syntax (`lvRepr`, `memberBaseCast`). The access
 rules record `MemberRepr m b off e` instead, which clears the flag of a
 member path (`memberPath`) where the block's declared type is the path's
-first composite, the block has its size, and the path leads to a scalar
+first composite, the block has its size, the path has at most one
+element step, and it leads to a scalar
 of the access's type at the offset (`pathAt`), or where the block has no
 declared type (docs/C-SEMANTICS.md, *Byte accesses through a member*, `c17-171`).
 These tests check the flag against particular block layouts:
@@ -23,7 +24,9 @@ These tests check the flag against particular block layouts:
 * the union back-cast, `((union u *)&g.i)->c` for a declared `union u g`:
   cleared (`backcast_member_repr`), so a byte read with a pending store to
   `g.i` in its designator does not clash (`backcast_pending_wide_ok`, a
-  `WriteClash` fixture);
+  `WriteClash` fixture), and so do its assignment, compound assignment
+  and increment (`backcast_assign_pending_wide_ok`,
+  `backcast_compound_pending_wide_ok`, `backcast_incdec_pending_wide_ok`);
 * kept where the aggregate is absent, `((struct pt *)&g.i)->c` in the
   same `union u` (`absent_aggregate_repr`), for one past a scalar member,
   `*(&g.c + 1)` (`scalar_one_past_repr`), and for an element past its
@@ -49,6 +52,15 @@ These tests check the flag against particular block layouts:
 * cleared for the direct decay `*((union v *)&h.i)->s.a` and for
   `*&((union u *)&g.i)->c` (`decay_member_repr`, `deref_addr_repr`);
 * a raw dereference keeps `lvRepr`'s flag (`raw_deref_repr`);
+* at the leaf, an offset inside a multibyte member and an access type
+  other than the member's keep the flag (`leaf_interior_repr`,
+  `leaf_type_repr`);
+* admitted, `c17-171` case (c): a root from a pointer read from an
+  object, however formed, is cleared: `((union u *)&p->b)->c`,
+  `((union u *)p->b)->c` for a `p` converted from `&g.i`, and
+  `((union u *)p)->c` for `p = &((struct F *)&g.i)->b`
+  (`loaded_addr_root_repr`, `loaded_decay_root_repr`,
+  `stored_fake_root_repr`), while the inline `fake_root_repr` stays flagged;
 * in `malloc`ed storage, with no declared type, and in storage whose
   declared type is not available, the flag is cleared
   (`untyped_member_repr`, `unknown_member_repr`).
@@ -82,18 +94,19 @@ def neMem : Mem :=
     260 4 (.object true) .unit none false)
 
 /-- `((const struct ne *)enc)->type[i]`, `enc` a `const void *` read from
-its parameter (`conv .lvalue`), the aggregate and the byte `const`
-(C17 6.5.2.3p4, 6.7.3p9), as the frontend gives them. -/
+its parameter (`conv .lvalue`), the aggregate and the element `const`
+(C17 6.5.2.3p4, 6.7.3p9; the array type itself unqualified) and `i` read
+through an lvalue conversion, as the frontend gives them. -/
 def cucharTy : QualType := .mk (.int .uchar) { const := true } none
 def cneTy : QualType := .mk (.composite 0) { const := true } none
-def cneArrTy : QualType := .mk (.array cucharTy (.fixed 256)) { const := true } none
+def cneArrTy : QualType := .mk (.array cucharTy (.fixed 256)) {} none
 def expatE : Ast.Expr :=
   let cvoidP := pTy (.mk .void { const := true } none)
   let enc := rv (.conv .lvalue (ex (.var (.local "enc")) cvoidP) false false) cvoidP
   let cast := rv (.conv .pointerToPointer enc true false) (pTy cneTy)
   let mem := ex (.member (ex (.deref cast false) cneTy) 0 1) cneArrTy
   let decay := rv (.conv .arrayDecay mem false false) (pTy cucharTy)
-  ex (.deref (rv (.ptrAdd decay (rv (.var (.local "i")) intTy) 1 false) (pTy cucharTy)) true) cucharTy
+  ex (.deref (rv (.ptrAdd decay (rv (.conv .lvalue (ex (.var (.local "i")) intTy) false false) intTy) 1 false) (pTy cucharTy)) true) cucharTy
 
 /-- The syntax flags it: the structure is reached through a conversion. -/
 theorem expat_lvRepr : lvRepr expatE = true := by decide +kernel
@@ -122,12 +135,52 @@ theorem backcast_member_repr : MemberRepr unionObj 0 0 backcastC = false := by d
 designator's footprint, the byte read of `((union u *)&g.i)->c` does not
 clash with it and steps. -/
 theorem backcast_pending_wide_ok :
-    Red X (.op (.conv .lvalue backcastC false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+    Red X (.op (.conv .lvalue backcastC false false) charTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj := by
-  have h := Red.load (X := X) (e := backcastC) (cst := false) (fe := false) (ty := intTy)
+  have h := Red.load (X := X) (e := backcastC) (cst := false) (fe := false) (ty := charTy)
     (fp := [⟨true, 0, 0, 4, false, false, false, .plain⟩]) rfl rfl (.ofLoad union_pun_low_byte (by simp)) ?_
   · rw [backcast_member_repr] at h; exact h
   · rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide
+
+/-! The other scalar rules record the cleared flag too. Each steps with a
+store to `g.i` pending in the footprint, which a flagged byte access
+would clash with (`SemTestsCharMember`'s `derefQ` fixtures). -/
+
+/-- The pending four-byte store to `g.i`. -/
+def wI : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
+/-- The flag the rules record for the byte; `backcast_member_repr`. -/
+abbrev rC : Bool := MemberRepr unionObj 0 0 backcastC
+
+/-- `((union u *)&g.i)->c = 5` (`Red.assign`). -/
+theorem backcast_assign_pending_wide_ok : ∃ m', Red X (.op (.assign backcastC (rv (.intConst 5) charTy)) charTy
+    [.loc (.blk 0 0) [], .val (.int 5) [wI]]) unionObj
+    (.val (.int 5) [wI, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+  ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (SemTestsCharMember.noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
+
+/-- `((union u *)&g.i)->c += (g.i = 2, 1)` (`Red.compound`): the
+implicit read does not conflict with the store in the right operand. -/
+theorem backcast_compound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign .add (.signed 32) backcastC (rv (.intConst 1) intTy) intTy
+    .intPromotion .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [wI]]) unionObj
+    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
+    rfl rfl ⟨SemTestsCharMember.noConflict_nil_left _, by rw [backcast_member_repr]; unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
+
+/-- `++((union u *)&g.i)->c` (`Red.incDec`). -/
+theorem backcast_incdec_pending_wide_ok : ∃ m', Red X (.op (.incDec true true backcastC (.signed 32) intTy false) charTy
+    [.loc (.blk 0 0) [wI]]) unionObj
+    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+  ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl
+    (.ofLoad union_pun_low_byte (by simp))
+    (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
+
+/-- The recorded flag is the cleared one. -/
+theorem rC_false : rC = false := backcast_member_repr
 
 /-- `*q`, a raw dereference, keeps its flag in the same block. -/
 theorem raw_deref_repr : MemberRepr unionObj 0 0 SemTestsCharMember.derefQ = true := by decide +kernel
@@ -293,8 +346,9 @@ def zMem : Mem :=
     4 4 (.object true) .unit none false)
 
 /-- `(((union z *)&k.i)->arr + 2 - 2)->b`: `arr + 2` is past one past
-`arr` (C17 6.5.6p8); the outer `->b` starts a path at `struct s`, which
-is not `k`'s declared type: kept. -/
+`arr` (C17 6.5.6p8). The inner path is rejected (an index after an
+index), and the rejection propagates through the outer `->b`, which
+starts no path anew: kept. -/
 def restartB : Ast.Expr :=
   let kI := ex (.member (ex (.var (.global "k")) zTy) 1 0) intTy
   let cast := rv (.conv .pointerToPointer (rv (.addrOf kI) (pTy intTy)) true false) (pTy zTy)
@@ -306,6 +360,9 @@ def restartB : Ast.Expr :=
 
 theorem restart_after_index_lvRepr : lvRepr restartB = true := by decide +kernel
 theorem restart_after_index_repr : MemberRepr zMem 0 1 restartB = true := by decide +kernel
+/-- The rejected inner path propagates through the outer `->b`: no path
+at all, so the flag does not depend on `k`'s declared type. -/
+theorem restart_after_index_path : memberPath restartB = none := by decide +kernel
 
 /-- `union q { int j; char d; }`, laid out as `union w`'s first two
 members, and a declared `union w g2`. -/
@@ -401,5 +458,69 @@ theorem decay_member_repr : MemberRepr vMem 0 0 hSA0 = false := by decide +kerne
 def derefAddrC : Ast.Expr := ex (.deref (rv (.addrOf backcastC) (pTy charTy)) true) charTy
 theorem deref_addr_lvRepr : lvRepr derefAddrC = true := by decide +kernel
 theorem deref_addr_repr : MemberRepr unionObj 0 0 derefAddrC = false := by decide +kernel
+
+/-! ### The scalar leaf -/
+
+/-- `((union u *)&g.i)->i`. -/
+def backcastI : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 0) intTy
+
+/-- At offset 1, inside the four-byte `i` but not at its start: kept. -/
+theorem leaf_interior_repr : MemberRepr unionObj 0 1 backcastI = true := by decide +kernel
+/-- At offset 0 it is cleared. -/
+theorem leaf_start_repr : MemberRepr unionObj 0 0 backcastI = false := by decide +kernel
+
+/-- The same designation of `i` typed `char`, a shape the frontend never
+builds: it pins `pathAt`'s check of the access's type at the member's
+start: kept. -/
+def backcastIc : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 0) charTy
+
+theorem leaf_type_repr : MemberRepr unionObj 0 0 backcastIc = true := by decide +kernel
+
+/-! ### Admitted: roots formed from a pointer read from an object (`c17-171` (c))
+
+A pointer read from an object carries no evidence of how its value was
+formed, so a path from it, or from the address or decay of a member
+reached through it, is cleared however the value was formed, a
+fictitious member designation (C17 6.5.2.3p4) included: more defined
+than C17 (docs/C-SEMANTICS.md, `c17-171`, case (c)). These pin today's
+behaviour, so subobject provenance changing it shows up here. The inline
+form, `fake_root_repr` above, stays flagged. -/
+
+def fTy : QualType := .mk (.composite 5) {} none
+def aTy : QualType := .mk (.composite 6) {} none
+def ldP (t : QualType) : Ast.Expr := rv (.conv .lvalue (ex (.var (.local "p")) (pTy t)) false false) (pTy t)
+
+/-- `struct F { unsigned char b; } *p = (struct F *)&g.i;` then
+`((union u *)&p->b)->c`. -/
+def loadedAddrRoot : Ast.Expr :=
+  let pb := ex (.member (ex (.deref (ldP fTy) false) fTy) 5 0) ucharTy
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf pb) (pTy ucharTy)) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 1) charTy
+
+theorem loaded_addr_root_lvRepr : lvRepr loadedAddrRoot = true := by decide +kernel
+theorem loaded_addr_root_repr : MemberRepr unionObj 0 0 loadedAddrRoot = false := by decide +kernel
+
+/-- `struct A { unsigned char b[1]; } *p = (struct A *)&g.i;` then
+`((union u *)p->b)->c`. -/
+def loadedDecayRoot : Ast.Expr :=
+  let pb := ex (.member (ex (.deref (ldP aTy) false) aTy) 6 0) ucArr1
+  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay pb false false) (pTy ucharTy)) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 1) charTy
+
+theorem loaded_decay_root_lvRepr : lvRepr loadedDecayRoot = true := by decide +kernel
+theorem loaded_decay_root_repr : MemberRepr unionObj 0 0 loadedDecayRoot = false := by decide +kernel
+
+/-- `unsigned char *p = &((struct F *)&g.i)->b;` then `((union u *)p)->c`:
+the inline `fake_root` value, stored and read back. -/
+def storedFakeRoot : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (ldP ucharTy) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 1) charTy
+
+theorem stored_fake_root_lvRepr : lvRepr storedFakeRoot = true := by decide +kernel
+theorem stored_fake_root_repr : MemberRepr unionObj 0 0 storedFakeRoot = false := by decide +kernel
 
 end VerifiedCC.C.SemTestsMemberRepr
