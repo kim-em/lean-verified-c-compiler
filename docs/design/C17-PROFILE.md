@@ -1225,7 +1225,12 @@ decision 51:a, "the profile has today's choices only; rules enforced
 later, one PR each"). Enforcing a rule is retiring a *More defined than
 C17* entry, so it is authorised; decision 72's "never less defined than
 main" guards against accidental weakening only. Each retirement is its
-own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
+own later PR, scoped to one named C-SEMANTICS entry, unless a design
+note names a grouping of rows into one PR and the coordinator approves it
+(docs/design/SUBOBJECT-PTR.md section 8.1, coordinator, 2026-12-21). A
+grouped PR has one table per row, each with the row's obligation,
+fixture, mutant and anchor update, and the obligation below holds row by
+row. Its obligation is
 `Safe` preservation, program-level: a new `wrong` execution needs a
 `wrong` one today or carries the entry's C17 clause and anchor (listed
 in the PR's table; anything else is a stop); a stuck one needs a stuck
