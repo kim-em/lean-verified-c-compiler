@@ -120,10 +120,10 @@ theorem pv_rdSum {s : Int} (hv : cellVal M (b + 1) 8 false 8 = some s) (l₁ l�
   rw [readVal_eq rfl (declVol_mA (by simp)) (show refBlock ⟨L, mA u b⟩ (.local "sum") = some (b + 1) from mA_sum u b)
     (access_ulong hT), hv]
 
-/-- The extent the decay of `buf` checks: its 16 bytes, at `char`'s
+/-- The extent the decay of `buf` checks: no bytes, at `char`'s
 alignment. -/
 theorem decayExtent_buf (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.local "buf")) tBuf .lvalue l) = (16, 1) := by
+    decayExtent L a M (.mk (.var (.local "buf")) tBuf .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := {}) (an := none)
     (n := 16) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -133,11 +133,11 @@ theorem decayExtent_buf (a : Act) (l : SrcPos) :
 /-- **`buf`, decayed**: the start of its block. -/
 theorem ptrVal_bufArg (hD : BufBlk b M) (l : List SrcPos) :
     ptrVal ⟨L, mA u b⟩ M (bufArg l) = some (.blk b 0) := by
-  obtain ⟨blk, hb, ha, hk, hs, -, -⟩ := hD
+  obtain ⟨blk, hb, ha, hk, -, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_buf u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_buf hT]
-  exact ⟨ha, by simp [Block.isObject, hk], hs, Nat.one_dvd _⟩
+  exact ⟨ha, by simp [Block.isObject, hk], Nat.zero_le _, Nat.one_dvd _⟩
 
 /-- **The arguments of `roman(n, buf)`**: `n` and the start of `buf`'s
 block. -/

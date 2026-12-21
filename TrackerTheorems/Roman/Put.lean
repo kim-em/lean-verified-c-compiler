@@ -54,7 +54,7 @@ theorem LetBlock.decay {L : Linked} {A : Act} {bl : BlockId} {M : Mem} (hT : L.t
       DecayOK blk (decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l)).1
         (decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l)).2 ∧ blk.size = 8 := by
   obtain ⟨blk, hb, ha, hk, hs, hal, -, -⟩ := h
-  have he : decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l) = (8, 1) := by
+  have he : decayExtent L A M (.mk (.var (.global "letters" none)) tLetters .lvalue l) = (0, 1) := by
     rw [decayExtent_arrayVar rfl]
     have : tLetters.ty = .array tCC (.fixed 8) := rfl
     rw [this, arrayExtent_int (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)]

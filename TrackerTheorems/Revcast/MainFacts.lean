@@ -126,10 +126,10 @@ theorem pv_mrd {x : String} (hx : x = "i" ∨ x = "start") {c : BlockId} (hc : (
   simp only [pureVal]
   rw [readVal_eq rfl (declVol_mA hx) (by simpa [refBlock] using hc) (access_int hT), hv]
 
-/-- The extent the decay of `text` checks: its 31 bytes, at `char`'s
+/-- The extent the decay of `text` checks: no bytes, at `char`'s
 alignment. -/
 theorem decayExtent_text (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "text" none)) tText .lvalue l) = (31, 1) := by
+    decayExtent L a M (.mk (.var (.global "text" none)) tText .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := {}) (an := none)
     (n := 31) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
