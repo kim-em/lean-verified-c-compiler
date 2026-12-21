@@ -6,6 +6,7 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
 import VerifiedCC.Compile.ConstCover
 import VerifiedCC.Compile.Overflow
+import VerifiedCC.Compile.PadMask
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
@@ -700,9 +701,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       | .mk (.conv .lvalue e _ _ _) _ _ _ =>
         -- A structure assignment (`Red.loadAgg` of `e`, then
         -- `Red.assignAgg`): the two addresses, then a `copy` of the
-        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
-        -- which the intake checks too), so the store keeps them as they
-        -- are (`PadStore`). No value: the slice admits it only where its
+        -- structure's bytes that writes zero at its padding bytes
+        -- (`aggPad`), one of the stores `PadStore` allows (C17
+        -- 6.2.6.1p6). No value: the slice admits it only where its
         -- value is discarded.
         -- Not of a volatile structure or union (a volatile access of an
         -- aggregate is outside the lowering).
@@ -712,7 +713,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           let b ← lvalue X e fl
           match C.objSize X.T X.P.composites l.ty.ty with
           | some n =>
-            emitI (.copy a b n)
+            emitI (.copy a b n (aggPad X.T X.P.composites k n))
             pure none
           | none => fail "a structure or union assignment of unknown size"
         else fail "a structure or union assignment of a type the slice does not copy"
@@ -899,7 +900,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | some v =>
       let pd ← asTy .ptr (← needVal (← rvalue X d fl))
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
-      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"

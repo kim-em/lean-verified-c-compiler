@@ -62,7 +62,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("membyte", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
+        ("membyte", "provenance"), ("trace", "varargs-defs"), ("tagsort", "aggregates"),
         ("rpn", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -81,7 +81,8 @@ DEMOS = {
 # powkr: external K&R definitions, the functions unblocker's definitions
 # without a prototype at any linkage;
 # dsum: arrays of double and pointers to them, #869; dnorm: qualified
-# floating types, #870; heapsort: structure assignment, #771; revcast:
+# floating types, #870; heapsort: structure assignment, #771; inssort:
+# assignment of a structure with padding, #1162; revcast:
 # identity pointer casts, #808, which retired void-ptr; digits: an element
 # of a named array and another variable around a call, d72-sequencing S1;
 # endian: a union member's address passed to a parameter the callee only
@@ -90,7 +91,7 @@ DEMOS = {
 # and crc32: their sources without the options of their demos, isqrt-fp
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint", "bytes",
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
            "isqrt", "crc32", "bytetype"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,

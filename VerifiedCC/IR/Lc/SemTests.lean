@@ -564,8 +564,8 @@ the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
 the source after it (`InstrStep.copyZero`); the theorem shows that the
 copy steps and that every step records exactly the upper choice. -/
 theorem lc_copyZero_pick :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' →
         m' = irZ.commit (.amb 0 1 0) true := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
@@ -599,8 +599,8 @@ destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
 just past block 0, a valid source under the model's one-past reading
 (`memcpy_zero_same_amb_lo`). -/
 theorem lc_copyZero_pick_lo :
-    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0 []) irZlo ρ' m' →
         m' = irZlo.commit (.amb 0 1 0) false := by
   have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
@@ -628,8 +628,8 @@ between the writable blocks 1 and 2 and the source `p` the ambiguity
 both are valid under both candidates, so neither is picked and the
 memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
 theorem lc_copyZero_src_keeps :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρI irZ ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρ' m' → m' = irZ := by
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρI irZ ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ ρ' m' → m' = irZ := by
   have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
   have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
@@ -667,8 +667,8 @@ read-only blocks 0 and 1, valid under both and left unpicked
 (`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
 every step). -/
 theorem lc_copyZero_src_readonly :
-    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
-      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0 []) irZ2 ρ' m' →
         m' = irZ2.commit (.amb 1 2 2) true := by
   have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
     simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
@@ -1489,11 +1489,11 @@ abbrev ρcp : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))).set
 /-- **A copy from the volatile word to the ordinary one has no step**,
 stopped by its source's `NoVolHit`: the destination's holds. -/
 theorem lc_copy_from_volatile_stuck :
-    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨1⟩) (.temp ⟨3⟩) 4 []) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
   refine ⟨?_, fun blk h => ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
-    | copy _ hd hs _ hrs _ _ _ _ _ hnvs =>
+    | copy _ _ hd hs _ hrs _ _ _ _ _ hnvs =>
       have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
       rw [hq] at hs; cases hs
       cases hrs
@@ -1504,11 +1504,11 @@ theorem lc_copy_from_volatile_stuck :
 /-- **And one from the ordinary word to the volatile one**, stopped by
 its destination's `NoVolHit`: the source's holds. -/
 theorem lc_copy_to_volatile_stuck :
-    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
+    (¬ ∃ ρ' m', InstrStep ctxArr ρcp (.copy (.temp ⟨3⟩) (.temp ⟨1⟩) 4 []) memV ρ' m') ∧ NoVolHit memV 0 0 4 := by
   refine ⟨?_, lc_copy_from_volatile_stuck.2⟩
   rintro ⟨_, _, h⟩
   cases h with
-  | copy _ hd hs hrd _ _ _ _ _ hnvd _ =>
+  | copy _ _ hd hs hrd _ _ _ _ _ hnvd _ =>
     have hq : (Expr.temp (t := .ptr) ⟨3⟩).eval ctxArr ρcp = some (.ptr (.blk 0 4)) := by decide
     rw [hq] at hd; cases hd
     cases hrd

@@ -6245,8 +6245,8 @@ The intake admits a structure assignment `l = r` where its value is
 discarded (`Slice.checkExpr`, `Slice.isAggAssign`), of the shape
 `Slice.aggAssignShape` (both designators and the conversion of one
 entry, neither volatile; `Slice.checkNode`), of a structure
-`Slice.copyOk` admits (`compOk`, no padding byte, union, bit-field or
-volatile part at any depth, `copyTyOk`, and 1 to `maxCopySize` bytes;
+`Slice.copyOk` admits (`compOk`, no union, bit-field, `long double` or
+volatile part at any depth, padding bytes allowed since the nauty padding lift, `copyTyOk`, and 1 to `maxCopySize` bytes;
 `Slice.checkAggAssign`, from `compNode`), in its place: the whole full
 expression or on a path from its root through successive comma operands
 and casts to `void` (a comma with a structure assignment as its right
@@ -6284,18 +6284,16 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-fam` | Frontend/Slice | copyTyOk: a flexible array member's structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-bitfield` | Frontend/Slice | copyTyOk: a bit-field's structure copied | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-vol-member` | Frontend/Slice | copyTyOk: a volatile member's structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
-| `agg-b-copy-member-rec` | Frontend/Slice | copyTyOk: a member's type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-cover` | Frontend/Slice | copyTyOk: a byte at or past a member's offset is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-cover-low` | Frontend/Slice | copyTyOk: a byte before a member's end is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-member-rec` | Frontend/Slice | copyTyOk: a member's type not checked (a member union is copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
-| `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked (an array of unions is copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-float` | Frontend/Slice | copyTyOk: a `float` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-double` | Frontend/Slice | copyTyOk: a `double` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-compok` | Frontend/Slice | copyOk: `compOk` not asked (a packed structure copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-zero-len` | Frontend/Slice | copyTyOk: an array of no element copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
-| `agg-b-copy-size-inner` | Frontend/Slice | copyTyOk: no size bound before the bytes | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-size-inner` | Frontend/Slice | copyTyOk: no size bound at a structure | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-place-hooked` | Frontend/Slice | d72Full: `checkAggPlaced` not called | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-place-assign-arm` | Frontend/Slice | aggPlaced: the `.assign` arm weakened to `true` | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-place-nested` | Frontend/Slice | aggPlaced: a structure assignment inside a larger expression in place | tests/lean/StructsTests `agg_assign_placed` | not measured |
