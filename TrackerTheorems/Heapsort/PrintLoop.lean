@@ -162,7 +162,8 @@ theorem print_loop (hLp : PLink L E u bp bc) (hL : SiftLink L u bs bh) (hA : MA 
       by_cases h : j = 9
       · have : cmpNum .eq (j : Int) 9 = true := by simp [cmpNum, h]
         simp only [this, h, ↓reduceIte]; rfl
-      · simp only [h, ↓reduceIte]; rfl
+      · have : cmpNum .eq (j : Int) 9 = false := by simp [cmpNum]; omega
+        simp only [this, h, ↓reduceIte]; rfl
     refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hA hLp.resolvePc) hok _ .src) hPa ?_
     rintro _ ⟨fpa, hfa, rfl⟩
     refine reach_pcReadyM hLp hW hA hi₁ rfl (sep_arg j) hfa
