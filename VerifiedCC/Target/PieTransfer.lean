@@ -123,17 +123,17 @@ theorem biasAlign_units {f : Elf.File} {units : List CompiledUnit} {iface : Opti
 /-- Rule 3, for the foreign objects the interface declares. -/
 theorem biasAlign_iface {f : Elf.File} {units : List CompiledUnit} {F : Open.Iface}
     (h : biasAlignProblems f units (some F) = []) :
-    (∀ x ∈ F.objs, x.2.2 ∣ f.biasAlign) ∧ ∀ x ∈ F.objAligns, x.2.1 ∣ f.biasAlign := by
+    (∀ x ∈ F.objs, x.2.2 ∣ f.biasAlign) ∧ ∀ x ∈ F.objAligns, x.2 ∣ f.biasAlign := by
   simp only [biasAlignProblems, List.append_eq_nil_iff] at h
   have h2 := h.2
   have key : ∀ x ∈ F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++
-      F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1)), x.2 ∣ f.biasAlign := by
+      F.objAligns, x.2 ∣ f.biasAlign := by
     intro x hx
     have := filterMap_nil h2 x hx
     simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
     exact Nat.dvd_of_mod_eq_zero this.2
   exact ⟨fun x hx => key (x.1, x.2.2) (List.mem_append_left _ (List.mem_map.mpr ⟨x, hx, rfl⟩)),
-    fun x hx => key (x.1, x.2.1) (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩))⟩
+    fun x hx => key x (List.mem_append_right _ hx)⟩
 
 /-- The bias is a multiple of `biasAlign`, so of every alignment rule 3 admits. -/
 theorem dvd_bias {f : Elf.File} {β al : Nat} (hβ : β % f.biasAlign = 0) (h : al ∣ f.biasAlign) : al ∣ β :=

@@ -3373,8 +3373,8 @@ declaration of `int h[2][3][2]` (md-decl-swapped.c), of the same size
 and outer length, is of an incompatible type (C17 6.2.7p2, 6.7.6.2p6:
 the element types `int [2][3]` and `int [3][2]` differ, in their inner
 lengths) and fails them. A used declaration of an incomplete
-array of rows, `int m[][3]` (md-inc-rows.c), is refused (`C.DeclTypeOK`),
-also beside a unit that defines `int m[2][3]`. -/
+array, of rows, `int m[][3]` (md-inc-rows.c), or of scalars, `int a[]`,
+is refused (`C.DeclTypeOK`), also beside a unit that defines it. -/
 theorem link_check_multidim : True := by
   run_tac do
     let def_ := "int g[2][3] = {{1, 2, 3}, [1][2] = 6};"
@@ -3385,6 +3385,11 @@ theorem link_check_multidim : True := by
     -- Refused: an incomplete array of rows, declared and used (`C.DeclTypeOK`).
     expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))
     expectEq (wfLinks? ["int m[2][3] = {{1}};", ← linkUnit "md-inc-rows"]) (some (false, false))
+    -- Refused: an incomplete array of scalars, declared and used, also
+    -- beside a unit that defines it (`C.DeclTypeOK`; #1107: nothing would
+    -- bound the environment's block of an `a` no declaration completes).
+    expectEq (wfLinks? [declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (false, false))
+    expectEq (wfLinks? ["int a[4] = {1};", declKw ++ " int a[]; int f(void) { return a[1]; }"]) (some (false, false))
     -- Row pointers in signatures (aggregates PR C): a parameter and a
     -- result `int (*)[2][3][4]` declared alike in the other unit link;
     -- with the inner lengths swapped, `int (*)[2][4][3]` (the same first

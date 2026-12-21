@@ -1474,40 +1474,21 @@ volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, unlike the C semantics' byte
 masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
 at their labels (the symbol for external linkage, `localLabel` of the
-unit's tag otherwise), with their extents (`Open.VolExtent`): `size n`,
-the size `C.objSize` gives (an array of unknown length takes the size a
-complete declaration of the same object in any unit gives it,
-`completeSize`), or, for an array of unknown length that no declaration
-completes, `elems k`, its element size (`C.scalarSize`, as
-`C.InitBlock.objEnv` reads it; `1` for another element). The selection
+unit's tag otherwise), with their sizes (`C.objSize`: a definition and
+a used declaration have one, `C.Linked.WF`; the semantics has no object
+of incomplete array type, #1107). The selection
 does not look at storage duration; these are objects of static storage
 duration because the slice refuses `_Thread_local`. The boundary
 relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the
-units' interface) are their extents at their labels' addresses;
-an `elems` object takes its symbol's size in the symbol table, of which
-the loader assumption (`LinkLoaded.volsFit`) asks: a positive multiple
-of `k` (the C semantics gives such an object a positive whole number of
-elements the environment chooses, so a symbol of size zero would leave
-its bytes to unmatched accesses, and an oversized or misshapen one would
-not be the object), an object symbol, and, at an address, an extent
-inside one foreign piece that is not `.text` (so neither our units'
-storage nor the stack) disjoint from every other object our units declare
-and no unit defines (`Iface.objs` at its declared size; a declaration of
-no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
-not list, at its symbol's size, which must be a positive whole number
-of the declaration's elements, `objEnv`'s requirement: a symbol of size
-zero, or of a size no number of elements has, does not give that
-declaration's extent; Codex's seventh review) and every other `elems`
-object. A `size n` object, ours or foreign, at an address `a` has
-`[a, a + n)` disjoint in the same way from those other objects, the
-declarations of no size included (`LinkLoaded.declsFit` compares only
-the extents of `Iface.objs`, so an overlapping foreign definition of an
-array of unknown length would otherwise leave ordinary accesses to it
-inside the volatile range, unmatched; Codex's sixth review of PR #142). A symbol
-the loader rejects for this need not be undefined C (an ELF symbol
-without a size, say): the image is rejected because the loader cannot
-establish the object's extent from it. It holds when the units have no
-volatile object, and the linked-image check does not check it. These are
+units' interface) are their extents at their labels' addresses. The
+loader assumption (`LinkLoaded.volsFit`) asks each one, at an address
+`a` and of size `n`, to keep `[a, a + n)` apart from the declared extent
+of every other object our units declare and no unit defines
+(`Iface.objs`): `LinkLoaded.declsFit` compares only the extents of
+`Iface.objs`, so an overlapping foreign definition would otherwise leave
+ordinary accesses to it inside the volatile range, unmatched (Codex's
+sixth review of PR #142). It holds when the units have no volatile
+object, and the linked-image check does not check it. These are
 taken from the source and the link, not from the compiler.
 
 **Matching** (`Abi.AccsMatch`, through `Abi.EvMatch.mem`; since PR C2c,

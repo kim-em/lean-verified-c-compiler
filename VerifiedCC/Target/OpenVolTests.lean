@@ -49,12 +49,10 @@ others are direct examples, named by no mutant.
 * `linked_vol_store_step`: a linked store, `mov [rip + counter], rax`,
   run through Kraken, steps with the `.mem` event of a write of eight
   bytes at `counter`, and leaves `rax`'s bytes, little-endian, there;
-* `vols_fit`: the loader assumption asks a volatile object of no C size
-  for a positive whole number of elements, an object symbol, and an
-  extent in a foreign data piece clear of the other objects;
+* `vols_fit_placed`: the loader assumption asks a volatile object's
+  extent to be clear of the declared foreign objects;
 * `image_volRanges`: the volatile ranges of a link are the interface's
-  objects at the labels' addresses (an array of unknown length at its
-  symbol's size);
+  objects at the labels' addresses, at their sizes;
 * `iface_vols`: the interface lists the volatile objects a unit defines
   or uses, at their labels, and no other;
 * `xchg_tags`, `xchg_tag_matches`: in a linked image the machine's tag
@@ -143,74 +141,34 @@ theorem lift_fault_write (m : DataMem) : liftAccesses m none [.write (sp 16 18)]
     List.range, List.range.loop]
 
 /-- The open process's volatile ranges: an object of the interface at its
-label's address, with its size, or, without one, its symbol's. -/
+label's address, with its size. -/
 theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (a b : Int64)
-    (hF : F.vols = [("x", .size 4), ("y", .elems 4)]) (hsy : L.symbols = [{ name := "y", func := false, size := 12 }])
+    (hF : F.vols = [("x", 4), ("y", 12)])
     (hx : (L.toImage st).addr "x" = some a) (hy : (L.toImage st).addr "y" = some b) :
     volRangesOf L st F =
       [(a.toBitVec.toNat, a.toBitVec.toNat + 4), (b.toBitVec.toNat, b.toBitVec.toNat + 12)] := by
-  simp [volRangesOf, hF, hx, hy, symSize, hsy]
+  simp [volRangesOf, hF, hx, hy]
 
 /-- **The loader assumption on volatile extents** (`volsFit`; Codex's
-third and fourth reviews of PR #142): an object `z` of no C size, of
-`int` elements, needs a positive symbol size that is a multiple of 4, an
-object symbol, and, at an address, an extent inside a foreign piece that
-is not `.text` and clear of the declared object `w`, of the other such
-object `v`, and of `v` as a declaration of no size that is not volatile
-(`F.objAligns`, at its symbol's size; Codex's fifth review); one with a C size, and an interface with no volatile object,
-need nothing. `vfL sz pc` has `z` of symbol size `sz` (a function if
-`fn`), in a 16-byte piece at `0x1000` with `w` at offset 4 and `v` at
-offset 12 (no piece if `pc` is `none`). -/
-def vfL (sz : Nat) (pc : Option (Bool × Link.SecKind)) (fn : Bool := false) : Link.Linked :=
-  { relro := [], profile := .exe, pieces := match pc with
-      | some (foreign, kind) => [{ Link.opaquePiece kind 0x1000 16 [("z", 0), ("w", 4), ("v", 12)] with foreign }]
-      | none => [],
+sixth review of PR #142): a volatile object (`w`, 4 bytes at offset 4 of
+`vfL`'s piece, or 12 bytes, to the piece's end) must be clear of the
+declared foreign object `v` (4 bytes at offset 12); an object's own
+declaration, an object the link does not place, and an interface with no
+volatile object need nothing. -/
+def vfL : Link.Linked :=
+  { relro := [], profile := .exe,
+    pieces := [{ Link.opaquePiece .data 0x1000 16 [("w", 4), ("v", 12)] with foreign := true }],
     externs := [], exported := [], envRet := "",
-    symbols := [{ name := "z", func := fn, size := sz }, { name := "v", func := false, size := 4 }] }
+    symbols := [{ name := "w", func := false, size := 4 }, { name := "v", func := false, size := 4 }] }
 
-def vfF : Iface := { extNames := [], objs := [], objAligns := [], vols := [("z", .elems 4), ("x", .size 4)] }
-
-theorem vols_fit :
-    volsFit (vfL 0 none) vfF = false ∧ volsFit (vfL 6 none) vfF = false ∧
-      volsFit (vfL 8 none) vfF = true ∧ volsFit (vfL 8 none true) vfF = false ∧
-      volsFit (vfL 0 none) { vfF with vols := [("x", .size 4)] } = true ∧
-      volsFit (vfL 0 none) { vfF with vols := [] } = true := by
-  decide
+def vfF : Iface := { extNames := [], objs := [("v", 4, 4)], objAligns := [], vols := [("w", 4)] }
 
 theorem vols_fit_placed :
-    volsFit (vfL 4 (some (true, .data))) { vfF with objs := [("w", 4, 4)] } = true ∧
-      volsFit (vfL 8 (some (true, .data))) { vfF with objs := [("w", 4, 4)] } = false ∧
-      volsFit (vfL 8 (some (true, .data))) vfF = true ∧
-      volsFit (vfL 20 (some (true, .data))) vfF = false ∧
-      volsFit (vfL 8 (some (true, .text))) vfF = false ∧
-      volsFit (vfL 8 (some (false, .data))) vfF = false ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = true ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = false ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with objAligns := [("z", 4, 4), ("v", 4, 4)] } = false ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with objs := [("v", 4, 4)], objAligns := [("v", 4, 4)] } = false ∧
-      volsFit (vfL 12 (some (true, .data))) { vfF with objAligns := [("z", 4, 4), ("v", 4, 4)] } = true := by
-  decide +kernel
-
-/-- **Complete volatile objects and declarations of no size** (Codex's
-sixth review of PR #142): a volatile object with a C size (`w`, 4 bytes
-at offset 4 of `vfL`'s piece, or 12 bytes, to the piece's end) must be
-clear of `v`, an array of unknown length that no declaration completes
-and that is not volatile (`F.objAligns`, at its symbol's size, 4 bytes
-at offset 12), and a declaration of no size whose symbol has size zero
-(`z` in `vfL 0`) fails it, beside a volatile object of either kind: the
-symbol table does not give its extent; so does one whose symbol's size
-is not a whole number of its elements (`z` of 2 bytes with `int`
-elements, a declaration `int z[];` of no definition, Codex's seventh review; with 2-byte
-elements it passes). -/
-theorem vols_fit_complete :
-    volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("v", 4, 4)] } = true ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 12)], objs := [("w", 12, 4)], objAligns := [("v", 4, 4)] } = false ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = true ∧
-      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = false ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4, 4)] } = true ∧
-      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4, 4)] } = false ∧
-      volsFit (vfL 2 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 2)] } = true ∧
-      volsFit (vfL 2 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = false := by
+    volsFit vfL vfF = true ∧
+      volsFit vfL { vfF with vols := [("w", 12)] } = false ∧
+      volsFit vfL { vfF with vols := [("w", 12)], objs := [("w", 12, 4)] } = true ∧
+      volsFit vfL { vfF with vols := [("nope", 100)] } = true ∧
+      volsFit vfL { vfF with vols := [] } = true := by
   decide +kernel
 
 /-- The link's table is our components' (a foreign component's entries
@@ -286,32 +244,26 @@ def gv (n : String) (t : QualType) (l : Linkage) (st : DefStatus) : GlobalVar :=
 
 /-- Unit `t0` defines `volatile int r;`, `static volatile int a[2];` and
 `int plain;`, and declares, without defining them, a `volatile int unused`,
-which no unit uses, and `volatile int ext[]` and `volatile int ext2[]`,
-whose addresses the definitions `volatile int *p = ext;` and
-`volatile int *p2 = ext2;` take; unit `t1` declares `volatile int
-ext[3]`, which completes `ext`, and does not use it. -/
+which no unit uses, and `volatile int ext[3]`, whose address the
+definition `volatile int *p = ext;` takes; unit `t1` declares `volatile
+int ext[3]` too, and does not use it. -/
 def volUnits : C.Linked :=
   { target := Target.x86_64_linux,
     profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ prog #[] with globals := #[gv "r" volIntTy .external .tentative, gv "a" volArrTy .internal .tentative,
       gv "plain" intTy .external .tentative, gv "unused" volIntTy .external .declaration,
-      gv "ext" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,
+      gv "ext" (.mk (.array volIntTy (.fixed 3)) {} none) .external .declaration,
       { gv "p" (.mk (.pointer volIntTy) {} none) .external .definition with
-        init := some { typed := .zero, flat := #[.addr "ext" 0] } },
-      gv "ext2" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,
-      { gv "p2" (.mk (.pointer volIntTy) {} none) .external .definition with
-        init := some { typed := .zero, flat := #[.addr "ext2" 0] } }] },
+        init := some { typed := .zero, flat := #[.addr "ext" 0] } }] },
       { prog #[] with globals := #[gv "ext" (.mk (.array volIntTy (.fixed 3)) {} none) .external .declaration] }] }
 
 /-- The volatile objects of the interface: `r` at its name, the array `a`
 (of volatile elements) at its unit-qualified label, the used declaration
-`ext` at the size `t1`'s declaration completes it to, the used `ext2`,
-of unknown size (its range takes its symbol's size, a whole number of
-4-byte elements, `image_volRanges`, `vols_fit`),
-and neither the ordinary `plain` nor the unused declarations. -/
+`ext` at its size, and neither the ordinary `plain` nor the unused
+declarations. -/
 theorem iface_vols :
     (ifaceOf volUnits ["t0", "t1"]).vols =
-      [("r", .size 4), ("t0.a", .size 8), ("ext", .size 12), ("ext2", .elems 4)] := by
+      [("r", 4), ("t0.a", 8), ("ext", 12)] := by
   decide +kernel
 
 

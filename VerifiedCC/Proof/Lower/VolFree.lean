@@ -731,7 +731,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
       obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
       rw [CStep.comps_of_unit hP]
       exact volRanges_good (global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))) _
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ _ hv =>
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hv =>
       rw [hv]
       obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
       have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by

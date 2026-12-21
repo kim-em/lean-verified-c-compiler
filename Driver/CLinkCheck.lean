@@ -36,21 +36,10 @@ open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
 def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
-  (objSize T cs t).isSome ||
-    match t with
-    | .array e .incomplete => (scalarSize T e.ty).isSome
-    | _ => false
+  (objSize T cs t).isSome
 
 theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
-    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := by
-  unfold declTypeOKB at h
-  unfold DeclTypeOK
-  cases hs : (objSize T cs t).isSome
-  · simp only [hs, Bool.false_or] at h
-    right
-    match t, h with
-    | .array e .incomplete, h => exact ⟨e, rfl, h⟩
-  · exact .inl rfl
+    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := h
 
 /-- `C.Linked.DeclUsed`, decided. -/
 def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=

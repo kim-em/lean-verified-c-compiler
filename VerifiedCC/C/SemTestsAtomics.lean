@@ -2326,9 +2326,8 @@ __val; }`) has no size, so a program that uses an `atomic_flag` object,
 even one the environment defines (an external declaration), does not
 link (`Linked.WF.objTypes`: `DeclTypeOK`). -/
 theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.atomic (.composite 0) 1 1) := by
-  rintro (h | ⟨e, he, -⟩)
-  · simp [objSize, scalarSize, atomicScalarOk] at h
-  · cases he
+  intro h
+  simp [DeclTypeOK, objSize, scalarSize, atomicScalarOk] at h
 
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the
