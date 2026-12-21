@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.C.ObjDefs
 
 /-!
 # No volatile bytes in the objects of units that lower
@@ -726,7 +727,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hv =>
       rw [hv]
       have hmem : (u, g) ∈ (srcL ps).objDefs (srcL ps).syms[b] := by rw [hd]; exact List.mem_singleton_self _
-      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 hmem
+      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
       obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
       rw [CStep.comps_of_unit hP]
       exact volRanges_good (global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))) _
@@ -753,7 +754,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     by_cases hn : b < m₀.next
     · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
       rw [hb] at hb'; cases hb'
-      exact hst.2.2.2.2.2.2
+      exact hst.2.2.2.2.2.2.1
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
 

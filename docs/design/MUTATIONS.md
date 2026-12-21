@@ -2877,6 +2877,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-alloc-owner` | C/Args | Mem.allocArg: the arguments' objects are the units' | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-alloc-exposed` | C/Args | Mem.allocArg: the arguments' objects are not exposed | C/SemTestsMainArgv `argStrs_shared` | not measured |
 | `ma-alloc-addr` | C/Args | Mem.allocArg: the arguments' objects are not at the addresses the environment chose | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-ty` | C/Args | Mem.allocArg: the arguments' objects have an unknown declared type | C/SemTestsMainArgv `args_untyped` | not measured |
 | `ma-params-int` | C/Args | ArgvParams: argc may have any type | C/SemTestsMainArgv `long_argc_not_booted` | not measured |
 | `ma-boot-vol` | C/Closed | CStep.boot: volatile parameters of main are not initialised by volatile writes | C/SemTestsMainArgv `vol_argc_booted` | not measured |
 | `ma-params-const` | C/Args | ArgvParams: the characters may be qualified (const char **argv) | C/SemTestsMainArgv `const_argv_not_booted` | not measured |
@@ -3432,7 +3433,11 @@ AST (`vla_nodes_rejected`).
 | `cfr-slice-freefloat` | Frontend/Slice | checkGlobal: an initialiser with a free floating result is accepted | tests/lean/IntakeTests `freeFloat_rejected` | not measured |
 | `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
 | `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
-| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: an identity pointer cast is accepted | tests/lean/IntakeTests `identity_cast_rejected` | not measured |
+| `cfr-slice-identity-cast` | Frontend/Slice | checkConv: a cast of a pointer to its own type is refused | tests/lean/IntakeTests `identity_cast_accepted` | not measured |
+| `cfr-slice-identity-cast-kind` | Frontend/Slice | identityPtrCast: an integer conversion kind other than cast between identical pointer types is accepted | tests/lean/IntakeTests `identity_cast_accepted` | not measured |
+| `cfr-slice-identity-cast-ptr` | Frontend/Slice | identityPtrCast: a cast of an integer to its own type is taken as an identity pointer cast | tests/lean/IntakeTests `identity_cast_int` | not measured |
+| `cfr-slice-identity-cast-compat` | Frontend/Slice | identityPtrCast: a cast between incompatible pointer types of one slice type is accepted | tests/lean/IntakeTests `identity_cast_compat` | not measured |
+| `cfr-slice-identity-cast-same` | Frontend/Slice | identityPtrCast: a cast to a compatible pointer type outside the slice is accepted | tests/lean/IntakeTests `identity_cast_compat` | not measured |
 | `cfr-slice-unmodelled-member` | Frontend/Slice | memberOk: a complex or atomic member is accepted | tests/lean/StructsTests `comp_unmodelled_member` | not measured |
 | `cfr-link-unmodelled-reach` | Frontend/Slice | linkFree: a complex or atomic member reached through a pointer member is accepted | tests/lean/StructsTests `unmodelled_reach` | not measured |
 
@@ -3569,7 +3574,17 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-inline-attrs` | C/LinkAttrs | ResolveOK.inlineAttrs: an inline-only definition may have symbol attributes | C/SemTestsLinkAttrs `inline_attrs_refused` | not measured |
 | `la-inline-fresh` | C/LinkAttrs | ResolveOK.fresh: a copy may take the name of a function | C/SemTestsLinkAttrs `inline_fresh_refused` | not measured |
 | `la-inline-inj` | C/LinkAttrs | ResolveOK.copyInj: two inline-only definitions may share a copy | C/SemTestsLinkAttrs `inline_copy_inj_refused` | not measured |
-| `la-common` | C/LinkAttrs | ResolveOK.noCommon: a common symbol is accepted | C/SemTestsLinkAttrs `common_refused` | not measured |
+| `c-common-keep-all` | C/Program | Linked.objDefs: every common definition of a name is a definition, not only the first | C/SemTestsCommon `common_one_def` | not measured |
+| `c-common-align` | C/Program | Linked.WF.commons: the common definitions of a name may have different alignments | C/SemTestsCommon `common_align_refused` | not measured |
+| `c-common-vol` | C/Program | Linked.WF.commons: the common definitions of a name may give it different volatile bytes | C/SemTestsCommon `common_vol_refused` | not measured |
+| `c-common-init` | C/Program | Linked.WF.commons: a common definition may have an initialiser | C/SemTestsCommon `common_init_refused` | not measured |
+| `c-common-ld-name` | C/Program | Linked.WF.commons: a common definition may have a symbol GNU ld's script assigns | C/SemTestsCommon `common_wf_ld_name_refused` | not measured |
+| `c-common-weak-alt` | C/Program | Linked.WF.commons: a common definition may have a weak alternate name in its unit | C/SemTestsCommon `common_wf_weak_alt_refused` | not measured |
+| `la-common-weak` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may be weak | C/SemTestsCommon `common_weak_refused` | not measured |
+| `la-common-weak-shared` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may have a weak alternate name | C/SemTestsCommon `common_weak_shared_refused` | not measured |
+| `la-common-weak-merged` | C/LinkAttrs | ResolveOK.commonWeak: a definition of a common's name may be weak only by another name's weak | C/SemTestsCommon `common_weak_merged_refused` | not measured |
+| `la-asm-goto` | C/LinkAttrs | asmTemplates: the target of a computed goto is not scanned | C/SemTestsCommon `common_goto_asm_refused` | not measured |
+| `la-asm-shared` | C/LinkAttrs | asmTemplates: the bodies of sharedFunctions are not scanned | C/SemTestsCommon `common_shared_asm_refused` | not measured |
 | `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |
 | `la-section-tls` | C/LinkAttrs | ResolveOK.objSection: a thread-local object may have a section | C/SemTestsLinkAttrs `section_tls_refused` | not measured |
 | `la-gone-tls` | C/LinkAttrs | ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local | C/SemTestsLinkAttrs `gone_tls_refused` | not measured |
@@ -3665,12 +3680,12 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `la-pack-len` | C/LinkAttrs | nodePacks: __builtin_va_arg_pack_len() is not a use of the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-pack-variadic` | C/LinkAttrs | inlineUsable: every variadic inline-only definition counts as using the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-dot-syms` | C/LinkAttrs | symSpellOK: a symbol may begin with '.' | C/SemTestsLinkAttrs `sym_spell_cases` | not measured |
-| `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
+| `la-ld-assign` | C/Program | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
 | `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
-| `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
+| `la-ld-dynamic` | C/Program | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
 | `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-digit-syms` | C/LinkAttrs | symStart: a symbol may begin with a digit | C/SemTestsLinkAttrs `digit_sym_refused` | not measured |
-| `la-ld-eh-frame` | C/LinkAttrs | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
+| `la-ld-eh-frame` | C/Program | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
 | `la-ld-refs` | C/LinkAttrs | ResolveOK.ldRefs: a function may declare a symbol only GNU ld defines | C/SemTestsLinkAttrs `ld_ref_refused` | not measured |
 | `la-ld-ref-provided` | C/LinkAttrs | Linked.ldRefOK: a PROVIDE name the environment strongly defines may not be referred to | C/SemTestsLinkAttrs `ld_ref_foreign_def` | not measured |
 | `la-ld-ref-bound` | C/LinkAttrs | Linked.ldRefOK: a section bound of no unit's section may be referred to | C/SemTestsLinkAttrs `bound_foreign_refused` | not measured |
@@ -8049,6 +8064,40 @@ after a stored address as its witness (`void *a[2] = {a, (a[0] = 0,
 `s1-self-write-any` and the two `checkCompInit` hunks the merge moved
 (`m4s-r1-union-init`, `m4s-r3-comp-init-struct`): 8/8 killed by their
 named tests.
+
+## Typed blocks: subobjects and per-bit attributes (c17-profile PR 3b, #597)
+
+The subobjects of a block's declared type (`Sub`, `Leaf`) and the
+attributes they give (`ConstAt`, `VolatileAt`, `AtomicAt`), in
+`VerifiedCCSpec/C/Layout.lean` (docs/design/C17-PROFILE.md, sections 4.2
+and 4.3). The tests are `VerifiedCC/C/SemTestsTyped.lean`; `typedSize`'s
+complex arm is what makes the initialisation rules' sizes agree with
+`Sub`'s (`typedSize_of_objSize`, `VerifiedCC/Proof/CStep/Sub.lean`): on
+x86-64 the two sizes coincide, so no semantics test on that target can tell them apart.
+
+All nineteen were run on 2026-12-20, and each was killed by the test it names.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `tb-sub-member-quals` | C/Layout | Sub.member: no inherited qualifiers | C/SemTestsTyped `sub_cp_a` | not measured |
+| `tb-sub-elem-quals` | C/Layout | Sub.elem: no inherited qualifiers | C/SemTestsTyped `sub_varr1` | not measured |
+| `tb-sub-elem-stride` | C/Layout | Sub.elem: element `i` at byte `i` | CStep/Sub `sub_of_subobject` (the initialisation rules' stride; `SemTestsTyped` imports it) | not measured |
+| `tb-sub-fam-fit` | C/Layout | Sub.famElem: two elements' room needed | C/SemTestsTyped `sub_f_a1` | not measured |
+| `tb-sub-fam-first-byte` | C/Layout | Sub.famElem: the element's first byte suffices | C/SemTestsTyped `f10_fam_bound` | not measured |
+| `tb-sub-fam-in-fit` | C/Layout | Sub.famElemIn: no fit in the union-held structure | C/SemTestsTyped `sub_w` | not measured |
+| `tb-typedsize-atomic` | C/Layout | typedSize: an atomic type of an incomplete base sized | C/SemTestsTyped `typedSize_atomic_incomplete` | not measured |
+| `tb-typedsize-complex` | C/Layout | typedSize: a complex type's size from `layoutSize` | CStep/Sub `typedSize_of_objSize` | not measured |
+| `tb-leaf-union-repr` | C/Layout | Leaf.unionRepr: never | C/SemTestsTyped `union_v_not_const` | not measured |
+| `tb-leaf-union-unnamed` | C/Layout | Leaf.unionRepr: an unnamed bit-field as an alternative | C/SemTestsTyped `union_unnamed_const` | not measured |
+| `tb-constat-some` | C/Layout | ConstAt: some leaf, not every one | C/SemTestsTyped `union_v_not_const` | not measured |
+| `tb-volatileat-any` | C/Layout | VolatileAt: every bit with a leaf | C/SemTestsTyped `constAt_x` | not measured |
+| `tb-leaf-pad-none` | C/Layout | Leaf.pad: never | C/SemTestsTyped `q_pad_leaf` | not measured |
+| `tb-envview-ty` | C/Env | Mem.envView: `ty` and `eff` visible to `asm` | C/SemTestsTyped `envView_ty` | not measured |
+| `tb-atomicat-any` | C/Layout | AtomicAt: every byte with a leaf | C/SemTestsTyped `plain_w` | not measured |
+| `tb-leaf-tail-quals` | C/Layout | Leaf.tail: the reserved byte without the element's `const` | C/SemTestsTyped `reserved_byte` | not measured |
+| `tb-blk-volatileat-guard` | C/Mem | Block.VolatileAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 

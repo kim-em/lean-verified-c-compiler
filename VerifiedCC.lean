@@ -149,6 +149,7 @@ import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
 import VerifiedCC.Backend.X64.Obj
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
@@ -178,6 +179,7 @@ import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
@@ -430,6 +432,7 @@ import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.Size
+import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.Progress.Frames
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
@@ -488,6 +491,7 @@ import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsTyped
 import VerifiedCC.C.SemTestsVla
 import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
@@ -501,10 +505,14 @@ import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonAgree
+import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
+import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
 import VerifiedCC.Proof.Alloc.Rel

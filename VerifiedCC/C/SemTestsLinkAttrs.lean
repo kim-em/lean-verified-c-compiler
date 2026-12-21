@@ -54,7 +54,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_main_refused`, `inline_fresh_string_refused`, `inline_mixed_resolves` (two choices, two
   resolutions, two results),
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
-* the other attributes: `common_refused`, `section_names`,
+* the other attributes: `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_live`, `inline_chain_dead`, `owner_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
@@ -1352,7 +1352,7 @@ theorem mix_fun {P : Program} {f : FunctionDecl} (hP : P = U0 ∨ P = U1) (h : f
 copies. -/
 theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1464,7 +1464,7 @@ theorem var_fun {P : Program} {f : FunctionDecl}
 /-- `LVar` meets the requirements for both choices. -/
 theorem var_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LVar.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (var_glob (var_unit hP) hg).elim,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (var_glob (var_unit hP) hg).elim,
     fun P hP g hg => (var_glob (var_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (var_glob (var_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1617,8 +1617,8 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
       rcases hch with rfl | rfl <;> decide
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1650,8 +1650,8 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
       rcases hch with rfl | rfl <;> decide
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rcases hch with rfl | rfl <;> decide⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1820,13 +1820,6 @@ theorem inline_attrs_refused :
 
 /-! ### Other attributes -/
 
-/-- A common symbol (GCC's `common` attribute) is refused: the semantics
-is that of `-fno-common`. -/
-theorem common_refused :
-    ¬ ∃ ch, (LOf [unitOf #[{ gv "c" .external .tentative with common := true }] #[]]).ResolveOK LinkEnv.plain ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.noCommon _ List.mem_cons_self _ List.mem_cons_self) (by decide)
-
 /-- The section names modelled: code sections for functions, data
 sections for objects (read-only ones only for `const` objects), and user
 sections; not the sections the runtime interprets. -/
@@ -1950,7 +1943,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
     deadInit_of (by decide), by decide, by decide, by decide⟩
-  · intro P hP g h; obtain rfl := hg hP h; rfl
+  · intro P hP g h hc; obtain rfl := hg hP h; exact absurd hc (by decide)
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -2065,7 +2058,7 @@ theorem noop_attrs_dropped :
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩,
     by decide, by decide⟩
-  · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
+  · intro P hP g hg hc; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; exact absurd hc (by decide)
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
     cases hn; decide
   · intro P hP f hf _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hn
@@ -2404,8 +2397,8 @@ theorem noreturn_alias_links : ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolve
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).syms,
       ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).objDefs s = [] := by
-    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+    intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil, keepFirstCommon_nil]
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   · decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -3454,7 +3447,7 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · decide
   all_goals first
     | (apply tlsNoRef_of; decide)
@@ -3487,7 +3480,7 @@ initialiser, shared at `0x1000`. -/
 def pBlk : Block :=
   { size := 8, align := 8, contents := fun i => (List.replicate 8 (.int 0 : AByte)).getD i .undef, alive := true,
     addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
-    owner := .unit, volatile := [] }
+    owner := .unit, volatile := [], ty := LP'.declTy 0 pW.type }
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
@@ -3500,12 +3493,12 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
     · cases h
-      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide), rfl, rfl, rfl⟩
+      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide) rfl, rfl, rfl, rfl⟩
     · simp at h
   · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢
@@ -3513,6 +3506,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h
     rcases b with _ | b <;> simp [mP] at h
     subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
@@ -3739,7 +3733,7 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true,
     addr := if s.unit.isNone then some (4096 * (b + 1)) else none, exposed := s.unit.isNone, born := 0,
     died := none, shared := s.unit.isNone, kind := .function ((L.funDefs s).head?.map (·.1)) s.name, owner := .unit,
-    volatile := [] }
+    volatile := [], ty := .untyped }
 
 /-- A startup memory of such units: one block per symbol. -/
 def startMem (L : Linked) : Mem :=
@@ -3760,10 +3754,10 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
-    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; simp [startMem, hstr] at h1 h2; omega
   · intro b h; simp only [startMem] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h
@@ -3786,6 +3780,7 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     simp only [symBlk]; cases s.unit <;> rfl
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
 
 theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
     (hn : m.next < 1000) (hs : n ≤ 4096) (ha : 4096 % al = 0) (hA : a = 4096 * (m.next + 1)) :

@@ -324,11 +324,24 @@ compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
 and so is the `.file 0` line the driver puts before the printed program
 under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
 directory, the source path and the maps) and of the compiled unit, which
-the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
-the debug sections' presence, which follows from the recorded level and
-whether the unit has code, is not yet checked; D1b3b-ii adds both
-checks, at the checked link and at `--check-image`
-(docs/design/HARDENING.md, D1b3b-ii).
+the replay regenerates. Two things are read back from the debug
+sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
+the DWARF version, and whether the sections are present, which follows
+from the recorded level and whether the unit has code. The checked link
+reads them in its C inputs that carry source records. `--check-image`
+reads them in the image, in its record-based mode, for the source units
+the link kept. Each compilation unit is matched to a C unit by its name
+and directory, which are read from its root entry. The two versions are
+read from separate headers: the unit's header and its line program's
+header. The rest of the sections is unread. When a unit being checked
+expects a compilation unit, an image without debug sections gets a note,
+not a verdict, and an input of the checked link without them is refused.
+The reader must be able to step over every root entry's attributes
+and read each named line program's version and bounded prologue length. Only the compilation units that carry a checked unit's name
+and directory are compared with records; in an input with several
+records, or in an image, others are not compared. Compressed sections are refused, not read
+(#990). This reader is trusted (docs/DRIVER.md, *The debug-section
+read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.
@@ -501,8 +514,8 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (whose
-    storage the assembler allocates outside its sections);
+    concatenate two of one name) and has no common symbols (`.comm`,
+    which the model's sections do not hold);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its

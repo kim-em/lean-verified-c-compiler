@@ -50,7 +50,7 @@ variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
 
 /-- A run of the open process all of whose paths fault is a big step of
 a faulted source. -/
-theorem evI_fault_of_oreach {E : ECtx} :
+theorem evI_fault_of_oreach {E : ECtx} (hX : E.X.volRanges = []) :
     ∀ {n : Nat} {t : MachineState}, OReach E.I ctl h (fun _ => False) n t →
       EvI E.EM E.tgt E.src (Match E) .fault (.run t ctl h)
   | _, _, .done hq => hq.elim
@@ -59,8 +59,8 @@ theorem evI_fault_of_oreach {E : ECtx} :
     · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
     · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨ECtx.quiet hl, .inl trivial⟩
-      · exact .inr ⟨ECtx.quiet hl, .inr (evI_fault_of_oreach (h₂ l s' hs))⟩
+      · exact .inr ⟨ECtx.quiet hX hl, .inl trivial⟩
+      · exact .inr ⟨ECtx.quiet hX hl, .inr (evI_fault_of_oreach hX (h₂ l s' hs))⟩
 
 /-- The first directive of placed runnable code, an instruction. -/
 theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Directive}
@@ -263,7 +263,7 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
     ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault := by
   intro s ctl h hi hpf
   obtain ⟨u, un, fi, f, hu, hf, hpc, henv, hlo, htop, hlt⟩ := hpf
-  refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
+  refine .inr (evI_fault_of_oreach hP.quietVol (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
   have hpl := hP.func u un fi f hu hf
   have hrun := placed_func_runnable hP hu hf henv
   have hcode : sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)) =

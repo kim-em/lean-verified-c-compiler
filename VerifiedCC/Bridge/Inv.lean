@@ -251,9 +251,12 @@ treats them differently: a dynamic allocation has no flat step (the
 state is stuck), while a dynamic pointer operation has one, to `.wrong`
 (`FAct.instr` gives it none, so `FStep.instrWrong`). Milestone 9's PR 4a
 narrows `ProgOk.static` (the flat machine steps the forms), and PR 4b
-discharges what remains. -/
+discharges what remains. Also no atomic operation
+(docs/design/ATOMICS.md), interim: before PR A2 `FAct.instr` gives one no
+action and `FStep.instrWrong` steps it silently to `.wrong`, and PR A2 lifts
+this. -/
 def StaticInst : Inst → Prop
-  | .op i => i.isDyn = false
+  | .op i => i.isDyn = false ∧ i.isAtomic = false
   | .dynAlloc .. | .alloca .. => False
   | _ => True
 
@@ -303,16 +306,17 @@ def NoStuckCode (gs : List Cfg.Unit) : Prop :=
   ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ StaticTerm term
 
 /-- What the simulation of an instruction needs of the code (milestone
-9, interim): a running instruction is no dynamic pointer operation. -/
+9, interim): a running instruction is no dynamic pointer operation and
+no atomic operation (until docs/design/ATOMICS.md's PR A2). -/
 def OpsStatic (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isDyn = false
+  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isDyn = false ∧ i.isAtomic = false
 
 theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
   intro u fn body term hc
   obtain ⟨hi, ht⟩ := static_of_code hs hc
   refine ⟨fun i hm => ?_, ht⟩
   have := hi i hm
-  cases i <;> first | rfl | exact this.elim
+  cases i <;> first | rfl | exact this.elim | exact this.1
 
 theorem StaticProg.ops {gs : List Cfg.Unit} (hs : StaticProg gs) : OpsStatic gs :=
   fun _ _ _ _ _ hc => (static_of_code hs hc).1 _ List.mem_cons_self
