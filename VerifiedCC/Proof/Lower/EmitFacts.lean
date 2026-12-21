@@ -232,7 +232,7 @@ theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : Str
     (hd : directOf fn = some f) :
     ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ C.funCompat d.type fty = true ∧
       Slice.CallDefOK d fty args := by
-  obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
+  obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
   obtain ⟨h, hu⟩ := h
   simp only [Typed.calleeCompat] at h
   split at h
@@ -331,45 +331,45 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case load =>
-    intro fl e ty c l n code a n₁ t al _ _ hL hs hal ih ht hr
+    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2, trivial⟩), RGood.temp⟩
   case arrayDecay =>
-    intro fl e ty c l n code a n₁ _ _ hL ih ht hr
+    intro fl e ty c l n code a n₁ _ _ _ hL ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1, RGood.of this.2⟩
   case funDecay =>
-    intro fl _ _ _ _ _ _ _ _ _ _ _ _ ht _
+    intro fl _ _ _ _ _ _ _ _ _ _ _ _ _ ht _
     rcases expr_node ht with h' | ⟨rfl, h'⟩ <;>
       simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h'
   case toVoid =>
-    intro fl e ty c l n code r n₁ _ _ hR ih ht hr
+    intro fl e ty c l n code r n₁ _ _ _ hR ih ht hr
     exact ⟨(ih (by typed_op ht) hr).1, RGood.none⟩
   case nullPtr =>
-    intro fl e ty c l n code r n₁ _ _ hR hn ih ht hr
+    intro fl e ty c l n code r n₁ _ _ _ hR hn ih ht hr
     exact ⟨(ih (by typed_op ht) hr).1, RGood.of trivial⟩
   case nullKeep =>
-    intro fl e ty c l n code p n₁ _ _ hR ih ht hr
+    intro fl e ty c l n code p n₁ _ _ _ hR ih ht hr
     exact ih (by typed_op ht) hr
   case ptrPtr =>
-    intro fl e ty c l n code p n₁ _ _ hR ih ht hr
+    intro fl e ty c l n code p n₁ _ _ _ hR ih ht hr
     exact ih (by typed_op ht) hr
   case ptrToInt =>
-    intro fl e ty c l n code p n₁ w s _ _ hR hs ih ht hr
+    intro fl e ty c l n code p n₁ w s _ _ _ hR hs ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case intToPtr =>
-    intro fl e ty c l n code w s v n₁ _ _ hR ih ht hr
+    intro fl e ty c l n code w s v n₁ _ _ _ hR ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convInt =>
-    intro fl k e ty c l n code w s v n₁ w' s' _ _ hk hR hs ih ht hr
+    intro fl k e ty c l n code w s v n₁ w' s' _ _ _ hk hR hs ih ht hr
     have he : Typed.expr Y e fl = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     have := ih he hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convPtr =>
-    intro fl k e ty c l n code p n₁ _ _ hk hR hs ih ht hr
+    intro fl k e ty c l n code p n₁ _ _ _ hk hR hs ih ht hr
     have he : Typed.expr Y e fl = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     exact ih he hr
@@ -417,7 +417,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have hc' := condR_good hc this.2.get
     exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨hc'.2, trivial⟩), RGood.temp⟩
   case toBool =>
-    intro fl e ty c l n code v n₁ cc cv n₂ _ _ hR hc ih ht hr
+    intro fl e ty c l n code v n₁ cc cv n₂ _ _ _ hR hc ih ht hr
     have := ih (by typed_op ht) hr
     have hc' := condR_good hc this.2.get
     exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨⟨hc'.2, trivial⟩, trivial⟩), RGood.temp⟩
@@ -508,7 +508,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have h2 := ihr g₂ (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), RGood.of h2.2.get⟩
   case assignAgg =>
-    intro _ lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz hrv hk hL hE hsz ihl ihe ht hr
+    intro _ lv rv e cf fe _ rty c' l' ty c l n cl a n₁ ce b n₂ k sz hrv hk hL hE hsz ihl ihe ht hr
     subst hrv
     obtain ⟨g₁, g₂, -⟩ := expr_assignAgg ht hk
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
@@ -572,7 +572,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>
-    intro k e ty c l n code v n₁ t st _ _ hk hR hs hb hst ih ht hr
+    intro k e ty c l n code v n₁ t st _ _ _ hk hR hs hb hst ih ht hr
     have he : Typed.expr Y e true = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     have := ih he hr
@@ -614,7 +614,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case direct =>
     intro _ fn f n ln hd hl ht hr
-    obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
+    obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
     exact ⟨rfl, f, ln, rfl, hd, hl, hr f (by simp [C.exprRefs, C.nodeRefs])⟩
   case indirect =>
     intro _ fn n code p n₁ hd hR ih ht hr

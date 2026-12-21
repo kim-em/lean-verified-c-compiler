@@ -128,7 +128,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
-  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
@@ -162,7 +162,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _, _ => RC.nil _
   | .stringLit _, _, _, _, _, _ => RC.nil _
-  | .conv k e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
+  | .conv k e _ _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
     cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
   | .unary _ k e, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.skip (expr_rc e)
@@ -181,7 +181,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
     split
     · split
       · split
-        · rename_i e _ _ _ _ _ _ _
+        · rename_i e _ _ _ _ _ _ _ _
           simpa [C.exprRefs, C.nodeRefs] using RC.app (expr_rc a) (expr_rc e)
         · exact RC.reject _
       · exact RC.reject _

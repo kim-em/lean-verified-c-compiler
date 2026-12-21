@@ -36,7 +36,7 @@ abbrev tI : QualType := .mk (.int .int) {} none
 
 /-- The rvalue of the `unsigned` variable `x`. -/
 abbrev rdU (x : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) tU .lvalue l₁) false false) tU .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) tU .lvalue l₁) false false []) tU .rvalue l₂
 
 /-- An operation on `unsigned`. -/
 abbrev opU (o : ArithOp) (a b : Expr) (l : SrcPos) : Expr := .mk (.arith o (.unsigned 32) a b false) tU .rvalue l

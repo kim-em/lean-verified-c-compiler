@@ -106,7 +106,7 @@ example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblA
   cases hP
   cases ht with
   | src h =>
-    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, h, -⟩
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, h, -⟩
     all_goals first | (revert h; decide) | cases h
 
 /-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`

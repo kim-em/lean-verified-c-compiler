@@ -261,7 +261,7 @@ arguments' promoted types: for a direct call of a static K&R definition
 parameter, which the definition's entry type, `Slice.defType`,
 matches). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
@@ -361,8 +361,8 @@ node in common, and `node'` none of these but a cast to `void`, so
 `expr` takes the one the node is for (and checks each operand once). -/
 def fltNode (ty : QualType) : ExprNode → Bool
   | .floatConst _ => true
-  | .conv .toVoid _ _ _ => false
-  | .conv _ e _ _ => isFlt e || (QualType.flt? ty).isSome
+  | .conv .toVoid _ _ _ _ => false
+  | .conv _ e _ _ _ => isFlt e || (QualType.flt? ty).isSome
   | .unary _ _ e | .logNot e => isFlt e
   | .arith _ _ a _ _ | .cmp _ _ a _ _ => isFlt a
   | .logAnd a b | .logOr a b => isFlt a || isFlt b
@@ -401,9 +401,9 @@ results (`floats := true`; their operands are checked with `floats`):
   lvalue's type. -/
 def nodeF (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .floatConst v => fltConstOk ty v
-  | .conv .lvalue e _ _ => lvalue X e true && isFlt e && QualType.flt? ty == fltOf e
-  | .conv .toBool e _ _ => expr X e true && isFlt e && qIsBool ty
-  | .conv k e _ _ => expr X e true && Slice.fltConvOk k e.ty ty
+  | .conv .lvalue e _ _ _ => lvalue X e true && isFlt e && QualType.flt? ty == fltOf e
+  | .conv .toBool e _ _ _ => expr X e true && isFlt e && qIsBool ty
+  | .conv k e _ _ _ => expr X e true && Slice.fltConvOk k e.ty ty
   | .unary .neg k e => expr X e true && isFlt e && fltArithOk k (fltOf e) && QualType.flt? ty == fltOf e
   | .logNot e => expr X e true && isFlt e && qIsInt ty
   | .arith op k a b _ => Slice.fltOp op && fltArithOk k (fltOf a) && expr X a true && expr X b true &&
@@ -430,29 +430,29 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `sizeof` and `_Alignof` of a type that is not a variable length array:
   -- integer constants (C17 6.5.3.4p2, p3), of type `size_t`.
   | .sizeofType _ v _, _ | .alignofType _ v _, _ => qIsIntTy ty && constOk ty v
-  | .conv .lvalue e _ _, fl => lvalue X e fl && isScalar e && QualType.slice? ty == tyOf e
-  | .conv .arrayDecay e _ _, fl => lvalue X e fl && qIsPtr ty
-  | .conv .toVoid e _ _, fl => expr X e fl && isVoidTy ty
+  | .conv .lvalue e _ _ _, fl => lvalue X e fl && isScalar e && QualType.slice? ty == tyOf e
+  | .conv .arrayDecay e _ _ _, fl => lvalue X e fl && qIsPtr ty
+  | .conv .toVoid e _ _ _, fl => expr X e fl && isVoidTy ty
   -- A null pointer constant is an integer constant expression or such an
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
-  | .conv .nullToPointer e _ _, fl => expr X e fl && isScalar e && qIsPtr ty
+  | .conv .nullToPointer e _ _ _, fl => expr X e fl && isScalar e && qIsPtr ty
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
-  | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
+  | .conv .pointerToPointer e _ _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
-  | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty
+  | .conv .toBool e _ _ _, fl => expr X e fl && isScalar e && qIsBool ty
   -- A pointer to an object type of the slice to an integer type other
   -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
   -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
-  | .conv .pointerToInt e _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
-  | .conv .intToPointer e _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
+  | .conv .pointerToInt e _ _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
+  | .conv .intToPointer e _ _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
   -- a cast of a pointer to its own type (`Slice.identityPtrCast`, #808:
   -- `C.Conv.castPtr`, the value unchanged).
-  | .conv k e _ _, fl => intConv k && expr X e fl &&
+  | .conv k e _ _ _, fl => intConv k && expr X e fl &&
       ((isIntTy e && (qIsIntTy ty && !qIsBool ty)) || Slice.identityPtrCast k e.ty ty)
   | .unary _ k e, fl => arithOk k (tyOf e) && expr X e fl && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e, fl => expr X e fl && isScalar e && qIsInt ty
@@ -528,7 +528,7 @@ the value is discarded, and `Typed` asks a value of a slice type
 everywhere else. -/
 def aggAssignOk (X : Ctx) (l r : Expr) (ty : QualType) (fl : Bool) : Bool :=
   match r with
-  | .mk (.conv .lvalue e _ _) rty _ _ =>
+  | .mk (.conv .lvalue e _ _ _) rty _ _ =>
     match l.ty.ty with
     | .composite c => lvalue X e fl && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites c
     | _ => false
@@ -547,7 +547,7 @@ def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
 
 /-- The callee of a call: a named function the unit declares. -/
 def callee (X : Ctx) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => (C.declLinkage X.P f).isSome
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type (with
@@ -705,7 +705,7 @@ def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
   | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprLocals e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b

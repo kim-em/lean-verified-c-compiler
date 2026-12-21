@@ -284,7 +284,7 @@ theorem callee_decl {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : String}
     (h : Typed.calleeCompat Y fty fn = true ∧ Slice.unprotoCallOk Y.P.functions fn fty args = true)
     (hd : directOf fn = some f) :
     ∃ d, Y.P.functions.toList.find? (·.symbol == f) = some d ∧ Slice.CallDefOK d fty args := by
-  obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
+  obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
   obtain ⟨h, hu⟩ := h
   simp only [Typed.calleeCompat] at h
   split at h

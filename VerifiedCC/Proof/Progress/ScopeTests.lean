@@ -77,7 +77,7 @@ def checkGap : IO PUnit := do
 /-- `x`, an `int` local, read. -/
 def readX : Ast.Expr :=
   let q : Ast.QualType := .mk (.int .int) {} none
-  .mk (.conv .lvalue (.mk (.var (.local "x")) q .lvalue default) false false) q .rvalue default
+  .mk (.conv .lvalue (.mk (.var (.local "x")) q .lvalue default) false false []) q .rvalue default
 
 /-- `0`, an `int` constant: a condition that uses no object. -/
 def zero : Ast.Expr :=

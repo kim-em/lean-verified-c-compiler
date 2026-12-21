@@ -5469,7 +5469,6 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
          (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofExpr"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
@@ -5479,8 +5478,7 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
                                         "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofExpr": "alignof-expr",
-                                        "alignofComma": "alignof-comma"}
+                                        "stmtExprAttr": "stmt-expr-attr", "alignofComma": "alignof-comma"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5492,7 +5490,6 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
-             "driver.alignof-expr": "frontend",
              "driver.alignof-comma": "driver"}
 
 
