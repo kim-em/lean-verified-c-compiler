@@ -64,7 +64,9 @@
 # (and when a PATH entry is relative or in the checkout, or links into it,
 # or elan would not run its lean-toolchain); the planner needs --gate-env
 # to skip any area, and the gate honours a skip, even with no area to
-# run, only when `tests/run.sh --gate --check-env` exits 0 there. Files under HOME (elan,
+# run, only when `tests/run.sh --gate --check-env` exits 0 there (in a
+# checkout holding only its commit's files), reusing results only from a
+# run whose check printed the same `state=` line (the bench cache). Files under HOME (elan,
 # git configuration, the Lake and header caches) are the gate host's.
 # Three rules hold whatever an entry says: any change to tests/run.sh
 # counts for every area (its blocks share setup, files and state); a

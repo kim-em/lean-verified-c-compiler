@@ -308,16 +308,12 @@
    "for unit in (\"caller.c\", \"callee.c\"):",
    "st, _, err = harness.run([\"gcc\", \"-O2\"] + harness.CODE_MODEL_CC + [\"-c\", os.path.join(work, \"probe.c\"), \"-o\", probe_o],\ntimeout=300)",
    "res[\"invalid\"] = \"probe.c does not compile: \" + harness.decode(err)",
-   "st, _, err = harness.run(cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD\n+ [os.path.join(work, \"caller.c\"), os.path.join(work, \"callee.c\"), probe_o]\n+ support + [\"-o\", exe], timeout=300)",
    "st, _, err = harness.run([\"gcc\", \"-O2\"] + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD + [os.path.join(scratch, \"probe.c\"), ABI_RT, ABI_ASM]\n+ objs + [\"-o\", exe], timeout=300)",
    "\"\"\"The narrow-integer ABI test (tests/abi/narrow/): narrow.c compiled by\nthe compiler under test (--cc, split as a command line, with the\nharness's non-PIE code model), linked by gcc with probe.c (gcc -O2),\ndirty.S, ext.S and abi_asm.S (-no-pie), and run. Exit 0 if every check\npasses; 1 if the program ran and reported a mismatch (each failing\nsite printed); 2 if a part does not build or link, or the program\ndid not run to completion (a crash or a timeout), which is never taken\nfor a mismatch. With --values, the probes that index a table with an\nargument are skipped (probe.c), so that a callee relying on extended\narguments shows as a wrong value rather than a crash.\"\"\"",
-   "parts = [([\"gcc\", \"-O2\"], os.path.join(NARROW, \"probe.c\")), ([\"gcc\"], ABI_ASM),\n([\"gcc\"], os.path.join(NARROW, \"dirty.S\")), ([\"gcc\"], os.path.join(NARROW, \"ext.S\")),\n(cc, os.path.join(NARROW, \"narrow.c\"))]",
-   "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(VARARGS, \"callee.c\")), ([\"gcc\"], os.path.join(VARARGS, \"al.S\")),\n(cc, os.path.join(VARARGS, \"caller.c\"))]:",
    "print(\"FAIL varargs: check 13 of caller.c: a value the caller passed to vclob changed after vclob \"\n\"overwrote its stack arguments\")",
    "print(\"FAIL varargs: check 15 of caller.c: vclob did not scribble the 48 bytes of its stack arguments\")",
    "print(f\"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)\")",
    "\"\"\"The 22 INTEGER arguments and a double ABI test\n(tests/abi/s3-22int-double/): caller.c compiled by the compiler under\ntest (--cc, split as a command line, with the harness's non-PIE code\nmodel), linked by gcc with callee.c (gcc -O0), and run. caller.c calls\ng22 (22 INTEGER arguments, sixteen on the stack, and a double in\n%xmm0; check 1) and the variadic v through al.S's v_al (a named\ndouble and 22 INTEGER trailing arguments, read with va_arg; check 2),\ndefines h22, of g22's type, which callee.c's c22 calls (check 3),\ncalls its own static s22, of g22's type (check 4), calls g68 (six\nINTEGER and eight SSE arguments; check 5), and defines h68, of g68's\ntype, which callee.c's c68 calls (check 6), and calls its own static\ns30 (22 INTEGER and eight SSE arguments; check 8); check 7 is v's\ncall's %al (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes;\n1 if the program ran and reported a mismatch (its status, 1 to 8,\nnames the check); 2 if a part does not build or link, or the program did not\nrun to completion.\"\"\"",
-   "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(S3, \"callee.c\")), ([\"gcc\"], os.path.join(S3, \"al.S\")),\n(cc, os.path.join(S3, \"caller.c\"))]:",
    "print(f\"FAIL s3: check {st} of caller.c: {what[st]} differs from its fold\")",
    "print(\"FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)\")",
    "v.add_argument(\"--cc\", help=\"compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)\")",
@@ -327,6 +323,14 @@
    "print(f\"FAIL varargs: call {st} of caller.c: {got} {what}\")",
    "print(f\"FAIL varargs: call {st - 150} of caller.c: %al below its number of floating arguments \"\n\"(psABI 3.5.7)\")",
    "print(f\"FAIL varargs: call {st - 200} of caller.c: did not enter its own shim exactly once, \"\n\"or entered another one\")"
+  ],
+  "target:lean-cc script:tests/difftest/fault_cc.py": [
+   "st, _, err = harness.run(cut + harness.CODE_MODEL_CC + harness.CODE_MODEL_LD\n+ [os.path.join(work, \"caller.c\"), os.path.join(work, \"callee.c\"), probe_o]\n+ support + [\"-o\", exe], timeout=300)"
+  ],
+  "target:lean-cc": [
+   "parts = [([\"gcc\", \"-O2\"], os.path.join(NARROW, \"probe.c\")), ([\"gcc\"], ABI_ASM),\n([\"gcc\"], os.path.join(NARROW, \"dirty.S\")), ([\"gcc\"], os.path.join(NARROW, \"ext.S\")),\n(cc, os.path.join(NARROW, \"narrow.c\"))]",
+   "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(VARARGS, \"callee.c\")), ([\"gcc\"], os.path.join(VARARGS, \"al.S\")),\n(cc, os.path.join(VARARGS, \"caller.c\"))]:",
+   "for argv, src in [([\"gcc\", \"-O0\"], os.path.join(S3, \"callee.c\")), ([\"gcc\"], os.path.join(S3, \"al.S\")),\n(cc, os.path.join(S3, \"caller.c\"))]:"
   ],
   "script:tests/abi/gen_abi.py": [
    "import gen_abi  # noqa: E402"
@@ -721,8 +725,10 @@
    "FAKE_COREMARK=val-short BENCH_MANIFEST=\"$t/MANIFEST-size\" bench/run.sh --cc gcc -O0 --size-only --cpu -1 --out \"$rel/size.json\" > /dev/null 2>&1",
    "bench/run.sh --cc gcc -O0 --cpu -1 --reps 1 --warmup 0 --compile-reps 1 --out \"$rel/full.json\" > /dev/null 2>&1"
   ],
+  "script:scripts/codegen-baseline.sh target:lean-cc": [
+   "rc=0; bash scripts/codegen-baseline.sh --corpus \"$rc_\" --seeds 0 --reps 1 --out \"$rc_/t.tsv\" 2> \"$rc_/err\" || rc=$?"
+  ],
   "script:scripts/codegen-baseline.sh": [
-   "rc=0; bash scripts/codegen-baseline.sh --corpus \"$rc_\" --seeds 0 --reps 1 --out \"$rc_/t.tsv\" 2> \"$rc_/err\" || rc=$?",
    "# --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).",
    "scripts/codegen-baseline.sh --cc \"$cb/cc-$s\" --corpus \"$rel/codegen/corpus\" \"$@\"",
    "rc=0; bash scripts/codegen-baseline.sh --cc \"$cb/cc-warnhost\" --corpus \"$cb/empty\" --seeds 0 --reps 1 --out \"$cb/empty.tsv\" 2> \"$cb/empty.err\" || rc=$?",
@@ -820,12 +826,10 @@
    "objects_by_lean autoconf \"$ldir\" 4 \"$inv_native\" \"$inv_cfg\" \"$inv_build\"",
    "grep -q \"mini.h\" \"$ldir/.deps/arith.Po\" || fail \"autoconf: .deps/arith.Po does not list mini.h\"",
    "sleep 1; touch \"$d/src/mini.h\" \"$d/stamp\"",
-   "(cd \"$ldir\" && timeout 1800 make check > rebuild.log 2>&1) || fail \"autoconf: make check after mini.h changed: $(tail -3 \"$ldir/rebuild.log\")\"",
    "objects_by_lean \"autoconf: the rebuild\" \"$ldir\" 4 \"$inv_native\" \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "tool_logs_ok autoconf \"$d/native\" \"$d/lean\"",
    "objects_by_lean \"cmake: configure\" \"$d/lean\" 0 \"$inv_cfg\"",
    "same_header cmake \"$d/lean/config.h\" \"$d/gcc/config.h\"",
-   "if (cd \"$d\" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then",
    "crc=0; (cd \"$d/lean\" && timeout 600 ctest > ctest.log 2>&1) || crc=$?",
    "if [ \"$crc\" -eq 0 ] && grep -qE \"100% tests passed(, 0 tests failed)? out of 1$\" \"$d/lean/ctest.log\"; then",
    "elif [ \"$crc\" -eq 0 ]; then fail \"cmake: ctest with lean-cc exited 0 but its summary is not the one expected, \\\"100% tests passed, 0 tests failed out of 1\\\" (exactly one test, passing): $(log_reasons \"$d/lean/ctest.log\" '' \"cmake/lean/ctest.log under the published logs (OUTDIR/logs.*)\")\"",
@@ -838,8 +842,6 @@
    "import glob, os, sys",
    "objects_by_lean \"meson: setup\" \"$d/lean\" 0 \"$inv_cfg\"",
    "same_header meson \"$d/lean/config.h\" \"$d/gcc/config.h\"",
-   "if (cd \"$d\" && timeout 1800 meson compile -C lean > lean-build.log 2>&1); then",
-   "if (cd \"$d\" && timeout 600 meson test -C lean > lean-test.log 2>&1) && grep -qE \"^Ok: +1 *$\" \"$d/lean-test.log\" && grep -qE \"^Fail: +0 *$\" \"$d/lean-test.log\"; then",
    "# b_staticpic's -fPIC reached the static library's compiles (arith.c,",
    "# seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a):",
    "o=$(find \"$d/lean\" -name \"$u.c.o\" -print -quit)",
@@ -849,7 +851,6 @@
    "demo_output meson \"$d/lean/demo\" \"$d/demo.out\"",
    "(cd \"$d/lean\" && ninja -t deps) > \"$d/lean-deps0.txt\" && ninja_records \"$d/lean-deps0.txt\" > \"$d/lean-deps.txt\" || nd_ok=0",
    "if [ $nd_ok = 1 ] && [ -s \"$d/lean-deps.txt\" ] && cmp -s \"$d/lean-deps.txt\" \"$d/gcc-deps.txt\" && grep -q \"mini.h\" \"$d/lean-deps.txt\" \\\n&& ! grep -q stdc-predef \"$d/lean-deps0.txt\"; then",
-   "(cd \"$d/lean\" && timeout 1800 ninja > rebuild.log 2>&1) || fail \"meson: ninja after mini.h changed: $(tail -3 \"$d/lean/rebuild.log\")\"",
    "rebuilt_after meson \"$d/lean\" \"$d/stamp\" 4",
    "objects_by_lean \"meson: the rebuild\" \"$d/lean\" 4 \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "tool_logs_ok meson \"$d/default\" \"$d/lean\" \"$d/default-setup.log\" \"$d/default-build.log\" \"$d/lean-setup.log\" \"$d/lean-build.log\" \"$d/lean-test.log\"",
@@ -857,7 +858,6 @@
    "fail \"$name: the cached record does not verify against tests/MANIFEST: $(tail -2 \"$out/fetch-$name.log\")\"; return 1; fi",
    "d=\"$out/real/expat\"; mkdir -p \"$d/gcc\" \"$d/lean\"",
    "objects_by_lean \"expat: configure\" \"$d/lean\" 0 \"$inv_cfg\"",
-   "(cd \"$d/lean\" && timeout 1800 make -C lib -k -j$jobs > build.log 2>&1); brc=$?",
    "objects_by_lean expat \"$d/lean\" $(( brc == 0 ? 1 : 0 )) \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "awk '/^configure:[0-9]+: checking /{p = /option to enable C99 features/} p' \"$d/lean/config.log\" > \"$d/lean/decisive.log\"",
    "ids=$(grep -oE ': error: .*\\[[a-z0-9]+\\.[a-z0-9.-]+\\]$' \"$d/lean/decisive.log\" | grep -oE '\\[[a-z0-9.-]+\\]$' | sort | uniq -c | awk '{printf \" %s(%s)\", $2, $1}')",
@@ -865,23 +865,23 @@
    "else fail \"expat: configure fails, not on a rejection of its C99 test program: $(tail -2 \"$d/lean/configure.log\" | tr '\\n' ' ')\"; fi",
    "tool_logs_ok expat \"$d/lean\"",
    "objects_by_lean \"zlib: configure\" \"$d/lean\" 0 \"$inv_cfg\"",
-   "(cd \"$d\" && timeout 1800 cmake --build lean -j $jobs -- -k > lean-build.log 2>&1); brc=$?",
    "objects_by_lean zlib \"$d/lean\" $(( brc == 0 ? 1 : 0 )) \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "tool_logs_ok zlib \"$d/lean\" \"$d/lean-configure.log\" \"$d/lean-build.log\"",
    "objects_by_lean \"inih: setup\" \"$d/lean\" 0 \"$inv_cfg\"",
-   "(cd \"$d\" && timeout 1800 ninja -C lean -k 0 > lean-build.log 2>&1); brc=$?",
    "objects_by_lean inih \"$d/lean\" $(( brc == 0 ? 1 : 0 )) \"$inv_cfg\" \"$LEANCC_INVOCATIONS\"",
    "tool_logs_ok inih \"$d/lean\" \"$d/lean-setup.log\" \"$d/lean-build.log\"",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
    "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
   ],
-  "target:lean-cc": [
-   "if ctl \"$cc\" --check-image=\"$4\" -I\"$b\" -I\"$s\" \"$lv_arith\" --c-unit=\"$s/arith.c\" \"$lv_seq\" --c-unit=\"$s/seq.c\" \\\n\"$lv_demo\" --c-unit=\"$s/demo.c\" --foreign=putchar:1 > \"$b/check-demo.log\" 2>&1; then",
-   "if ctl \"$cc\" --check-image=\"$5\" -I\"$b\" -I\"$s\" \"$lv_arith\" --c-unit=\"$s/arith.c\" \"$lv_seq\" --c-unit=\"$s/seq.c\" \\\n\"$lv_test_mini\" --c-unit=\"$s/test-mini.c\" > \"$b/check-test.log\" 2>&1; then",
-   "image_checks cmake \"$d/lean\" \"$d/src\" \"$d/lean/demo\" \"$d/lean/test-mini\" \"$d/lean-link-times.jsonl\" \"$tmark\" \"$inv_build\"",
-   "image_checks meson \"$d/lean\" \"$d/src\" \"$d/lean/demo\" \"$d/lean/test-mini\" \"$d/lean-link-times.jsonl\" \"$tmark\" \"$LEANCC_INVOCATIONS\""
-  ],
   "script:tests/build-systems/lean-cc-wrap.sh target:lean-cc": [
+   "(cd \"$ldir\" && timeout 1800 make check > rebuild.log 2>&1) || fail \"autoconf: make check after mini.h changed: $(tail -3 \"$ldir/rebuild.log\")\"",
+   "if (cd \"$d\" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then",
+   "if (cd \"$d\" && timeout 1800 meson compile -C lean > lean-build.log 2>&1); then",
+   "if (cd \"$d\" && timeout 600 meson test -C lean > lean-test.log 2>&1) && grep -qE \"^Ok: +1 *$\" \"$d/lean-test.log\" && grep -qE \"^Fail: +0 *$\" \"$d/lean-test.log\"; then",
+   "(cd \"$d/lean\" && timeout 1800 ninja > rebuild.log 2>&1) || fail \"meson: ninja after mini.h changed: $(tail -3 \"$d/lean/rebuild.log\")\"",
+   "(cd \"$d/lean\" && timeout 1800 make -C lib -k -j$jobs > build.log 2>&1); brc=$?",
+   "(cd \"$d\" && timeout 1800 cmake --build lean -j $jobs -- -k > lean-build.log 2>&1); brc=$?",
+   "(cd \"$d\" && timeout 1800 ninja -C lean -k 0 > lean-build.log 2>&1); brc=$?",
    "(cd \"$d/lean\" && timeout 1200 ../src/configure --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \\\nCC=\"$lcc\" LDFLAGS=\"$imgld --time-report=$d/lean-link-times.jsonl\" > configure.log 2>&1) \\\n&& pass \"autoconf: lean-cc configures (as a cross build)\" || fail \"autoconf: lean-cc configure fails: $(tail -3 \"$d/lean/configure.log\")\"",
    "if (cd \"$d\" && CC=\"$lcc\" LDFLAGS=\"$imgld --time-report=$d/lean-link-times.jsonl\" timeout 1200 cmake \"${cmgen[@]}\" -S src -B lean > lean-configure.log 2>&1); then",
    "grep -q \"^CMAKE_C_COMPILER:[A-Z]*=$lcc$\" \"$d/lean/CMakeCache.txt\" && pass \"cmake: CMAKE_C_COMPILER is lean-cc (through the recording wrapper)\" || fail \"cmake: CMAKE_C_COMPILER is not lean-cc\"",
@@ -889,6 +889,12 @@
    "(cd \"$d/lean\" && timeout 1800 ../src/configure \"${cfg[@]}\" --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \\\nCC=\"$lcc\" > configure.log 2>&1); crc=$?",
    "if (cd \"$d\" && CC=\"$lcc\" timeout 1800 cmake \"${cmgen[@]}\" -S src-lean -B lean > lean-configure.log 2>&1); then",
    "if (cd \"$d\" && CC=\"$lcc\" timeout 1800 meson setup \"${mopts[@]}\" -Ddebug=false src lean > lean-setup.log 2>&1); then"
+  ],
+  "target:lean-cc": [
+   "if ctl \"$cc\" --check-image=\"$4\" -I\"$b\" -I\"$s\" \"$lv_arith\" --c-unit=\"$s/arith.c\" \"$lv_seq\" --c-unit=\"$s/seq.c\" \\\n\"$lv_demo\" --c-unit=\"$s/demo.c\" --foreign=putchar:1 > \"$b/check-demo.log\" 2>&1; then",
+   "if ctl \"$cc\" --check-image=\"$5\" -I\"$b\" -I\"$s\" \"$lv_arith\" --c-unit=\"$s/arith.c\" \"$lv_seq\" --c-unit=\"$s/seq.c\" \\\n\"$lv_test_mini\" --c-unit=\"$s/test-mini.c\" > \"$b/check-test.log\" 2>&1; then",
+   "image_checks cmake \"$d/lean\" \"$d/src\" \"$d/lean/demo\" \"$d/lean/test-mini\" \"$d/lean-link-times.jsonl\" \"$tmark\" \"$inv_build\"",
+   "image_checks meson \"$d/lean\" \"$d/src\" \"$d/lean/demo\" \"$d/lean/test-mini\" \"$d/lean-link-times.jsonl\" \"$tmark\" \"$LEANCC_INVOCATIONS\""
   ],
   "script:tests/build-systems/lib.sh": [
    ". \"$here/lib.sh\""
@@ -957,7 +963,7 @@
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
    "# a byte to $BS_RESULTS, in the private workspace (from a subshell too; lib.sh's skip too), and the"
   ],
-  "script:tests/build-systems/lean-cc-wrap.sh": [
+  "script:tests/build-systems/lean-cc-wrap.sh target:lean-cc": [
    "inv emptyout; \"$wrap\" -c \"$out/empty.c\" -o \"$out/empty.o\" 2>/dev/null && grep -q . \"$I\"/inv.*.out \\\n&& ok \"lean-cc-wrap.sh accepts lean-cc's empty object (a unit that defines nothing)\" || bad \"lean-cc-wrap.sh refused lean-cc's empty object\""
   ],
   "script:bench/fetch.sh": [
@@ -2033,7 +2039,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "b0b51d8e50a870cac6bdee81e123c95748d78ebb2bea9e854253c152859da2f3",
+  "digest": "fa99e0b77ff18e6821a7352958d68a86ac1f3e030de4b909a62094dc53a38d17",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2306,15 +2312,12 @@
    "@[default_target] lean_exe lakefx where",
    "moreLinkArgs := $(lean_arr \"${lake_link[@]}\")",
    "-- dependency key (Lake's default mode; lake --old falls back to",
-   "let cc : FilePath := $(lean_str \"$launcher\")",
-   "buildO (pkg.buildDir / \"c\" / \"fx.o\") srcJob weakArgs $(lean_arr \"$@\") cc (computeTrace cc)",
    "{ cat > \"$lk/pkg/Fx.lean\" <<'EOF'",
    "@[extern \"vcc_lake_add\"] opaque lakeAdd : UInt32 \u2192 UInt32 \u2192 UInt32",
    "@[extern \"vcc_lake_dot\"] opaque lakeDot : UInt32 \u2192 UInt32",
    "} && { cat > \"$lk/pkg/Main.lean\" <<'EOF'",
    "import Fx",
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
-   "lake_run lake build > \"$lk/b1.log\" 2>&1; r=$?",
    "if [ \"$r\" -ne 0 ]; then fail \"lake: the package's build (exit $r): $(grep -m1 -i error \"$lk/b1.log\")\"",
    "elif [ ! -s \"$fxo\" ]; then fail \"lake: the package built, but with no object $fxo\"",
    "elif ! LC_ALL=C readelf -SW \"$fxo\" 2>&1 | has -E '\\] \\.note\\.vcc\\.unit +NOTE '; then fail \"lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)\"",
@@ -2325,7 +2328,6 @@
    "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
    "if [ \"$r\" -eq 0 ]; then pass \"lake: an unchanged package is up to date (lake --no-build build)\"",
    "else fail \"lake: an unchanged package is not up to date (exit $r): $(tail -2 \"$lk/b2.log\" | tr '\\n' ' ')\"; fi",
-   "lake_run lake build > \"$lk/b3.log\" 2>&1; b3=$?; fi",
    "pass \"lake: the traced compiler file with other bytes (same size and time) recompiles the C file\"",
    "else fail \"lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 \"$lk/b3.log\" 2>&1 | tr '\\n' ' ')\"; fi",
    "# lake_bg (its timeout and session cleanup).",
@@ -2335,7 +2337,6 @@
    "else fail \"lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 \"$lk/chk-lazy.log\" | tr '\\n' ' ')\"; fi",
    "lake_link=(-Wl,-z,now)",
    "write_lakefile \"${interim[@]}\" || { fail \"lake: cannot rewrite the lakefile\"; return; }",
-   "lake_run lake build > \"$lk/b5.log\" 2>&1; r=$?",
    "if [ \"$r\" -ne 0 ]; then fail \"lake: the eager Lake link: build exit $r: $(tail -3 \"$lk/b5.log\" | tr '\\n' ' ')\"",
    "lake_bg \"$exe\" > \"$lk/got-now.txt\"; run_rc=$?",
    "hl=$(awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/now.sym\" 2>/dev/null | sort)",
@@ -2390,9 +2391,15 @@
    "echo \"run.sh: --check-env goes with --gate alone; $usage\" >&2; exit 2",
    "usage=\"usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --gate --check-env | tests/run.sh --list\"",
    "echo \"run.sh --gate: $gate_why: every area runs\" >&2",
-   "if [ \"$check_env\" = 1 ]; then echo \"run.sh --gate --check-env: $gate_why\" >&2; exit 1; fi"
+   "if [ \"$check_env\" = 1 ]; then echo \"run.sh --gate --check-env: $gate_why\" >&2; exit 1; fi",
+   "echo \"run.sh --gate --check-env: the local inputs could not be read\" >&2; exit 1"
   ],
   "target:lean-cc": [
+   "let cc : FilePath := $(lean_str \"$launcher\")",
+   "buildO (pkg.buildDir / \"c\" / \"fx.o\") srcJob weakArgs $(lean_arr \"$@\") cc (computeTrace cc)",
+   "lake_run lake build > \"$lk/b1.log\" 2>&1; r=$?",
+   "lake_run lake build > \"$lk/b3.log\" 2>&1; b3=$?; fi",
+   "lake_run lake build > \"$lk/b5.log\" 2>&1; r=$?",
    "if scc \"$@\" -o \"$so\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& file -b \"$so\" | has \"shared object\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null; then",
    "if scc -fvcc-require-image-check \"$shd/cm.c\" \"$@\" -o \"$exe\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\"; then",
    "lv_link \"an -O0 object linked with a source compiled at -O1 in the same invocation\" \"$lv/app0c\" -O1 \"$lv/a0.o\" \"$lv/b.c\"",

@@ -100,12 +100,16 @@ variable, or with a newline in PATH or an entry that is not an absolute
 directory outside the checkout (no . or .. component, compared after
 normalising it) or that holds a symbolic link into the checkout, or when
 elan is on PATH and would not run the checkout's lean-toolchain in it (a
-directory override), it ignores --only and runs every area. Since a skip
-can be taken with no run at all (plan names no area, or `changed AREA`
-exits 1), the gate honours one only when `tests/run.sh --gate
---check-env` (the check alone: exit 0 in that environment, 1 outside
-it), run in the environment the areas run in, exits 0; and it reuses an
-earlier run's results only from a run whose check exited 0. `plan` and `changed`
+directory override), or when the checkout holds a file its commit does not (an
+untracked or a modified file), it ignores --only and runs every area.
+Since a skip can be taken with no run at all (plan names no area, or
+`changed AREA` exits 1), the gate honours one only when `tests/run.sh
+--gate --check-env` (the check alone: exit 0 in that environment, 1
+outside it), run in the environment the areas run in, exits 0. On exit
+0 it prints `state=DIGEST`, a digest of the checkout's ignored local
+inputs (the bench cache, .cache/bench, which build-systems and difftest
+use when present), and the gate reuses an earlier run's results only
+from a run whose check exited 0 with the same state line. `plan` and `changed`
 take --gate-env to say the areas will run so; without it, plan names
 every area and `changed AREA` exits 0. Under the contract, a variable a
 script reads that is not on the allowlist is unset, and edges are
@@ -1172,8 +1176,8 @@ def cmd_changed(repo, man_path, name, base, head, out=sys.stdout, gate_env=False
     mans = manifests(repo, [b, h], man_path)
     kind = kind_of(mans, name)
     if kind == "area" and not gate_env:
-        print(f"every input: {name} is an area, and without --gate-env its run's environment is not the gate's "
-              "(an input this cannot see)", file=out)
+        print(f"every input: {name} is an area, and --gate-env is absent, so its inputs are counted as all "
+              "(its run's environment, an input this cannot see, is not known to be the gate's)", file=out)
         return 0
     hits = Side(repo, b, h, Graph(repo, [b, h]), all_areas(mans)).inputs(mans, kind, name)
     print("\n".join(hits) if hits else "none", file=out)
@@ -1265,8 +1269,8 @@ def cmd_plan(repo, man_path, base, head, main, merge=None, out=sys.stdout, gate_
             if not gate_env or full or a in unlisted or (sh.inputs(mans, "area", a) and sm.inputs(mans, "area", a))]
     lines.append(f"areas={','.join(need) if need else 'none'}")
     if not gate_env:
-        lines.append("every area: without --gate-env the areas' environment is not the gate's (the contract in "
-                     "this script's docstring), so no area is skipped")
+        lines.append("every area: --gate-env is absent, so the areas' environment is not known to be the gate's "
+                     "(the contract in this script's docstring), and no area is skipped")
     if unlisted:
         lines.append(f"areas without a manifest entry (run): {short(unlisted)}")
     if conflicted is None:
