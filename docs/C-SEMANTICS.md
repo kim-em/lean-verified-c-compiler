@@ -108,7 +108,7 @@ summarised here, not re-argued.
 | `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
-| `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
+| `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, which builtin node is `alloca` (`IsAlloca`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `CallSpec.lean` (in `VerifiedCCSpec/C/`) | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
 | `MInv.lean` (in `VerifiedCCSpec/C/`) | the memory invariant `MInv` that the function specifications assume of an entry memory |
@@ -1848,11 +1848,11 @@ operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
 (`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
-frontend's own `Builtin.alloca` (`__builtin_alloca`, its aligned forms and
-GCC's `alloca` spelling, lean-c-frontend#365), the
-embedder's other than a `__builtin_alloca` that the embedder declares
-exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
-`Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
+frontend's `Builtin.alloca` with an alignment, `__builtin_alloca_with_align`
+and `__builtin_alloca_with_align_and_max` (lean-c-frontend#365; the plain
+node, `__builtin_alloca` and GCC's `alloca` spelling, is `IsAlloca`, which
+has rules of its own, `Red.allocaUnfold`, `Step.alloca` and
+`Step.allocaUB`), every embedder builtin, and `__builtin_copysign`, the
 roundings to an integral value and Clang's elementwise minimum and maximum,
 lean-c-frontend#230, #195; the elementwise ones are nodes only with the
 frontend's `Options.elementwiseBuiltins`, which the driver does not set,
@@ -1864,8 +1864,8 @@ outside the slice (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated.
 At the builtin's own position the execution is stuck, not undefined in an
 operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
-elementwise builtins, `nodes_without_rule_stuck`; for `Builtin.alloca`,
-`alloca_node_stuck`). An operand of the
+elementwise builtins, `nodes_without_rule_stuck`; for the aligned
+`Builtin.alloca` forms, `alloca_node_stuck`). An operand of the
 enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
 still be evaluated, and can be undefined: in
 `__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
@@ -1928,10 +1928,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, the frontend's `Builtin.alloca`, and the
-embedder's builtins other than a
-`__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
-`Red.allocaUnfold`, `Step.alloca`)
+`__builtin_va_arg_pack_len`, the aligned forms of the frontend's
+`Builtin.alloca` (the plain node, `IsAlloca`, has `Red.allocaUnfold`,
+`Step.alloca` and `Step.allocaUB`), and the embedder's builtins
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses these builtin nodes
 (`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
@@ -5258,9 +5257,9 @@ catches what elaboration erases (a parameter `int a[static n]` is
 adjusted to `int *`, with no VLA node left), and the AST slice check
 refuses the VLA constructs the elaborated program keeps
 (`Frontend/Slice`: `slice.vla`, `vla_nodes_rejected`, and
-`slice.builtin` for an embedder builtin and for the frontend's
-`Builtin.alloca`, which the driver's profile refuses first,
-`profile.alloca`, `frontend_alloca`), so no
+`slice.builtin` for the frontend's `Builtin.alloca`, which the driver's
+profile refuses first, `profile.alloca`, `frontend_alloca`;
+`IntakeTests.alloca_node_refused`), so no
 proof covers them yet: the rules below are the specification a later
 slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
 `SemTestsVlaFrontend.lean` on C source through the pinned frontend.
@@ -5545,21 +5544,21 @@ typedef that sets no bound (*Excluded* below).
   fixed-stride subtraction of `Row **` pointers is refused for it
   (`vmPtrDiffFixed`, *Intake refusals for VLAs*). <a id="c17-123"></a>*More defined than C17 (6.7.6.2p6): forbids* assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption).
 * **`__builtin_alloca`** (`Step.alloca`, `allocaUB`, `Red.allocaUnfold`,
-  `IsAlloca`). Since lean-c-frontend#365 the frontend has a node of its
-  own for the call, `Builtin.alloca` (also for `__builtin_alloca_with_align`,
-  its `_and_max` form and GCC's `alloca` spelling), which these rules do
-  not cover: it is stuck (`bitWidthOk`), the intake refuses it
-  (`slice.builtin`, `frontend_alloca`) and the driver's profile refuses
-  it first (`profile.alloca`), until milestone 9 admits it. An embedder
-  that declares it (`Options.builtins`, with the declaration
-  `allocaDecl`: `void *__builtin_alloca(unsigned long)`) still gets an
-  embedder builtin node, `.builtin .embedder args "__builtin_alloca"`,
-  with its operand converted to `unsigned long`. **Model choice:**
-  the semantics gives that node, in a unit whose first declaration of
-  the name in `builtins` is `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
-  (GCC manual, *Other Builtins*). Every other embedder builtin stays
-  stuck (`alloca_needs_decl`). The operand is evaluated
-  (`alloca_unfolds`). The call allocates a new block of `n` bytes,
+  `IsAlloca`). The frontend has a node of its own for the call,
+  `Builtin.alloca align max` (lean-c-frontend#365, its `docs/AST.md`),
+  with one operand converted to `size_t`. These rules give GCC's
+  builtin's meaning (GCC manual, *Other Builtins*) to the plain node,
+  `Builtin.alloca none none`: `__builtin_alloca(n)`, and GCC's `alloca`
+  spelling where the frontend gives it the builtin (below). The aligned
+  forms, `__builtin_alloca_with_align` and its `_and_max` form, have no
+  rule (stuck, `alloca_node_stuck`), nor has any embedder builtin, one
+  named `__builtin_alloca` included (`alloca_boundary`). The intake
+  refuses the node (`slice.builtin`, `frontend_alloca`,
+  `IntakeTests.alloca_node_refused`) and the driver's profile refuses it
+  first (`profile.alloca`), until milestone 9 admits it; `Typed` does
+  not admit it either until its steps are proved (docs/design/VLA.md,
+  7c-1). The operand is evaluated (`alloca_unfolds`,
+  `alloca_return8_steps`). The call allocates a new block of `n` bytes,
   indeterminate, with no declared type and so no volatile bytes (an
   access through a `volatile` lvalue of it is volatile by its type),
   aligned to `allocaAlign = 16`, which is
@@ -5578,7 +5577,20 @@ typedef that sets no bound (*Excluded* below).
   (`alloca_allocates`, for an operand footprint of at most one access;
   `alloca_settles_comma`, where the allocation's return marks a
   comma's earlier write `byCall`, `PlugRet.seqd`; `alloca_settles`
-  computes that footprint, `Footprint.settleCall`).
+  computes that footprint, `Footprint.settleCall`;
+  `alloca_operand_rmw_settled`: in `n = (__builtin_alloca(n++) != 0)`
+  the operand's increment does not clash with the assignment's store).
+  The expression-order rules treat it as the call it is
+  (6.5.2.2p10, 6.5.16.2p3): a ready `alloca`, its operand evaluated, is
+  a call ready for `Red.compoundDrop` and `vmCompoundDrop`
+  (`CallReadyIn`; `alloca_ready`, `alloca_held_read_drop`); it starts
+  only with no read-modify-write's store pending, as `Step.call` does
+  (`RExpr.rmwOpen`, on both `Step.alloca` and `Step.allocaUB`;
+  `alloca_waits_rmw`, `alloca_ub_after_rmw`: with respect to the call,
+  `n++` is a single evaluation, 6.5.2.4p2); its value is a call's
+  (`PlugRet`); and an `alloca` not yet reached, unfolded or not, forbids
+  an early read only as a call does (`nodeEarlyOk`, `RExpr.earlyOk`;
+  `alloca_arm_early_read`).
 * **`alloca(0)`** gives a block of its own of one byte (`vlaBytes`,
   `alloca_zero_unique`). **Model choice:** the pointer is unique, not null,
   with its own provenance and an address no other live object of positive
@@ -5639,10 +5651,10 @@ Not covered, stuck:
   `return`'s VLA cleanup). The intake refuses these programs for
   themselves (*Intake refusals for VLAs*), so no program it accepts
   reaches it;
-* the frontend's `Builtin.alloca` node (`__builtin_alloca` without the
-  embedder's declaration, `__builtin_alloca_with_align` and
+* the aligned forms of the frontend's `Builtin.alloca` node
+  (`__builtin_alloca_with_align` and
   `__builtin_alloca_with_align_and_max`, lean-c-frontend#365), like any
-  embedder builtin other than `__builtin_alloca`;
+  embedder builtin, one named `__builtin_alloca` included;
 
 Excluded, wrong until the frontend is fixed:
 
@@ -5951,12 +5963,11 @@ fixed* above ([c17-1084-3](#c17-1084-3)).
   allows forming the pointer. Since #870 the rows include qualified floating rows (`const double rows[][3]`, reached through a `const double (*)[3]` that foreign code returns) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
-`__builtin_alloca`, expands to the embedder builtin once the embedder
-declares it, and to the frontend's `Builtin.alloca` otherwise. A call of
+`__builtin_alloca`, expands to the frontend's `Builtin.alloca`. A call of
 `alloca` itself, written so that no macro expands (`(alloca)(n)`, C17
 6.10.3p10, or without the header), is the frontend's `Builtin.alloca`
-whatever the embedder declares (the frontend recognises the spelling
-first) only where GCC compiles it as the builtin: in the GNU dialects,
+(the frontend recognises the spelling before any embedder builtin)
+only where GCC compiles it as the builtin: in the GNU dialects,
 of an `alloca` with external linkage declared `void *()` or with a
 pointer result and one integer parameter of `size_t`'s width (not
 `_Bool`), as `void *alloca(size_t)` (the frontend's `allocaFunction?`;
@@ -5968,10 +5979,6 @@ ordinary call, warning of the conflict with the builtin), a
 `static void *alloca(int)` the unit defines, or any in the ISO
 dialects, is an ordinary function. The builtin forms are refused, as
 above.
-`IsAlloca` checks the declaration the frontend used, the first of the
-unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
-with another declaration of that name first (one taking an `int`, say)
-does not get this rule.
 
 ## Compound literals and statement expressions (`Expr.lean`, `Step.lean`)
 
@@ -17250,13 +17257,13 @@ out (`break`, `continue`, `goto` back, and `return` after its value);
 subtraction with their undefined cases; decay extents and alignment at
 conversions; compatibility of run-time lengths; and `alloca`'s
 allocation, lifetime to the function's return, size 0, unplaceable and
-indeterminate sizes and its dependence on the declaration;
+indeterminate sizes, which node it is, and its place in the expression
+order as a call;
 `SemTestsVlaFrontend.lean` checks the statements and nodes the frontend
 emits for them (bounds, size expressions, block locals, parameters),
 its rejection of jumps into a VLA's scope, and `__builtin_alloca` and
 its aligned forms as the frontend's `Builtin.alloca` node, refused by the
-profile and the intake, and `__builtin_alloca` as an embedder builtin
-once the embedder declares it.
+profile and the intake.
 `VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
 atomic types' sizes, chunks and compatibility, lock-freedom, loads and
 stores with the orders they allow, exchange, read-modify-writes on

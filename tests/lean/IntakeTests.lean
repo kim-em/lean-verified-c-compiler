@@ -4545,3 +4545,27 @@ private def listA (p : Program) : Program :=
 -- parent (C17 6.2.1p4, 6.2.4p7); inside the child it is not.
 #guard bothScoped (.block #[] #[.block #[] #[.vlaAlloc "a" i0 4, .vlaFree #["a"]], .expr (rd "a")]) == (false, false)
 #guard bothScoped (.block #[] #[.block #[] #[.vlaAlloc "a" i0 4, .expr (rd "a"), .vlaFree #["a"]]]) == (true, true)
+
+/-! `__builtin_alloca` on a hand-built AST that no frontend profile has
+seen (milestone 9, 7c-1): the semantics has rules for the plain node
+(`C.IsAlloca`, `C.Step.alloca`), but until 7c admits it the intake
+refuses it and its aligned forms, at the node's position
+(`slice.builtin`), and `Typed` has no case for it, so no unit holding it
+reaches the lowering (`Compile.sourceCheck`). -/
+
+private def ulongQ : QualType := .mk (.int .ulong) {} none
+private def voidPtrQ : QualType := .mk (.pointer (.mk .void {} none)) {} none
+private def allocaLoc : SrcPos := { file := "t.c", line := 7, col := 3 }
+
+/-- `__builtin_alloca(8);` (or an aligned form, `b`) as a statement. -/
+private def allocaUnit (b : Builtin) : Program :=
+  inBody #[.expr (.mk (.builtin b #[.mk (.intConst 8) ulongQ .rvalue (at_ "t.c")] (Builtin.defaultName b) false)
+    voidPtrQ .rvalue allocaLoc)]
+
+theorem alloca_node_refused :
+    ((check (allocaUnit (.alloca none none))).toList.map fun r => (r.id, r.loc),
+      idsOf (check (allocaUnit (.alloca (some 128) none))),
+      idsOf (check (allocaUnit (.alloca (some 128) (some 64)))),
+      VerifiedCC.Frontend.Typed.check (allocaUnit (.alloca none none))) =
+    ([("slice.builtin", some allocaLoc)], ["slice.builtin"], ["slice.builtin"], false) := by
+  decide +kernel
