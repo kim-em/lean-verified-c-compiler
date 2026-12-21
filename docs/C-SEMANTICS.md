@@ -4923,8 +4923,9 @@ of a member path flagged only because of such a conversion (`C.memberPath`:
 the composite the first member access selects from, then each member and
 each element of a member array, an index counting only once and only on
 a member array's decay; a path starts from a pointer read from an object
-or the address of an lvalue `lvRepr` does not flag, through pointer
-conversions only (`C.ptrRoot`), and a path the classification rejects
+or the address or decay of an lvalue `lvRepr` does not flag whose base
+is a variable, a compound literal or such a root again (`C.lvBase`),
+through pointer conversions only (`C.ptrRoot`), and a path the classification rejects
 is not started anew by a later member access) in two cases. Where the block's declared type
 (`Block.ty`) is that composite and the block has its size, the member
 access (`Red.member`, which fits the composite in the block) is of the
@@ -4941,7 +4942,9 @@ the same layout), an element past its member array (`((union v
 (`*(p->s.a + 2 - 2)`, also when a later member access would start a path
 anew), a root formed by arithmetic (`((union u *)(&g.c + 2 - 2))->c`) or
 the address of a flagged member designation (`((union w *)&((struct fake
-*)&g.i)->first)->c`). So do a path with two element steps, since the
+*)&g.i)->first)->c`), or the address or decay of a member over a base
+formed without a load by arithmetic or a call (`((union U *)&(&g.s + 2 -
+2)->b)->c`, `((union U *)&f()->b)->c`). So do a path with two element steps, since the
 element offset alone does not tell `a[0][2]` from `a[1][0]` (`((union m2
 *)&g.i)->a[0][2]`, also within its row), and a path whose composite is only a member or element of the
 declared object, since the offset does not tell its instances apart

@@ -254,23 +254,37 @@ def arrReprBase : Ast.Expr → Bool
   | _ => true
 end
 
+mutual
 /-- Whether the pointer `q` that a member path starts from (`memberPath`,
-`((S *)q)->c`) is one whose provenance the syntax ties to an object: a
+`((S *)q)->c`) is one the syntax ties to an object, as far as it can: a
 chain of pointer conversions down to a pointer read from an object
 (`((const struct normal_encoding *)enc)->type[i]`, `enc` a parameter),
-or the address or the decay of an lvalue `lvRepr` does not flag
-(`((union u *)&g.i)->c`). Pointer arithmetic (`(union u *)(&g.c + 2 -
-2)`, past `g.c`, C17 6.5.6p8), the address of a member reached through a
-converted pointer (`(union u *)&((struct fake *)&g.i)->first`, 6.5.2.3p4),
-an integer converted to a pointer, a call and any other form are not:
-their paths keep `lvRepr`'s flag. -/
+or the address or the decay of an lvalue `lvRepr` does not flag whose
+base is itself such a root (`lvBase`: `((union u *)&g.i)->c`). A pointer
+read from an object records nothing of how its value was formed
+(docs/C-SEMANTICS.md, `c17-171` (c)). Pointer arithmetic (`(union u *)(&g.c
++ 2 - 2)`, past `g.c`, C17 6.5.6p8), also below a member access
+(`(union u *)&(&g.s + 2 - 2)->b`), the address of a member reached
+through a converted pointer (`(union u *)&((struct fake *)&g.i)->first`,
+6.5.2.3p4) or a call's result (`(union u *)&f()->b`), an integer
+converted to a pointer and any other form are not: their paths keep
+`lvRepr`'s flag. -/
 def ptrRoot : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => ptrRoot x
   | .mk (.conv .cast x _ _) .. => ptrRoot x
   | .mk (.conv .lvalue _ _ _) .. => true
-  | .mk (.addrOf a) .. => !lvRepr a
-  | .mk (.conv .arrayDecay a _ _) .. => !lvRepr a
+  | .mk (.addrOf a) .. => !lvRepr a && lvBase a
+  | .mk (.conv .arrayDecay a _ _) .. => !lvRepr a && lvBase a
   | _ => false
+/-- Whether the lvalue `a` is a variable, a compound literal, or a member
+of one, or of `*q` with `q` a `ptrRoot`, to any depth: the base an
+address or a decay `ptrRoot` accepts. -/
+def lvBase : Ast.Expr → Bool
+  | .mk (.var _) .. | .mk (.compoundLit ..) .. => true
+  | .mk (.member a _ _) .. => lvBase a
+  | .mk (.deref q _) .. => ptrRoot q
+  | _ => false
+end
 
 mutual
 /-- The member path an lvalue `e` names, if it is a member access or an

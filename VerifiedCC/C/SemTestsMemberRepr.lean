@@ -26,7 +26,11 @@ These tests check the flag against particular block layouts:
   `g.i` in its designator does not clash (`backcast_pending_wide_ok`, a
   `WriteClash` fixture), and so do its assignment, compound assignment
   and increment (`backcast_assign_pending_wide_ok`,
-  `backcast_compound_pending_wide_ok`, `backcast_incdec_pending_wide_ok`);
+  `backcast_compound_pending_wide_ok`, `backcast_incdec_pending_wide_ok`),
+  and the volatile load, store, compound assignment and increment, in
+  storage with no declared type (`vback_load_pending_wide_ok`,
+  `vback_store_pending_wide_ok`, `vback_compound_pending_wide_ok`,
+  `vback_incdec_pending_wide_ok`);
 * kept where the aggregate is absent, `((struct pt *)&g.i)->c` in the
   same `union u` (`absent_aggregate_repr`), for one past a scalar member,
   `*(&g.c + 1)` (`scalar_one_past_repr`), and for an element past its
@@ -52,6 +56,12 @@ These tests check the flag against particular block layouts:
 * cleared for the direct decay `*((union v *)&h.i)->s.a` and for
   `*&((union u *)&g.i)->c` (`decay_member_repr`, `deref_addr_repr`);
 * a raw dereference keeps `lvRepr`'s flag (`raw_deref_repr`);
+* kept where the address or decay of a member is taken over a base that
+  is no root, formed without a load: `((union U5 *)&(&g5.s + 2 - 2)->b)->c`,
+  `((union U5 *)&f()->b)->c` and their array-decay forms
+  (`arith_addr_root_repr`, `call_addr_root_repr`, `arith_decay_root_repr`,
+  `call_decay_root_repr`); `((union U5 *)&g5.s.b)->c` is cleared
+  (`direct_addr_root_repr`);
 * at the leaf, an offset inside a multibyte member and an access type
   other than the member's keep the flag (`leaf_interior_repr`,
   `leaf_type_repr`);
@@ -179,6 +189,69 @@ theorem backcast_incdec_pending_wide_ok : ∃ m', Red X (.op (.incDec true true 
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
 
+/-! The volatile rules (`VolStep.load`, `VolStep.store`, `VolRMW.compound`,
+`VolRMW.incDec`) record it too, here in volatile storage with no declared
+type (`SemTestsVolatile.mem` at `.untyped`), at offset 4, with a store to
+four bytes there pending. -/
+
+/-- `((union u *)&g.i)->c` at a volatile `char`. -/
+def vbackC : Ast.Expr :=
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  ex (.member (ex (.deref cast false) uTy) 3 1) SemTestsCharMember.vcharTy
+
+def vMemU : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven .untyped
+def wI4 : Touch := ⟨true, 0, 4, 4, false, false, false, .plain⟩
+abbrev rV : Bool := MemberRepr vMemU 0 4 vbackC
+
+theorem vback_lvRepr : lvRepr vbackC = true := by decide +kernel
+theorem vback_repr : MemberRepr vMemU 0 4 vbackC = false := by decide +kernel
+
+theorem vback_load_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue vbackC false false) intTy
+    [.loc (.blk 0 4) [wI4]]) vMemU ev (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
+  ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
+    (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
+
+theorem vback_store_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L
+    (.op (.assign vbackC (rv (.intConst 5) SemTestsCharMember.vcharTy)) SemTestsCharMember.vcharTy
+      [.loc (.blk 0 4) [wI4], .val (.int 5) []]) vMemU ev
+    (.val (.int 5) [wI4, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
+  ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+    (by intro i j f g hij hf hg hc
+        match i, j with
+        | 0, 1 | 1, 0 =>
+          simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+          subst hf hg; obtain ⟨x, hx, y, hy, -⟩ := hc; simp at hx hy
+        | 0, 0 | 1, 1 => exact absurd rfl hij
+        | _ + 2, _ | _, _ + 2 => simp at hf hg)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩
+
+theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
+    (.op (.compoundAssign .add (.signed 32) vbackC (rv (.intConst 1) intTy) intTy .intPromotion .assign false) SemTestsCharMember.vcharTy
+      [.loc (.blk 0 4) [], .val (.int 1) [wI4]]) vMemU evs
+    (.val (.int 8) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
+  ⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
+    ⟨SemTestsCharMember.noConflict_nil_left _, by rw [vback_repr]; unfold Conflict Touch.Same; decide⟩
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
+
+theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
+    (.op (.incDec false true vbackC (.signed 32) intTy false) SemTestsCharMember.vcharTy [.loc (.blk 0 4) [wI4]]) vMemU evs
+    (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
+  ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)
+    rfl rfl rfl rfl rfl
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl) (by decide)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
+
 /-- The recorded flag is the cleared one. -/
 theorem rC_false : rC = false := backcast_member_repr
 
@@ -211,7 +284,7 @@ theorem absent_aggregate_repr : MemberRepr unionObj 0 0 absentC = true := by dec
 of a member array: kept, though `union u` has no byte there either way. -/
 def onePastC : Ast.Expr :=
   ex (.deref (rv (.ptrAdd (rv (.addrOf SemTestsCharMember.gMemberC) (pTy charTy))
-    (rv (.intConst 1) intTy) 1 false) (pTy charTy)) true) charTy
+    (rv (.intConst 1) intTy) 1 false) (pTy charTy)) false) charTy
 
 theorem scalar_one_past_lvRepr : lvRepr onePastC = true := by decide +kernel
 theorem scalar_one_past_path : memberPath onePastC = none := by decide +kernel
@@ -267,7 +340,7 @@ def hSA22 : Ast.Expr :=
   let mem := ex (.member hS 0 0) ucArr1
   let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
   let up := rv (.ptrAdd decay (rv (.intConst 2) intTy) 1 false) (pTy ucharTy)
-  ex (.deref (rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy ucharTy)) true) ucharTy
+  ex (.deref (rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy ucharTy)) false) ucharTy
 
 theorem nested_index_lvRepr : lvRepr hSA22 = true := by decide +kernel
 theorem nested_index_repr : MemberRepr vMem 0 0 hSA22 = true := by decide +kernel
@@ -453,11 +526,88 @@ theorem fake_root_repr : MemberRepr w3Mem 0 0 fakeRoot = true := by decide +kern
 *)&g.i)->c` are cleared, as `h.s.a[0]` and `((union u *)&g.i)->c` are. -/
 def hSA0 : Ast.Expr :=
   let mem := ex (.member hS 0 0) ucArr1
-  ex (.deref (rv (.conv .arrayDecay mem false false) (pTy ucharTy)) true) ucharTy
+  ex (.deref (rv (.conv .arrayDecay mem false false) (pTy ucharTy)) false) ucharTy
 theorem decay_member_repr : MemberRepr vMem 0 0 hSA0 = false := by decide +kernel
-def derefAddrC : Ast.Expr := ex (.deref (rv (.addrOf backcastC) (pTy charTy)) true) charTy
+def derefAddrC : Ast.Expr := ex (.deref (rv (.addrOf backcastC) (pTy charTy)) false) charTy
 theorem deref_addr_lvRepr : lvRepr derefAddrC = true := by decide +kernel
 theorem deref_addr_repr : MemberRepr unionObj 0 0 derefAddrC = false := by decide +kernel
+
+/-! ### Round 5: roots below a member, formed without a load
+
+`union U5 { int i; unsigned char c; struct S5 s; struct A5 a; } g5`,
+`struct S5 { unsigned char b; }`, `struct A5 { unsigned char b[1]; }`.
+The address or decay of a member is a root only when its base is one
+(`lvBase`), so arithmetic on the singleton `g5.s` (C17 6.5.6p7, p8) and
+a call's result keep the flag: these are not `c17-171` (c), which needs
+a pointer read from an object. -/
+
+def s5Comp : Composite :=
+  { tag := some "S5", isUnion := false,
+    members := #[{ name := some "b", type := ucharTy, offset := 0, align := 1 }],
+    size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+def a5Comp : Composite :=
+  { tag := some "A5", isUnion := false,
+    members := #[{ name := some "b", type := ucArr1, offset := 0, align := 1 }],
+    size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+def s5Ty : QualType := .mk (.composite 0) {} none
+def a5Ty : QualType := .mk (.composite 1) {} none
+def u5Ty : QualType := .mk (.composite 2) {} none
+def u5Comp : Composite :=
+  { tag := some "U5", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "c", type := ucharTy, offset := 0, align := 1 },
+      { name := some "s", type := s5Ty, offset := 0, align := 1 },
+      { name := some "a", type := a5Ty, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def u5Mem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[s5Comp, a5Comp, u5Comp], enums := #[], type := u5Ty })
+    4 4 (.object true) .unit none false)
+
+/-- `((union U5 *)q)->c`. -/
+def toU5c (q : Ast.Expr) : Ast.Expr :=
+  ex (.member (ex (.deref (rv (.conv .pointerToPointer q true false) (pTy u5Ty)) false) u5Ty) 2 1) ucharTy
+
+/-- `&g5.<j> + 2 - 2`, of type `t *`. -/
+def arithMember (j : Nat) (t : QualType) : Ast.Expr :=
+  let gj := ex (.member (ex (.var (.global "g5")) u5Ty) 2 j) t
+  let up := rv (.ptrAdd (rv (.addrOf gj) (pTy t)) (rv (.intConst 2) intTy) 1 false) (pTy t)
+  rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy t)
+
+/-- A call `f()` returning a `t *`. -/
+def callP (t : QualType) : Ast.Expr :=
+  rv (.call (ex (.var (.global "f")) (.mk .void {} none)) #[] (.mk (pTy t) [] false true) false) (pTy t)
+
+/-- `((union U5 *)&(&g5.s + 2 - 2)->b)->c`. -/
+def arithAddrRoot : Ast.Expr :=
+  let b := ex (.member (ex (.deref (arithMember 2 s5Ty) false) s5Ty) 0 0) ucharTy
+  toU5c (rv (.addrOf b) (pTy ucharTy))
+/-- `((union U5 *)&f()->b)->c`, `f` returning `(struct S5 *)&g5.i`. -/
+def callAddrRoot : Ast.Expr :=
+  let b := ex (.member (ex (.deref (callP s5Ty) false) s5Ty) 0 0) ucharTy
+  toU5c (rv (.addrOf b) (pTy ucharTy))
+/-- `((union U5 *)(&g5.a + 2 - 2)->b)->c`. -/
+def arithDecayRoot : Ast.Expr :=
+  let b := ex (.member (ex (.deref (arithMember 3 a5Ty) false) a5Ty) 1 0) ucArr1
+  toU5c (rv (.conv .arrayDecay b false false) (pTy ucharTy))
+/-- `((union U5 *)f()->b)->c`, `f` returning a `struct A5 *` into `g5`. -/
+def callDecayRoot : Ast.Expr :=
+  let b := ex (.member (ex (.deref (callP a5Ty) false) a5Ty) 1 0) ucArr1
+  toU5c (rv (.conv .arrayDecay b false false) (pTy ucharTy))
+
+theorem arith_addr_root_lvRepr : lvRepr arithAddrRoot = true := by decide +kernel
+theorem arith_addr_root_repr : MemberRepr u5Mem 0 0 arithAddrRoot = true := by decide +kernel
+theorem call_addr_root_lvRepr : lvRepr callAddrRoot = true := by decide +kernel
+theorem call_addr_root_repr : MemberRepr u5Mem 0 0 callAddrRoot = true := by decide +kernel
+theorem arith_decay_root_lvRepr : lvRepr arithDecayRoot = true := by decide +kernel
+theorem arith_decay_root_repr : MemberRepr u5Mem 0 0 arithDecayRoot = true := by decide +kernel
+theorem call_decay_root_lvRepr : lvRepr callDecayRoot = true := by decide +kernel
+theorem call_decay_root_repr : MemberRepr u5Mem 0 0 callDecayRoot = true := by decide +kernel
+
+/-- The same shape from `g5.s` itself is cleared: `((union U5 *)&g5.s.b)->c`. -/
+def directAddrRoot : Ast.Expr :=
+  let b := ex (.member (ex (.member (ex (.var (.global "g5")) u5Ty) 2 2) s5Ty) 0 0) ucharTy
+  toU5c (rv (.addrOf b) (pTy ucharTy))
+theorem direct_addr_root_repr : MemberRepr u5Mem 0 0 directAddrRoot = false := by decide +kernel
 
 /-! ### The scalar leaf -/
 
