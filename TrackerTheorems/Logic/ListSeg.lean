@@ -12,10 +12,14 @@ import TrackerTheorems.Logic.Stack
 The memory predicates of a singly linked list whose nodes are structures
 such as listsort.c's `struct node { unsigned long key; struct node
 *next; }` (TRACKER-THEOREMS.md, sections 1.1 and 7), each node a block of
-its own, as `malloc` gives them. Nothing here depends on who allocated a
-node: a node is any live, writable, private object block of the node's
-size (`NodeBlk`), so the predicates hold of `malloc`'s blocks once its
-contract says they are such blocks, and of any other.
+its own. Nothing here names an allocator: a node is any live, writable,
+non-volatile object block of the node's size whose recorded alignment is
+a multiple of the node's (`NodeBlk`), shared with the environment or
+not. That last condition is the logic's: its reads (`ReadOK`) take an
+access's alignment from the block's recorded one. A block `malloc` makes
+(`EnvOps.alloc`) records alignment 1, so its nodes meet `NodeBlk` only
+once the logic reads by address alignment, as the semantics does
+(TRACKER-THEOREMS.md, section 4.7; an open issue).
 
 * `NodeShape`: a node's layout (its size and alignment, its key's offset
   and access, its `next` pointer's offset), with the facts the lemmas
@@ -66,18 +70,19 @@ structure NodeShape.WF (N : NodeShape) : Prop where
   nextAl : 8 ∣ N.align
 
 /-- `struct node { unsigned long key; struct node *next; }` on x86-64:
-16 bytes, aligned to 8, the key at 0, `next` at 8 (C17 6.7.2.1p15). -/
+16 bytes, aligned to 8, the key at 0 (C17 6.7.2.1p15), `next` at 8 (the
+x86-64 System V psABI's alignment of a pointer). -/
 def listNode : NodeShape := ⟨16, 8, 0, 8, false, 8, 8⟩
 
 theorem listNode_wf : listNode.WF := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide
 
-/-- **A node's block**: live, a writable object, not volatile, private
-(never shared with the environment), of at least the node's size and
-aligned for it. Whoever allocated it. -/
+/-- **A node's block**: live, a writable object, not volatile, of at
+least the node's size, its recorded alignment a multiple of the node's
+(module documentation). -/
 def NodeBlk (N : NodeShape) (m : Mem) (b : BlockId) : Prop :=
   ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ N.size ≤ blk.size ∧
-    N.align ∣ blk.align ∧ blk.volatile = [] ∧ blk.shared = false
+    N.align ∣ blk.align ∧ blk.volatile = []
 
 /-- A node's key. -/
 def keyAt (N : NodeShape) (m : Mem) (b : BlockId) : Option Int :=
@@ -271,10 +276,10 @@ theorem memOK (h : WrAt bs m m') (hok : MemOK m) (hs : ∀ b ∈ bs, ∀ blk, m.
 
 /-- A node stays one. -/
 theorem nodeBlk (h : WrAt bs m m') {b : BlockId} (hn : NodeBlk N m b) : NodeBlk N m' b := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv, hsh⟩ := hn
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := hn
   obtain ⟨blk', hb', he⟩ := h.flags hb
-  rw [← he] at ha hk hs hal hv hsh
-  exact ⟨blk', hb', ha, hk, hs, hal, hv, hsh⟩
+  rw [← he] at ha hk hs hal hv
+  exact ⟨blk', hb', ha, hk, hs, hal, hv⟩
 
 /-- Writes elsewhere leave a segment. -/
 theorem lseg (h : WrAt bs m m') {p q : Ptr} {ns : List (BlockId × Int)} (hl : LSeg N m p ns q)
@@ -289,7 +294,7 @@ section
 variable {b : BlockId}
 
 theorem NodeBlk.readAt_next (hw : N.WF) (h : NodeBlk N m b) : ReadAt m b N.nextOff 8 8 := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv, -⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := h
   exact ⟨blk, hb, by decide, ha, by simp [Block.isObject, hk], by have := hw.next_le; omega,
     Nat.dvd_trans hw.nextAl hal, hw.nextAl_off, by decide, hv⟩
 
@@ -300,7 +305,7 @@ theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextO
   exact ⟨blk, hb, hok, by simp [Block.isWritable, hk]⟩
 
 theorem NodeBlk.slotAt_key (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.keyOff N.keyBytes N.keyAlign := by
-  obtain ⟨blk, hb, ha, hk, hs, hal, hv, -⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hal, hv⟩ := h
   exact ⟨blk, hb, ⟨hw.key_pos, ha, by simp [Block.isObject, hk], by have := hw.key_le; omega,
     Nat.dvd_trans hw.keyAl hal, hw.keyAl_off, hw.keyAl_pos, hv⟩, by simp [Block.isWritable, hk]⟩
 

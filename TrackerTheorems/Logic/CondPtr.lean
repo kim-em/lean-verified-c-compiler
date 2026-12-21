@@ -14,7 +14,7 @@ branch it picks, and the result is that branch's value. The condition is
 a pure integer or a pure pointer, whose truth is its comparison with
 null (C17 6.5.15p4, 6.5.9p6: a null pointer is false, a pointer to a
 live object true; `ptrTruthVal`). `CondFP` is the conditional as it is
-evaluated, `CondFP` of the integer `CondF`; every execution from its
+evaluated, the pointer counterpart of the integer `CondF`; every execution from its
 source reaches the picked branch's pointer, the memory unchanged
 (`exec_condP`).
 -/

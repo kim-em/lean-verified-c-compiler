@@ -32,8 +32,9 @@ with writes into those nodes only (`WrAt`), then a frame (`KeepsP`: any
 blocks the callee allocated are dead at its return, its constraints
 aside), and the value returned heads a list of the same nodes, each with
 its key, in an order with the property `K` (`SortedKeys` for `merge`
-and `sort`, whose preconditions are `MergePre` and `SortPre`). It asks
-nothing of how the nodes were allocated.
+and `sort`, whose preconditions are `MergePre` and `SortPre`). It names
+no allocator; the nodes are `NodeBlk` blocks (`ListSeg`, for what that
+asks of `malloc`'s).
 -/
 
 namespace VerifiedCC.Logic
@@ -205,8 +206,8 @@ variable {N : NodeShape} {ns₀ : List (BlockId × Int)} {K : List (BlockId × I
 theorem ListRet.ptr (h : ListRet N ns₀ K m w M) : ∃ q, w = .ptr q := by
   obtain ⟨-, p, -, rfl, -⟩ := h; exact ⟨p, rfl⟩
 
-/-- **A block other than the nodes that existed at the call is as it
-was**, such as the caller's locals. -/
+/-- **A block that existed at the call and is not one of the nodes is
+as it was**, such as the caller's locals. -/
 theorem ListRet.blocks_old (h : ListRet N ns₀ K m w M) {b : BlockId} (hb : b ∉ cellsOf ns₀)
     (hlt : b < m.next) : M.blocks b = m.blocks b := by
   obtain ⟨⟨mc, hw, hk⟩, -⟩ := h

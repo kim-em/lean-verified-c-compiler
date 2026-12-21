@@ -23,8 +23,8 @@ Then a call specified over the heap (`TrackerTheorems/Logic/CallHeap.lean`):
 `CalleeSpecH` with `MergePre` and `ListRet` over the lists `1 -> 3` and
 `2`, proved through `exec_initPtrCallH`: every execution goes on with `l`
 heading the nodes `1 -> 2 -> 3`, so `l->next->key` reads 2; and the
-relinking `merge` makes meets `ListRet`, so the specification is not
-vacuous. -/
+relinking `merge` makes meets `ListRet`, so the return relation can
+hold. -/
 
 namespace VerifiedCC.HeapTests
 
@@ -190,6 +190,15 @@ theorem f_null_exec (hp : ptrCellAt m bp 0 8 = some (.addr 0)) :
 theorem g_null_exec (hp : ptrCellAt m bp 0 8 = some (.addr 0)) :
     Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some gC)) k a stk m) :=
   exec_retC (gC_null hbp hd hp) fun m' _ => .done ⟨m', rfl⟩
+
+/-- `return !p || !p->next;` returns 0 through two nodes (`c_exec`),
+the left operand of the second `!` a member read. -/
+theorem f_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
+    (hq : ptrCellAt m b 8 8 = some (.blk b' 0)) (hn' : NodeAt m b') :
+    Exec L E log (fun st => ∃ m', st = .ret (.int 0) k a stk m') (.stmt (.ret (some fC)) k a stk m) := by
+  have hv := fC_mid hbp hd hu hp hn hq hn'
+  c_exec
+  all_goals first | exact .done ⟨_, by rw [cvalOf_eq hv]⟩ | simp [hv]
 
 /-- `return p && p->next;` returns 1 through two nodes (`c_exec`). -/
 theorem g_mid_exec (hu : a.unit = 0) {b b' : BlockId} (hp : ptrCellAt m bp 0 8 = some (.blk b 0)) (hn : NodeAt m b)
@@ -429,7 +438,7 @@ theorem mArgs_val (hU : UnitN L a) {ba bb : BlockId} {pa pb : Ptr} (hba : a.loca
 /-- **`merge`'s relinking meets `ListRet`**: from `MergePre` over `1 -> 3`
 and `2` in a sound memory, storing `2`'s node as `1`'s `next` and `3`'s
 as `2`'s gives the memory of a return with `ListRet`, the value `1`'s
-node: what the specification asks can hold. -/
+node: the return relation can hold. -/
 theorem merge_relink {b₁ b₂ b₃ : BlockId} {pa pb : Ptr} (hI : MergePre listNode pa pb (nsA b₁ b₃) (nsB b₂) m)
     (hok : MemOK m) :
     ListRet listNode (nsA b₁ b₃ ++ nsB b₂) SortedKeys m (.ptr (.blk b₁ 0))
