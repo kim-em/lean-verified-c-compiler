@@ -4,12 +4,16 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main
 import CompiledLoadedTests
+import Driver.CLinkCheck
+import VerifiedCC.Target.OpenVolTests
+import VerifiedCC.Proof.Lower.VolWholeTests
 
 /-!
 # The chain's volatile-range facts are general (volatile part (c), c-2b-i)
 
 `Main.vols_in` and `Main.vols_correspond` (the layout's volatile bytes
-lie in the units' objects, and are the startup blocks' volatile bytes)
+lie in the units' objects, and one inside a startup block, at its
+symbol's address, is a volatile byte of the block)
 used to be proved from the emptiness of the link's volatile ranges
 (`Proof.Iface.vols_of`, through the removed `Main.ifaceOf_vols`). They
 are now proved from what each volatile entry of the lowered units'
@@ -28,19 +32,29 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
   (`Proof.Iface.global_noVol`, which the pipeline's totality proof still
   uses through it until c-2b-ii; the four roots above do not). Negative
   controls: a theorem built from `vols_of`, directly or only through an
-  `opaque` body, is refused.
+  `opaque` body, is refused, and so is an imported module's `opaque`
+  declaration built from it (`VolWholeTests.hidesVolsOf`).
 * **A concrete link with a volatile range**: the compiled link of
   `CompiledLoadedTests` (`ccL'`), loaded with an interface that lists
   `f`'s label as volatile with the size the link's symbol table gives
   `f` (46 bytes), has one range, at the label's linked address
   (`Open.volRangesOf` reads the image's `Image.addr`), and the layout
-  gives the symbol `f` (`Emit.symName`) that address. This checks the
+  gives the symbol `f` (`Emit.symName`) that address; the link is
+  loaded with that interface (`Open.LinkLoaded`). This checks the
   range and label mapping against the symbol table's extent; it is not
   an instance of `vols_in`, whose units' symbols (`Bridge.symsOf`) give
   a function a one-byte extent. No unit compiles a volatile global yet
   (the lowering refuses one), so the whole of `volEntry_of`'s chain, from
   the pipeline, has no concrete instance with a nonempty range until
   c-2b-ii.
+* **An internal symbol's range** (evaluated, `#guard`: emission's checked
+  objects do not reduce in the kernel): two emitted units, tagged `a`
+  and `b`, each defining an internal `k`, linked; the range of `b.k` is
+  at the address the layout gives unit 1's `k`, not unit 0's.
+* **The startup blocks** (`volHit_initBlock`) on a well-formed link
+  (`wfCheck_sound`): every byte of any startup block of an object defined
+  in one unit and declared volatile in another, and of one no unit
+  defines, is volatile.
 -/
 
 namespace VerifiedCC.VolsTests
@@ -116,6 +130,8 @@ run_cmd do
     "VerifiedCC.VolsTests.usesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
   rejects ``viaOpaque emptiness
     "VerifiedCC.VolsTests.viaOpaque depends on VerifiedCC.Proof.Iface.vols_of"
+  rejects ``Proof.Lower.VolWholeTests.hidesVolsOf emptiness
+    "VerifiedCC.Proof.Lower.VolWholeTests.hidesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
   rejects ``Proof.Lower.lower_lcOk [``Proof.Iface.global_noVol]
     "VerifiedCC.Proof.Lower.lower_lcOk depends on VerifiedCC.Proof.Iface.global_noVol"
 
@@ -158,5 +174,90 @@ byte past it is not. -/
 theorem volFL_bytes : volFL.volB 0x401000 = true ∧ volFL.volB (0x401000 + 45) = true ∧
     volFL.volB (0x401000 + 46) = false := by
   simp [Bridge.FlatLayout.volB, volFL_vols]
+
+/-- The loader assumption holds with `volF` (`f`'s extent is in our
+`.text` piece, `volsFit` asks nothing of a `.size` row), so the fixture is
+a loaded link with a volatile range. -/
+theorem volF_loaded : Open.LinkLoaded ccL' ccSt volF ccState where
+  link := cc_link_loaded
+  boundary := cc_loaded'.boundary
+  objsFit := by decide +kernel
+  volsFit := by decide +kernel
+  declsFit := by decide +kernel
+
+/-! ### An internal symbol's range, in two units with one name
+
+Two emitted units, tagged `a` and `b`, each define an internal object
+`k` (labels `a.k` and `b.k`), linked one after the other. An interface
+listing `b.k` as volatile gives one range, at the address the layout
+gives unit 1's `k` (`Emit.symName` with unit 1's tag), not unit 0's. -/
+
+def kUnit : X64.Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "k", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 7] }]
+  decls := []
+  funcs := []
+
+def kOpts (tag : String) : Compile.Opts :=
+  { debugLines := false, debugPrefixMap := [], unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+
+/-- `b.k` is volatile, of 4 bytes. -/
+def kF : Open.Iface := { extNames := [], objs := [], objAligns := [], vols := [("b.k", .size 4)] }
+
+#guard match X64.emit (kOpts "a") kUnit X64.place, X64.emit (kOpts "b") kUnit X64.place with
+  | .ok o0, .ok o1 =>
+    let comp (o : X64.Obj) (b : Nat) := o.component ((List.range o.sections.length).map fun i => b + 0x1000 * i)
+    match Link.link [comp o0 0x402000, comp o1 0x404000, ccEnv] VerifiedCC.Target.LinkTests.envRetL .exe with
+    | .ok L =>
+      let FL := X64.Emit.layout L [o0, o1] ccSt kF
+      match FL.symAddr ⟨some 0, "k"⟩, FL.symAddr ⟨some 1, "k"⟩ with
+      | some a0, some a1 => a0 != a1 && FL.vols == [(a1, a1 + 4)] && FL.volB a1 && FL.volB (a1 + 3) &&
+          !FL.volB (a1 + 4) && !FL.volB a0
+      | _, _ => false
+    | .error _ => false
+  | _, _ => false
+
+/-! ### The startup blocks of volatile objects (`volHit_initBlock`)
+
+A well-formed link (`wfCheck_sound`) of two units: unit 0 defines
+`volatile int r;` (tentatively) and declares `volatile int e;`, which it
+uses (`volatile int *p = &e;`) and no unit defines; unit 1 declares
+`volatile int r;`. Every byte of any startup block of `r` is volatile,
+from unit 1's declaration (`objUnit`: the definition's type is
+compatible, so volatile too), and so is every byte of any startup block
+of `e` (`objEnv`: the environment's object, of the declaration's size). -/
+
+open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
+def rS : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ VerifiedCC.Target.OpenTests.prog #[] with globals := #[gv "r" volIntTy .external .tentative,
+        gv "e" volIntTy .external .declaration,
+        { gv "p" (.mk (.pointer volIntTy) {} none) .external .definition with
+          init := some { typed := .zero, flat := #[.addr "e" 0] } }] },
+      { VerifiedCC.Target.OpenTests.prog #[] with globals := #[gv "r" volIntTy .external .declaration] }] }
+
+theorem rS_wf : rS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
+
+open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
+/-- Every byte of a startup block of `r` (defined in unit 0) is volatile, from unit 1's declaration. -/
+theorem r_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "r"⟩ blk) {i : Nat} (hi : i < blk.size) :
+    C.VolHit blk.volatile i 1 :=
+  Main.volHit_initBlock rS_wf (by decide +kernel) hib
+    (Proof.Lower.VolFree.mem_objDecls (u := 1) (P := rS.units[1]) rfl (List.mem_of_getElem? (i := 0) rfl))
+    (by decide) (n := 4) (by decide +kernel) hi
+
+open VerifiedCC.Target.OpenVolTests (gv volIntTy) in
+/-- Every byte of a startup block of `e` (no unit defines it) is volatile. -/
+theorem e_block {blk : C.Block} (hib : C.InitBlock rS ⟨none, "e"⟩ blk) {i : Nat} (hi : i < blk.size) :
+    C.VolHit blk.volatile i 1 :=
+  Main.volHit_initBlock rS_wf (by decide +kernel) hib
+    (Proof.Lower.VolFree.mem_objDecls (u := 0) (P := rS.units[0]) rfl (List.mem_of_getElem? (i := 1) rfl))
+    (by decide) (n := 4) (by decide +kernel) hi
+
+/-- The two branches are the ones exercised: `r` has a definition, `e` none. -/
+theorem rS_defs : (rS.objDefs ⟨none, "r"⟩).length = 1 ∧ rS.objDefs ⟨none, "e"⟩ = [] := by decide +kernel
 
 end VerifiedCC.VolsTests

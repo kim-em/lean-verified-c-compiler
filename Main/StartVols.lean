@@ -6,14 +6,15 @@ import Main.StartSize
 import VerifiedCC.Proof.Lower.VolWhole
 
 /-!
-# The layout's volatile bytes are the startup blocks' (`vols_correspond`)
+# A volatile byte of the layout inside a startup block is the block's (`vols_correspond`)
 
 A byte of the layout's volatile ranges (`Open.volRangesOf`) inside the
 startup block of a static object, at the address the layout gives the
 object's symbol, is a volatile byte of the block. The range is the
-extent of a kept global `g` with a volatile part (`volEntry_of`); the
-link places distinct symbols of the units (`Bridge.symsOf`, at the sizes
-it gives them) at disjoint extents (`Proof.Emit.disjoint_of`), and the
+extent of a kept global `g` with a volatile part (`volEntry_of`);
+under the pipeline's and the loaded link's premises, distinct symbols of
+the units (`Bridge.symsOf`, at the sizes it gives them) have disjoint
+extents (`Proof.Emit.disjoint_of`), and the
 block's symbol has the block's size
 among the units' symbols (`startSize_of`; a string literal's,
 `lit_symsOf`), so the block is `g`'s object (a literal's symbol is no
@@ -37,9 +38,12 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem VerifiedCC.Target VerifiedCC
 open VerifiedCC.Proof.Lower.VolWhole (volRanges_whole volHit_wholeRange hasVolatile_of_compat)
 
 /-- **The startup block of an object declared with a volatile part is
-volatile throughout**: for a declaration `(u, g)` of the symbol `s` whose
-type has a volatile part and the size `n`, every byte of the startup
-block of `s` (`C.InitBlock`) is a volatile byte. This is the one place
+volatile throughout**: in a well-formed link (`C.Linked.WF`, whose
+`sameObjType` makes the declarations of one object compatible, C17
+6.2.7p2, so the definition's type is volatile where a declaration's is),
+for a declaration `(u, g)` of the symbol `s` whose type has a volatile
+part (`C.hasVolatile`) and the size `n`, every byte of the startup block
+of `s` (`C.InitBlock`) is a volatile byte. This is the one place
 the chain reads a startup block's volatile bytes (`Block.volatile`). -/
 theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.syms) {blk : C.Block}
     (hib : C.InitBlock S s blk) {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ S.objDecls s)

@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.VolFree
 
 /-!
-# An object with a volatile part is volatile throughout
+# An object whose type `C.hasVolatile` is volatile throughout
 
 The objects the interface lists as volatile (`Open.volsOf`) are those
 a unit defines, or declares and uses, whose type has a volatile part in

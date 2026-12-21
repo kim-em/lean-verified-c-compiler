@@ -3,9 +3,10 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.VolWhole
+import VerifiedCC.Proof.Iface.Mx
 
 /-!
-# Tests of `VolWhole`: an object with a volatile part is volatile throughout
+# Tests of `VolWhole`: an object whose type `C.hasVolatile` is volatile throughout
 
 The lemmas' premises hold of concrete types, and their conclusions agree
 with `volRanges` computed:
@@ -20,7 +21,7 @@ with `volRanges` computed:
 * `hasVolatile_of_compat`: `volatile int[]` is compatible with
   `volatile int[3]` (C17 6.7.6.2p6), and has a volatile part, which the
   lemma gives from `volatile int[3]`'s; `int[3]` is not compatible with
-  `volatile int[3]` (6.7.3p10).
+  `volatile int[3]` (6.7.3p11, 6.7.6.2p6).
 -/
 
 namespace VerifiedCC.Proof.Lower.VolWholeTests
@@ -76,5 +77,11 @@ theorem compat_vInc : tyCompatIn (fun _ _ => true) anyE vArr.ty vInc.ty = true â
 
 /-- `int[3]` is not compatible with `volatile int[3]`. -/
 theorem compat_pArr : tyCompatIn (fun _ _ => true) anyE vArr.ty pArr.ty = false := by decide
+
+/-- A fixture of `tests/lean/VolsTests.lean`'s dependency check: a
+declaration of an imported module that uses `Proof.Iface.vols_of` in an
+`opaque` body only, so that the check's walk is shown to read the bodies
+of imported opaque declarations. -/
+opaque hidesVolsOf : Nat := let _h := @Proof.Iface.vols_of; 0
 
 end VerifiedCC.Proof.Lower.VolWholeTests
