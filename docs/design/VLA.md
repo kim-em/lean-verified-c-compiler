@@ -1365,7 +1365,10 @@ The steps:
   0 or 128 (so a multiple of 16), for leaves too, as a premise of the
   flat layout, the flat and emitted `O` proved equal at selection and in
   the composition. The handoffs: 4a defines the shared function and the
-  field; 4b uses it in the bridge; 5 proves the call facts' and `O`'s
+  field, with `FrameLayout.WF` asking only `O ∈ {0, 128}`, `O = 128`
+  for a function that calls out, and the containment above; 5
+  strengthens that clause to `O = outAreaFor f.callsOut` (the
+  `TODO(PR 5)` at `FrameLayout.WF.outSize`); 4b uses it in the bridge; 5 proves the call facts' and `O`'s
   equality across selection; P4 supplies the protected policy. The
   policy is the one emission applies: today `outAreaOf` reads only the
   `Mx` function, and the synthetic failure call is added at emission,
