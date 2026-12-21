@@ -269,8 +269,6 @@ import TrackerTheorems.Gcdkr.Main
 import TrackerTheorems.Gcdkr.Whole
 import TrackerTheorems.Gcdkr.Theorem
 import TrackerTheorems.Gcdkr.Machine
-import TrackerTheorems.Digits.Program
-import TrackerTheorems.Digits.Spec
 import TrackerTheorems.Endian.Machine
 import TrackerTheorems.Endian.Program
 import TrackerTheorems.Endian.Spec

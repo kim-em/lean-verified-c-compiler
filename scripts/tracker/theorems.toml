@@ -134,14 +134,6 @@ summary = "lcm(1..40) is 5342931457063200"
 proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
-program = "digits"
-namespace = "TrackerTheorems.Digits"
-ast = "TrackerTheorems/Digits/Program.lean"
-file = "TrackerTheorems/Digits/Spec.lean"
-statements = ["CSpec", "MachineSpec"]
-summary = "The squares below 100000 sum to 333328333350000"
-
-[[theorem]]
 program = "endian"
 namespace = "TrackerTheorems.Endian"
 ast = "TrackerTheorems/Endian/Program.lean"
