@@ -7077,17 +7077,21 @@ def scratch_root():
 
 
 # The directory for the children's temporary files (TMPDIR): main's
-# work/tmp once it is made, removed with the run's scratch.
+# work/tmp once it is made, removed with the run's scratch. Its name, like
+# work/base, is reserved: no mutation may have it as its identifier.
 _CHILD_TMP = []
+RESERVED_IDS = {"base", "tmp"}
 
 
 def child_env(env=None, tmpdir=None):
     """ENV (default os.environ) with TMPDIR set for a child process, so that
-    nothing it or its own children write (Lake, Lean, the C compiler, a
-    test) falls back to /tmp: TMPDIR if given, else the run's own
-    directory (_CHILD_TMP), else where scratch goes (scratch_root, or
-    tempfile's choice, which honours a TMPDIR, TEMP or TMP the caller set).
-    Every process this script starts gets its environment from here."""
+    what it and its own children put in the temporary directory they are
+    given (Lake, Lean, the C compiler, a test) goes there: TMPDIR if
+    given, else the run's own directory (_CHILD_TMP), else where scratch
+    goes (scratch_root: /var/tmp when no TMPDIR, TEMP or TMP is set and it
+    is usable; otherwise tempfile's selection, with its cache and its
+    checks of the candidates). Every process this script starts gets its
+    environment from here."""
     d = tmpdir or (_CHILD_TMP[-1] if _CHILD_TMP else (scratch_root() or tempfile.gettempdir()))
     return dict(os.environ if env is None else env, TMPDIR=d)
 
@@ -9139,6 +9143,9 @@ def main(argv):
     if not muts:
         print("mutation-check: no mutation selected")
         return 0
+    reserved = sorted({m["id"] for m in muts} & RESERVED_IDS)
+    if reserved:  # a mutant's copy is work/ID, beside these
+        sys.exit("mutation-check: a mutation may not be named " + ", ".join(reserved) + " (the run's own scratch names)")
     t0 = time.time()
     work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0

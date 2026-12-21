@@ -748,32 +748,85 @@ try:
               "if that is a writable and searchable directory, otherwise to tempfile's choice; with any of them non-empty, to "
               "tempfile's choice"
               + (": wrong for " + ", ".join(bad) if bad else ""), not bad and mc.SCRATCH_DEFAULT == "/var/tmp")
-        # Every process the checker starts gets TMPDIR from child_env, so
-        # nothing it (or Lake, Lean, the C compiler, a test under it) writes
-        # falls back to /tmp: statically, every subprocess call passes
-        # env=child_env(...), and nothing else starts a process; and what a
-        # child sees, before main's work/tmp exists and after.
+        # Every process the checker starts is given TMPDIR by child_env.
+        # Statically (launches): each subprocess launch is a call
+        # `subprocess.NAME(..., env=child_env(...))` on the module imported
+        # by its own name; any other reference to a launch function (an
+        # alias, an import of it, a call without child_env), an import of a
+        # process module under another name, and the other process APIs
+        # (os's exec, spawn, fork and system families, pty, multiprocessing,
+        # asyncio's subprocesses, ProcessPoolExecutor, a dynamic import) are
+        # refused; planted controls check both verdicts. Dynamically, what
+        # run's child sees with the run's directory injected into
+        # _CHILD_TMP, and child_env's choice with none.
         import ast
+        SUB = {"Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
+        OS = {"system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp", "startfile"}
+        PROC_MODS = {"subprocess", "os", "pty", "multiprocessing", "asyncio", "concurrent", "importlib"}
+        ANY_RECV = {"create_subprocess_exec", "create_subprocess_shell", "subprocess_exec", "subprocess_shell",
+                    "ProcessPoolExecutor", "Process", "Pool", "import_module", "spawn"}
+
+        def launches(src):
+            """(routed, refused): line numbers of SRC's child_env-routed
+            subprocess launches, and of everything the guard refuses."""
+            tree = ast.parse(src)
+            parent = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+            routed, refused = [], []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        root = a.name.split(".")[0]
+                        if root in PROC_MODS and (a.asname or root in ("pty", "multiprocessing", "asyncio", "importlib")):
+                            refused.append(node.lineno)
+                elif isinstance(node, ast.ImportFrom):
+                    root = (node.module or "").split(".")[0]
+                    names = {a.name for a in node.names}
+                    if root in ("subprocess", "pty", "multiprocessing", "asyncio", "importlib") or (
+                            root == "os" and (names & (OS | {"*"}) or any(n.startswith(("exec", "spawn")) for n in names))) \
+                            or (root == "concurrent" and names & {"ProcessPoolExecutor", "process", "*"}):
+                        refused.append(node.lineno)
+                elif isinstance(node, ast.Name) and node.id in ("__import__", "ProcessPoolExecutor"):
+                    refused.append(node.lineno)
+                elif isinstance(node, ast.Name) and node.id in ("subprocess", "os") and not (
+                        isinstance(parent.get(id(node)), ast.Attribute) and parent[id(node)].value is node):
+                    refused.append(node.lineno)  # the module itself, passed on or bound (getattr(os, ...))
+                elif isinstance(node, ast.Attribute):
+                    recv = node.value.id if isinstance(node.value, ast.Name) else None
+                    if recv == "subprocess" and node.attr in SUB:
+                        up = parent.get(id(node))
+                        env = [k.value for k in up.keywords if k.arg == "env"] if isinstance(up, ast.Call) and up.func is node else []
+                        ok = env and isinstance(env[0], ast.Call) and isinstance(env[0].func, ast.Name) and env[0].func.id == "child_env"
+                        (routed if ok else refused).append(node.lineno)
+                    elif (recv == "os" and (node.attr in OS or node.attr.startswith(("exec", "spawn")))) or node.attr in ANY_RECV:
+                        refused.append(node.lineno)
+            return routed, refused
         with open(os.path.join(ROOT, "scripts", "mutation_check.py"), encoding="utf-8") as fh:
-            tree = ast.parse(fh.read())
-        spawns, unrouted, other = 0, [], []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                continue
-            mod = node.func.value.id if isinstance(node.func.value, ast.Name) else None
-            if mod == "subprocess" and node.func.attr in ("Popen", "run", "call", "check_call", "check_output", "getoutput",
-                                                          "getstatusoutput"):
-                spawns += 1
-                env = [k.value for k in node.keywords if k.arg == "env"]
-                if not (env and isinstance(env[0], ast.Call) and isinstance(env[0].func, ast.Name)
-                        and env[0].func.id == "child_env"):
-                    unrouted.append(node.lineno)
-            elif (mod == "os" and (node.func.attr in ("system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp")
-                                   or node.func.attr.startswith(("exec", "spawn")))) or mod in ("pty", "asyncio"):
-                other.append(node.lineno)
-        check("child_env: every subprocess call of mutation_check.py passes env=child_env(...), and nothing else "
-              "starts a process" + (f": lines {unrouted + other}" if unrouted or other else ""),
-              spawns >= 5 and not unrouted and not other)
+            routed, refused = launches(fh.read())
+        bad_ctl = {
+            "a launch function imported under another name": "from subprocess import run as rp\nrp(['x'])\n",
+            "the module under another name": "import subprocess as sp\nsp.run(['x'])\n",
+            "a launch function bound to a name": "spawn = subprocess.run\nspawn(['x'], env=child_env())\n",
+            "a launch without child_env": "subprocess.run(['x'], env=dict(os.environ))\n",
+            "a launch with child_env's result changed": "subprocess.Popen(['x'], env=env)\n",
+            "asyncio's subprocess": "async def f():\n    await asyncio.subprocess.create_subprocess_exec('x')\n",
+            "a loop's subprocess": "loop.subprocess_exec(f, 'x')\n",
+            "multiprocessing": "import multiprocessing\nmultiprocessing.Process(target=f).start()\n",
+            "a process pool": "from concurrent.futures import ProcessPoolExecutor\nProcessPoolExecutor().submit(f)\n",
+            "os.system and os.execv": "os.system('x')\nos.execv('x', [])\n",
+            "an os launch imported": "from os import posix_spawn\n",
+            "getattr on the module": "getattr(subprocess, 'run')(['x'])\n",
+            "a dynamic import": "__import__('subprocess').run(['x'])\n",
+        }
+        ok_ctl = "import subprocess\nimport os\nfrom concurrent.futures import ThreadPoolExecutor\n" \
+                 "subprocess.run(['x'], env=child_env(None))\nsubprocess.Popen(['x'], env=child_env(e, d))\n" \
+                 "loop = asyncio.get_running_loop()\nx = subprocess.PIPE\nos.path.join('a')\n"
+        missed = [k for k, src in bad_ctl.items() if not launches(src)[1]]
+        ok_r, ok_x = launches(ok_ctl)
+        check("child_env: every subprocess launch of mutation_check.py passes env=child_env(...), and nothing else "
+              "starts a process" + (f": lines {refused}" if refused else "")
+              + (f"; the guard misses {', '.join(missed)}" if missed else "")
+              + (f"; the guard refuses the allowed control's lines {ok_x}" if ok_x else ""),
+              routed and not refused and not missed and len(ok_r) == 2 and not ok_x)
         saved_env = {v: os.environ.pop(v) for v in ("TMPDIR", "TEMP", "TMP") if v in os.environ}
         saved_td, saved_def, saved_ct = tempfile.tempdir, mc.SCRATCH_DEFAULT, list(mc._CHILD_TMP)
         own = os.path.join(work, "child-tmp")
@@ -795,7 +848,7 @@ try:
             os.environ.update(saved_env)
             tempfile.tempdir, mc.SCRATCH_DEFAULT = saved_td, saved_def
             mc._CHILD_TMP[:] = saved_ct
-        check("child_env: a child's TMPDIR is SCRATCH_DEFAULT before main's work/tmp exists, work/tmp after, "
+        check("child_env: a child's TMPDIR is SCRATCH_DEFAULT before main's directory for it exists, that directory after, "
               "run's tmpdir when given, and the caller's TMPDIR's choice when set",
               (before, seen, gv, caller) == (disk, (0, own), (0, given), given))
         per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
@@ -2798,11 +2851,28 @@ sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" els
               rc == 2 and ["lake", "build"] not in calls and dropped == []
               and "setup error: sf changes its named test's own file T/H.lean" in err.getvalue())
         calls.clear()
+        mc.MUTATIONS = [dict(id="tmp", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+        try:
+            mc.main(["tmp"])
+            refused = ""
+        except SystemExit as e:
+            refused = str(e.code)
+        check("main: a mutation named like the run's own scratch (tmp) is refused before anything runs",
+              "may not be named tmp" in refused and calls == [])
+        calls.clear()
         stub["ilean"] = False
         mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            rc = mc.main(["g"])
+        seen_ct = []
+        mc.run = lambda *a, **k: seen_ct.append([(d, os.path.isdir(d)) for d in mc._CHILD_TMP]) or fake_run(*a, **k)
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["g"])
+        finally:
+            mc.run = fake_run
+        check("main: every command it runs sees its work/tmp registered (and made) for children's TMPDIR, cleared on return",
+              seen_ct and all(len(c) == 1 and c[0][1] and c[0][0].endswith(os.sep + "tmp") for c in seen_ct)
+              and mc._CHILD_TMP == [])
         check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
               "before any mutant (status 2), saying which",
               rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls
