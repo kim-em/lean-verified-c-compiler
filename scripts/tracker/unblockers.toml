@@ -199,7 +199,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
+note = "block-scope statics are in since #711 (name.owner.N since lean-c-frontend#405, labelled tag.name.owner.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -394,6 +394,79 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# An identity cast of a function pointer to its own type (`(F)f`, after
+# the decay), which #808, admitting the identity casts of object
+# pointers, left refused, as fn-ptr F3b does: fn-ptr's, once (not also
+# for the quoted type).
+[[rule]]
+code = "slice.conv"
+match = "an identity cast of a pointer to a function"
+unblocker = "fn-ptr"
+alone = true
+
+# fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
+# F3b"): function-pointer parameters and results, variadic arguments
+# holding one, conversions between function pointers, '(void *)0'
+# against one given as 'pointerToPointer' (historical: since #887's pin
+# the frontend converts it by 'nullToPointer', admitted, and only another
+# frontend's output still meets this message),
+# '&f', and a member access or member initialiser holding one
+# (Slice.checkExpr's .member, checkInitStep, StaticInit.fnMember).
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "until fn-ptr F3b"
+unblocker = "fn-ptr"
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): an unprototyped one is functions'; a variadic one, and one
+# whose signature holds a type outside the slice, fn-ptr's (that type's
+# own unblocker, a float say, is added by its quoted-type rule).
+[[rule]]
+code = "slice.type"
+match = "points to a function type without a prototype"
+unblocker = "functions"
+
+# A pointer to a qualified function type (`const FT *` of a typedef'd
+# function type): undefined in C17 (6.7.3p9), which GCC accepts with a
+# pedantic warning, so gnu-ext's alone; no fn-ptr stage lifts it.
+[[rule]]
+code = "slice.type"
+match = "points to a qualified function type"
+unblocker = "gnu-ext"
+alone = true
+
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
+
+# A conversion between a pointer to a function and one to an object or
+# to void, other than of '(void *)0', and a __builtin_memcpy operand so
+# converted: no C17 conversion of a non-null value, but J.5.7's common
+# extension (GCC's and
+# POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
+# the generic pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "a common extension, J\\.5\\.7"
+unblocker = "gnu-ext"
+alone = true
+
+# The conversions between integers and pointers to functions name fn-ptr
+# F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
+# pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "until fn-ptr F5"
+unblocker = "fn-ptr"
+
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
 # type names one needs its unblocker too. Only the four codes whose
@@ -444,9 +517,15 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
+# Not where the function type is the slice's and something else about
+# the pointer (a qualifier, an alignment, an array of arrays) is refused
+# (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
+# unprototyped, the functions entry's (the other `also` rules still
+# add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))"
 unblocker = "fn-ptr"
 also = true
 
@@ -490,7 +569,9 @@ code = "slice.call"
 match = "\\ba call without a prototype\\b"
 unblocker = "functions"
 
-# A call of a variadic function passing more than 22 arguments counted as
+# A call through a pointer to a function with more than 22 parameters
+# (Slice.maxCallArgs; the message starts at 23), and a call of a variadic
+# function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
 # floating scalar, an argument of a type outside the slice included) or
 # eight SSE ones (Slice.maxSseArgs): implementation limits of the intake, as the
@@ -516,7 +597,7 @@ unblocker = "functions"
 # String literals are in the slice, as expressions and as addresses in
 # static initialisers: in ordinary source a literal's object is refused
 # only when a declaration has its name as an assembler name
-# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# (`__asm__(".str.main.0")`), a naming clash; the catch-all also takes the
 # other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
@@ -527,6 +608,15 @@ unblocker = "names"
 [[rule]]
 code = "slice.type"
 type = "\\baligned\\("
+unblocker = "attributes"
+
+# A GNU may_alias type ('may_alias int', lean-c-frontend#480), first, as
+# an aligned one: refused in any type by the slice's qualifiers
+# (Slice.sliceQuals), and with its own code in the unit's declarations
+# and table (Slice.checkMayAlias, below).
+[[rule]]
+code = "slice.type"
+type = "\\bmay_alias\\b"
 unblocker = "attributes"
 
 [[rule]]
@@ -544,9 +634,12 @@ code = "slice.type"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
+# Not where the function type is the slice's (Slice.fnPtrTyMsg): the
+# rules below find what else is refused (an array of arrays, say).
 [[rule]]
 code = "slice.type"
 type = "function type"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the
@@ -748,7 +841,7 @@ unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"
-match = "only direct calls"
+match = "only direct calls|only calls of a named function or through a pointer to a function|decays to a pointer in the slice"
 unblocker = "fn-ptr"
 
 # A structure assignment out of place (Slice.checkAggPlaced) is
@@ -988,6 +1081,10 @@ unblocker = "frontend"
 code = "slice.align"
 unblocker = "attributes"
 
+[[rule]]
+code = "slice.may-alias"
+unblocker = "attributes"
+
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
 # semantics has no rule for (#536).
 [[rule]]
@@ -1107,6 +1204,25 @@ unblocker = "driver"
 # (below), they matter for shared objects.
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
+unblocker = "pic"
+
+# The address of a function with external linkage in a PIC compile
+# (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 10): the GOT
+# slice lifts it, for an address an instruction forms; an address word in
+# our data (static F p = ext;) also needs the loader's write to it
+# modelled and checked (section 2).
+[[rule]]
+code = "driver.fn-addr-pic"
+unblocker = "pic"
+
+# The address of a function a unit only declares, in a non-PIE compile or
+# link (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 2): for an
+# address taken in a body, taking it through the GOT, as GCC's PIE and PIC
+# code does (its -fno-pie code uses an absolute reference and the
+# canonical PLT entry), lifts it, with the same GOT slice; an address word
+# in our data also needs the loader's write to it modelled and checked.
+[[rule]]
+code = "driver.fn-addr-nopie"
 unblocker = "pic"
 
 # GNU constants the pinned frontend folds to values other than GCC's,

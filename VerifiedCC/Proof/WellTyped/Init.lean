@@ -225,16 +225,14 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           rw [hS.prog] at hpt
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
-          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.1.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
           have hpv : ValTy sty := by
             rcases hcond.1 with h | h
             · exact .inr (.inl h)
             · exact .inr (.inr h)
-          obtain ⟨hsq, hsg⟩ := sigTy_of_ret (q := sty) (by
-            rcases hcond.1 with h | h <;> simp [h])
-          rw [nonAtomic_sig hsg] at hte
+          rw [nonAtomic_val hpv] at hte
           have hsv : Typed.sameVal v.ty sty = true := by
-            simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hsq hte, flt_eq_of_erase hvv.fltTy hpv.fltTy hte,
+            simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hpv.quals hte, flt_eq_of_erase hvv.fltTy hpv.fltTy hte,
               beq_self_eq_true, Bool.and_self]
           simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
           exact ⟨⟨⟨hcond.1, hve⟩, hsv⟩, fits_of hT hcond.2⟩

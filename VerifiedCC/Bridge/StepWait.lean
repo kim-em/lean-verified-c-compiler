@@ -1066,7 +1066,7 @@ units at that address. -/
 theorem callInTarget_spec {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (hfun : FunInv (genvOf gs) gs FL ta m)
     {fa u : Nat} {fn : Func} (h : CallInTarget gs m fa u fn) :
     (u, fn) ∈ funcsOf gs ∧ FL.symAddr (symOfRef u fn.name) = some fa := by
-  obtain ⟨b, blk, x, hb, -, -, hadd, hk, hf⟩ := h
+  obtain ⟨b, blk, x, hb, -, -, hadd, hk, hf, -⟩ := h
   obtain ⟨-, -, s, -, hta, -, fn₁, hfd, hf₁⟩ := hfun b blk _ x hb hk
   rw [hf] at hf₁; cases hf₁
   unfold findDef at hfd
@@ -1408,13 +1408,16 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         · rename_i h; subst h; cases hset
           exact (ha₁.temps.ext (MemExt.ofBlocks hb₂)).set y hTR
         · cases hset
-  obtain ⟨m₂, v, hOf, hb₂, hI₂, hTR⟩ := key
+  obtain ⟨m₂₀, v, hOf, hb₂₀, hI₂₀, hTR₀⟩ := key
+  have hb₂ : m₂₀.popView.blocks = m₁.blocks := hb₂₀
+  have hI₂ : MemInv ta₁ m₂₀.popView f' := hI₂₀.popView
+  have hTR := hTR₀.ext (MemExt.ofBlocks (ta := ta₁) (m := m₂₀) (m' := m₂₀.popView) rfl)
   have hbr : ¬ RetBreach log m₁ := fun h => hv ⟨hsh, .inr ⟨m₁, hops, .inr (.inr (.inr h))⟩⟩
   have hs : Step instrSem gs E log (.wait (.pending fname args hist ret' dst rest term a :: stk') m)
-      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) :=
+      (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂₀.popView) :=
     .extRet hops hOf hbr
-  have he₂ : MemExt ta₁ ta₁ m₁ m₂ := MemExt.ofBlocks hb₂
-  have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
+  have he₂ : MemExt ta₁ ta₁ m₁ m₂₀.popView := MemExt.ofBlocks hb₂
+  have hk₂ : Kept m₁ m₂₀.popView := Kept.ofBlocks hb₂
   have hg := hI.geo.2
   -- the calls in progress: the innermost one runs again
   obtain ⟨T, crest, hhead, -, hTtop⟩ := callsOf_head (FL := FL) (out := some (outWit FL fa.sp)) hg.2
@@ -1439,7 +1442,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
           rw [hhead]; exact List.mem_cons_self) (show outWit FL fa.sp ≤ x + i ∧ x + i < T from ⟨by omega, hh'.2⟩)
       · exact hnh i hi c (show _ ∈ callsOf FL (some (outWit FL fa.sp)) fa.base fstk by
           rw [hhead]; exact List.mem_cons_of_mem _ hc) hh
-  have ha' : ActRel FL ta₁ m₂ (a.setDst dst v) { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } := by
+  have ha' : ActRel FL ta₁ m₂₀.popView (a.setDst dst v) { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } := by
     rw [setDst_eq a dst v]; exact actRel_temps (hk₂.actRel ha₁ he₂) hTR _
   have hs' := hk₂.stackRel he₂ hs₁
   have hf' : Fits FL { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } (stkSp FL fstk) :=
@@ -1456,8 +1459,8 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     have hlv : (a.setDst dst v).live ++ stkLive stk' = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
       cases dst <;> simp [stkLive, frameAct, Cfg.Act.setDst]
     exact hlu tr' _ _ hr' b (show b ∈ (a.setDst dst v).live ++ stkLive stk' by rw [hlv]; exact hb) blk
-      (show m₂.blocks b = some blk by rw [hb₂]; exact hblk)
-  have hno : ∀ b blk x, m₂.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta₁ b = some x →
+      (show m₂₀.popView.blocks b = some blk by rw [hb₂]; exact hblk)
+  have hno : ∀ b blk x, m₂₀.popView.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta₁ b = some x →
       0 < blk.size → x + blk.size ≤ FL.stackLo ∨ chainBase fa fstk ≤ x := by
     intro b blk x hb hal how hta hpos
     rw [hb₂] at hb
@@ -1471,7 +1474,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       simp only [ActiveCall.Holds, Nat.add_zero] at this
       omega
   have hH₂ := (hH₁.blocks hb₂).drop hno
-  have hown₃ : StackOwn FL ta₁ m₂ ((a.setDst dst v).live ++ stkLive stk') (callsOf FL none fa.base fstk) := by
+  have hown₃ : StackOwn FL ta₁ m₂₀.popView ((a.setDst dst v).live ++ stkLive stk') (callsOf FL none fa.base fstk) := by
     have hlv : (a.setDst dst v).live ++ stkLive stk' = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
       cases dst <;> simp [stkLive, frameAct, Cfg.Act.setDst]
     rw [hlv]; exact stackOwn_blocks hb₂ hown₂

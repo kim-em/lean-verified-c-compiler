@@ -133,6 +133,34 @@ theorem nameOk_chars {s : String} (h : Names.nameOk s = true) : ∀ x ∈ s.toLi
     · simp [Names.isIdentChar, hi.1]
     · exact hi.2 x hx
 
+/-- The tail of a generated symbol, as the intake checks it
+(`Slice.ownedTail`). -/
+theorem ownedTail_spec {r : List Char} (h : Slice.ownedTail r = true) : OwnedTail r := by
+  unfold Slice.ownedTail at h
+  split at h
+  · next ds hds =>
+    have hsplit : r = r.takeWhile (· != '.') ++ '.' :: ds := by
+      rw [← hds, List.takeWhile_append_dropWhile]
+    generalize hw : r.takeWhile (· != '.') = w at h hsplit
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true] at h
+    obtain ⟨⟨hwc, hne⟩, hd⟩ := h
+    have hid : ∀ x ∈ w, Names.isIdentChar x = true := by
+      cases w with
+      | nil => cases hwc
+      | cons c0 cs0 =>
+        simp only [Bool.and_eq_true, List.all_eq_true] at hwc
+        intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · simp only [Names.isIdentChar, Names.isIdentStart, hwc.1, Bool.true_or]
+        · exact hwc.2 x hx
+    have hwn : w ≠ [] := by rintro rfl; cases hwc
+    cases ds with
+    | nil => exact absurd rfl hne
+    | cons c cs =>
+      exact ⟨w, c, cs, hsplit, hwn, fun hm => identChar_ne_dot (hid _ hm) rfl,
+        fun x hx => identChar_plain (hid x hx), hd⟩
+  · cases h
+
 /-- **A block-scope static object** (`Names.blockStatic`) has no linkage,
 is a definition, and its symbol is a `StaticName`. -/
 theorem blockStatic_spec {g : GlobalVar} (h : Names.blockStatic g = true) :
@@ -147,13 +175,12 @@ theorem blockStatic_spec {g : GlobalVar} (h : Names.blockStatic g = true) :
   simp only [Bool.and_eq_true, beq_iff_eq] at hnum
   obtain ⟨ht, hd⟩ := hnum
   split at hd
-  · next ds hds =>
-    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true] at hd
-    have hsplit : g.symbol.toList = g.name.toList ++ '.' :: ds := by
-      rw [← List.take_append_drop g.name.toList.length g.symbol.toList, ht, hds]
+  · next r hr =>
+    have hsplit : g.symbol.toList = g.name.toList ++ '.' :: r := by
+      rw [← List.take_append_drop g.name.toList.length g.symbol.toList, ht, hr]
     have hc := nameOk_chars hn
-    refine ⟨g.name.toList, ds, hsplit, fun hm => ?_, fun he => hne ?_, fun x hx => identChar_plain (hc x hx),
-      hd.1, hd.2⟩
+    refine ⟨g.name.toList, r, hsplit, fun hm => ?_, fun he => hne ?_, fun x hx => identChar_plain (hc x hx),
+      ownedTail_spec hd⟩
     · exact identChar_ne_dot (hc _ hm) rfl
     · exact String.toList_inj.mp (by rw [he]; rfl)
   · cases hd
@@ -466,12 +493,7 @@ theorem litName_of_stringsOk {p : Ast.Program} (hS : Slice.stringsOk p = true) {
 theorem litName_spec {s : String} (h : Slice.litName s = true) : LitName s := by
   unfold Slice.litName at h
   split at h
-  · next ds hs =>
-    cases ds with
-    | nil => cases h
-    | cons c cs =>
-      simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, List.all_eq_true] at h
-      exact ⟨c, cs, hs, h⟩
+  · next r hs => exact ⟨r, hs, ownedTail_spec h⟩
   · cases h
 
 /-- **`NamesOk.plain`.** -/
@@ -594,7 +616,7 @@ open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
 theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hd : g.status ≠ .declaration) : (Slice.checkGlobal g true).rejections.isEmpty = true := by
   have hdf := (Proof.Lower.SliceRefs.check_parts h).1
-  unfold Proof.Lower.SliceRefs.defsOf at hdf
+  unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
   have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal g true).rejections)
@@ -646,6 +668,7 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
              simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
+        | fn => simp [Slice.Ty.size]
         | void => simp [Slice.Ty.size]
         | arr => simp [Slice.Ty.size]
         | flt k => cases k <;> decide
@@ -842,9 +865,9 @@ theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.
       subst he
       exact .inr (.inl ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩)
 
-/-- A literal's name (`LitName`, `.str.N`) is not the reserved name. -/
+/-- A literal's name (`LitName`, `.str.owner.N`) is not the reserved name. -/
 theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Check.reservedNames := by
-  obtain ⟨c, cs, hcs, -⟩ := h
+  obtain ⟨r, hcs, -⟩ := h
   intro hm
   simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
   subst hm
@@ -855,7 +878,7 @@ theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Ch
 /-- A block-scope static's name (`StaticName`) has a `.`, so it is not
 reserved. -/
 theorem staticName_not_reserved {s : String} (h : StaticName s) : s ∉ VerifiedAsm.Check.reservedNames := by
-  obtain ⟨n, ds, hs, -⟩ := h
+  obtain ⟨n, r, hs, -⟩ := h
   intro hm
   simp only [VerifiedAsm.Check.reservedNames, List.mem_singleton] at hm
   subst hm
@@ -940,22 +963,6 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
 
 /-! #### `unitChecks` -/
 
-theorem mapM_some_length {α β : Type} {f : α → Option β} :
-    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
-  | [], r, h => by simp at h; subst h; rfl
-  | a :: l, r, h => by
-    rw [List.mapM_cons] at h
-    cases ha : f a with
-    | none => rw [ha] at h; cases h
-    | some b =>
-      cases hl : l.mapM f with
-      | none => rw [ha, hl] at h; cases h
-      | some r' =>
-        rw [ha, hl] at h
-        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
-        subst h
-        simp [mapM_some_length hl]
-
 theorem sig_params_length {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f fl = some sig) :
     sig.params.length = f.params.length :=
   mapM_some_length (Proof.Lower.sigOf?_params h)
@@ -973,7 +980,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     simp only [Typed.func, Bool.and_eq_true] at htf
     have hfo := htf.1.1.1.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-    exact hfo.1.2
+    exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
   | none =>
     rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
@@ -988,7 +995,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
       · rw [List.contains_iff_mem.2 hu] at h; cases h
       · exact h
     simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hsl
-    exact hsl.1
+    exact fun q hq => (hsl.1 q hq).imp_left Typed.sigTyOk_slice
 
 /-- **`unitChecks`: every function's parameters fit the banks**
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
@@ -1093,7 +1100,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
         decide_eq_true_eq] at har
       have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-      rw [sigOf?_classes hft.1.2 hsig]
+      rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
       have hcc := count_classes (Frontend.Slice.callType fty args).params
       exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
   · have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
@@ -1172,7 +1179,25 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.map_some, Option.some.injEq] at hr hrfl
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     simpa [regsFit, hret] using hfit
-  | callInd _ _ _ => exact h.elim
+  | callInd _ rs ret =>
+    -- A call through a pointer to a function (fn-ptr F2): its arguments
+    -- and result are of class INTEGER (`MCall`), at most `maxCallArgs`.
+    obtain ⟨hl, hfl, hrfl⟩ := h
+    simp only [callArgsOk]
+    have hint : intArgs rs = rs := List.filter_eq_self.2 fun x hx => List.all_eq_true.1 hfl x hx
+    have hsse : sseArgs rs = [] := List.filter_eq_nil_iff.2 fun x hx => by
+      simpa using List.all_eq_true.1 hfl x hx
+    have hw1 : rs.all (fun x => sseWidthOk x.flt x.w) = true := List.all_eq_true.2 fun x hx => by
+      have := List.all_eq_true.1 hfl x hx
+      simp only [Bool.not_eq_eq_eq_not, Bool.not_true] at this
+      simp [sseWidthOk, this]
+    have hw2 : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
+      cases ret with
+      | none => rfl
+      | some r => simp only [Option.all_some, Bool.not_eq_eq_eq_not, Bool.not_true] at hrfl; simp [sseWidthOk, hrfl]
+    rw [hint, hsse, hw1, hw2, Bool.and_true, Bool.and_true, List.length_nil]
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true]
+    exact Nat.le_trans hl (by decide)
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not

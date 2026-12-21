@@ -795,9 +795,10 @@ file.
 mode). The units come from registered units (`--unit`) and C files
 compiled again (`--c-unit`), both together when both are given, or, with
 neither, from the unit records the image carries (`UnitRecord`). With
-any `--unit`, the C-source interface and the C link check
-(`CLinkCheck`) are skipped for the whole invocation, so a mixed one
-checks its C units' images but not their C interface. With no unit with
+any `--unit`, the C-source interface is skipped for the whole
+invocation, so a mixed one checks its C units' images but not their C
+interface; the C link check (`CLinkCheck`) still runs over the
+`--c-unit` sources (#1177). With no unit with
 code or data from any of them (none at all, or only declarations, such
 as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
 byte would be foreign and the comparisons vacuous, so the check refuses

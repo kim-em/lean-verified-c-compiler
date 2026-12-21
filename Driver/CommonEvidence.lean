@@ -559,7 +559,8 @@ def inputOf (occ : Nat) (name : String) (b : ByteArray) : Except String InputObj
 text of GNU ld's map, the directory the link ran in (`linkDir`, section
 2; `none`: the current directory) and the image:
 
-* the selected static inputs, in map order, one occurrence each: every
+* the selected static inputs, one occurrence each, numbered in this
+  order (archive-table members first, each part in map order): every
   member of the archive table, resolved among the archives the `LOAD`
   rows name (`memberCandidates`: exactly one member, and no direct `LOAD`
   object of the same path, else an error), then every `LOAD` row naming

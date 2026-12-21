@@ -28,6 +28,7 @@ import VerifiedCCLogic.IncAsg
 import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
+import VerifiedCCLogic.DoWhile
 
 /-!
 # Proof tools for C units (milestone 14, #241)

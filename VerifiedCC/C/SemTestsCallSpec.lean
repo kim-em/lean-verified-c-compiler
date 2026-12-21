@@ -607,10 +607,10 @@ theorem h_total {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv
 
 /-- `h` keeps every invariant `Inv` that holds after the call's
 operations, where those leave the baseline invariant, and that recording
-a return's mask keeps (`Mem.recordRet`): it never yields, and its return
+a return's mask and view keeps (`Mem.recordRet`): it never yields, and its return
 shares nothing new, so it returns in the memory it started in, with the
-return's mask recorded. The return `KeepsInv.ret` asks about is the invocation's
-own (`invDepth 0 t = some 0`): a later call's return need not keep
+return's mask and view recorded. The return `KeepsInv.ret` asks about
+is the invocation's own (`invDepth 0 t = some 0`): a later call's return need not keep
 `Inv` (`h_keeps_flag`). -/
 theorem h_keeps_of {Inv : Mem → Prop} {stk m log fa args ops lo top} (hs : CallerStack stk)
     (hinv : ∀ m₁, m.EnvOps (EnvSpec.any.area log) ops m₁ → Mem.EnvClosed m₁)
@@ -662,7 +662,7 @@ def hBlk : Block := blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) t
 
 /-- `h`'s block and a second block `b₁`. -/
 def hMem2 (b₁ : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁).blocks b = some blk) :
@@ -907,7 +907,7 @@ placement makes consistent, which `EnvPlaceStep` is stated for). -/
 def mFrI : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.bigSh else if b = 1 then some SemTestsDeep.fragSh
       else if b = 2 then some SemTestsDeep.oneBlk else if b = 3 then some intSh else none,
-    next := 4, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFrI_no_reveal : ¬ ∃ m' a, mFrI.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -1146,7 +1146,7 @@ def unplacedBlk : Block := blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object
 def ucMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "cb") .unit (some 64) true)
       else if b = 1 then some unplacedBlk else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open SemTestsEnumAbi in
 theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 0 ∧ d = cbDecl ∧ body = cbBody := by
@@ -1600,7 +1600,7 @@ def hgMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
 call in at 64 may start either. -/
@@ -1608,7 +1608,7 @@ def hgMem64 : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call in at 64 in `hgMem64` may start `h`. -/
 theorem hg64_h : CallInTarget LHG hgMem64 64 0 hF hBody := ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -1680,7 +1680,7 @@ to `f` in fragments), with `h` shared at 64 too (block 2). -/
 def fhMem (f : Block) : Mem :=
   { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk
       else if b = 2 then some (blk0 .untyped 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 open SemTestsCallInVis in
 /-- Reading the buffer's first byte shares `f`, as in `read_shares`. -/
@@ -1734,7 +1734,7 @@ def at64 (k₀ k₁ : BlockKind) : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 (byteTy k₀) 1 1 k₀ .unit (some 64) true)
       else if b = 1 then some (blk0 (byteTy k₁) 1 1 k₁ .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`SymAddr` tells units apart**: unit 0's static `h` has one
 definition, but at 64 in `at64` a call in may start unit 1's static `h`
@@ -1876,7 +1876,7 @@ def oBuf : Block :=
 def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
-    next := 3, clock := 1, retMasks := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 /-- After the read revealed `o` at `a`, exposed and shared it. -/
 def oAt (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) (a : Nat) : Mem :=
   oMemOf { oBlk with addr := some a, exposed := true, shared := true } cs e
@@ -2078,7 +2078,7 @@ theorem o_inv_used {spec : CallSpec} {log : List Event}
     (hc : ∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (EnvSpec.any.area log) [.read 128 68] m₁ ∧
       ContractOK LP EnvSpec.any log m₁ [] (.callIn 64 [.mk 32 7] [.read 128 68] 0 0))
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP EnvSpec.any (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68])
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (EnvSpec.any.area log) [.read 128 68] m₁ → AtSixtyEight m₁) :
     CallInTotal LP EnvSpec.any spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
@@ -2098,7 +2098,7 @@ theorem o_inv_not_every :
 /-- A top-level caller that calls in only when `o` is a shared object at
 68: it permits the outcome of `.read 128 68` that reveals `o` at 68,
 not the one at 324. -/
-def e68 : EnvSpec := { topLevel := fun _ V _ => V.blocks ⟨68, 1, .object true .unit⟩ }
+def e68 : EnvSpec := { topLevel := fun _ _ V _ => V.blocks ⟨68, 1, .object true .unit⟩ }
 
 theorem o_read68 : Mem.ReadOK (oMemOf oBlk [] fun _ => none) 128 68 (oAt [] (fun _ => none) 68) :=
   o_read (o_valid (by decide) (by decide) (.inl (by decide)) (by simp))
@@ -2134,7 +2134,7 @@ theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps (e68.area log) [.read 128 68] m₁ → Inv m₁)
     (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
     CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
       KeepsInv LP e68 Inv [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 :=
@@ -2161,7 +2161,7 @@ block 2, the next block, at 65 (an arbitrary memory). -/
 def pkMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 0 1 (.function (some 0) "p") .unit (some 64) true) else none,
-    next := 2, clock := 1, retMasks := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
+    next := 2, clock := 1, retMasks := [], handoffViews := [], constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 65), true⟩], ambRep := id,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem pk_block {b : BlockId} {blk : Block} (h : pkMem.blocks b = some blk) :
@@ -2386,7 +2386,7 @@ theorem t_trap_rejected : ¬ CallInTotal LT EnvSpec.any (retSpec seven) [] (fnMe
   hT.trap [] _ none _ t_runs.1 t_runs.2 (by simp [InCall, invDepth]) rfl
 
 /-- `x`'s block pending, the environment in control. -/
-def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x")
+def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x").pushView
 
 /-- `x`'s run to its block. Its outcomes there are single steps, apart
 (`CallInTotal.halt` and `trap` take the last step separately). -/
@@ -2497,7 +2497,7 @@ def LY : Linked := { LH with units := [{ unitH with functions := #[yF] }] }
 def yMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "y") .unit (some 64) true)
       else if b = 1 then some privBlk else none,
-    next := 2, clock := 1, retMasks := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The memory `y`'s block shares: block 1, now shared. -/
 def yShared : Mem := yMem.update 1 { privBlk with exposed := true, shared := true }
@@ -2532,14 +2532,14 @@ block 1 and passes control to the environment. -/
 
 theorem y_runs :
     Star (openLTS LY Eno) (.wait [] yMem, []) [hCall, .asm nopInfo []]
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared, [hCall, .asm nopInfo []]) := by
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView, [hCall, .asm nopInfo []]) := by
   have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LY Eno).step
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView,
         [hCall, .asm nopInfo []]) := by
     refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

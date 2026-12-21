@@ -713,7 +713,7 @@ theorem enum_compat_cast_volatile_parent : ¬ VolTouch XEv (some uintOfE) (cB XE
 def vxMem : Mem :=
   { blocks := fun b => if b = 0 then some (SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) (ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true })))
       else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def rwInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite] #[]
 
@@ -861,7 +861,7 @@ as block 1, a `char[4]`. -/
 def dupBlk : Block := { SemTestsDeep.oneBlk with size := 4, ty := SemTestsDeep.LDeep.declTy 0 (SemTestsDeep.dBytes 4) }
 def dupMem : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.fullBlk else if b = 1 then some dupBlk else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Every `Mem.RevealMore` from `dupMem` is `dupMem`. -/
 theorem revealMore_dup {m₀ : Mem} : Mem.RevealMore dupMem m₀ → m₀ = dupMem := by
@@ -941,7 +941,7 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
 def bufBlk : Block := SemTests.blk0 (SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .short) 4)) 8 2 (.object true) .unit none false
 def ovpMem : Mem :=
   { blocks := fun b => if b = 0 then vxMem.blocks 0 else if b = 1 then some bufBlk else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `buf` can be placed at 32, beside `x` at 16, so every block of
 `ovpMem` can be (see `Step.asmPlaceUB`). -/
@@ -1164,7 +1164,7 @@ def vsbTy : QualType := .mk (.composite 0) { volatile := true } none
 
 /-- Block 0, `s`, of the declared type `t`. -/
 def memB (t : QualType) : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 with ty := XB.L.declTy 0 t } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 with ty := XB.L.declTy 0 t } else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bfAt0 (t : QualType) : BFAt (XB.L.comps XB.act.unit) (memB t) 0 0 (.blk 0 0) bfF0 0 0 :=
   ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
@@ -1196,7 +1196,7 @@ def XBU : Ctx :=
 /-- Block 0, `u`, of `XBU`'s declared type `t`. -/
 def memBU (t : QualType) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 4 with ty := XBU.L.declTy 0 t } else none, next := 1, clock := 1,
-    retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A read of `(*p).f` for `struct s2 *p` pointing to `u.a`, of a
 `volatile union ua u`**, through the non-volatile bit-field lvalue
@@ -1363,7 +1363,7 @@ def vapTy : DeclTy :=
 /-- `volatile va_list ap` (block 0), its 24 bytes volatile. -/
 def vapMem : Mem :=
   { blocks := fun b => if b = 0 then some (SemTestsVarargs.blkOf vapTy 24 8 16) else none,
-    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`va_start(*(va_list *)&ap, n)` for `volatile va_list ap`** writes
 the structure through a non-volatile lvalue, and is undefined
@@ -1713,7 +1713,7 @@ def avCas : RExpr :=
 def avMem (ty : DeclTy) : Mem :=
   { blocks := fun b => if b = 0 then some (blk 8 seven ty)
       else if b = 1 then some { blk 4 with ty := SemTests.fixTy aIntTy } else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem avMem_resolve (ty : DeclTy) : (avMem ty).Resolve (.blk 0 4) 4 4 0 4 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -94,6 +95,9 @@ structure Act where
   fn : Func
   slots : Slots
   temps : Cfg.Temps
+  /-- A variadic activation's areas and initial offsets (`C.Act.va`,
+  `IR.VaEntry`); `none` for every other. -/
+  va : Option C.VaFrame := none
 
 /-- The evaluation context of an activation. -/
 def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
@@ -235,7 +239,10 @@ def recordEv : List Frame → Event → List Frame
 /-- The response is allowed, after the trace `log`, by the top-level
 caller's contract when no call is pending (`C.ContractOK`), which sees
 the shared view (`C.Mem.sharedView`) of the memory `m` the rule gives
-(before the response, or for a `callIn` after its operations) and the
+(before the response, or for a `callIn` after its operations), the
+view at the last handoff to the environment (`C.Mem.lastView`, #699: `Lc`
+keeps the views as C does, `C.Mem.pushView` at a call out,
+`C.Mem.popView` at its return, `C.Mem.recordRet` at a return) and the
 trace projected by `m`'s masks and erased (`Event.eraseLog
 (m.histView log)`, #699). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
@@ -248,7 +255,7 @@ behaviour extending C's trace to that point refines (`Beh.Improves`:
 C's trace up to the undefined step, or up to and including the
 offending response, is a prefix of the `Lc` one). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase
   | _, _ => True
 
 section Semantics
@@ -259,16 +266,22 @@ variable (us : List Unit) (E : EnvSpec)
 function of the units (no event), or to the environment (`C.CallStep`). -/
 inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → Instr → Option Event → State → Prop
   /-- A call of a function defined by one of the units (C11 6.5.2.2p4–10):
-  the call's signature must be the definition's (6.5.2.2p9; the slice asks
-  for identical types); no argument may be indeterminate (an explicit
-  restriction); the parameters are allocated and assigned. -/
-  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs} :
+  the call's signature must fit the definition's (`IR.SigFits`: be it,
+  6.5.2.2p9, the slice asking for identical types; for a variadic
+  definition, start with it); no argument may be indeterminate (an
+  explicit restriction); the named parameters are allocated and assigned,
+  and, for a variadic definition, the rest laid out as
+  `C.CallStep.internalVa` lays them out (`IR.VaEntry`, whose blocks the
+  activation's outermost scope holds after the parameters'). -/
+  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs va bva m''} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
-      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
-      (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs →
+      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → SigFits fn.va fn.sig sig →
+      (∀ x ∈ vs, ¬ x.Indet) →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ' m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
       CallStep log a k stk m (.call dst f sig args) none
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
+        (.stmt fn.body (.scope bva .stop) { Act.start u fn with slots := σ', va } (.internal dst k a :: stk) m'')
   /-- A call of a function of the environment: the arguments become ABI
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
@@ -293,14 +306,19 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂.pushView)
 
 /-- The function at address `fa` the environment may call
 (`C.CallInTarget`): a live function block of the units revealed at `fa`,
-shared with the environment. -/
+shared with the environment, of a function that is not variadic
+(`C.CallInTarget` asks `d.type.variadic = false`: a call in to a variadic
+definition is the no-target violation). -/
 def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
-    blk.kind = .function (some u) f ∧ funcIn us u f = some fn
+    blk.kind = .function (some u) f ∧ funcIn us u f = some fn ∧ fn.va = none
+
+theorem CallInTarget.va {m : Mem} {fa u : Nat} {fn : Func} (h : CallInTarget us m fa u fn) : fn.va = none :=
+  let ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; h
 
 /-- The shape rule for a return (`C.RetShape`): with a pending call, its
 result type's (`Cfg.RetFits`); with none, any result but an `unread`
@@ -510,7 +528,7 @@ inductive Step : State → Option Event → State → Prop
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v → ¬ RetBreach log m₁ →
-      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
+      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂.popView)
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
       BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →

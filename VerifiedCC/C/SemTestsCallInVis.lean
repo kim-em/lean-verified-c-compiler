@@ -148,7 +148,7 @@ def bufBlk : Block :=
     kind := .object true, owner := .unit,
     ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.array (.mk (.int .char) {} none) (.fixed 16)) {} none } }
 def mem (f : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- Before the call in. -/
 def m₀ : Mem := mem fBlk

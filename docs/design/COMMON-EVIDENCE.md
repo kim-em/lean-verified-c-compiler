@@ -212,7 +212,8 @@ structure InputSec where
 
 /-- One selected static input, by occurrence. -/
 structure InputObj where
-  occ : Nat                 -- the occurrence's index in `inputs`
+  occ : Nat                 -- the occurrence's identity: distinct, independent of its place in `inputs`
+                            -- (the collector numbers archive-table members first, then LOAD objects)
   name : String             -- as the map spells it (`a.o`, `lib.a(m.o)`, a thin member's path)
   notes : List String       -- its lean-cc unit records
   secs : List InputSec      -- by section index
@@ -347,11 +348,36 @@ evidence of the order, and the image is refused (`commonOrderUnknown`);
 a reliable order statement is a `SORT`-free one none of whose relevant
 rows is such a section. The other reorderings probed do not reach a
 `SORT`-free covering statement: `--sort-common` orders symbols within
-each `COMMON` row, not the rows; `--section-ordering-file` prints its
-own statement for each listed section, so no one `SORT`-free statement
-covers the reordered inputs; `SORT_NONE` and the init-priority sorts
-contain `SORT` and are refused already; `--enable-non-contiguous-regions`
-keeps the input order within a statement (P22).
+each `COMMON` row, not the rows; `--section-ordering-file` (upstream
+since binutils 2.43; this host's `GNU ld version 2.41-50.amzn2023.0.5`
+lists it in `ld --help`, a distribution backport, and the probe ran it)
+prints its own statement for each listed section, so no one
+`SORT`-free statement covers the reordered inputs; `SORT_NONE` and the
+init-priority sorts contain `SORT` and are refused already;
+`--enable-non-contiguous-regions` keeps the input order within a
+statement (P22).
+
+**An orphan is not input order.** GNU ld places an input section no
+statement names (an orphan) in an existing output section of its name,
+after that section's last statement, and the map prints its row under
+that statement's selector, after the statement's own rows, whatever the
+input order (P24: `*(.foo)` listed `a.o`, `c.o`, then `b.o`'s orphan
+`.mydata`, for inputs `a.o b.o c.o`). So a covering statement is read
+only if its selector is a plain `*(P1 … Pn)`, inside `KEEP` or not, and
+each of its relevant rows' section names matches one of the patterns
+(`selectorPatterns`, `globMatch`: `*` and `?`; a character class
+matches nothing). A covering statement with a relevant row no pattern
+names, or with any other selector form (a named file, `EXCLUDE_FILE`,
+`INPUT_SECTION_FLAGS`), is refused (`commonOrderUnknown`).
+
+**Split function sections.** An evidence input built with
+`-ffunction-sections` (or `-fdata-sections`) has two or more rows under
+one covering statement (its `.text` and `.text.f` under `*(.text .stub
+.text.* …)`), and such a statement lists it twice, so the image is
+refused (`commonOrderUnknown`, "lists a relevant input twice"). Reading
+the first row of each input would need GNU ld to list one input's rows
+of a statement together, which the check does not establish; it is a
+completeness limit (section 8).
 
 The verdict about our names does not depend on the order. For a name
 with a common request the resolution is the unique strong definition,
@@ -707,9 +733,9 @@ has no common, so a common-only unit's label is not a definition there)
 returns its own problems before the append, without `commonEntry`; the
 verdict is a refusal either way. The legacy gate's test calls
 `checkFile` itself and observes `arity` and `commonEntry` from one call
-(`ImageCommonsTests.legacy_gate`). A direct `ImageTests` regression
-turns a labelled regular `x` of a passing fixture into `.common 4` and
-asserts `commonEntry`.
+(`ImageCommonsTests.legacy_gate`). The same test turns a labelled
+regular `x` of a passing fixture into `.common 4` and asserts
+`commonEntry`.
 
 A new theorem, `checkFile_nil_linkWith`, gives `Link.linkWith [] (ours
 ++ [fc]) envRet = .ok L'` with `ImageFacts f R L'` beside today's
@@ -831,7 +857,7 @@ piece (an assembly `table` spanning two input sections, the second
 holding a losing weak `x`) then spans two foreign pieces, and
 `declsFit`, which places a source extent in one piece, refuses it. This
 is an admission limit, listed in section 8's limits and TRUST.md, with
-an `ImageTests` fixture.
+an `ImageCommonsTests` fixture (`split_pieces`).
 
 ### 5.3 The evidence checks
 
@@ -1242,9 +1268,10 @@ returned pair is that run's `f` and `L`, with every fact of
 `startCallProblemOf` on that pair (`CheckImage.postLink` returns it for
 every passing link with commons; without commons, the start check is
 today's). The start-call check itself is
-unchanged. A `DriverTests` case runs the freestanding plumbing on a
-structural fixture (a real link of a hand-written common unit with the
-driver's startup object), independently of PR 4's emission.
+unchanged. `commons.sh` runs the freestanding plumbing through the tool
+(`vcc-common-evidence --start-call`, which takes its pair from
+`CheckImage.postLink`) on a real link of a hand-written common unit with
+the driver's startup object, independently of PR 4's emission.
 
 The correspondence premise (the relation of `w` to the real link) is
 stated by PR 2, in TRUST.md (section 2). Using it to connect the verdict
@@ -1423,7 +1450,7 @@ Each is a `Problem` with its own constructor and diagnostic:
 | `commonMapIncomplete` | a section the evidence reads has no map row |
 | `commonInputUnknown` | an owner outside the selected inputs; an unreadable, LTO, non-`ET_REL` or `--just-symbols` input; an unresolvable or doubly resolvable spelling |
 | `commonInputAmbiguous` | two occurrences of one spelling, where ownership is read |
-| `commonOrderUnknown` | no `SORT`-free statement lists every relevant occurrence once (section 3.1); a sorted link's map has none (P21); two covering statements disagree; a covering statement has a row of a relevant input's `SHF_LINK_ORDER` section (P22) |
+| `commonOrderUnknown` | no `SORT`-free statement lists every relevant occurrence once (section 3.1); a sorted link's map has none (P21); two covering statements disagree; a covering statement has a row of a relevant input's `SHF_LINK_ORDER` section (P22), lists a relevant input twice (`-ffunction-sections`), has a relevant row its patterns do not name (an orphan, P24), or is not a plain `*(…)` selector |
 | `commonInputForm` | a row of our name outside section 3.2's table, or past its section |
 | `commonUnitInput` | a unit's note in no occurrence, in several, beside another note, or in an occurrence whose table is not the replay's; two components associated with one occurrence (section 4) |
 | `commonInputSection` | a regular row's section has more than one map row, shares its name with another section of the occurrence, or was resized; same-name rows of one occurrence in two places; two evidence sections overlap (both named) |
@@ -1483,6 +1510,13 @@ refusal, not a decision-72 row):
   driver's path and the standalone one alike: COMMONS.md section 8
   refuses "when it cannot identify the selected inputs and their order
   uniquely".
+* **An input listed twice, or an orphan, under a covering statement →
+  `commonOrderUnknown`** (section 3.1; round 7's coordinator ruling for
+  the first). A relevant input with two rows under the statement that
+  covers the relevant inputs, such as an evidence object built with
+  `-ffunction-sections`, is refused; so is a covering statement with a
+  relevant row its patterns do not name (an orphan GNU ld appended,
+  P24), or with a selector other than a plain `*(…)`.
 * **Split foreign pieces.** Section 5.2's admission limit: a foreign
   declare-only name whose source extent spans two adjacent evidence
   pieces is refused (`declsFit`); a recorded size that spans them while
@@ -1780,8 +1814,10 @@ on its file type (`commonShared`):
   `relro` as `link`, the instance `checkFile_nil_linkWith` proves.
 * Map statements: two adjacent selectors, `*(.text.a) *(.text.b)`,
   which together list every relevant occurrence while neither does
-  alone, refuse (`commonOrderUnknown`); one selector `*(.text.a
-  .text.b)` listing them is read.
+  alone, refuse (`commonOrderUnknown`); one selector `*(.text.a .text.b
+  .text)` naming their rows' sections and listing them is read. A
+  covering statement with a relevant row its patterns do not name (an
+  orphan, P24) refuses (`ImageCommonsTests.orphan_rows`).
 * The legacy gate: a labelled common with a conflicting `get:1` contract
   through `checkFile` reports both `arity` and `commonEntry`.
 * `hasCheckedBytes` of a common-only unit.
@@ -1889,15 +1925,22 @@ units in `/var/tmp/1068-probe`, with `-Map`. Ours is `.comm x,4,4`.
   `*(.ordered)` are listed `c.o b.o`, in the order of their linked
   sections, not the input order. `--sort-common` orders the symbols
   within each input's `COMMON` row and keeps the rows in input order.
-  `--section-ordering-file` prints its own statement for each listed
-  section (` *c2.o(.data)`), so no one `SORT`-free statement covers the
-  reordered inputs. `SORT_NONE` and the init-priority sorts print
+  `--section-ordering-file` (in this host's `GNU ld version
+  2.41-50.amzn2023.0.5`, a backport: upstream binutils added it in 2.43)
+  prints its own statement for each listed section (` *c2.o(.data)`),
+  so no one `SORT`-free statement covers the reordered inputs. `SORT_NONE` and the init-priority sorts print
   `SORT` in the statement. `--enable-non-contiguous-regions` keeps the
   input order within a statement. `SHF_LINK_ORDER` is the only
   reordering found under a `SORT`-free covering statement.
 * **P23.** A `.globl x; .size x,4` with no `.type` (`STT_NOTYPE`)
   beside `.comm x,4,4`, both orders: the final `x` is `STT_OBJECT`, in
   `.data`, `.rodata`, `.bss` and `.text` alike.
+* **P24.** An orphan in an existing output section, with the script
+  `SECTIONS { … .mydata : { *(.foo) } … }` and inputs `a.o` (`.foo`),
+  `b.o` (`.mydata`, which no statement names) and `c.o` (`.foo`): the
+  map prints `*(.foo)` with the rows `a.o`'s `.foo`, `c.o`'s `.foo`,
+  then `b.o`'s `.mydata`, all under that selector, though `b.o` comes
+  before `c.o` in the input order.
 
 ## 11. Elsewhere
 

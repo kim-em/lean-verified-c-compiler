@@ -92,8 +92,9 @@ relies on; #236 cites this section for them.
 - **`C.CImplements units E sym spec`**: for an environment `E` and a
   relation on arguments, result and shared memory before and after (a
   `CallSpec`: its entry, `CallEntry`, is the trace before the call, the
-  ABI arguments, the `callIn`'s operations and the shared view,
-  `Mem.sharedView`, of the waiting memory before them; `post` also gets
+  ABI arguments, the `callIn`'s operations, the shared view,
+  `Mem.sharedView`, of the waiting memory before them, and the view at
+  the last handoff before the call, `CallEntry.last`; `post` also gets
   the result, the shared view after the matching `retOut` and the
   invocation's trace); it
   covers the call from the waiting state, parameter binding included,

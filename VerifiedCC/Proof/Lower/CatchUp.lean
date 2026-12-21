@@ -115,7 +115,9 @@ theorem node'_kids {fl : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n
     simp only [Typed.node', Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact .inr (.inr (.inl h.1.1.1.1.1))
+    · rcases Bool.or_eq_true_iff.mp h.1.1.1.1.1 with h' | h'
+      · exact .inr (.inr (.inl h'))
+      · exact .inl (Bool.and_eq_true_iff.mp h').1
     · exact argList_kids h.1.2 x hx
   case cmp k _ _ _ =>
     unfold Typed.node' at h
@@ -732,6 +734,9 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
+  | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
+  | _, _, _, _, _, _, .vcompound .., hc, _, _ | _, _, _, _, _, _, .vptrCompound .., hc, _, _
+  | _, _, _, _, _, _, .vincDec .., hc, _, _ | _, _, _, _, _, _, .vptrIncDec .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .trap, hc, _, _
   | _, _, _, _, _, _, .assignAgg .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc

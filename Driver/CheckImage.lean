@@ -509,6 +509,28 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     (commons : Option CommonInputs := none) : IO (List String) :=
   (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons
 
+/-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
+with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
+function none of them defines are refused (`FnAddr.linkNoPieRefusal`).
+An image that does not parse is not, nor is a PIE GNU ld linked at a
+fixed address (`ET_EXEC` with `DF_1_PIE`, `-pie -Wl,-Ttext-segment=`):
+the check refuses each with its own diagnostic. -/
+def dynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
+
+/-- Is the image `b` a shared object (`Elf.File.isShared`, without
+`DF_1_PIE`)? Its C units' addresses of a function with external linkage
+are refused (`FnAddr.sharedRefusal`). An image that does not parse is
+not, nor is a static PIE (`DF_1_PIE` without a program interpreter): the
+check refuses each with its own diagnostic. -/
+def sharedImage (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
+
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
 `movl $231, %eax` (`exit_group`), `syscall`, `hlt`. -/
@@ -1289,6 +1311,24 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
       return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
+    -- In a dynamically linked non-PIE executable, the C units' addresses
+    -- of a function none of them defines with external linkage
+    -- (`FnAddr.linkNoPieRefusal`); in a shared object, their addresses of
+    -- any function with external linkage (`FnAddr.sharedRefusal`), as a
+    -- PIC compile refuses them. Of one snapshot of the image, which the
+    -- check and the disassembler then read too; only when a C unit takes
+    -- such an address (`FnAddr.firstExternalAddr`), as either refusal
+    -- needs, so that other checks disassemble the file itself, needing
+    -- no scratch directory (fn-ptr F3a's ninth review).
+    if !loaderOnly && srcs.toList.any (fun s => (FnAddr.firstExternalAddr s.1).isSome) then
+      let b ← match imageBytes with
+        | some b => pure b
+        | none => IO.FS.readBinFile path
+      imageBytes := some b
+      if dynamicNonPie b then
+        if let some e := FnAddr.linkNoPieRefusal (srcs.toList.map (·.1)) then return ← fail e
+      if sharedImage b then
+        if let some e := FnAddr.sharedRefusal (srcs.toList.map (·.1)) then return ← fail e
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
@@ -1320,9 +1360,14 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
       -- source, so a mix is checked without it.
       else do
-        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
-        let wf := if registryUnits then [] else
-          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`), with
+        -- registry units too (#1177). In a mixed run it covers the
+        -- `--c-unit` sources alone: a symbol one of them declares and a
+        -- registry unit defines is an unresolved external to it, which
+        -- `C.Linked.WF` allows. So it refuses only a conflict among the
+        -- C units themselves, or a member type of their declarations
+        -- that the slice refuses (`enumUnitsOK`).
+        let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))

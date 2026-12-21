@@ -502,9 +502,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(const void *v) { return (const struct s *)v; }") []
   run_tac expectEq (reasons "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(void **v) { return (const struct s *)v; }") []
   run_tac expectEq (rejections "struct s { long a; }; struct s *f(void **v) { return (struct s *)v; }") []
-  -- A conversion from a function pointer stays refused (`slice.type`, and
-  -- a `slice.conv` of another check).
-  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
+  -- A conversion from a function pointer stays refused (`slice.conv`),
+  -- and the parameter is fn-ptr F3b's (`slice.type`).
+  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.conv"]
   -- The intake no longer refuses the conversions `Slice.checkBackCast`'s
   -- size check refused (since #755 PR 2): between pointer types of the
   -- slice, the source's pointee not `void`, the destination's an integer
@@ -563,7 +563,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "int f(int *p, const int *q) { return p < q; }") []
   run_tac expectEq (retPtp "int f(int *const *p, int *restrict *q) { return p != q; }") (some ([], [(false, true, true)]))
   run_tac expectEq (rejections "int f(int *const *p, int *restrict *q) { return p != q; }") []
-  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([], [(false, false, false)]))
+  -- An object pointer compared with a `void *` converts to the `void *`
+  -- (C17 6.5.9p5; lean-c-frontend#494, before which the `void *` converted).
+  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([(false, false, false)], []))
   -- A conditional's result has both arms' qualifiers (C17 6.5.15p6), so
   -- its arms' conversions add them, and returning it as `int *` is a
   -- discard.

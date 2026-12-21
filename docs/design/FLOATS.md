@@ -224,7 +224,8 @@ it is conforming: an implementation may always decline to contract.
     model can check.** A foreign return or callback with changed
     rounding is indistinguishable, in Kraken and in the trace, from a
     valid one: Kraken has no MXCSR, and `Contract.allowed` and
-    `EnvSpec.topLevel` see only trace data, which do not carry it. So it
+    `EnvSpec.topLevel` see only trace data and shared views of memory,
+    which do not carry it. So it
     cannot be `envBad`. Instead `docs/TRUST.md` states, next to the
     loader assumptions: *at every transfer of control into compiled
     code (process entry, a return from foreign code, a callback from
@@ -1464,7 +1465,7 @@ landed; the pin flip is open:
   simulation of `exprMatchAt fl`. The definitions' facts follow from the
   lowering at the flag (`SF.DefSliceAt fl`, `SF.defOK`,
   `sliceFacts_setting`): a floating parameter is received and declared
-  as one floating type (`checkFunction_factsAt`), aligned as its format
+  as one floating type (`checkFunction_paramsAt`), aligned as its format
   (`check_align_flt`), and lowered to its format (`flt_facts`). With the
   units' `TypedAt fl` and `Scoped` from the lowering itself
   (`lowerAt_units`), `settingAt` gives `SettingAt fl` from
