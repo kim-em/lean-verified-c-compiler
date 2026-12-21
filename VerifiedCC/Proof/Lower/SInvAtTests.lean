@@ -60,6 +60,13 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
     simp only [List.mem_singleton] at hP; subst hP
     show Progress.Scoped.check dblUnit = true
     decide
+  incoming := by
+    intro P hP d hd b hb p hp
+    simp only [List.mem_singleton] at hP; subst hP
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hb; subst hb
+    simp [jumpBody] at hp
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -317,7 +324,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
       simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
     subst hbody
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
-    exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
+    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
       by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
 
@@ -374,7 +381,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
@@ -410,7 +417,8 @@ def gCall : Ast.Expr :=
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl⟩)) ?_ (fun e h => by cases h)
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
+    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) ?_ (fun e h => by cases h)
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
   · intro e he
@@ -426,7 +434,8 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, fun x hx => by
+    simp only [Array.toList, List.mem_singleton] at hx; subst hx; exact ⟨rfl, rfl⟩⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc
   · intro k hk; simp only [List.mem_cons, List.mem_singleton] at hk

@@ -84,13 +84,16 @@ theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualTy
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
 complex type, or a floating one of no ABI format; whose rules are
-`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain),
-`__builtin_trap()` (`Step.trap`), or a structure or union node of the
+`CallStep` and `Step.callUB`, `FltCallOut` being out of the domain)
+and with a `va_list` class and chunk for each argument (`vaClass`,
+`chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
+trailing arguments' types), `__builtin_trap()` (`Step.trap`), or a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`). -/
 def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false) ∨
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
+      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
@@ -196,6 +199,13 @@ def GoodSlotAt (fl : Bool) (P : Program) (a : Act) (B : List String) (ty : QualT
   | .step st => GoodStepAt fl P a B ty st
   | .held path e _ _ => GoodStepAt fl P a B ty (.store path e)
 
+/-- The blocks of a variadic activation's register save area and
+overflow area (`Act.va`, `CallStep.internalVa`): none for another. -/
+def vaBlocks (a : Act) : List BlockId :=
+  match a.va with
+  | some vf => [vf.reg, vf.ovf]
+  | none => []
+
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
 def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
@@ -203,7 +213,7 @@ def GoodKAt (fl : Bool) (P : Program) (a : Act) : List String → Cont → Prop
   | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl P a B s) ∧ GoodKAt fl P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, ∃ x ∈ xs, a.locals x = some b) ∨ GoodKAt fl P a B' k)
+          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl P a B' k)
   | B, .loopWhile c body k => GoodSAt fl P a B (.while c body) ∧ GoodKAt fl P a B k
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl P a B k
@@ -254,6 +264,11 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   /-- It has no result object (`Act.resDest`): no function of the units
   returns a structure (`InArgs.scalar_of_notComp`). -/
   resDest : a.resDest = none
+  /-- Its variadic areas (`vaBlocks`) are blocks of the memory, and no
+  local is bound to one: they are the function's own scope's, beside the
+  parameters' (`GoodKAt`), and a block entered later is fresh. -/
+  vaLive : ∀ b ∈ vaBlocks a, ∃ blk, m.blocks b = some blk
+  vaLocal : ∀ x b, a.locals x = some b → b ∉ vaBlocks a
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
@@ -310,6 +325,13 @@ def SInvAt (fl : Bool) (L : Linked) : State → Prop
 /-- `SInvAt` without the floats slice. -/
 abbrev SInv := SInvAt false
 
+/-- The received types of a unit's definitions' parameters slice as the
+declared ones, as floating types too (`Slice.checkFunction` at `true`). -/
+def IncomingOK (P : Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
+    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type
+
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flag `fl` (`TypedAt`; the floats slice at `true`) and the scoping of
 `Scoped`, for the target of the slice. -/
@@ -317,6 +339,13 @@ structure UnitsAt (fl : Bool) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, TypedAt fl P
   scope : ∀ P ∈ L.units, Scoped P
+  /-- The received types of the definitions' parameters slice as the
+  declared ones (`Slice.checkFunction`; at `true`, as floating types
+  too): a variadic definition's named parameters have a `va_list` layout
+  (`vaFixed`). -/
+  incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
+    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
 
 /-- `UnitsAt` without the floats slice. -/
 abbrev Units := UnitsAt false

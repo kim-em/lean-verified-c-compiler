@@ -141,6 +141,24 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
     fun m h => by cases h; exact hnv⟩
 
+/-- No definition of units that lower at `fl` is variadic: `Typed`
+accepts none (`vaOf_typed`, the one use of the refusal, varargs-defs
+1a-i-P). -/
+theorem plain_of_lowerAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+    {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    d.type.variadic = false := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact vaOf_none_iff.1 (vaOf_typed (typed_func (SF.lowerAt_units hl P (List.mem_of_getElem? hP)).1 hf hfb))
+
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
 facts of their definitions, results and objects (`sliceFacts_setting`). -/
@@ -148,7 +166,8 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl⟩
+  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
+    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl, plain_of_lowerAt hl⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources

@@ -303,6 +303,17 @@ theorem checkFunction_incoming {fl : Bool} {f : FunctionDecl} {b : FunctionBody}
     ∀ p ∈ b.params.toList, QualType.slice? p.incoming = QualType.slice? p.var.type :=
   fun p hp => ((checkFunction_factsAt hb h).2 p hp).2.1
 
+/-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
+its definitions' parameters are received at types that slice as the
+declared ones, as floating types too (`checkFunction` at `true`). -/
+theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
+    ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      QualType.slice? q.incoming = QualType.slice? q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type := by
+  intro f hf b hb q hq
+  have hc := check_functionAt (fl := true) h hf (by simp [hb])
+  have := (checkFunction_factsAt hb hc).2 q hq
+  exact ⟨this.2.1, this.2.2 rfl⟩
+
 /-- A slice type's size, with any table. -/
 theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) :
     C.objSize Target.x86_64_linux cs q.ty = some t.size := by

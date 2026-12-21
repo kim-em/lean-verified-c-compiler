@@ -349,27 +349,28 @@ theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.bod
 
 /-- `GoodK` depends on the activation only through its function and the
 bindings of the names in scope. -/
-theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
+theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
     ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl P a B k → GoodKAt fl P a' B k
   | _, .stop, _, h => h
-  | _, .seq _ k, hl, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
-  | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
+  | _, .seq _ k, hl, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
   | _, .initRest _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun st hs => (h₁ st hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf (k := k) hl h₃⟩
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
   | _, .initSlots _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun sl hs => (h₁ sl hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf (k := k) hl h₃⟩
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
   | _, .endBlock bs k, hl, ⟨xs, B', he, hxs, hk⟩ => by
     subst he
     exact ⟨xs, B', rfl, fun x hx => by rw [hl x (List.mem_append_left _ hx)]; exact hxs x hx,
       hk.imp (fun ⟨h₁, h₂, h₃, h₄⟩ => ⟨h₁, by rw [hb]; exact h₂, h₃, fun b hb' => by
-          obtain ⟨x, hx, he⟩ := h₄ b hb'
-          exact ⟨x, hx, by rw [hl x (List.mem_append_left _ hx)]; exact he⟩⟩)
-        (GoodKAt.congr hb hf (k := k) (fun x hx => hl x (List.mem_append_right _ hx)))⟩
-  | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
-  | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf (k := k) hl h.2⟩
-  | _, .endSwitch k, hl, h => GoodKAt.congr hb hf (k := k) hl h
+          rcases h₄ b hb' with ⟨x, hx, he⟩ | hva
+          · exact .inl ⟨x, hx, by rw [hl x (List.mem_append_left _ hx)]; exact he⟩
+          · exact .inr (by unfold vaBlocks at *; rw [hv]; exact hva)⟩)
+        (GoodKAt.congr hb hf hv (k := k) (fun x hx => hl x (List.mem_append_right _ hx)))⟩
+  | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .endSwitch k, hl, h => GoodKAt.congr hb hf hv (k := k) hl h
 
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
     (hl : ∀ x ∈ B, a'.locals x = a.locals x) (h : GoodCAt fl L P a B c) :

@@ -86,6 +86,10 @@ structure SettingAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.
   wf : (srcL ps).WF
   /-- The objects of the definitions have no volatile part (`objsNoVol_of_lower`). -/
   novol : ObjsNoVol ps
+  /-- No definition of the units is variadic (varargs-defs 1a-i-P,
+  `plain_of_lowerAt`: `Proof.Lower.vaOf_typed`, the one use of the
+  refusal). The simulation of a variadic entry (1a-i-L) removes it. -/
+  plain : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting := SettingAt false

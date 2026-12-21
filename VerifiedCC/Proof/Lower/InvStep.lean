@@ -222,10 +222,25 @@ theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
 
+/-- Installing a variadic layout keeps every block's size, liveness and kind. -/
+theorem objPos_vaInstall {m : C.Mem} (hp : ObjPos m) (R O : C.BlockId) (lay : List C.VaSlot) :
+    ObjPos (m.vaInstall R O lay) := by
+  intro b blk hb hal hob
+  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
+  rw [e] at hal hob ⊢
+  exact hp b blk₀ hb₀ hal hob
+
+/-- And its volatile range lists. -/
+theorem noVolMem_vaInstall {m : C.Mem} (hp : NoVolMem m) (R O : C.BlockId) (lay : List C.VaSlot) :
+    NoVolMem (m.vaInstall R O lay) := by
+  intro b blk hb
+  obtain ⟨blk₀, hb₀, e⟩ := CStep.vaInstall_blocks R O lay m b blk hb
+  rw [e]
+  exact hp b blk₀ hb₀
+
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/
 theorem objPos_step (hO : ObjsPos ps)
-    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
@@ -262,7 +277,10 @@ theorem objPos_step (hO : ObjsPos ps)
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'
+      exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
+        (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; exact objPos_bindExt (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl))) _ _ _ _
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
@@ -337,10 +355,9 @@ volatile range list, or allocate blocks with an empty one. Its scope:
 a state of the full invariant (`InvAt`: `acts` identifies each
 activation's function and body with a linked definition, whose
 declaration allocation uses; `novol` gives the incoming memory; `sinv`
-excludes cases such as an atomic redex), and definitions that are not
-variadic (`hnv`, which `InvAt.cstep` derives) (`noVolMem_red`, `noVolMem_envOps`, …). -/
+excludes cases such as an atomic redex) (`noVolMem_red`,
+`noVolMem_envOps`, …); a variadic entry's two areas have none. -/
 theorem noVolMem_step (hV : ObjsNoVol ps)
-    (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → NoVolMem m := by
   have hp : ∀ m, memOf s = some m → NoVolMem m := hinv.novol
@@ -374,7 +391,10 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'; exact noVolMem_bindParams hb (hV.params hdef) (hp _ rfl)
-    | internalVa _ _ _ _ _ _ _ hdef hv => rw [hnv hdef] at hv; cases hv
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'
+      exact noVolMem_vaInstall (noVolMem_alloc (noVolMem_alloc (noVolMem_bindParams hb (hV.params hdef) (hp _ rfl))
+        rfl) rfl) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx =>
       cases hm'; have h₁ := noVolMem_exposeClosure hx (noVolMem_toAbiList ht (hp _ rfl)); exact h₁
   | initV _ _ hi => cases hm'; exact noVolMem_initialise hi (hp _ rfl)
@@ -432,8 +452,7 @@ theorem noVolMem_step (hV : ObjsNoVol ps)
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
-  InvAt.step hU h hinv (objPos_step hO (fun hd => Progress.def_noVariadic hU hd) h hinv)
-    (noVolMem_step hV (fun hd => Progress.def_noVariadic hU hd) h hinv)
+  InvAt.step hU h hinv (objPos_step hO h hinv) (noVolMem_step hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)

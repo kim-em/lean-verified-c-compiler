@@ -580,13 +580,29 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat
   · rw [hr] at h; cases h
 
 -- Varargs.
-/-- Nor, in units with no variadic definition, a variadic call
-(`VaCallOut`). -/
+/-- Nor a call to a variadic definition (`VaCallOut`) whose result is
+no structure or union, whose named parameters have a layout (`vaFixed`),
+and whose arguments have classes and chunks, on System V's `va_list`:
+the clause names types only. -/
 theorem not_vaCallOut {L : Linked}
-    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) {u₀ : Nat} {m : Mem}
-    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} : ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hv, -⟩
-  rw [hV hd] at hv; cases hv
+    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
+    (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
+    ¬ VaCallOut L u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
+  · exact hR hd c hc
+  · have := hF hd; rw [hf] at this; cases this
+  · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
+    obtain ⟨h₁, h₂⟩ := hA x hx
+    rcases hn with hn | hn
+    · rw [hn] at h₁; cases h₁
+    · rw [hn] at h₂; cases h₂
+  · exact hv hT
+
 /-- **`vaLayout` fails only on a type or an encoding** (the premise of
 `VaCallOut`'s type-only clause, decision 72, #1170): its only `none`s are
 an argument type with no class (`vaClass`) or no chunk (`chunkOf`), and a
@@ -627,7 +643,8 @@ theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.E
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧
+      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
     (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
     ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids
 
@@ -664,9 +681,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩ | hn
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, hva⟩ | ⟨nm, fe, rfl⟩ | hn
       · exact .inr (.inl ⟨hall, hn⟩)
-      · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hall⟩))
+      · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hva, hall⟩))
       · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))
       · exact .inr (.inr (.inr (.inr ⟨n, ty, kids, rfl, hall, aggOK_in hn kids⟩)))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
@@ -720,7 +737,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
           obtain ⟨k', hk'⟩ := hr₁ r'
           obtain ⟨e', he'⟩ := hN (.op n ty [.loc p f₁, k', .val (.agg bs) []])
           exact ⟨e', CStep.Plug.trans he' (.kid (i := 1) rfl hk')⟩
-        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, -, hall⟩ | ht
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
@@ -749,7 +766,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
           obtain ⟨k', hk'⟩ := hr₁ r'
           obtain ⟨e', he'⟩ := hN (.op _ ty [.loc p f₁, .val y f₂, .val (.agg bs) [], k'])
           exact ⟨e', CStep.Plug.trans he' (.kid (i := 3) rfl hk')⟩
-        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, g, ty₁, kids₁, rfl, -, -, -, -, hall⟩ | ht
         · exact ⟨r₁, hlift, .inl hs⟩
         · exact ⟨r₁, hlift, .inr (.inl hin)⟩
         · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
@@ -785,13 +802,16 @@ theorem agg_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k 
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
+    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hT : L.target.vaList = .sysvX86_64)
     (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · exact ⟨_, _, .exprConflictUB hx⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩ |
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hva, hall⟩ | ⟨ty, nm, fe, rfl⟩ |
     ⟨n, ty, kids, rfl, hall, hin⟩
   · obtain ⟨e', hp⟩ := hr r''
     obtain ⟨_, hp⟩ := hp.plugRed
@@ -824,7 +844,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
+      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hR hF hT hva)
         ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩

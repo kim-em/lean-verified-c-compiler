@@ -453,6 +453,7 @@ import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.VaEntry
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.Progress.Frames
