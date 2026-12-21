@@ -16581,7 +16581,7 @@ refusal.
   an enumerated parameter `IntEnumCall` does not compare such an
   argument (*Enumerated types at the boundary*); the callback width is
   as for any other atomic type. The intake refuses `_Atomic`, so no
-  compiled program meets it. *Less defined than C17 (6.5.2.2p6): kept out by* `profile.atomics` (tests/intake/reject/atomic-param-oldstyle.c) and `slice.function` (tests/intake/reject/knr.c).
+  compiled program meets it. *Less defined than C17 (6.5.2.2p6): kept out by* `profile.atomics` (tests/intake/reject/atomic-param-oldstyle.c).
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is

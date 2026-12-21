@@ -13,18 +13,21 @@ A direct call of `g` in unit `a.unit` evaluates its callee to the block
 of `g`'s symbol (`AtomR.sym`), and that block, a function block, is the
 block of the definition of that symbol, if any (`FunBlocks`). So the
 definition C enters is the one the unit's own declaration of `g` names,
-when that declaration is a definition, and is prototyped when the
-declaration is not (both conjuncts of `callTarget`'s first part): a function
-without a prototype is a static definition of its unit
-(`Slice.checkFunction`), which only its unit's own name reaches. Hence
-the definition C enters has a prototype unless it is the unit's own
-static definition without one, and for that definition the call's type
-is checked against the type it is entered at (`Slice.CallDefOK`'s second
-branch, from `Slice.unprotoCallOk`); `CallDefOK`'s first branch gives
-only the two prototype flags. For a definition with a prototype, in this
-unit or another, the call's compatibility with it comes from C itself
+when that declaration is a definition (`callTarget`'s first part).
+Otherwise the declaration is prototyped (`Slice.checkFunction`: a
+function without a prototype is one the unit defines), and so is the
+call (`Slice.unprotoCallOk`), and the definition C enters, in another
+unit, may have a prototype or not (an external old-style definition).
+For a definition of the unit, the call's type is checked against the
+type it is entered at (`Slice.CallDefOK`'s second branch, from
+`Slice.unprotoCallOk`); `CallDefOK`'s first branch gives only the two
+prototype flags. For a definition with a prototype, in this unit or
+another, the call's compatibility with it comes from C itself
 (`C.CallStep.internal`'s check, `Linked.CompatTy`, C17 6.5.2.2p9; used
-by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`. A call
+by `SimCall.call_reach` and `lc_of_c`), not from `CallDefOK`, and so
+does the agreement of a prototyped call with another unit's old-style
+definition (`C.ArgsOK`, 6.5.2.2p6, against its parameters' passed
+types; `SimCall.lc_of_c`). A call
 reaching the environment is through a prototype: `callTarget` gives
 that an environment block means the declaration has no body, and
 `SimCall.call_reach` combines that with `CallDefOK` to get
@@ -90,16 +93,6 @@ theorem declLinkage_of_find {p : Ast.Program} (h : (Names.allSyms p).Nodup) {s :
     unfold Names.allSyms at h
     exact (List.nodup_append.1 h).2.2 _ (List.mem_map.2 ⟨g, hgm, hgs⟩) _ (List.mem_map.2 ⟨d, hdm, hds⟩) rfl
 
-/-- A definition of a unit that lowers is prototyped, or `static`
-(`Slice.checkFunction`). -/
-theorem def_proto {fl : Bool} {ps : List Ast.Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
-    {P : Ast.Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
-    (hb : d.body = some body) : d.type.prototyped = true ∨ d.linkage = .internal := by
-  obtain ⟨U, hU⟩ := lowerAt_unit hl hP
-  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
-  have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  exact (SliceRefs.checkFunction_prototyped (check_functionAt hc hd (by simp [hb]))).imp_right (·.1)
-
 theorem units_nodup {fl : Bool} {ps : List Ast.Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {P : Ast.Program} (hP : ps[u]? = some P) : (Names.allSyms P).Nodup := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
@@ -153,14 +146,14 @@ variable {fl : Bool} {ps : List Ast.Program} [Profiles ps] {us : List Lc.Unit}
 /-- **What C enters at a direct call of `g`, declared first as `d₀` in
 the caller's unit `P`, through the block of `g`'s symbol** (`FunBlocks`):
 a definition `(d, body)` of unit `u` is `d₀` itself if `d₀` is a
-definition, and is prototyped otherwise unless it is `d₀`; and the
-environment's block is reached only if `d₀` is no definition. -/
+definition; and the environment's block is reached only if `d₀` is no
+definition. -/
 theorem callTarget (hl : ps.mapM (lowerAt fl) = .ok us) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
     {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
     {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
     (hb : m.blocks b = some blk) :
     (∀ u sym d body, blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      (∀ b₀, d₀.body = some b₀ → d = d₀ ∧ body = b₀) ∧ (d.type.prototyped = false → d = d₀)) ∧
+      ∀ b₀, d₀.body = some b₀ → d = d₀ ∧ body = b₀) ∧
     (∀ sym, blk.kind = .function none sym → d₀.body = none) := by
   have hnd := units_nodup hl hP
   have hdm := List.mem_of_find?_eq_some hd₀
@@ -212,31 +205,14 @@ theorem callTarget (hl : ps.mapM (lowerAt fl) = .ok us) {a : C.Act} {P : Ast.Pro
       rw [h2] at h1; exact h1
     have hfd' : f' = d := fun_unique (units_nodup hl hQ) hfm hfsym hfind
     subst hfd'
-    -- Where `d₀` is a definition, it is the symbol's one, so `u` is the
-    -- caller's unit and `d` is `d₀`.
-    have hsame : u = a.unit → f' = d₀ := by
-      rintro rfl
-      have hQP : Q = P := by rw [hQ] at hP; exact Option.some.inj hP
-      subst hQP
-      rw [hfind] at hd₀; exact Option.some.inj hd₀
-    refine ⟨fun b₀ hb₀ => ?_, fun hnp => ?_⟩
-    · have hm := hmem b₀ hb₀
-      rw [hfd, List.mem_singleton] at hm
-      simp only [Prod.mk.injEq] at hm
-      obtain ⟨rfl, rfl, rfl⟩ := hm
-      rw [hbQ] at hfb'; cases hfb'
-      exact ⟨rfl, rfl⟩
-    · -- Without a prototype, `f'` is static (`Slice.checkFunction`), so its
-      -- symbol is its unit's: the caller's.
-      have hint : f'.linkage = .internal := (def_proto hl hQ hfm hbQ).resolve_left (by rw [hnp]; decide)
-      rw [hint, hfsym] at hfs
-      unfold C.symOf at hfs
-      split at hfs
-      · rename_i hc; cases hc
-      · split at hfs
-        · simp at hfs
-        · simp only [C.Sym.mk.injEq, Option.some.injEq] at hfs
-          exact hsame hfs.1
+    -- Where `d₀` is a definition, it is the symbol's one, so `d` is `d₀`.
+    intro b₀ hb₀
+    have hm := hmem b₀ hb₀
+    rw [hfd, List.mem_singleton] at hm
+    simp only [Prod.mk.injEq] at hm
+    obtain ⟨rfl, rfl, rfl⟩ := hm
+    rw [hbQ] at hfb'; cases hfb'
+    exact ⟨rfl, rfl⟩
   · obtain ⟨s, hs, rfl, hfo⟩ := hfb b blk hb _ _ hk
     rw [hsyms] at hs; cases hs
     rcases hfo with ⟨u', f', body', -, hu⟩ | ⟨hfd, -⟩

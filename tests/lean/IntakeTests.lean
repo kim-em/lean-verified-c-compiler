@@ -3616,16 +3616,18 @@ theorem unproto_call_checked :
     [true, true, true, false, false, false, false, false, false, false, false] := by
   decide +kernel
 
-/-- **A function without a prototype is in the slice only as a static
-definition** (`Slice.checkFunction`): an external K&R definition and a
-static declaration are refused; and a K&R definition with a prototype
-is refused, without one admitted. -/
+/-- **A function without a prototype is in the slice only as a
+definition of the unit** (`Slice.checkFunction`), of any linkage: a
+static and an external K&R definition are admitted, a static and an
+external declaration refused; and a K&R definition with a prototype is
+refused. -/
 theorem unproto_function_checked :
     (idsOf (checkFunction (knrFn [intQ])).rejections,
       idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
       idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
       idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
-    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+    ([], [], ["slice.function"], ["slice.function"], ["slice.function"]) := by
   decide +kernel
 
 /-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/

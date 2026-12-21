@@ -60,8 +60,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`) and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
-  Function types are prototyped (but for a static function the unit
-  defines, whose parameters the default argument promotions leave
+  Function types are prototyped (but for a function the unit
+  defines, of any linkage, whose parameters the default argument promotions leave
   unchanged, called directly: `checkFunction`, `unprotoCallOk`), take
   slice types and return a slice type or `void`; they may be variadic, but a variadic function is only
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
@@ -694,7 +694,7 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
 It may be variadic (`...`): a variadic function may be declared and
 called (the varargs calls slice, docs/design/SLICES.md), but not defined
 (`checkFunction`). It need not be prototyped: a function without a
-prototype is kept to a static definition of the unit (`checkFunction`),
+prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
 (`checkUnprotoCall`). -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
@@ -3175,14 +3175,18 @@ def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
-  -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): only a
-  -- static one the unit defines, which only the unit's own calls reach,
-  -- each checked against the definition (`checkUnprotoCall`). One the
-  -- environment or another unit may call, or defines, needs the
-  -- prototype the slice lowers its calls by.
-  (if f.type.prototyped || f.linkage == .internal && f.body.isSome then ok else
+  -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): only one
+  -- the unit defines, of any linkage. The unit's own calls without a
+  -- prototype are checked against the definition (`checkUnprotoCall`);
+  -- another unit calls an external one through a prototype, which C
+  -- checks against the definition's parameters (`C.ArgsOK`) and the
+  -- link check against its promoted parameter types
+  -- (`Linked.WF.knrProto`, C17 6.7.6.3p15). One the unit only declares
+  -- needs the prototype the slice lowers its calls by: its definition,
+  -- in another unit or the environment, is not checked here.
+  (if f.type.prototyped || f.body.isSome then ok else
     reject "slice.function" f.loc
-      s!"function '{f.name}' has no prototype; the slice needs prototypes, except for static functions the unit defines") ++
+      s!"function '{f.name}' has no prototype; the slice needs prototypes, except for functions the unit defines") ++
   -- A variadic definition (its own message, so that the software
   -- tracker tells it from a call, #335): defining variadic functions,
   -- `va_start` and `va_arg`, is a later slice; calling them is in.
@@ -3625,7 +3629,7 @@ arguments by the prototype (6.5.2.2p7) and must be compatible with the
 definition (p9); the slice refuses that indirect call. Such a call must be direct, of a
 function the unit defines without a prototype (`fs`, its functions,
 whose merged type `d.type` is not prototyped; the slice keeps an
-unprototyped function to a static definition of the unit,
+unprototyped function to a definition of the unit, of any linkage,
 `checkFunction`; a call through `int f();` of a later `int f(int x)
 { ... }`, which C17 defines, is refused, a slice restriction), and the
 type it passes its arguments as (`callType`: for a type without a
@@ -3670,6 +3674,14 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
     | none => fty.prototyped
   | _ => fty.prototyped
 
+/-- The refusal of `checkUnprotoCall` for a call without a prototype
+whose callee is not a named function (through a pointer to a function
+type without one): `checkCallee` refuses every such call too, as not
+direct, so the software tracker credits it to calls through function
+pointers, not to the unprototyped functions. -/
+def unprotoIndirectMsg : String :=
+  "a call without a prototype through a pointer to a function type (not a direct call of a named function) is outside the slice"
+
 /-- The general refusal of `checkUnprotoCall`. -/
 def unprotoMsg : String :=
   "a call without a prototype (of a function declared without one, or through a type without one) that is not a direct call of a definition of the unit whose parameters its arguments match in number and type is outside the slice"
@@ -3686,11 +3698,14 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
         | some d =>
           if d.type.prototyped && !fty.prototyped then
             let knr := match d.body with | some b => b.knr | none => false
-            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument converts to its parameter's type as by assignment (C17 6.5.2.2p2 and p7), so an argument C17 6.5.2.2p6 admits only by an exception needs a cast where that assignment is not allowed (a 'char *' for an 'unsigned char *'; an 'int' for an 'unsigned int', or a 'char *' for a 'void *', converts implicitly)" ++
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to definitions of the unit without one; to bring the call in, declare a prototype compatible with the definition before the call, under which each argument converts to its parameter's type as by assignment (C17 6.5.2.2p2 and p7), so an argument C17 6.5.2.2p6 admits only by an exception needs a cast where that assignment is not allowed (a 'char *' for an 'unsigned char *'; an 'int' for an 'unsigned int', or a 'char *' for a 'void *', converts implicitly)" ++
               (if knr then ", and write the K&R definition in prototype form too, its parameters at their promoted types and each converted to its declared type in the body, as on entry (C17 6.9.1p10; the slice refuses a K&R definition of a function with a prototype)" else "")
           else unprotoMsg
         | none => unprotoMsg
-      | _ => unprotoMsg)
+      -- A call through another C name of an `__asm__`-labelled symbol
+      -- (`checkCallee`'s `slice.asm-shared`) is still direct.
+      | .mk (.conv .functionDecay (.mk (.var (.global _ (some _))) _ _ _) _ _ _) _ _ _ => unprotoMsg
+      | _ => unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, the structure or union

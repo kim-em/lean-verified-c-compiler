@@ -3550,6 +3550,25 @@ if [ -x "$o/dyn" ]; then
   done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+# An external old-style definition and another unit's prototype that does
+# not agree with its promoted parameter types (C17 6.7.6.3p15, 6.2.7p2):
+# the units do not link as C (C.Linked.WF.knrProto, the driver's link
+# check), for an empty identifier list against a parameter (`int f(int);`
+# against `int f() { ... }`) and for a K&R `int` parameter against a
+# prototype's `long`. tests/fixtures/knr-proto has prototypes that agree.
+o="$out/knr-proto-link"; mkdir -p "$o"
+printf 'int f(int);\nint main(void) { return f(1); }\n' > "$o/fa.c"
+printf 'int f() { return 0; }\n' > "$o/fb.c"
+printf 'int g(long);\nint main(void) { return g(1); }\n' > "$o/ga.c"
+printf 'int g(x) int x; { return x - 1; }\n' > "$o/gb.c"
+for pr in "fa fb" "ga gb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c must not link as C"
+  elif grep -q "the C units do not link" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
 fi # intake
 
 if area driver; then

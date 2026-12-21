@@ -96,8 +96,8 @@ model*).
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
-  arguments of a call without a prototype (in the slice for a static
-  definition: *Functions without a prototype*, below) and the
+  arguments of a call without a prototype (in the slice for a
+  definition of the unit: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -1392,8 +1392,9 @@ retired, #755), `long double` and aggregate trailing arguments, and variadic def
 
 The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
 definition with an identifier list, or a definition `T f() { ... }`,
-6.9.1p7: neither gives a prototype) when it is a static function the unit
-defines, and a call through a type without a prototype when it is a
+6.9.1p7: neither gives a prototype) when the unit defines it, at any
+linkage (static ones since PR B, external ones since the definitions PR
+that followed), and a call through a type without a prototype when it is a
 direct call of such a definition, the function's type (merged over its
 declarations) having no prototype (`Slice.checkFunction`,
 `Slice.unprotoCallOk`, `slice.call`). The call must pass as many
@@ -1411,18 +1412,38 @@ exceptions. The call is typed at the arguments' types (`Typed.node'`,
 `Lower`, `Lower.sigOf?` of `Slice.callType`), which is the signature the
 definition is lowered at (`Lower.func`, `Lower.sigOf?` of
 `Slice.defType`), the two types being compatible. `scripts/tracker/classics/gcdkr.c`
-compiles.
+and `powkr.c` compile.
+
+Another unit, or the environment, may call an external definition
+without a prototype. Another unit of the program calls it through a
+prototype (a declaration without one is refused, below), which converts
+the arguments to its parameter types (6.5.2.2p7). C checks the call
+against the definition: the converted arguments must agree with the
+parameters' passed types, without the exceptions of 6.5.2.2p6, which
+need a call without a prototype (`C.ArgsOK` in `C.CallStep.internal`),
+and the link checks every prototype of the symbol against the promoted
+parameter types (6.7.6.3p15, 6.2.7p2; `C.Linked.WF.knrProto`, the
+driver's link check). The call is lowered at the prototype's signature
+and the definition at its parameters' declared types, which C's check
+makes the same signature (`Proof.Lower.call_sig_old`). The environment
+calls in at the parameters' passed types (`C.Step.callIn`, `InArgs`),
+the declared ones in the slice. `tests/fixtures/knr-proto` calls a K&R
+definition and one with an empty list from another unit, and
+`tests/run.sh` refuses the links of prototypes that disagree (`int
+f(int);` against `int f() { ... }`, `int g(long);` against a K&R `int`
+parameter). `int main() { ... }` and a K&R `main(argc, argv)` are taken
+(`tests/intake/accept/main-empty.c`, `accept-libc/main-knr.c`).
 
 Refused, with their C17 status:
 
-* an external function without a prototype, a declaration of a symbol
-  the unit uses or a definition the intake keeps (another unit or the
-  environment can call or define it, and the slice lowers such a call by
-  a prototype; an unused declaration, `int unused();`, skips this
-  intake prototype check, though it still takes part in the link's
-  compatibility check when its symbol is in the program, C17 6.2.7p2): defined by C17, a slice restriction
-  (`tests/intake/reject/knr.c`, `knr-empty-ext.c` for an external
-  definition with an empty list, `unproto.c`);
+* a function without a prototype that the unit uses and does not
+  define, static or external (another unit or the environment defines
+  it, and the slice lowers such a call by a prototype; an unused
+  declaration, `int unused();`, skips this intake prototype check,
+  though it still takes part in the link's compatibility check when its
+  symbol is in the program, C17 6.2.7p2): defined by C17, a slice
+  restriction (`unproto.c`; issue #1153 for calls with no arguments
+  through such a declaration);
 * a call through a type without a prototype of a function whose type
   has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
   when the promoted arguments are compatible with the parameters
@@ -1490,9 +1511,10 @@ diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unpro
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the
 flag, at `double` signatures; eight `double` parameters admitted, nine
-refused at the definition and the call). `scripts/tracker/classics/powkr.c`, with external K&R
-definitions, is the functions unblocker's only-blocker demo now that
-`gcdkr.c` compiles.
+refused at the definition and the call). `scripts/tracker/classics/fwdcall.c`, with calls
+through `T f();` declarations of later prototype-form definitions, is
+the functions unblocker's only-blocker demo now that `gcdkr.c` and
+`powkr.c` compile.
 
 ## `_Noreturn` functions (the `functions` unblocker)
 
