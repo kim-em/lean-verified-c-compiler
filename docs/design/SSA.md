@@ -332,7 +332,7 @@ measures.
    the extra ones are only wasteful. Pruning unreachable blocks
    first is a later, separate cleanup, not part of this pass.
 5. **Output**: the renamed blocks, with the new parameters, and the
-   unchanged function header (`name`, `sig`, `slots`, `params`).
+   unchanged function header (`name`, `sig`, `slots`, `tables`, `params`).
 
 Why this rather than Cytron et al.'s own algorithm, whose placement
 criterion it reproduces: its correctness proof (section 3.3) is local and
@@ -433,7 +433,7 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   startup-memory block at its position in that list, so reordering it
   would make unchanged code read another global), globals,
   declarations and functions in the same order, and each output
-  function the input's `name`, `sig`, `slots`, `params` and `entry`:
+  function the input's `name`, `sig`, `slots`, `params`, `tables` and `entry`:
   renaming touches temporaries and block parameters only, so which
   function a call or the environment finds is unchanged.
 
@@ -1735,7 +1735,8 @@ settled details:
   than a temporary, the first in list order on a tie (`Select.munch`,
   `Select.larger`), and with none `baselineFor` of
   the node's signature; it is well-founded on the expression's size
-  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  (`Pat.matchTop_size`). A temporary is a leaf: no optional rule is tried at it (`Select.pick`
+  gives it its baseline rule),
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
   `selectWith opt` is selection with the rules `opt`, and `select` was

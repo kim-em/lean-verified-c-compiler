@@ -52,19 +52,19 @@ structure PlInv (L : Linked) (E : EnvSpec) (u : Nat) (m : Mem) (x : Int) (M : Me
 section
 variable {L : Linked} {E : EnvSpec} {u : Nat} {m : Mem} {x : Int} {M : Mem}
 
-theorem plEntry_eq (m : Mem) (v : Int) : plEntry m v = pushCell m 8 v := by
+theorem plEntry_eq (m : Mem) (v : Int) : plEntry L u m v = pushCell m 8 (L.declTy u plParam.var.type) v := by
   simp only [plEntry, plBody_params, pushArgs, pushVal]; rfl
 
 /-- **The entry memory** of a call `print_long(v)`. -/
 theorem PlInv.entry (hT : L.target = Target.x86_64_linux) (hok : MemOK m) (hext : ExtInv L E u pcFty m) {v : Int}
-    (hv0 : -2 ^ 63 ≤ v) (hv1 : v < 2 ^ 63) : PlInv L E u m v (plEntry m v) := by
+    (hv0 : -2 ^ 63 ≤ v) (hv1 : v < 2 ^ 63) : PlInv L E u m v (plEntry L u m v) := by
   have hargs : ArgsFit L.target plBody.params.toList [.int v] := by
     rw [plBody_params]; exact .int (plParam_int hT) (by simp only [Fits, ↓reduceIte]; omega) .nil
-  refine ⟨?_, hext.of_ext (pushArgs_pushed hargs m).ext, PushedE.of_pushed (pushArgs_pushed hargs m), ?_, ?_⟩
+  refine ⟨?_, hext.of_ext (pushArgs_pushed (dt := L.declTy u) hargs m).ext, PushedE.of_pushed (pushArgs_pushed (dt := L.declTy u) hargs m), ?_, ?_⟩
   · rw [plEntry_eq]
     exact (hok.alloc (by decide) (by decide)).storeMem (fun blk hb => by
       simp [Mem.alloc, Mem.update] at hb; rw [← hb]) 8 _
-  · have := pushArgs_cell hargs m 0 (by simp) rfl (n := 8) (sg := true) (plParam_int hT)
+  · have := pushArgs_cell (dt := L.declTy u) hargs m 0 (by simp) rfl (n := 8) (sg := true) (plParam_int hT)
     simpa using this
   · simp [plEntry, plBody_params, pushArgs, pushVal, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
@@ -99,12 +99,12 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
   rw [hbody]
   have hi := PlInv.entry (E := E) (u := u) hT hok hext (v := (n : Int)) (by omega) (by omega)
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal n, [], rfl, .nil, .inl rfl⟩
-  have hnM : (plEntry m n).next = m.next + 1 := hi.pe.next_eq
+  have hnM : (plEntry L u m n).next = m.next + 1 := hi.pe.next_eq
   have hblkM := hi.blocks hok.fresh hblk
   have hd10 : n % 10 < 10 := Nat.mod_lt _ (by decide)
   -- The call of `putchar` for the last digit, and the end.
   have fin : ∀ init, decimal n = init ++ [(n % 10).digitChar] → ∀ M₂ evs₁, Writes init evs₁ →
-      KeepsE (plEntry m n) M₂ → MemOK M₂ → ExtInv L E u pcFty M₂ →
+      KeepsE (plEntry L u m n) M₂ → MemOK M₂ → ExtInv L E u pcFty M₂ →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt (digS hnT hT' l₄ g h i) (.seq [] (.endBlock [] (.endBlock (List.range' m.next 1) .stop)))
           (plAct u m.next) stk M₂, log ++ evs₁) := by

@@ -44,7 +44,7 @@ theorem plArgs_fit (hT : L.target = Target.x86_64_linux) (h0 : -2 ^ 63 ≤ x) (h
 theorem bindParams_pl (hT : L.target = Target.x86_64_linux) (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63)
     {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
     BindParams L (Act.start u plDecl plBody) m plBody.params.toList [Val.int x] (plAct u m.next)
-      (plEntry m x) (List.range' m.next 1) := by
+      (plEntry L u m x) (List.range' m.next 1) := by
   have := bindParams_args (plArgs_fit hT h0 h1) (a := Act.start u plDecl plBody) hs
   rwa [plBody_names] at this
 
@@ -68,7 +68,7 @@ theorem pl_callStep (hL : PlLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) 
     (he : e.ty.ty = .int .long) (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63) (hfa : Reads fpa) :
     CallStep L E log (plReady t lv pT lf e bp x fpa) c kk a stk m none
       (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next)
-        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (plEntry m x)) := by
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (plEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn
@@ -83,7 +83,7 @@ theorem pl_callStep (hL : PlLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) 
 theorem pl_callStep_inv (hL : PlLink L E u bp bc) (hb : PlBlocks u bp bc m) (h0 : -2 ^ 63 ≤ x) (h1 : x < 2 ^ 63)
     {s : State} (hs : CallStep L E log (plReady t lv pT lf e bp x fpa) c kk a stk m none s) :
     s = .stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next)
-        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (plEntry m x) := by
+        (.internal (.hole [[], fpa].flatten) c kk a :: stk) (plEntry L u m x) := by
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hv,
     hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal (pl_callsInternal hL hb) hs
   obtain ⟨⟨blk₀, hb₀, -, hk₀⟩, -⟩ := hb

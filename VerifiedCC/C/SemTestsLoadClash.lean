@@ -67,7 +67,7 @@ pending update. -/
 def incA0 : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- `a[0]` holding 2 (after `a[0]++` from 1 stored) and `a[1]` 0. -/
-def a21 : Mem := mem1 { blk0 8 4 (.object true) .unit none false with
+def a21 : Mem := mem1 { blk0 (fxInts 2) 8 4 (.object true) .unit none false with
   contents := fun i => if i = 0 then .int 2 else .int 0 }
 
 theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map .int) m
@@ -85,8 +85,8 @@ def vLoad (fp : Footprint) : RExpr :=
   .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false) SemTestsVolatile.intTy
     [.loc (.blk 0 4) fp]
 
-/-- `SemTestsVolatile`'s 8-byte block holding 7 at offset 4. -/
-def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven
+/-- `SemTestsVolatile`'s 8-byte block, a `volatile int[2]`, holding 7 at offset 4. -/
+def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2
 
 /-! ### The frontend's shapes -/
 

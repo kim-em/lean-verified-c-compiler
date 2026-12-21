@@ -44,7 +44,7 @@ private def compiles (args : List String) : Option (Array (String × String)) :=
 side pass of `-save-temps` and `-H`. -/
 private def ppOuts (args : List String) : Option (Array String) :=
   (steps args).map fun ss => ss.filterMap fun
-    | .host "preprocess" _ a _ => (a.toList.dropWhile (· != "-o")).drop 1 |>.head?
+    | .host "preprocess" _ a _ _ => (a.toList.dropWhile (· != "-o")).drop 1 |>.head?
     | _ => none
 
 /-- The dependency files the compile steps write. -/
@@ -434,10 +434,24 @@ private def leancFlags : List String :=
 #guard honoured ["f.c", "-g", "-gcolumn-info", "-gno-column-info"] && honoured ["f.c", "-g", "-gz", "-gz=none"]
 #guard (refusal ["f.c", "-g", "-gno-column-info", "-gcolumn-info"]).isSome
 #guard (refusal ["f.c", "-gsplit-dwarf"]).isNone && (ok ["f.c", "-gsplit-dwarf"]).isNone
--- `-fdebug-prefix-map=` is refused at a debug level above 0 until D1b3b
--- maps the names; at level 0 it maps nothing and is honoured.
-#guard (refusal ["f.c", "-g", "-fdebug-prefix-map=/a=/b"]).map (·.startsWith "lean-cc: '-fdebug-prefix-map=/a=/b' is not supported") == some true
+-- `-fdebug-prefix-map=` is honoured at every level (D1b3b: the compiler
+-- maps the names it writes); the unit is compiled with the maps, in
+-- command-line order, at a debug level above 0, and with none at level 0.
+#guard honoured ["f.c", "-g", "-fdebug-prefix-map=/a=/b"] && honoured ["f.c", "-g1", "-fdebug-prefix-map=/a=/b"]
 #guard honoured ["f.c", "-g0", "-fdebug-prefix-map=/a=/b"]
+#guard (cg ["f.c", "-g", "-fdebug-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d"]).map (·.debugPrefixMap) ==
+  some [("/a", "/b"), ("/c", "/d")]
+#guard (cg ["f.c", "-g0", "-fdebug-prefix-map=/a=/b"]).map (·.debugPrefixMap) == some []
+#guard (cg ["f.c", "-fdebug-prefix-map=/a=/b"]).map (·.debugPrefixMap) == some []
+-- Split at the last `=`, as GCC 11.5 splits it; `-ffile-prefix-map=`
+-- is not a debug map here (refused with C input, R3).
+#guard (cg ["f.c", "-g", "-fdebug-prefix-map=/d/e=q=/Z", "-fdebug-prefix-map==/E"]).map (·.debugPrefixMap) ==
+  some [("/d/e=q", "/Z"), ("", "/E")]
+#guard Driver.debugMapOf? "-fdebug-prefix-map=/d=/x=y" == some ("/d=/x", "y")
+#guard Driver.debugMapOf? "-fdebug-prefix-map=/d" == none
+-- Without `=`, refused at any level, as GCC refuses it.
+#guard ["-g", "-g0"].all fun g => (ok ["f.c", g, "-fdebug-prefix-map=/d"]).isNone
+#guard (ok ["f.c", "-g", "-fdebug-prefix-map=/d=/e"]).isSome
 -- The verified backend always emits CFI (asynchronous unwind tables):
 -- either kind of table, and unwinding through its frames, is honoured, and
 -- asking for none is accepted (the tables are emitted all the same).
@@ -513,10 +527,10 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 -- A dependency file the driver names as the link's output is not
 -- written there: not published for C, `/dev/null` for `.S`.
 #guard copies ["-MD", "x.c", "-o", "app.d"] == some #[]
-#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ => has a ["-MF", "/dev/null"] | _ => false) == some true
+#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ _ => has a ["-MF", "/dev/null"] | _ => false) == some true
 #guard (copies ["-MD", "x.c", "-o", "app"]).map (·.map (·.2)) == some #["app.d"]
 -- Without -MD there is no dependency option to give: none for `.S`.
-#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ => a.contains "-MF" | _ => false) == some false
+#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ _ => a.contains "-MF" | _ => false) == some false
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
@@ -548,21 +562,21 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
     | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d", "/T/1-b.d"], "all.d")]
 #guard (steps ["-MD", "a.c", "s.S", "-o", "app"]).map (·.toList.filterMap fun
     | .copy s d _ => some (s, d)
-    | .host "assemble" _ a _ => if a.contains "assembler-with-cpp" then some (a.extract (a.size - 2) a.size, "MF") else none
+    | .host "assemble" _ a _ _ => if a.contains "assembler-with-cpp" then some (a.extract (a.size - 2) a.size, "MF") else none
     | _ => none) == some [(#["-MF", "/T/dep-0.d"], "MF"), (#["/T/0-a.d", "/T/dep-0.d"], "app.d")]
 -- The assembly's private file is its last -MF (gcc takes the last), and a
 -- -MT target spelled -MF is left as it is.
 #guard (steps ["-MD", "-MF", "all.d", "-MT", "-MF", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .host "assemble" _ a _ => some ((a.extract (a.size - 2) a.size).toList, has a ["-MT", "-MF"]) | _ => none) ==
+    | .host "assemble" _ a _ _ => some ((a.extract (a.size - 2) a.size).toList, has a ["-MT", "-MF"]) | _ => none) ==
   some [(["-MF", "/T/dep-0.d"], true), (["-MF", "/T/dep-1.d"], true)]
 -- A dependency file forwarded with -Wp, or -Xpreprocessor (assembly only:
 -- refused with C) is gcc's to write, each unit's in turn: the host steps
 -- keep the forwarded words, with no -MF of the driver's after them.
 #guard (steps ["-MD", "-MF", "d.d", "-Wp,-MF,all.d", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .copy .. => some none | .host "assemble" _ a _ => some (some (a.contains "-Wp,-MF,all.d" && !a.any (·.startsWith "/T/dep")))
+    | .copy .. => some none | .host "assemble" _ a _ _ => some (some (a.contains "-Wp,-MF,all.d" && !a.any (·.startsWith "/T/dep")))
     | _ => none) == some [some true, some true]
 #guard (steps ["-MD", "-Xpreprocessor", "-MF", "-Xpreprocessor", "all.d", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .copy .. => some none | .host "assemble" _ a _ => some (some (has a ["-Xpreprocessor", "all.d"] && !a.any (·.startsWith "/T/dep")))
+    | .copy .. => some none | .host "assemble" _ a _ _ => some (some (has a ["-Xpreprocessor", "all.d"] && !a.any (·.startsWith "/T/dep")))
     | _ => none) == some [some true, some true]
 -- With -c even one assembly unit's file is published by a checked copy.
 #guard (steps ["-c", "-MD", "-MF", "a.o", "a.c", "b.S"]).map (·.toList.filterMap fun

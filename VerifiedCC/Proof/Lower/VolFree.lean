@@ -526,7 +526,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
 theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g fl).rejections.isEmpty = true ∧ (compGlobal p.composites g).rejections.isEmpty = true := by
+    (checkGlobal g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   have hused : (g.status == .declaration) = true → (defsOf fl p).refs.contains g.symbol = true := by
     intro hdecl
@@ -560,7 +560,7 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     have hgs := hcc.1.1
     rw [← Array.foldl_toList] at hgs
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.contains g.symbol
-      then (compGlobal p.composites g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf fl p).refs.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
@@ -598,7 +598,7 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
   rw [← Array.foldl_toList] at hfs
-  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites f fl).rejections)
+  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.functions f fl).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 d hd
   unfold compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
@@ -753,7 +753,7 @@ theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
     by_cases hn : b < m₀.next
     · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
       rw [hb] at hb'; cases hb'
-      exact hst.2.2.2.2.2.2
+      exact hst.2.2.2.2.2.2.1
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
 
