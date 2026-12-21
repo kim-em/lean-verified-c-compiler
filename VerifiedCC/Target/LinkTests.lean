@@ -1544,6 +1544,27 @@ theorem relro_with_other_foreign_kept :
     relroOf (linkWith [] [unitA, { libc with relro := [(0x403000, 0x404000)] }] envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- `LinkWithFacts.linkWith_nil_of_link_relro` needs a premise: a range
+of one of our units (against `hro`) over a foreign component's nonempty
+piece, with no object our unit may modify, is dropped by `link` and kept
+by `linkWith []`, and both succeed. -/
+theorem relro_transfer_needs_nonforeign_empty :
+    let cs := [{ unitA with relro := [(0x403800, 0x403c00)] }, { libcD with relro := [] }]
+    errors (link cs envRetL) = [] ∧ errors (linkWith [] cs envRetL) = [] ∧
+      relroOf (link cs envRetL) = [] ∧ relroOf (linkWith [] cs envRetL) = [(0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- `LinkWithFacts.linkWith_nil_of_link_relro` needs a premise: a foreign
+range over another foreign component's nonempty piece (against `hone`),
+with our unit's ranges empty, is dropped by `link` and kept by
+`linkWith []`, and both succeed. -/
+theorem relro_transfer_needs_one_foreign :
+    let cs := [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }]
+    errors (link cs envRetL) = [] ∧ errors (linkWith [] cs envRetL) = [] ∧
+      relroOf (link cs envRetL) = [] ∧ relroOf (linkWith [] cs envRetL) = [(0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
 /-! #### `Link.link` is its definition before this PR -/
 
 /-- `Linked.relroKept` as it was before this PR, when it computed its

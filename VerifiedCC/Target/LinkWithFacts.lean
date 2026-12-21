@@ -21,14 +21,20 @@ nothing here is trusted.
   successful `link`, on inputs with no common-form definition, whose
   foreign components keep each name they define and label more than once
   (`DupLabelsKept`, implied by at most one label of each name per
-  foreign component, `dupLabelsKept_of_nodup`), with no RELRO range in a
-  nonforeign component and at most one foreign component, `linkWith []`
-  succeeds with the same placed pieces (so the same addresses, layout
-  and `wfErrors`' verdict), boundary, symbols, volatile table and kept
-  RELRO ranges (`relroCandidatesWith_nil`), no common pieces, each piece
-  owned by its component, and the resolution `regular` at `link`'s
-  winner (`winner`). The whole `Linked` is not claimed equal: `linkWith`
-  also records its inputs and owners.
+  foreign component, `dupLabelsKept_of_nodup`), `linkWith []` succeeds
+  with the same placed pieces (so the same addresses, layout and
+  `wfErrors`' verdict), boundary, symbols and volatile table, no common
+  pieces, each piece owned by its component, and the resolution
+  `regular` at `link`'s winner (`winner`).
+* `linkWith_nil_of_link_relro`: the same `linkWith []` result keeps the
+  same RELRO ranges when no range meets another foreign component's
+  nonempty piece (`RelroApartFromForeign`, the one overlap on which the
+  two first filters disagree, `relroCandidatesWith_nil`); no RELRO range
+  in a nonforeign component and at most one foreign component imply it
+  (`relroApart_of_one_foreign`,
+  `linkWith_nil_of_link_relro_of_one_foreign`). Without a premise the
+  ranges differ (`LinkTests.relro_transfer_needs_nonforeign_empty`,
+  `LinkTests.relro_transfer_needs_one_foreign`).
 -/
 
 namespace VerifiedCC.Target.LinkWithFacts
@@ -721,34 +727,58 @@ theorem index_eq_of_filter_length {α : Type} {P : α → Bool} : ∀ {l : List 
           omega
         exact congrArg (· + 1) (index_eq_of_filter_length hl' (by simpa using ha) (by simpa using hb) hPa hPb)
 
-/-- **The RELRO candidates agree** when no common piece is placed, every
-nonforeign component has no RELRO range and at most one component is
-foreign: a range is the foreign component's, every other component is
-nonforeign, so `linkWith`'s "other nonforeign component" test is
-`link`'s "other component" one. -/
-theorem relroCandidatesWith_nil (hro : ∀ c ∈ cs, c.foreign = false → c.relro = [])
-    (hone : (cs.filter (·.foreign)).length ≤ 1) :
+/-- The RELRO premise of the `linkWith []` transfer: no nonempty range of
+a component meets a nonempty piece of another foreign component. That is
+the one overlap on which `link`'s first RELRO filter
+(`Linked.relroCandidates`, any other component's piece drops a range)
+and `linkWith []`'s (`Linked.relroCandidatesWith`, only another
+nonforeign component's piece does, and there are no common pieces)
+disagree. -/
+abbrev RelroApartFromForeign (cs : List Component) : Prop :=
+  ∀ (i j : Nat) (c c' : Component), i ≠ j → cs[i]? = some c → cs[j]? = some c' → c'.foreign = true →
+    ∀ r ∈ c.relro, r.1 < r.2 → ∀ p ∈ c'.pieces, ¬ (p.base < p.hi ∧ r.1 < p.hi ∧ p.base < r.2)
+
+/-- **The RELRO candidates agree** when no common piece is placed and no
+range meets another foreign component's piece (`RelroApartFromForeign`):
+for every other component the two "meets another component's piece"
+tests agree. -/
+theorem relroCandidatesWith_nil (hdis : RelroApartFromForeign cs) :
     Linked.relroCandidatesWith cs [] = Linked.relroCandidates cs := by
   unfold Linked.relroCandidatesWith Linked.relroCandidates
   apply flatMap_congr'
   rintro ⟨c, i⟩ hx
   have hci : cs[i]? = some c := List.mem_zipIdx_iff_getElem?.mp hx
-  cases hf : c.foreign
-  · simp only [hro c (List.mem_of_getElem? hci) hf, List.filter_nil]
-  · apply List.filter_congr
-    rintro ⟨lo, hi⟩ _
-    simp only [List.any_nil, Bool.not_false, Bool.and_true]
-    congr 2
+  apply List.filter_congr
+  rintro ⟨lo, hi⟩ hr
+  simp only [List.any_nil, Bool.not_false, Bool.and_true]
+  by_cases hlt : lo < hi
+  · congr 2
     apply any_congr'
     rintro ⟨c', j⟩ hy
     have hcj : cs[j]? = some c' := List.mem_zipIdx_iff_getElem?.mp hy
     by_cases hj : j = i
     · subst hj; simp
-    · have hf' : c'.foreign = false := by
-        cases hc' : c'.foreign
-        · rfl
-        · exact absurd (index_eq_of_filter_length hone hcj hci hc' hf) hj
-      simp [hf']
+    · cases hf' : c'.foreign
+      · simp
+      · have hno : (c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi) = false := by
+          rw [List.any_eq_false]
+          intro p hp hp'
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hp'
+          exact hdis i j c c' (Ne.symm hj) hci hcj hf' (lo, hi) hr hlt p hp ⟨hp'.1.1, hp'.1.2, hp'.2⟩
+        simp [hno]
+  · simp [hlt]
+
+/-- No RELRO range in a nonforeign component and at most one foreign
+component give `RelroApartFromForeign`: a range is the foreign
+component's, and every other component is nonforeign. -/
+theorem relroApart_of_one_foreign (hro : ∀ c ∈ cs, c.foreign = false → c.relro = [])
+    (hone : (cs.filter (·.foreign)).length ≤ 1) : RelroApartFromForeign cs := by
+  intro i j c c' hij hci hcj hf' r hr
+  have hf : c.foreign = true := by
+    cases hc : c.foreign
+    · rw [hro c (List.mem_of_getElem? hci) hc] at hr; cases hr
+    · rfl
+  exact absurd (index_eq_of_filter_length hone hci hcj hf hf') hij
 
 theorem relroKept_congr {L L' : Linked} (hp : L.pieces = L'.pieces) (rs : List (Nat × Nat))
     (cs : List Component) : Linked.relroKept rs cs L = Linked.relroKept rs cs L' := by
@@ -767,17 +797,14 @@ addresses, the layout and `wfErrors`' verdict), each with its component
 profile and the environment's return label; there are no common pieces
 or tails; and each defined name resolves `regular` to the winning row,
 whose component and definition are `link`'s winner's, and a name no
-input defines has no resolution. When moreover every nonforeign
-component has no RELRO range and at most one component is foreign, the
-kept RELRO ranges (`Linked.relro`) are equal too
-(`relroCandidatesWith_nil`). -/
+input defines has no resolution. The kept RELRO ranges are equal under
+a further premise (`linkWith_nil_of_link_relro`). -/
 theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     (h : link cs envRet prof = .ok L) (hreg : AllRegular cs)
-    (hlab : DupLabelsKept cs) (hro : ∀ c ∈ cs, c.foreign = false → c.relro = [])
-    (hone : (cs.filter (·.foreign)).length ≤ 1) :
+    (hlab : DupLabelsKept cs) :
     ∃ L', linkWith [] cs envRet prof = .ok L' ∧
       L'.pieces = L.pieces ∧ L'.externs = L.externs ∧ L'.exported = L.exported ∧
-      L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.relro = L.relro ∧ L'.profile = L.profile ∧ L'.envRet = L.envRet ∧
+      L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.profile = L.profile ∧ L'.envRet = L.envRet ∧
       L'.wfErrors = L.wfErrors ∧ L'.addr = L.addr ∧
       L'.commonPieces = [] ∧ L'.commonTails = [] ∧ L'.inputs = linkInputs cs ∧
       L'.owners.length = L'.pieces.length ∧
@@ -946,11 +973,7 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
     · rw [roObjErrsL_congr hpieces]; exact hroE
   have hok : linkWith [] cs envRet prof = .ok (linkWithL [] cs envRet prof) := by
     rw [linkWith_eq, badCommons_nil hreg, hErrs]; rfl
-  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, ?_, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
-  · show Linked.relroKept (Linked.relroCandidatesWith cs (cpsW [] cs)) cs (linkWithL0 [] cs envRet prof) =
-      Linked.relroKept (Linked.relroCandidates cs) cs (linkL0P cs envRet prof)
-    have hcps : cpsW [] cs = [] := by unfold cpsW; rw [hallocs]; rfl
-    rw [hcps, relroCandidatesWith_nil hro hone, relroKept_congr hpieces]
+  refine ⟨_, hok, hpieces, hext, hexp, hsym, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, ?_⟩
   · show (if prof == .lib then freshLabel (linkWithL0 [] cs envRet prof).exe.program else envRet) =
       (if prof == .lib then freshLabel (linkL0P cs envRet prof).exe.program else envRet)
     rw [exe_congr hpieces]
@@ -978,6 +1001,39 @@ theorem linkWith_nil_of_link {envRet : Label} {prof : Profile} {L : Linked}
       exact (hR n).2
     · show (winningRow (linkInputs cs) n).map (·.2) = _
       rw [← (hR n).1, Option.map_map]; rfl
+
+/-- **The `linkWith []` transfer keeps the RELRO ranges** when no range
+meets another foreign component's piece (`RelroApartFromForeign`), at
+the witness of `linkWith_nil_of_link` (`linkWith` is a function). Not
+without a premise: `LinkTests.relro_transfer_needs_nonforeign_empty`
+and `LinkTests.relro_transfer_needs_one_foreign`. -/
+theorem linkWith_nil_of_link_relro {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) (hreg : AllRegular cs) (hlab : DupLabelsKept cs)
+    (hdis : RelroApartFromForeign cs) :
+    ∃ L', linkWith [] cs envRet prof = .ok L' ∧ L'.relro = L.relro := by
+  obtain ⟨L', hok, hp, -, -, -, -, -, -, -, -, hcp, -⟩ := linkWith_nil_of_link h hreg hlab
+  refine ⟨L', hok, ?_⟩
+  have hL' := (linkWith_ok hok).2.2
+  subst hL'
+  rw [link_eqP] at h
+  split at h
+  case isFalse => cases h
+  have hL := (Except.ok.inj h).symm
+  subst hL
+  have hcps : cpsW [] cs = [] := hcp
+  show Linked.relroKept (Linked.relroCandidatesWith cs (cpsW [] cs)) cs (linkWithL0 [] cs envRet prof) =
+    Linked.relroKept (Linked.relroCandidates cs) cs (linkL0P cs envRet prof)
+  rw [hcps, relroCandidatesWith_nil hdis]
+  exact relroKept_congr hp _ _
+
+/-- `linkWith_nil_of_link_relro` when no nonforeign component has a RELRO
+range and at most one component is foreign (`relroApart_of_one_foreign`),
+the image checker's inputs. -/
+theorem linkWith_nil_of_link_relro_of_one_foreign {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) (hreg : AllRegular cs) (hlab : DupLabelsKept cs)
+    (hro : ∀ c ∈ cs, c.foreign = false → c.relro = []) (hone : (cs.filter (·.foreign)).length ≤ 1) :
+    ∃ L', linkWith [] cs envRet prof = .ok L' ∧ L'.relro = L.relro :=
+  linkWith_nil_of_link_relro h hreg hlab (relroApart_of_one_foreign hro hone)
 
 end Transfer
 
