@@ -5878,8 +5878,10 @@ operand or the intake to refuse it (lean-c-frontend
   keep these formations refused until #1061 lands.
 
   Conversely, where the block does have the element's bytes, the
-  semantics judges the element only by the block checks, as for any
-  other bytes of the block (docs/design/SUBOBJECT-PTR.md section 2.2).
+  semantics takes the element's bounds from the block, as for any
+  other bytes of the block (docs/design/SUBOBJECT-PTR.md section 2.2);
+  the access's other premises (alignment, qualifiers, liveness) still
+  apply.
   <a id="c17-1037-1"></a>*More defined than C17 (6.7.2.1p18): forbids*
   treating as unreachable an access to the hypothetical element's bytes
   that the block has, or the formation of a pointer one past that
