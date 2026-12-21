@@ -6289,8 +6289,8 @@ withdrawn.
 
 The rules mutated here are `C.CallStep.external` and
 `C.CallStep.externalMem`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
-`C.Step.extRetNoreturnUB` and `C.SigCovered`; see their definitions. The
-eight mutations below are not
+`C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
+`C.SigCovered`; see their definitions. The ten mutations below are not
 yet run (the weekly hosted run takes them); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` rejects.
 
@@ -6332,6 +6332,8 @@ with the same named targets:
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
+| `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
+| `q5-respok-ofabiret` | C/Step | EnvRespOK: a return admitted only as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_respOK` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

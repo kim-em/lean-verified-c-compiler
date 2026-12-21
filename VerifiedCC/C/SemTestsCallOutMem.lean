@@ -18,12 +18,16 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 
 * **Such a call is covered** (`sig_outbound_mem`), and only out, on
   x86-64, for a result over 16 bytes (`not_sig_inbound_mem`,
-  `not_sig_outbound_16`, `not_sig_outbound_aarch64`).
+  `not_sig_outbound_16`, `not_sig_outbound_aarch64`), with a prototype
+  and scalar parameters (`not_sig_outbound_mem_knr`,
+  `not_sig_outbound_mem_aggParam`).
 * **Such a call is always the memory path** (`call_out_mem`): never
   `CallStep.external`.
 * **The response is INTEGER bits** (`retShape_mem`, `not_retShape_agg`).
 * **The result is read from the temporary, which is freed**
   (`extRetVal_reads`, `extRetVal_frees`).
+* **A well-formed memory return is no environment violation, and
+  `EnvRespOK` admits it** (`mem_ret_no_violation`, `mem_ret_respOK`).
 * **The resumed activation has no temporary** (`extRet_outDest`), so a
   second call out from it with a result in registers starts from none
   and reads its result as before (`second_call_out_none`,
@@ -66,6 +70,10 @@ theorem not_sig_inbound_mem : SigCovered .inbound Target.x86_64_linux comps #[] 
 theorem not_sig_outbound_16 :
     SigCovered .outbound Target.x86_64_linux comps #[] (.mk pTy [] false true) = false := by decide
 theorem not_sig_outbound_aarch64 : SigCovered .outbound Target.aarch64_linux comps #[] sTy = false := by decide
+theorem not_sig_outbound_mem_knr :
+    SigCovered .outbound Target.x86_64_linux comps #[] (.mk tTy [] false false) = false := by decide
+theorem not_sig_outbound_mem_aggParam :
+    SigCovered .outbound Target.x86_64_linux comps #[] (.mk tTy [tTy] false true) = false := by decide
 
 /-! ### The call -/
 
@@ -136,6 +144,23 @@ theorem extRetVal_needs_temp {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val
   case isFalse hc => exact absurd rfl hc
   rintro ⟨-, _, _, _, _, _, _, _, _, hp, -⟩
   cases hp
+
+/-- **A well-formed memory return is no violation of the environment's**:
+INTEGER 64 bits, the temporary live, the contract allowing it. -/
+theorem mem_ret_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (hbr : ¬ RetBreach log mT) :
+    ¬ EnvViolation LS EnvSpec.any log [.pending "g" [] [] tTy e c k aT] mT (.extRet (some (.mk 64 4096)) []) := by
+  rintro ⟨-, hb | ⟨m₁, hops, hn | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩ | hbr'⟩⟩
+  · cases hb
+  · cases hops; exact hn _ _ _ _ _ _ _ _ _ rfl
+  · cases hops; exact hc trivial
+  · cases hops; cases heq; exact hno ⟨_, _, extRetVal_reads⟩
+  · cases hops; exact hbr hbr'
+
+/-- **And it is a response `EnvRespOK` admits** (the fallback when the
+operations fail at placement), read in the memory before them. -/
+theorem mem_ret_respOK (e : RExpr) (c : ExprCont) (k : Cont) :
+    EnvRespOK LS [.pending "g" [] [] tTy e c k aT] mT (.extRet (some (.mk 64 4096)) []) :=
+  ⟨retShape_mem "g" [] e c k [] 4096, _, _, _, _, _, _, _, _, _, rfl, _, _, extRetVal_reads⟩
 
 /-! ### The resumed activation -/
 

@@ -22885,6 +22885,18 @@ MUTATIONS += [
          hunks=[("    (RetCovered T es r || (d == .outbound && retInMem T cs r.ty)) && p &&",
                  "    RetCovered T es r && p &&")],
          test=(C_TESTS_CALLOUT, "sig_outbound_mem")),
+    dict(id="q5-envviol-ofabiret",
+         what="EnvViolation: a return is checked as OfAbiRet reads it, so a well-formed memory return is the environment's violation",
+         file=C_STEP,
+         hunks=[("          ¬ ∃ m₂ v, ExtRetVal L m₁ a rt r m₂ v) ∨",
+                 "          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v) ∨")],
+         test=(C_TESTS_CALLOUT, "mem_ret_no_violation")),
+    dict(id="q5-respok-ofabiret",
+         what="EnvRespOK: a return is admitted only as OfAbiRet reads it, so a well-formed memory return is not",
+         file=C_STEP,
+         hunks=[("      ∃ m₂ v, ExtRetVal L m a rt r m₂ v\n",
+                 "      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v\n")],
+         test=(C_TESTS_CALLOUT, "mem_ret_respOK")),
 ]
 
 
