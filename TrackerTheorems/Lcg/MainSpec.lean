@@ -39,7 +39,7 @@ def MainSpec (L : Linked) (E : EnvSpec) (u bp bc br bn : Nat) : Prop :=
     ∀ (log₀ : List Event) (m₀ : Mem), MemOK m₀ → ExtInv L E u pcFty m₀ → PBlocks u bp bc m₀ →
       RandBlock u br m₀ → NextCell bn m₀ 1 →
       (∀ p, WritesPre output p → P (log₀ ++ p)) →
-      (∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → MemOK (m.freeAll k.scopes) →
+      (∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → a.resDest = none → MemOK (m.freeAll k.scopes) →
         Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k a [] m, log₀ ++ evs)) →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀)

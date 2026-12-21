@@ -267,7 +267,7 @@ theorem main_spec : MainSpecOK := by
   -- `return 0;`
   obtain ⟨blkS', hbS', haS', -⟩ := hi₈.sblk
   obtain ⟨blkI', hbI', haI', -⟩ := hi₈.iblk
-  have hfin := hk _ _ (.seq [.ret (some (cI 0 l[72]!))] (.endBlock [b, b + 1] (.endBlock [] .stop))) (mA u b) hw rfl
+  have hfin := hk _ _ (.seq [.ret (some (cI 0 l[72]!))] (.endBlock [b, b + 1] (.endBlock [] .stop))) (mA u b) hw rfl rfl
     (by simpa [Cont.scopes] using hi₈.ok.freeAll_two hbS' haS' hbI' haI' (by bomega))
   simp only [List.append_assoc] at hPe hfin ⊢
   exact reach_of_rule (fun h => exec_nullSeq (exec_ret rfl h)) hPe hfin
