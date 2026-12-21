@@ -4987,15 +4987,17 @@ pair C17 defines, by this argument:
    access.** A write, other than at the root, through a union member or
    a dereference (`Expr.mayOverlap`: `FullFacts.riskyWrite`) in the same
    full expression as an access admitted only by `memberPun`
-   (`FullFacts.pun2`, a one-byte access) is refused, `slice.pun-unseq`
+   (`FullFacts.pun2`: a byte, or an aggregate such as the `struct T`
+   operand `((struct S *)&g)->t` of `((struct S *)&g)->t.c`, whose own
+   member is not checked again) is refused, `slice.pun-unseq`
    (`Slice.fullChecks`): `(*q = 1) + ((struct ne *)p)->type[0]` and
    `(*q = 1) + ((struct ne *)&g)->type[0]` with `union U { int i; struct
    ne s; } g`, `q` designating `g.i` (tests/intake/reject/pun-unseq-loaded.c,
-   pun-unseq-inline.c). No member of a union is selected there, so
-   `slice.union-unseq` does not apply. The access is itself a write
-   through a dereference when it is not at the root, so it is refused
-   beside any other write of that kind, and beside a read only where the
-   other conditions already refuse it.
+   pun-unseq-inline.c, and pun-unseq-nested.c for `->t.c`). No member
+   of a union is selected there, so `slice.union-unseq` does not apply.
+   The access is itself a write through a dereference when it is not at
+   the root, so it is refused even with no other write
+   (`x = (((struct ne *)p)->type[0] = 1)`, conservatively).
 3. **The root's own store is sequenced.** The store of an assignment at
    the root of the full expression is sequenced after the value
    computations of its operands (6.5.16p3), and `Red.assign`'s check

@@ -1461,16 +1461,12 @@ def memberPun : ReprMode → QualType → Expr → Bool
   | .base, _, q => C.ptrRoot q
   | .arr, _, _ => false
 
-/-- Whether an access of type `ty` is of a one-byte chunk, the only size
-whose classification `Touch.Same` reads. -/
-def byteChunk (ty : QualType) : Bool :=
-  match C.chunkOf Target.x86_64_linux ty.ty with
-  | some c => c.size == 1
-  | none => false
-
-/-- A byte access through `q` that `slice.pun` admits only by `memberPun`. -/
+/-- An access of type `ty` through `q` that `slice.pun` admits only by
+`memberPun`: a byte, or an aggregate (a structure, union or array, which
+has no chunk), such as the `struct T` operand of `.c` in
+`((struct S *)&g)->t.c`, whose own member is not checked again. -/
 def pun2 (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
-  tcIn q && !goodPun m q && byteChunk ty && memberPun m ty q
+  tcIn q && !goodPun m q && !wideChunk ty && memberPun m ty q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -4375,7 +4371,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
-      "an expression with a byte access through a type-changing pointer conversion to a member path and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with an access of a byte or an aggregate through a type-changing pointer conversion to a member path and a write, not at its root, through a union member or a pointer: the semantics may keep the access's representation flag where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

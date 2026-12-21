@@ -343,6 +343,27 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun", "slice.pun"]
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.union-addr"]
   run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") []
+  -- A member wider than a byte through a conversion of a call's result:
+  -- no member path the semantics recognises (`C.ptrRoot`), in only
+  -- because the access is wider than a byte (`Slice.wideChunk`).
+  run_tac expectEq (rejections "struct s { int a; }; void *h(void); int f(void) { return ((struct s *)h())->a; }") []
+  -- A byte member through a conversion of a call's result: no member
+  -- path the semantics recognises, so still `slice.pun` (`Slice.goodPun`
+  -- recognises no member access).
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; void *h(void); unsigned char f(void) { return ((union u *)h())->c; }") ["slice.pun"]
+  -- An element of a member array through a converted pointer read from an
+  -- object, recognised by `C.addrPath` (`Slice.memberPun`), as expat's
+  -- `SB_BYTE_TYPE`.
+  run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; unsigned char f(void *e) { return ((struct ne *)e)->type[1]; }") []
+  -- Since #599's C2: an access admitted only by `Slice.memberPun` beside
+  -- a write, not at the root, through a pointer, is `slice.pun-unseq`:
+  -- through a pointer read from an object (`.member` of `*q`), through a
+  -- member of a structure operand (`->t.c`, `Slice.pun2` of an
+  -- aggregate), and not beside a write to a variable.
+  run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; union U { int i; struct ne s; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct ne *)p)->type[0]; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct T { unsigned char c; }; struct S { struct T t; }; union U { int i; struct S s; }; union U g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct S *)&g)->t.c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct B { int k; unsigned char c; }; union U { int i; struct B b; }; union U g; void *p = &g; int *q = (int *)&g; int f(void) { return (*q = 1) + ((struct B *)p)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct ne { int k; unsigned char type[4]; }; void *p; int x; int f(void) { return (x = 1) + ((struct ne *)p)->type[0]; }") []
   -- In since #599's C2 (`Slice.memberPun`, `C.ptrRoot`: a pointer read from an object).
   run_tac expectEq (rejections "struct s { char a; }; char f(void *v) { return ((struct s *)v)->a; }") []
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
