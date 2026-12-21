@@ -80,6 +80,8 @@ def table : List (Name × Class) := [
   (``Step.retIndetUB, neither),  -- a value that is not passable
   (``Step.retOutUB, reveal),
   (``Step.retOutShareUB, reveal),
+  (``Step.retOutMemShareUB, reveal),
+  (``Step.retOutMemMissingShareUB, reveal),
   (``Step.callInUB, alloc),
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
@@ -179,7 +181,8 @@ def pending : List (Name × Class × Nat) :=
     (``Step.callInUB, .alloc, 444), (``Step.exprUB, .reveal, 444), (``Step.exprUBSome, .reveal, 444),
     (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
-    (``Step.retOutUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
+    (``Step.retOutUB, .reveal, 444), (``Step.retOutMemShareUB, .reveal, 444),
+    (``Step.retOutMemMissingShareUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
     (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
     (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
     (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]
@@ -200,7 +203,8 @@ def excluded : List Name := [
   ``Step.vlaExitS, ``Step.vmDeclS, ``Step.vmStaticS, ``Step.alloca, ``Step.exprStep, ``Step.trap, ``Step.vol,
   ``Step.atomic, ``Step.atomicVol, ``Step.discardV, ``Step.discardL, ``Step.iteV, ``Step.whileV, ``Step.doV,
   ``Step.forV, ``Step.forStepV, ``Step.switchV, ``Step.switchSkip, ``Step.retV, ``Step.initV, ``Step.initVol,
-  ``Step.initAggV, ``Step.retInternal, ``Step.retOut, ``Step.extRet, ``Step.callIn, ``Step.callInVol,
+  ``Step.initAggV, ``Step.retInternal, ``Step.retOut, ``Step.retOutMem, ``Step.retOutMemMissing,
+  ``Step.retOutMemGone, ``Step.extRet, ``Step.callIn, ``Step.callInVol,
   ``Step.exit, ``Step.abort, ``Step.envIdle, ``Step.envStep, ``Step.envBad, ``Step.stmtExprS,
   ``Step.stmtExprEnd, ``Step.stmtExprVal, ``Step.stmtExprLoc, ``Step.stmtExprVoid, ``Step.gotoInLeave,
   ``Step.gotoInS, ``Step.asmS, ``Step.asmNext, ``Step.asmEnter, ``Step.asmS0, ``Step.asmRet, ``Step.asmStep,

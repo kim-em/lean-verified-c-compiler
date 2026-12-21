@@ -265,6 +265,10 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩
     exact ⟨by simp, by simpa [Event.abiVals] using ToAbiRet.not_unread ‹_›, by simp⟩
+  case retOutMem =>
+    refine ⟨trivial, ?_⟩
+    rintro _ ⟨⟩
+    exact ⟨by simp, by simpa [Event.abiVals] using ToAbi.not_unread ‹_›, by simp⟩
   case asmEnter =>
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩

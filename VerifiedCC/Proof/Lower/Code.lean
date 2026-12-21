@@ -107,10 +107,10 @@ next fresh temporary `n'`. -/
 inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option AExpr → Nat → Prop
   | intConst {fl v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
       LowRAt X fl (.mk (.intConst v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | sizeofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.sizeofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | alignofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.alignofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | sizeofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.sizeofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | alignofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | load {fl e ty c l n code a n₁ t al cf fe} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
       LowRAt X fl (.mk (.conv .lvalue e cf fe) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])

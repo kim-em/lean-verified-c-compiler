@@ -297,7 +297,7 @@ theorem frontend_sizeof_vla_evaluates : True := by
       let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
       check (!(reprStr e).contains "ExprNode.incDec" && !(reprStr e).contains "vlaBoundExpr")
         s!"{src}: something is evaluated"
-      check (match e.node with | .sizeofType _ v' => v' == v | _ => false) s!"{src}: not the constant {v}"
+      check (match e.node with | .sizeofType _ v' _ => v' == v | _ => false) s!"{src}: not the constant {v}"
   trivial
 
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
