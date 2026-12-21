@@ -7260,7 +7260,7 @@ volatile object whatever the access designates, and a copy all of whose
 candidates are volatile refers to a volatile object, through a
 non-volatile lvalue (6.7.3p6) or against 6.5p7, so no access C17
 defines is undefined here. Where the bits do not show what the access
-designates, it is defined here, more defined than C17, in four cases:
+designates, it is defined here, more defined than C17, in six cases:
 
 * <a id="c17-1048-1"></a>**A union's overlapping members through a
   pointer.** C17 has `*(int *)&u.v` for `union { volatile int v; int i;
@@ -7312,7 +7312,28 @@ designates, it is defined here, more defined than C17, in four cases:
   is volatile and the read is defined (`envStatic_no_vol`). *More defined
   than C17 (6.7.3p6): forbids* treating such an access as unreachable.
 
-No program the intake accepts reaches the first three: each needs a
+* <a id="c17-1048-5"></a>**Bytes of a longer volatile union member
+  beyond a shorter one.** C17 has a character access through a pointer
+  to byte 4 of `u.v`, for `union { volatile long v; int i; } u`, refer
+  to `v`, a volatile object: undefined. Here `i` holds no byte there,
+  but its alternative makes byte 4 a byte of the union's representation
+  (`Leaf.unionRepr`, with the union's own qualifiers), so the byte is not
+  volatile at every leaf and the access is defined
+  (`union_longer_member_ptr_defined`; in a `volatile` such union it is
+  undefined, `union_longer_member_vol_ptr_ub`). *More defined than C17
+  (6.7.3p6): forbids* treating such an access as unreachable.
+* <a id="c17-1048-6"></a>**A flexible array member's element in the
+  structure's padding.** For `struct fv { double d; char c; volatile
+  unsigned char tail[]; }`, 16 bytes with `tail` at 9, C17 has a
+  character access through a pointer to `tail[0]` refer to a volatile
+  object: undefined (6.7.2.1p18). Here byte 9 is `tail[0]`'s
+  (`Sub.famElem`) and also padding of the structure's own layout
+  (`Leaf.pad`: no member holds it there), so it is not volatile at every
+  leaf and the access is defined (`fam_pad_ptr_defined`). *More defined
+  than C17 (6.7.3p6, 6.7.2.1p18): forbids* treating such an access as
+  unreachable.
+
+No program the intake accepts reaches any of them but the fourth: each needs a
 volatile member of a structure or union, which `Slice.memberOk` refuses
 wherever the structure or union is used (an object of it,
 `Slice.checkCompObj`; a member access, `Slice.checkMember`; pointer
@@ -12823,6 +12844,8 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Volatile accesses](#c17-1048-2) | 6.7.3p6 | treating a non-volatile access through a pointer to a volatile bit-field whose bits another member also holds as unreachable |
 | [Volatile accesses](#c17-1048-3) | 6.7.3p6, 6.5p7 | treating a structure or union copy through a pointer as unreachable when a non-volatile structure or union of its size is at its offset, or none is and an object containing it is not volatile |
 | [Volatile accesses](#c17-1048-4) | 6.7.3p6 | treating a non-volatile access to an object a unit only declares `volatile`, reached through a pointer foreign code passes, as unreachable |
+| [Volatile accesses](#c17-1048-5) | 6.7.3p6 | treating a non-volatile access through a pointer to bytes of a longer volatile union member beyond a shorter non-volatile one as unreachable |
+| [Volatile accesses](#c17-1048-6) | 6.7.3p6, 6.7.2.1p18 | treating a non-volatile access through a pointer to a volatile flexible array member's element that lies in the structure's padding as unreachable |
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
