@@ -766,7 +766,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (Q := fun e => RegsKeep s.data e scratchRegs ∧ e.df = s.data.df ∧
       e.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes ((v.truncate (kw w).bits).toInt))
-    (instr_storeA hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW
+    (instr_store hS hsafe hvs hov hA (by rw [hpA, kw_bytes]; exact hold) hW
       (fun v hv => homeAv_of_body hP hbody hin (hvs v hv))
       (opMemAv_of_read hP hbody w (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hrdo)
       (by rw [hpA, kw_bytes]; exact natAv_ord fun i hi => (hRo i hi).1) fun e h1 h2 h3 => ⟨h1, h2, h3⟩)
@@ -899,20 +899,8 @@ theorem vexec_vstore_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : N
         · split at hs <;> cases hs
 
 /-- The code of a store up to its access: the operand into `rax`, the
-address into `rcx`. -/
-theorem seq_storePre {I : Image} {F : Fault → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData}
-    {c : SCtx} {w : Bits} {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64}
-    (hS : Spans I pc (sized (c.ldOp w .rax o ++ c.addr a)))
-    (hx : OpVal c I s w o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
-    (hQ : ∀ e, RegEffect s e [.rax, .rcx, .rdx] → e.regs.get64 .rax = x → e.regs.get64 .rcx = A → Q e) :
-    SeqWp I F Q pc (sized (c.ldOp w .rax o ++ c.addr a)) s :=
-  seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS
-    (fun hS1 hk => seq_ldOp hS1 (by decide) hx hok fun d h1 h2 => hk d ⟨h1, h2⟩)
-    fun d ⟨h1, h2⟩ hS2 => seq_addr hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) fun e he heA =>
-      hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
-
-/-- `seq_storePre` with its granted accesses. -/
-theorem seq_storePreA {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop} {Q : MachineData → Prop}
+address into `rcx`, every access granted satisfying `Av`. -/
+theorem seq_storePre {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop} {Q : MachineData → Prop}
     {pc : Int64} {s : MachineData}
     {c : SCtx} {w : Bits} {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64}
     (hS : Spans I pc (sized (c.ldOp w .rax o ++ c.addr a)))
@@ -921,8 +909,8 @@ theorem seq_storePreA {I : Image} {F : Fault → Prop} {Av : DataAccess → Prop
     (hQ : ∀ e, RegEffect s e [.rax, .rcx, .rdx] → e.regs.get64 .rax = x → e.regs.get64 .rcx = A → Q e) :
     SeqWpA I F Av Q pc (sized (c.ldOp w .rax o ++ c.addr a)) s :=
   seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS
-    (fun hS1 hk => seq_ldOpA hS1 (by decide) hx hok hvo fun d h1 h2 => hk d ⟨h1, h2⟩)
-    fun d ⟨h1, h2⟩ hS2 => seq_addrA hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) (hva.keep h1 (by simp))
+    (fun hS1 hk => seq_ldOp hS1 (by decide) hx hok hvo fun d h1 h2 => hk d ⟨h1, h2⟩)
+    fun d ⟨h1, h2⟩ hS2 => seq_addr hS2 (ha.keep h1 ho) (IndexOut.mono ho.2 (by simp)) (hva.keep h1 (by simp))
       fun e he heA => hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
 
 /-- A label after straight-line code is run as nothing, with no access. -/
@@ -1028,7 +1016,7 @@ theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : Store
         c.instrAt l k (.vstore w x o) := by rw [← hcdef]; rfl
     rw [this, hcode]; simp; omega
   refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
-    (SeqWpA.snoc_label (seq_storePreA (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
+    (SeqWpA.snoc_label (seq_storePre (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rax, .rcx, .rdx] ∧
       e.regs.get64 .rax = v ∧ e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre
       hov hokO hA hao hvo hva
       fun e h1 h2 h3 => ⟨h1, h2, h3⟩)) ?_
@@ -1173,7 +1161,7 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
     rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hcdef]
     simp only [callPre, hi', List.length_append, List.length_cons, List.length_nil]; omega
   refine simAt_body_last hP hu hf rfl hb hdrop hbody.1 henv (by rw [hcdef]; exact hcode')
-    (SeqWpA.snoc_label (seq_addrA (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
+    (SeqWpA.snoc_label (seq_addr (F := fun _ => False) (Q := fun e => RegEffect s.data e [.rcx, .rdx] ∧
       e.regs.get64 .rcx = BitVec.ofNat 64 p) hSpre hA hix hva fun e h1 h2 => ⟨h1, h2⟩)) ?_
   intro t htpc hexec hnx ⟨hm, hmA⟩
   have hrA : (t.data.regs.get64 .rcx).toNat = p := by rw [hmA, hpA]

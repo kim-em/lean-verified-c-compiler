@@ -24,6 +24,11 @@ values:
 Homes are read through `HomeVal`; a home that a sequence reads after it
 has written scratch registers must not be one of them (`HomeOut`,
 `AddrOut`); a home written is described by `StoredHome`.
+
+Most of these are `SeqWpA` theorems: every access granted satisfies `Av`,
+given `HomeAv` of the homes read or written, `AddrAv` of an address's
+homes, and `NatAv` of the bytes at `[rcx]` (issue #998; the section
+"Granted accesses").
 -/
 
 set_option linter.unusedSimpArgs false
@@ -165,58 +170,6 @@ theorem eaddr_atReg0 [Kraken.Labels] [SymbolResolver] (s : MachineData) (B : Reg
     eaddr s (atReg B 0) p = s.regs.get64 B := by
   rw [eaddr_atReg]; simp
 
-/-- The base into `rcx`. -/
-theorem seq_base {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {bs : Mx.Base}
-    {b : BitVec 64}
-    (hS : Spans I pc (sized (match (generalizing := false) bs with
-      | .reg v => c.ldV .rcx v
-      | .slot sl => leaRsp .rcx (c.fr.rspOff ((c.fr.slots.lookup sl).getD 0))
-      | .sym g => [leaLabel .rcx (symLabel c.o g)])))
-    (hb : BaseVal c I s bs b) (hQ : ∀ d, RegEffect s d [.rcx] → d.regs.get64 .rcx = b → Q d) :
-    SeqWp I F Q pc (sized (match (generalizing := false) bs with
-      | .reg v => c.ldV .rcx v
-      | .slot sl => leaRsp .rcx (c.fr.rspOff ((c.fr.slots.lookup sl).getD 0))
-      | .sym g => [leaLabel .rcx (symLabel c.o g)])) s := by
-  letI := I.exe.labels; letI := I.exe.resolver
-  cases bs with
-  | reg v => exact seq_ldV' hS (by decide) hb hQ
-  | slot sl =>
-    simp only [BaseVal] at hb
-    exact seq_leaRsp hS (by decide) fun st =>
-      hQ _ (RegEffect.setRegSt (by simp)) (by rw [get64_set64_same, hb])
-  | sym g =>
-    obtain ⟨A, hA, rfl⟩ := hb
-    refine SeqWp.one (wp_lea hS.head rfl (eaddr_rip _ _ _) ⟨rfl, SeqWp.nil ?_⟩)
-    refine hQ _ (RegEffect.setReg (by simp)) ?_
-    rw [get64_set64_same, Kraken.Labels.label!_of_label? hA]
-
-/-- The scaled index onto `rcx`. -/
-theorem seq_index {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
-    {ix : Option (Mx.VReg × Mx.Scale)} {t i : BitVec 64}
-    (hS : Spans I pc (sized (match (generalizing := false) ix with
-      | some (v, sc) => c.ldV .rdx v ++
-          [i64 (.lea (r64 .rcx) { base := some (.reg .rcx), idx := some ⟨.rdx, scaleW sc⟩, disp := .int64 0 })]
-      | none => [])))
-    (ht : s.regs.get64 .rcx = t) (hi : IndexVal c s ix i)
-    (hQ : ∀ d, RegEffect s d [.rcx, .rdx] → d.regs.get64 .rcx = t + i → Q d) :
-    SeqWp I F Q pc (sized (match (generalizing := false) ix with
-      | some (v, sc) => c.ldV .rdx v ++
-          [i64 (.lea (r64 .rcx) { base := some (.reg .rcx), idx := some ⟨.rdx, scaleW sc⟩, disp := .int64 0 })]
-      | none => [])) s := by
-  letI := I.exe.labels; letI := I.exe.resolver
-  cases ix with
-  | none =>
-    simp only [IndexVal] at hi
-    exact SeqWp.nil (hQ _ RegEffect.rfl' (by rw [ht, hi]; simp))
-  | some p =>
-    obtain ⟨v, sc⟩ := p
-    obtain ⟨y, hy, rfl⟩ := hi
-    refine seq_then (P := fun d => RegEffect s d [.rdx] ∧ d.regs.get64 .rdx = y) hS
-      (fun hS1 hk => seq_ldV' hS1 (by decide) hy fun d hd hdy => hk d ⟨hd, hdy⟩) fun d ⟨hd, hdy⟩ hS2 => ?_
-    refine SeqWp.one (wp_lea hS2.head rfl (eaddr_idx _ _ _ _ _) ⟨rfl, SeqWp.nil ?_⟩)
-    refine hQ _ (RegEffect.comp hd (RegEffect.setReg (R := .rcx) (rs := [.rcx]) (by simp)) (by simp) (by simp)) ?_
-    rw [get64_set64_same, hdy, hd.regs .rcx (by simp), ht]
-
 /-- `ldImm R v` leaves `v` in `R`. -/
 theorem seq_ldImm {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {v : BitVec 64}
     (hS : Spans I pc (sized (ldImm R v)))
@@ -265,32 +218,6 @@ theorem seq_disp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {disp
       · simp only [get64_set64_same]
         rw [hmv, hm.regs .rcx (by simp), ht]
 
-/-- `c.addr a` leaves `a`'s address in `rcx`. The index's home must not
-be `rcx` (the base is computed first). -/
-theorem seq_addr {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {a : Mx.Addr}
-    {A : BitVec 64} (hS : Spans I pc (sized (c.addr a))) (ha : AddrVal c I s a A)
-    (ho : IndexOut c a.index [.rcx])
-    (hQ : ∀ d, RegEffect s d [.rcx, .rdx] → d.regs.get64 .rcx = A → Q d) :
-    SeqWp I F Q pc (sized (c.addr a)) s := by
-  obtain ⟨b, i, hb, hi, rfl⟩ := ha
-  have hi' : ∀ d, RegEffect s d [.rcx] → IndexVal c d a.index i := by
-    intro d hd
-    cases hidx : a.index with
-    | none => rw [hidx] at hi; exact hi
-    | some p =>
-      obtain ⟨v, sc⟩ := p
-      rw [hidx] at hi ho
-      obtain ⟨y, hy, rfl⟩ := hi
-      exact ⟨y, hy.keep hd ho, rfl⟩
-  unfold SCtx.addr at hS ⊢
-  refine seq_then (P := fun e => RegEffect s e [.rcx, .rdx] ∧ e.regs.get64 .rcx = b + i) hS
-    (fun hS1 hk => seq_then (P := fun d => RegEffect s d [.rcx] ∧ d.regs.get64 .rcx = b) hS1
-      (fun hS11 hk' => seq_base hS11 hb fun d hd hdb => hk' d ⟨hd, hdb⟩)
-      (fun d ⟨hd, hdb⟩ hS12 => seq_index hS12 hdb (hi' d hd)
-        (fun e he hei => hk e ⟨RegEffect.comp hd he (by simp) (by simp), hei⟩)))
-    (fun e ⟨he, hei⟩ hS2 => seq_disp hS2 hei fun f hf hfv =>
-      hQ f (RegEffect.comp he hf (by simp) (by simp)) hfv)
-
 /-! ### Accesses at `[rcx]` -/
 
 /-- The `w`-bit little-endian value of `bs`, zero-extended. -/
@@ -316,20 +243,6 @@ theorem seq_loadAt {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {w 
     refine hQ _ (RegEffect.setReg (by simp)) ?_
     rw [get64_set64_same, ldVal, kw, leVal_64 bs hl]
     simp
-
-/-- `[rcx] :=` the low `w` bits of `rax`. -/
-theorem seq_storeAt {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {w : Bits}
-    {old : List (BitVec 8)} (hS : Spans I pc (sized (storeAt w)))
-    (hr : readBytes (byte s.dmem) (s.regs.get64 .rcx).toNat (kw w).bytes = some old)
-    (hW : ∀ x, (s.regs.get64 .rcx).toNat ≤ x → x < (s.regs.get64 .rcx).toNat + (kw w).bytes → ¬ I.ReadOnlyAt x)
-    (hQ : Q { s with dmem := Mem.storeInt s.dmem (s.regs.get64 .rcx) (kw w).bytes ((s.regs.get64 .rax).truncate (kw w).bits).toInt }) :
-    SeqWp I F Q pc (sized (storeAt w)) s := by
-  letI := I.exe.labels; letI := I.exe.resolver
-  cases w with
-  | b8 => exact SeqWp.one (wp_st (w := .W8) hS.head (eaddr_atReg0 _ _ _) hr hW ⟨rfl, hQ⟩)
-  | b16 => exact SeqWp.one (wp_st (w := .W16) hS.head (eaddr_atReg0 _ _ _) hr hW ⟨rfl, hQ⟩)
-  | b32 => exact SeqWp.one (wp_st (w := .W32) hS.head (eaddr_atReg0 _ _ _) hr hW ⟨rfl, hQ⟩)
-  | b64 => exact SeqWp.one (wp_st (w := .W64) hS.head (eaddr_atReg0 _ _ _) hr hW ⟨rfl, hQ⟩)
 
 /-! ### Operands -/
 
@@ -360,26 +273,6 @@ theorem OpVal.keep {c : SCtx} {s d : MachineData} {w : Bits} {o : Mx.Opnd} {x : 
   | mem a =>
     obtain ⟨A, bs, hA, hr, hx⟩ := h
     exact ⟨A, bs, hA.keep he ho, he.dmem ▸ hr, hx⟩
-
-/-- `R :=` the operand (`R ≠ rsp`; uses `rcx`, `rdx` for memory). -/
-theorem seq_ldOp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits} {R : Reg64}
-    {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.ldOp w R o))) (hR : R ≠ .rsp)
-    (hx : OpVal c I s w o x) (hok : OpOK c o)
-    (hQ : ∀ d, RegEffect s d [R, .rcx, .rdx] → d.regs.get64 R = x → Q d) :
-    SeqWp I F Q pc (sized (c.ldOp w R o)) s := by
-  letI := I.exe.labels; letI := I.exe.resolver
-  cases o with
-  | reg v => exact seq_ldV' hS hR hx fun d hd => hQ d (hd.widen (by simp))
-  | imm v =>
-    simp only [OpVal] at hx; subst hx
-    exact seq_ldImm hS fun d hd hdv => hQ d (hd.widen (by simp)) hdv
-  | mem a =>
-    obtain ⟨A, bs, hA, hr, rfl⟩ := hx
-    simp only [SCtx.ldOp] at hS ⊢
-    refine seq_then (P := fun d => RegEffect s d [.rcx, .rdx] ∧ d.regs.get64 .rcx = A) hS
-      (fun hS1 hk => seq_addr hS1 hA hok fun d hd hdA => hk d ⟨hd, hdA⟩) fun d ⟨hd, hdA⟩ hS2 => ?_
-    refine seq_loadAt hS2 (by rw [hdA, hd.dmem]; exact hr) fun e he hev =>
-      hQ e (RegEffect.comp hd he (by simp) (by simp)) hev
 
 /-! ### Extensions -/
 
@@ -427,93 +320,17 @@ theorem HomeWritable.keep {c : FCtx} {s d : MachineData} {v : Mx.VReg} {rs : Lis
   intro k hk
   rw [he.regs .rsp hr, he.dmem]; exact h k hk
 
-/-- `mov w d o`: `d`'s home gets `Val.zext w` of the operand; on the way
-`rax`, `rcx`, `rdx` change (and `r11` for a large spill offset). -/
-theorem seq_mov {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
-    {dst : Mx.VReg} {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.instr (.mov w dst o))))
-    (hx : OpVal c I s w o x) (hok : OpOK c o) (hd : HomeWritable c.toFCtx I s dst)
-    (hQ : ∀ e, (∃ m, RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = Val.zext w x ∧
-      StoredHome c.toFCtx m e dst (Val.zext w x)) → Q e) :
-    SeqWp I F Q pc (sized (c.instr (.mov w dst o))) s := by
-  simp only [SCtx.instr] at hS ⊢
-  refine seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = Val.zext w x) hS
-    (fun hS1 hk => seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok fun d h1 h2 => hk' d ⟨h1, h2⟩)
-      fun d ⟨h1, h2⟩ hS12 => seq_zext hS12 fun e he hev =>
-        hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [hev, h2]⟩)
-    fun m ⟨hm, hmv⟩ hS2 => seq_stV hS2 (by decide) (hd.keep hm (by simp)) fun e he =>
-      hQ e ⟨m, hm, hmv, hmv ▸ he⟩
-
 /-- The low `w` bits of `x`, extended as `e` says. -/
 def extVal : Mx.Ext → Bits → BitVec 64 → BitVec 64
   | .zero, w, x => Val.zext w x
   | .sign, w, x => Val.sext w x
 
-/-- `movx e w d o`: `d`'s home gets the operand extended from `w` bits. -/
-theorem seq_movx {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {ext : Mx.Ext} {w : Bits}
-    {dst : Mx.VReg} {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.instr (.movx ext w dst o))))
-    (hx : OpVal c I s w o x) (hok : OpOK c o) (hd : HomeWritable c.toFCtx I s dst)
-    (hQ : ∀ e, (∃ m, RegEffect s m [.rax, .rcx, .rdx] ∧
-      m.regs.get64 .rax = extVal ext w x ∧
-      StoredHome c.toFCtx m e dst (extVal ext w x)) → Q e) :
-    SeqWp I F Q pc (sized (c.instr (.movx ext w dst o))) s := by
-  simp only [SCtx.instr] at hS ⊢
-  refine seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧
-      m.regs.get64 .rax = extVal ext w x) hS
-    (fun hS1 hk => seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok fun d h1 h2 => hk' d ⟨h1, h2⟩)
-      fun d ⟨h1, h2⟩ hS12 => ?_)
-    fun m ⟨hm, hmv⟩ hS2 => seq_stV hS2 (by decide) (hd.keep hm (by simp)) fun e he =>
-      hQ e ⟨m, hm, hmv, hmv ▸ he⟩
-  cases ext with
-  | zero =>
-    exact seq_zext hS12 fun e he hev =>
-      hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [hev, h2]; rfl⟩
-  | sign =>
-    exact seq_sextRax hS12 fun e he hev =>
-      hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [hev, h2]; rfl⟩
-
-/-- `lea d a`: `d`'s home gets the address. -/
-theorem seq_lea {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
-    {dst : Mx.VReg} {a : Mx.Addr} {A : BitVec 64} (hS : Spans I pc (sized (c.instr (.lea dst a))))
-    (ha : AddrVal c I s a A) (ho : IndexOut c a.index [.rcx]) (hd : HomeWritable c.toFCtx I s dst)
-    (hQ : ∀ e, (∃ m, RegEffect s m [.rcx, .rdx] ∧ m.regs.get64 .rcx = A ∧
-      StoredHome c.toFCtx m e dst A) → Q e) :
-    SeqWp I F Q pc (sized (c.instr (.lea dst a))) s := by
-  simp only [SCtx.instr] at hS ⊢
-  refine seq_then (P := fun m => RegEffect s m [.rcx, .rdx] ∧ m.regs.get64 .rcx = A) hS
-    (fun hS1 hk => seq_addr hS1 ha ho fun d h1 h2 => hk d ⟨h1, h2⟩)
-    fun m ⟨hm, hmv⟩ hS2 => seq_stV hS2 (by decide) (hd.keep hm (by simp)) fun e he =>
-      hQ e ⟨m, hm, hmv, hmv ▸ he⟩
-
-/-- `store w a o`: the low `w` bits of the operand (read at width `w`) to
-`a`'s address. The homes `a` reads must survive loading the operand
-(`AddrOut c a [rax, rcx, rdx]`). -/
-theorem seq_store {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
-    {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64} {old : List (BitVec 8)}
-    (hS : Spans I pc (sized (c.instr (.store w a o))))
-    (hx : OpVal c I s w o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
-    (hr : readBytes (byte s.dmem) A.toNat (kw w).bytes = some old)
-    (hW : ∀ y, A.toNat ≤ y → y < A.toNat + (kw w).bytes → ¬ I.ReadOnlyAt y)
-    (hQ : ∀ e, (∃ m, RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x ∧ m.regs.get64 .rcx = A ∧
-      e = { m with dmem := Mem.storeInt s.dmem A (kw w).bytes (x.truncate (kw w).bits).toInt }) → Q e) :
-    SeqWp I F Q pc (sized (c.instr (.store w a o))) s := by
-  simp only [SCtx.instr] at hS ⊢
-  refine seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x ∧
-      m.regs.get64 .rcx = A) hS
-    (fun hS1 hk => seq_then (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok fun d h1 h2 => hk' d ⟨h1, h2⟩)
-      fun d ⟨h1, h2⟩ hS12 => seq_addr hS12 (ha.keep h1 ho) ?_ fun e he heA =>
-        hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [he.regs .rax (by simp), h2], heA⟩)
-    fun m ⟨hm, hmx, hmA⟩ hS2 => seq_storeAt hS2 (by rw [hmA, hm.dmem]; exact hr)
-      (by rw [hmA]; exact hW) (hQ _ ⟨m, hm, hmx, hmA, by rw [hmA, hmx, hm.dmem]⟩)
-  exact IndexOut.mono ho.2 (by simp)
-
 /-! ### Granted accesses (issue #998)
 
-The `A` forms of this file's sequences (`SeqWpA`): each home read or
-written satisfies `HomeAv`, each address's homes `AddrAv`, and each access
-at `[rcx]` `NatAv` of its bytes. -/
+This file's sequences as `SeqWpA`: each home read or written satisfies
+`HomeAv`, each address's homes `AddrAv`, and each access at `[rcx]`
+`NatAv` of its bytes. Where an `A`-suffixed form exists, the unsuffixed
+one (earlier) is the `SeqWp` form the calls' proofs use. -/
 
 section Granted
 variable {Av : DataAccess → Prop}
@@ -581,7 +398,7 @@ theorem noAcc_disp (disp : Int) : NoAccCode (if disp = 0 then []
     · noacc_code
     · exact NoAccCode.append (noAcc_ldImm _ _) (by noacc_code)
 
-theorem seq_baseA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {bs : Mx.Base}
+theorem seq_base {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {bs : Mx.Base}
     {b : BitVec 64}
     (hS : Spans I pc (sized (match (generalizing := false) bs with
       | .reg v => c.ldV .rcx v
@@ -607,7 +424,7 @@ theorem seq_baseA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
     refine hQ _ (RegEffect.setReg (by simp)) ?_
     rw [get64_set64_same, Kraken.Labels.label!_of_label? hA]
 
-theorem seq_indexA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
+theorem seq_index {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
     {ix : Option (Mx.VReg × Mx.Scale)} {t i : BitVec 64}
     (hS : Spans I pc (sized (match (generalizing := false) ix with
       | some (v, sc) => c.ldV .rdx v ++
@@ -640,7 +457,7 @@ theorem seq_ldImmA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R 
     SeqWpA I F Av Q pc (sized (ldImm R v)) s :=
   SeqWp.toA_noAcc (noAcc_ldImm R v) (seq_ldImm hS hQ)
 
-theorem seq_addrA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {a : Mx.Addr}
+theorem seq_addr {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {a : Mx.Addr}
     {A : BitVec 64} (hS : Spans I pc (sized (c.addr a))) (ha : AddrVal c I s a A)
     (ho : IndexOut c a.index [.rcx]) (hav : AddrAv c Av s a)
     (hQ : ∀ d, RegEffect s d [.rcx, .rdx] → d.regs.get64 .rcx = A → Q d) :
@@ -660,8 +477,8 @@ theorem seq_addrA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
   unfold SCtx.addr at hS ⊢
   refine seq_thenA (P := fun e => RegEffect s e [.rcx, .rdx] ∧ e.regs.get64 .rcx = b + i) hS
     (fun hS1 hk => seq_thenA (P := fun d => RegEffect s d [.rcx] ∧ d.regs.get64 .rcx = b) hS1
-      (fun hS11 hk' => seq_baseA hS11 hb hab fun d hd hdb => hk' d ⟨hd, hdb⟩)
-      (fun d ⟨hd, hdb⟩ hS12 => seq_indexA hS12 hdb (hi' d hd).1 (hi' d hd).2
+      (fun hS11 hk' => seq_base hS11 hb hab fun d hd hdb => hk' d ⟨hd, hdb⟩)
+      (fun d ⟨hd, hdb⟩ hS12 => seq_index hS12 hdb (hi' d hd).1 (hi' d hd).2
         (fun e he hei => hk e ⟨RegEffect.comp hd he (by simp) (by simp), hei⟩)))
     (fun e ⟨he, hei⟩ hS2 => SeqWp.toA_noAcc (noAcc_disp _) (seq_disp hS2 hei fun f hf hfv =>
       hQ f (RegEffect.comp he hf (by simp) (by simp)) hfv))
@@ -688,7 +505,7 @@ theorem seq_loadAtA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {w
     rw [get64_set64_same, ldVal, kw, leVal_64 bs hl]
     simp
 
-theorem seq_storeAtA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {w : Bits}
+theorem seq_storeAt {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {w : Bits}
     {old : List (BitVec 8)} (hS : Spans I pc (sized (storeAt w)))
     (hr : readBytes (byte s.dmem) (s.regs.get64 .rcx).toNat (kw w).bytes = some old)
     (hW : ∀ x, (s.regs.get64 .rcx).toNat ≤ x → x < (s.regs.get64 .rcx).toNat + (kw w).bytes → ¬ I.ReadOnlyAt x)
@@ -716,7 +533,7 @@ theorem OpAv.true (c : SCtx) (s : MachineData) (w : Bits) (o : Mx.Opnd) : OpAv c
   | imm _ => trivial
   | mem a => exact ⟨AddrAv.true _ _ _, fun _ _ => NatAv.true _ _⟩
 
-theorem seq_ldOpA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits} {R : Reg64}
+theorem seq_ldOp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits} {R : Reg64}
     {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.ldOp w R o))) (hR : R ≠ .rsp)
     (hx : OpVal c I s w o x) (hok : OpOK c o) (hav : OpAv c I Av s w o)
     (hQ : ∀ d, RegEffect s d [R, .rcx, .rdx] → d.regs.get64 R = x → Q d) :
@@ -732,7 +549,7 @@ theorem seq_ldOpA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
     obtain ⟨haa, hab⟩ := hav
     simp only [SCtx.ldOp] at hS ⊢
     refine seq_thenA (P := fun d => RegEffect s d [.rcx, .rdx] ∧ d.regs.get64 .rcx = A) hS
-      (fun hS1 hk => seq_addrA hS1 hA hok haa fun d hd hdA => hk d ⟨hd, hdA⟩) fun d ⟨hd, hdA⟩ hS2 => ?_
+      (fun hS1 hk => seq_addr hS1 hA hok haa fun d hd hdA => hk d ⟨hd, hdA⟩) fun d ⟨hd, hdA⟩ hS2 => ?_
     refine seq_loadAtA hS2 (by rw [hdA, hd.dmem]; exact hr) (by rw [hdA]; exact hab A hA) fun e he hev =>
       hQ e (RegEffect.comp hd he (by simp) (by simp)) hev
 
@@ -754,7 +571,7 @@ theorem seq_sextRaxA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {
     SeqWpA I F Av Q pc (sized (sextRax w)) s :=
   SeqWp.toA_noAcc (noAcc_sextRax w) (seq_sextRax hS hQ)
 
-theorem seq_movA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
+theorem seq_mov {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
     {dst : Mx.VReg} {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.instr (.mov w dst o))))
     (hx : OpVal c I s w o x) (hok : OpOK c o) (hd : HomeWritable c.toFCtx I s dst)
     (hav : OpAv c I Av s w o) (hdv : HomeAv c.toFCtx Av s dst)
@@ -764,13 +581,13 @@ theorem seq_movA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : 
   simp only [SCtx.instr] at hS ⊢
   refine seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = Val.zext w x) hS
     (fun hS1 hk => seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOpA hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
+      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
       fun d ⟨h1, h2⟩ hS12 => seq_zextA hS12 fun e he hev =>
         hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [hev, h2]⟩)
     fun m ⟨hm, hmv⟩ hS2 => seq_stVA hS2 (by decide) (hd.keep hm (by simp)) (hdv.keep hm (by simp)) fun e he =>
       hQ e ⟨m, hm, hmv, hmv ▸ he⟩
 
-theorem seq_movxA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {ext : Mx.Ext} {w : Bits}
+theorem seq_movx {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {ext : Mx.Ext} {w : Bits}
     {dst : Mx.VReg} {o : Mx.Opnd} {x : BitVec 64} (hS : Spans I pc (sized (c.instr (.movx ext w dst o))))
     (hx : OpVal c I s w o x) (hok : OpOK c o) (hd : HomeWritable c.toFCtx I s dst)
     (hav : OpAv c I Av s w o) (hdv : HomeAv c.toFCtx Av s dst)
@@ -782,7 +599,7 @@ theorem seq_movxA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
   refine seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧
       m.regs.get64 .rax = extVal ext w x) hS
     (fun hS1 hk => seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOpA hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
+      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
       fun d ⟨h1, h2⟩ hS12 => ?_)
     fun m ⟨hm, hmv⟩ hS2 => seq_stVA hS2 (by decide) (hd.keep hm (by simp)) (hdv.keep hm (by simp)) fun e he =>
       hQ e ⟨m, hm, hmv, hmv ▸ he⟩
@@ -794,7 +611,7 @@ theorem seq_movxA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c :
     exact seq_sextRaxA hS12 fun e he hev =>
       hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [hev, h2]; rfl⟩
 
-theorem seq_leaA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
+theorem seq_lea {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
     {dst : Mx.VReg} {a : Mx.Addr} {A : BitVec 64} (hS : Spans I pc (sized (c.instr (.lea dst a))))
     (ha : AddrVal c I s a A) (ho : IndexOut c a.index [.rcx]) (hd : HomeWritable c.toFCtx I s dst)
     (hav : AddrAv c Av s a) (hdv : HomeAv c.toFCtx Av s dst)
@@ -803,11 +620,11 @@ theorem seq_leaA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : 
     SeqWpA I F Av Q pc (sized (c.instr (.lea dst a))) s := by
   simp only [SCtx.instr] at hS ⊢
   refine seq_thenA (P := fun m => RegEffect s m [.rcx, .rdx] ∧ m.regs.get64 .rcx = A) hS
-    (fun hS1 hk => seq_addrA hS1 ha ho hav fun d h1 h2 => hk d ⟨h1, h2⟩)
+    (fun hS1 hk => seq_addr hS1 ha ho hav fun d h1 h2 => hk d ⟨h1, h2⟩)
     fun m ⟨hm, hmv⟩ hS2 => seq_stVA hS2 (by decide) (hd.keep hm (by simp)) (hdv.keep hm (by simp)) fun e he =>
       hQ e ⟨m, hm, hmv, hmv ▸ he⟩
 
-theorem seq_storeA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
+theorem seq_store {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {w : Bits}
     {a : Mx.Addr} {o : Mx.Opnd} {A x : BitVec 64} {old : List (BitVec 8)}
     (hS : Spans I pc (sized (c.instr (.store w a o))))
     (hx : OpVal c I s w o x) (hok : OpOK c o) (ha : AddrVal c I s a A) (ho : AddrOut c a [.rax, .rcx, .rdx])
@@ -821,10 +638,10 @@ theorem seq_storeA {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c 
   refine seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x ∧
       m.regs.get64 .rcx = A) hS
     (fun hS1 hk => seq_thenA (P := fun m => RegEffect s m [.rax, .rcx, .rdx] ∧ m.regs.get64 .rax = x) hS1
-      (fun hS11 hk' => seq_ldOpA hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
-      fun d ⟨h1, h2⟩ hS12 => seq_addrA hS12 (ha.keep h1 ho) ?_ (haa.keep h1 (by simp)) fun e he heA =>
+      (fun hS11 hk' => seq_ldOp hS11 (by decide) hx hok hav fun d h1 h2 => hk' d ⟨h1, h2⟩)
+      fun d ⟨h1, h2⟩ hS12 => seq_addr hS12 (ha.keep h1 ho) ?_ (haa.keep h1 (by simp)) fun e he heA =>
         hk e ⟨RegEffect.comp h1 he (by simp) (by simp), by rw [he.regs .rax (by simp), h2], heA⟩)
-    fun m ⟨hm, hmx, hmA⟩ hS2 => seq_storeAtA hS2 (by rw [hmA, hm.dmem]; exact hr)
+    fun m ⟨hm, hmx, hmA⟩ hS2 => seq_storeAt hS2 (by rw [hmA, hm.dmem]; exact hr)
       (by rw [hmA]; exact hW) (by rw [hmA]; exact hAv) (hQ _ ⟨m, hm, hmx, hmA, by rw [hmA, hmx, hm.dmem]⟩)
   exact IndexOut.mono ho.2 (by simp)
 

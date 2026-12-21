@@ -99,11 +99,12 @@ theorem Spans.tail {pc : Int64} {d : Directive} {cs : Code} (h : Spans I pc (siz
 
 /-! ### Granted accesses (issue #998)
 
-The `A` forms (`SeqWpA`) of this file's lemmas take `Av`, the condition
-on the accesses the permissions grant, and an obligation for each memory
+The `SeqWpA` forms of this file's lemmas take `Av`, the condition on the
+accesses the permissions grant, and an obligation for each memory
 access: `NatAv Av lo n`, every access of the `n` bytes from `lo` meets
-`Av` (for a home, `HomeAv`). The unsuffixed forms are the `A` forms for
-the condition every access meets. -/
+`Av` (for a home, `HomeAv`). Where an `A`-suffixed form exists, the
+unsuffixed one is it for the condition every access meets, for the
+calls' proofs, which still run `SeqWp`. -/
 
 section Granted
 variable {Av : DataAccess → Prop}
@@ -181,7 +182,7 @@ theorem SeqWp.ldImm_append {Q : MachineData → Prop} {pc : Int64} {s : MachineD
   (SeqWpA.ldImm_append (Av := fun _ => True) hS fun pc' h' => SeqWp.toA (fun _ => trivial) (h pc' h')).toSeqWp
 
 /-- `R := [rsp + n]`. -/
-theorem seq_ldRspA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64}
+theorem seq_ldRsp {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64}
     {n : Nat} {bs : List (BitVec 8)} (hS : Spans I pc (sized (ldRsp R n))) (hR : R ≠ .rsp)
     (hr : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + n) 8 = some bs)
     (hav : NatAv Av ((s.regs.get64 .rsp).toNat + n) 8)
@@ -207,13 +208,6 @@ theorem seq_ldRspA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : I
     · simp only [get64_set64_same, get64_set64_other _ (Ne.symm hR)]
       exact hav.read hA hlt
     · exact SeqWpA.nil (by simpa [set64_set64] using hQ)
-
-theorem seq_ldRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64} {n : Nat}
-    {bs : List (BitVec 8)} (hS : Spans I pc (sized (ldRsp R n))) (hR : R ≠ .rsp)
-    (hr : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + n) 8 = some bs)
-    (hQ : Q { s with regs := s.regs.set64 R (ofBytes bs) }) :
-    SeqWp I F Q pc (sized (ldRsp R n)) s :=
-  (seq_ldRspA hS hR hr (NatAv.true _ _) hQ).toSeqWp
 
 /-- `[rsp + n] := R` (`R ≠ r11`; the large form sets `r11` to `n`). -/
 theorem seq_stRspA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64}
@@ -287,7 +281,6 @@ theorem seq_leaRsp {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R 
     simp only [get64_set64_same, get64_set64_other _ (Ne.symm hR), set64_set64]
     rw [BitVec.add_comm]; exact hQ st
 
-
 /-- `seq_leaRsp`: no access. -/
 theorem seq_leaRspA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {R : Reg64}
     {n : Nat} (hS : Spans I pc (sized (leaRsp R n))) (hR : R ≠ .rsp)
@@ -336,7 +329,7 @@ theorem seq_ldVA {Av : DataAccess → Prop} {Q : MachineData → Prop} {pc : Int
       rw [hb] at hv
       have hx : ofBytes bs = x := Option.some.inj hv
       subst hx
-      exact seq_ldRspA hS hR hb (hav k hk) hQ
+      exact seq_ldRsp hS hR hb (hav k hk) hQ
 
 theorem seq_ldV {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : FCtx} {R : Reg64}
     {v : Mx.VReg} {x : BitVec 64} (hS : Spans I pc (sized (c.ldV R v))) (hR : R ≠ .rsp)
