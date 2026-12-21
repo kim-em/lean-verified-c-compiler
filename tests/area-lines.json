@@ -176,7 +176,7 @@
   ]
  },
  "scripts/codegen-baseline.sh": {
-  "digest": "0d1ef67861dadef6d1e7733be2bea192c438bb011432d9e9d4e89163bc2ab8e9",
+  "digest": "40b3de513992bdf3e78967c24ce6f76b7fd17370948f134fb2bb9ee71fd43383",
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]:",
@@ -438,7 +438,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "23c1dccc750389d0f212a7c8f3bf03a559b91d0125a0ee703ac3a040e4bf7448",
+  "digest": "ac50a2a2538cb5a17c84888148dfeea98e5b765908cd47a1ee91c4e7ba2fc914",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -1516,9 +1516,60 @@
    "elif cmp -s fs.rec fs.keep && has \"the record cannot be written: sync: Disk quota exceeded\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then",
    "elif cmp -s bs.rec bs.keep && [ -s bs.o ] && has \"it reads back otherwise\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then",
    "# no program its structural comparison refuses (tests/lean/FrozenTests.lean",
-   "# The completion trailer tests/run.sh checks (#773): each result line adds"
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "cat > fnv1a.c <<'C'",
+   "cp fnv1a.c stale.c",
+   "r = json.load(open(\"fnv1a.rec\")); c = r[\"source\"][\"canonical\"]; c2 = c[:-len(\"fnv1a.c\")] + \"fnv1z.c\""
   ],
   "target:lean-cc": [
+   "\"$cc\" \"$fl\" -S fnv1a.c -o pc$n.s >> pc$n.log 2>&1 && grep -qE '^\\.Lv[^ ]*_a:' pc$n.s &&",
+   "\"$cc\" -c fnv1a.c -o \"$o\" -fvcc-ast-record=\"$rec\" > r.log 2>&1; rc=$?",
+   "\"$cc\" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c2.log 2>&1 \\\n&& cmp -s fnv1a.o fnv1a.o.1 && cmp -s fnv1a.rec fnv1a.rec.1 \\\n&& pass \"record: a second compile writes the same object and record bytes\" \\\n|| fail \"record: not deterministic\"",
+   "XDG_CACHE_HOME=$PWD/xdg \"$cc\" -c fnv1a.c -o xh.o > r.log 2>&1",
+   "alias_refused \"the record over a file that is not a record\" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt",
+   "alias_refused \"the record over an included header\" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h",
+   "cp fnv1a.c keep.c; \"$cc\" -c keep.c -o keep.o -fvcc-ast-record=keep.rec > r.log 2>&1",
+   "expect_refused \"a file that is not a record\" \"not JSON\" --check-ast-record=fnv1a.c fnv1a.o",
+   "if ! XDG_CACHE_HOME=$PWD/xdg2/ \"$cc\" -c fnv1a.c -o xh2.o -fvcc-ast-record=\"xdg2/cfrontend/$hn/stddef.h\" > r.log 2>&1 \\\n&& [ ! -e xh2.o ] && [ ! -e xdg2 ] && has \"the frontend writes its own headers into\" < r.log; then",
+   "if ! XDG_CACHE_HOME=$PWD/xdg4/missing/.. \"$cc\" -c fnv1a.c -o x4.o -fvcc-ast-record=\"xdg4/cfrontend/$hn/stddef.h\" > r.log 2>&1 \\\n&& [ ! -e x4.o ] && [ ! -e xdg4/missing ] && cmp -s \"xdg4/cfrontend/$hn/stddef.h\" x4.keep && has \"the frontend writes its own headers into\" < r.log; then",
+   "if \"$cc\" \"$fl\" -c fnv1a.c -o lv$n.o -fvcc-ast-record=lv$n.rec > lv$n.log 2>&1 && [ -s lv$n.rec ] &&",
+   "if \"$cc\" \"$fl\" -c fnv1a.c -o pc$n.o -fvcc-ast-record=pc$n.rec > pc$n.log 2>&1 && [ -s pc$n.rec ] &&",
+   "if \"$cc\" -S fnv1a.c -o fnv1a.s > s.log 2>&1 && py '",
+   "if \"$cc\" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && env -u POSIXLY_CORRECT getfacl -cne acl/x.rec 2> /dev/null | has -E \"^user:65534:r--[[:space:]]+#effective:r\"; then",
+   "if \"$cc\" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail \"alias: the record through a symbolic link to the object's directory accepted\"",
+   "if \"$cc\" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.rec > r.log 2>&1 \\\n&& \"$cc\" --check-ast-record=actual/fresh.rec actual/fresh.o > c.log 2>&1; then",
+   "if \"$cc\" -c fnv1a.c -o both.rec -fvcc-ast-record=both.rec > r.log 2>&1; then fail \"alias: an existing record named as the object and the record accepted\"",
+   "if \"$cc\" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c1.log 2>&1 && [ -s fnv1a.o ] && [ -s fnv1a.rec ]; then",
+   "if \"$cc\" -c fnv1a.c -o fresh.o -fvcc-ast-record=/proc/self/cwd/fresh.o > r.log 2>&1; then fail \"alias: the record as /proc/self/cwd/OBJ accepted\"",
+   "if \"$cc\" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail \"alias: the record and the object at one absent path accepted\"",
+   "if \"$cc\" -c fnv1a.c -o fresh.o -fvcc-ast-record=sub/../fresh.o > r.log 2>&1; then fail \"alias: the record and the object at one absent path, spelled otherwise, accepted\"",
+   "if \"$cc\" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1 && [ \"$(ls -A gw)\" = x.rec ] \\\n&& \"$cc\" --check-ast-record=gw/x.rec gw.o > /dev/null 2>&1; then",
+   "if \"$cc\" -c fnv1a.c -o inv.o -fvcc-ast-record=/dev/null > r.log 2>&1; then fail \"invocation: the record to a device accepted\"",
+   "if \"$cc\" -c fnv1a.c -o link.o -fvcc-ast-record=lk.rec > r.log 2>&1; then fail \"alias: the object to a symbolic link accepted\"",
+   "if \"$cc\" -c fnv1a.c -o lk.o -fvcc-ast-record=link.rec > r.log 2>&1; then fail \"alias: the record to a symbolic link accepted\"",
+   "if \"$cc\" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail \"alias: the record over the object accepted\"",
+   "if \"$cc\" -c fnv1a.c -o sorted.o -fvcc-ast-record=sorted.rec > r.log 2>&1; then fail \"record: a re-serialized record replaced\"",
+   "if \"$cc\" -fvisibility=hidden -c fnv1a.c -o fnvh.o -fvcc-ast-record=fnvh.rec > ch.log 2>&1 \\\n&& py '",
+   "if (trap '' XFSZ; ulimit -f \"$lim\"; \"$cc\" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then",
+   "if PATH=$PWD/badsync:$PATH \"$cc\" -c fnv1a.c -o bs.o -fvcc-ast-record=bs.rec > r.log 2>&1; then fail \"record: a changed staged file accepted\"",
+   "if PATH=$PWD/failsync:$PATH \"$cc\" -c fnv1a.c -o fs.o -fvcc-ast-record=fs.rec > r.log 2>&1; then fail \"record: a failing synchronisation accepted\"",
+   "if [ -d \"$hd\" ] && ! XDG_CACHE_HOME=$PWD/xdg \"$cc\" -c fnv1a.c -o xh.o -fvcc-ast-record=\"$hd/x.rec\" > r.log 2>&1 \\\n&& [ ! -e \"$hd/x.rec\" ] && has \"the frontend writes its own headers into\" < r.log \\\n&& XDG_CACHE_HOME=$PWD/xdg \"$cc\" -c fnv1a.c -o xh.o -fvcc-ast-record=xdg/x.rec > /dev/null 2>&1; then",
+   "refused_inv \"-###\" \"-###\" -### -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec",
+   "refused_inv \"--time-report\" \"--time-report\" -c fnv1a.c -o inv.o --time-report=inv.d -fvcc-ast-record=inv.rec",
+   "refused_inv \"-H\" \"preprocessor output options\" -c fnv1a.c -o inv.o -H -fvcc-ast-record=inv.rec",
+   "refused_inv \"-MD\" \"dependency output\" -c fnv1a.c -o inv.o -MD -fvcc-ast-record=inv.rec",
+   "refused_inv \"-S\" \"only with -c\" -S fnv1a.c -o inv.s -fvcc-ast-record=inv.rec",
+   "refused_inv \"-fsyntax-only\" \"-fsyntax-only\" -fsyntax-only -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec",
+   "refused_inv \"-o -\" \"must be named with -o\" -c fnv1a.c -o - -fvcc-ast-record=inv.rec",
+   "refused_inv \"-save-temps\" \"-save-temps\" -c fnv1a.c -o inv.o -save-temps -fvcc-ast-record=inv.rec",
+   "refused_inv \"a link\" \"only with -c\" fnv1a.c -o inv.out -fvcc-ast-record=inv.rec",
+   "refused_inv \"a query\" \"query\" -print-search-dirs -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec",
+   "refused_inv \"an empty -o\" \"must be named with -o\" -c fnv1a.c -o '' -fvcc-ast-record=inv.rec",
+   "refused_inv \"an empty name\" \"needs a file name\" -c fnv1a.c -o inv.o -fvcc-ast-record=",
+   "refused_inv \"no -o\" \"must be named with -o\" -c fnv1a.c -fvcc-ast-record=inv.rec",
+   "refused_inv \"the name -\" \"needs a file name\" -c fnv1a.c -o inv.o -fvcc-ast-record=-",
+   "refused_inv \"the object to a device\" \"not a regular file\" -c fnv1a.c -o /dev/null -fvcc-ast-record=inv.rec",
+   "refused_inv \"two inputs\" \"exactly one input\" -c fnv1a.c other.c -fvcc-ast-record=inv.rec",
    "[ \"$(py 'import json; print(json.load(open(\"fnv1a.rec\"))[\"producer\"][\"executableSha256\"])')\" = \\\n\"$(sha256sum < \"$(command -v \"$cc\" || echo \"$cc\")\" | cut -c1-64)\" ] \\\n&& pass \"record: producer.executableSha256 is the lean-cc executable's\" \\\n|| fail \"record: executable digest\"",
    "\"$cc\" -std=c99 -c fnv1a.c -o fnv1a99.o -fvcc-ast-record=fnv1a99.rec > c99.log 2>&1 \\\n&& [ \"$(py 'import json; print(json.load(open(\"fnv1a99.rec\"))[\"config\"][\"profile\"][\"std\"])')\" = c99 ] \\\n&& \"$cc\" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has \"matches fnv1a99.o\" < k99.log \\\n&& pass \"check: a C99 unit's record names the C99 edition and matches its object\" \\\n|| fail \"check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))\"",
    "if \"$cc\" -std=c17 -DWORD_MUL=7 -c opts.c -o opts.o -fvcc-ast-record=opts.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"opts.rec\")); s = r[\"source\"]; assert s[\"std\"] == \"c17\", s; assert \"-DWORD_MUL=7\" in s[\"cppArgs\"], s' \\\n&& \"$cc\" --check-ast-record=opts.rec opts.o > k.log 2>&1 && has \"matches opts.o\" < k.log; then",
@@ -1593,7 +1644,7 @@
   ]
  },
  "tests/driver/frozen-ast.sh": {
-  "digest": "08992d721a6ca083c4c6c1ff511dab4268d8a3ec4b4144991e57e6aa0b7fd4b1",
+  "digest": "9597b6a17d96fb8531aacc35b483bbdfdacecf07a00de6bbc40d2dd203f78d51",
   "none": [
    "# lean-cc --compile-frozen (docs/DRIVER.md, *Frozen units*;",
    "# docs/LVCC-COMPILE.md, *Frozen units*; issue #242): a program elaborated",
@@ -1650,7 +1701,7 @@
   ]
  },
  "tests/driver/frozen-kernel.sh": {
-  "digest": "3b914d375dce0953714352bf75e944a5c132d11b6a54c07be427d0a7fd8268ed",
+  "digest": "0696029b21eac6ed7bcf3645fc90ae74d1d8f9133b441fb72e4f6681cf3ca723",
   "lean:tests/lean/FrozenKernelTests.lean": [
    "mod=$root/tests/lean/FrozenKernelTests.lean"
   ],
@@ -1664,7 +1715,8 @@
    "[ \"$listed_ok\" = yes ] || fail \"frozen-kernel: cannot read fixtureDigests from FrozenKernelTests.lean\"",
    "pass \"frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests\"",
    "fail \"frozen-kernel: the fixture's files differ from FrozenKernelTests.lean's fixtureDigests: $(diff <(LC_ALL=C sort \"$out/listed.txt\") \"$out/actual.txt\" | head -5 | tr '\\n' ' ')\"",
-   "# The completion trailer tests/run.sh checks (#773): the last line printed"
+   "# The completion trailer tests/run.sh checks (#773): the last line printed",
+   "# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the"
   ],
   "target:vcc-frozen-fixture": [
    "case $fx in */*) ;; *) fx=$(command -v \"$fx\") || { echo \"frozen-kernel.sh: no command $2\" >&2; exit 2; } ;; esac"
@@ -2061,7 +2113,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "d207ca2c6301fb299fd19e60eded40c1840883eb232e12e9af39f4b5ac3fc845",
+  "digest": "8eec3a14706c86f7e7817248ea74d48a4271504bca2c80e789937419e6d9594c",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2224,7 +2276,6 @@
    "#     frozen units (tests/driver/image-ast.sh, with the same tool), and the",
    "#     freshness of tests/lean/FrozenKernelTests.lean's include_c fixture",
    "#     (tests/driver/frozen-kernel.sh, with the same tool).",
-   "# Not a default target (lakefile.toml): built here once, for these tests only.",
    "fail \"tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 \"$out/driver-frozen-fixture-build.log\")\"; continue; fi",
    "#     carry (docs/DRIVER.md, *Checking separate links*): it links under",
    "gcc -c \"$fx/a.c\" -o \"$out/stage/gcc-a.o\" && gcc -c \"$fx/b.c\" -o \"$out/stage/gcc-b.o\"",
@@ -2387,15 +2438,12 @@
    "fi # lake",
    "# --gate: the merge gate's run. scripts/regate_plan.py skips an area only",
    "--gate) [ \"$gate\" = 0 ] || { echo \"run.sh: --gate given twice; $usage\" >&2; exit 2; }; gate=1; shift ;;",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py\"",
    "# fixture is PR 1b's), and float-arrays.c and float-quals.c, whose",
    "sub_harness \"tests/driver/$t.sh\" \"$t\" \"$out/driver-$t.log\" \"$trc\" \"driver-$t\"",
    "sub_harness \"tests/build-systems/$t.sh\" \"build-systems-$t\" \"$out/build-systems-$t.log\" \"$trc\" \"build-systems-$t\" notes",
    "# elaboration (Driver/Refusal.lean), for the code its `expect:` line",
    "# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is",
    "# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's",
-   "# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,",
-   "# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its",
    "sub_harness \"emit smoke (tests/emit/smoke.sh)\" \"emit smoke\" \"$out/emit-smoke.log\" \"$erc\"",
    "sub_harness \"regalloc corpus (tests/regalloc-corpus.sh)\" \"regalloc corpus\" \"$out/regalloc-corpus.log\" \"$rrc\" \"\" notes",
    "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-8\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[8] == b\"pic2\" and fs[10] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
@@ -2417,7 +2465,17 @@
    "# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and",
    "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=\"$kv\"$'\\n' ;;",
    "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do",
-   "# scripts/dep_pins.py run it): each commit and tree the original one;"
+   "# scripts/dep_pins.py run it): each commit and tree the original one;",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py\"",
+   "# (scripts/intake-lean-h.py, in the intake area, builds it too when the",
+   "# Not a default target (lakefile.toml): built here once, for these tests",
+   "# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,",
+   "# `lean` (whose installation's Lake builds the tool, with no variable",
+   "# issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what",
+   "# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which",
+   "*) fail \"intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}\" ;;",
+   "fail \"intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 \"$out/intake-lean-h.log\")\"",
+   "fail \"intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2639,6 +2697,9 @@
   ],
   "script:tests/regalloc-corpus.sh": [
    "\"$root/tests/regalloc-corpus.sh\" > \"$out/regalloc-corpus.log\" 2>&1; rrc=$?"
+  ],
+  "script:scripts/intake-lean-h.py": [
+   "python3 -I \"$root/scripts/intake-lean-h.py\" --check > \"$out/intake-lean-h.log\" 2>&1; r=$?"
   ]
  },
  "tests/visibility/run.sh": {

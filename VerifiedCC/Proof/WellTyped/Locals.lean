@@ -77,7 +77,7 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .alignofType .., _, _, _, _, _, hx | .atomicFence _, _, _, _, _, _, hx
   | .atomicSignalFence _, _, _, _, _, _, hx | .compoundLit .., _, _, _, _, _, hx
   | .stmtExpr .., _, _, _, _, _, hx => by simp [Typed.nodeLocals] at hx
-  | .conv k e _ _, _, _, _, hw, x, hx => by
+  | .conv k e _ _ _, _, _, _, hw, x, hx => by
     have ih := locals_expr hvm e
     simp only [Typed.nodeLocals] at hx
     cases k
@@ -104,12 +104,24 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw, x, hx | .ptrCompoundAssign a b _ _, _, _, _, hw, x, hx
   | .intPtrAddAssign a b _ _, _, _, _, hw, x, hx | .atomicStore a b _ _, _, _, _, hw, x, hx
   | .atomicExchange a b _ _, _, _, _, hw, x, hx | .atomicRMW _ a b _ _, _, _, _, hw, x, hx
-  | .vlaBoundExpr _ a b, _, _, _, hw, x, hx | .vmPtrIncDec _ _ a b, _, _, _, hw, x, hx => by
+  | .vmPtrIncDec _ _ a b, _, _, _, hw, x, hx => by
     have iha := locals_expr hvm a
     have ihb := locals_expr hvm b
     simp only [Typed.nodeLocals, List.mem_append] at hx
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw <;> exact hx.elim (iha (.inl ‹_›) x) (ihb (.inl ‹_›) x)
+  -- A type name's bound object is in scope (`ExprWT.vlaBoundExpr`).
+  | .vlaBoundExpr y a b, _, _, _, hw, x, hx => by
+    have iha := locals_expr hvm a
+    have ihb := locals_expr hvm b
+    simp only [Typed.nodeLocals, List.mem_cons, List.mem_append] at hx
+    replace hw : ExprWT _ _ := hw.elim id id
+    cases hw with
+    | vlaBoundExpr _ hy _ _ ha hb =>
+      rcases hx with rfl | hx | hx
+      · exact hy
+      · exact iha (.inl ha) x hx
+      · exact ihb (.inl hb) x hx
   | .cond a b d, _, _, _, hw, x, hx | .vmPtrAdd a b d _, _, _, _, hw, x, hx
   | .vmPtrDiff a b d, _, _, _, hw, x, hx | .atomicCompareExchange a b d _ _ _ _ _, _, _, _, hw, x, hx
   | .vmPtrCompoundAssign a b d _, _, _, _, hw, x, hx => by
@@ -147,7 +159,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 variably modified object: it leaves `vmLive` as it is. -/
 theorem after_slice {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt loc s true).rejections.isEmpty = true)
     (l : Live) : l.after s = l := by
-  cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne] at h
+  cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h | (rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at h; cases h)
 
 theorem exprScoped_of {Γ : Env} {inScope : List String} (hvm : NoVLA Γ) (hsc : ∀ x ∈ Γ.scope, x ∈ inScope)
     {e : Expr} (hw : ExprWT Γ e) : Typed.exprScoped inScope e = true := by
@@ -244,10 +256,9 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
   | .vlaBound .., _, _, _, _, _, _, hc | .vlaAlloc .., _, _, _, _, _, _, hc | .vlaFree _, _, _, _, _, _, _, hc
   | .vmDecl _, _, _, _, _, _, _, hc | .vmStatic .., _, _, _, _, _, _, hc
   | .asm .., _, _, _, _, _, _, hc | .pragma _, _, _, _, _, _, _, hc | .computedGoto _, _, _, _, _, _, _, hc => by
-    simp [Slice.checkStmt, reject_ne] at hc
+    simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc => by
-    simp only [Slice.checkStmt] at hc
-    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at hc
     cases hc
 
 theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
@@ -263,7 +274,7 @@ theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope 
         show (n, true) ∉ Γ.vmLive.after s
         rw [after_slice hc.1]; exact hvm.vm n, hvm.inl⟩
       exact ⟨(scoped_of s h1 hvm hsc hc.1 :), (scopedList_of ss h2 hvm' hsc hc.2 :)⟩
-    all_goals simp [Slice.checkStmt, reject_ne] at hc
+    all_goals simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne', rej_append, Slice.reject] at hc
 end
 
 end VerifiedCC.Proof.WellTyped

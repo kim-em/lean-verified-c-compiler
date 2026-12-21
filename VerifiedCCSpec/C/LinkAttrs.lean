@@ -176,19 +176,19 @@ decay of an undefined weak array is a null pointer itself (`mapNode`),
 as the array designator `*(T *)0` designates no array object
 (`Red.arrayDecay`). -/
 def nullDesig (ty : QualType) (cat : ValueCat) (loc : SrcPos) : Ast.Expr :=
-  .mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) false false)
+  .mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) false false [])
     (.mk (.pointer ty) {} none) .rvalue loc) false) ty cat loc
 
 /-- The function a callee expression names directly: `f` in `f(...)`,
 the function designator decayed to a pointer. -/
 def directCallee : Ast.Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => some f
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => some f
   | _ => none
 
 /-- The direct callee expression with the function `g` instead. -/
 def setCallee (g : String) : Ast.Expr → Ast.Expr
-  | .mk (.conv .functionDecay (.mk (.var (.global _ none)) t₁ c₁ l₁) x y) t₂ c₂ l₂ =>
-      .mk (.conv .functionDecay (.mk (.var (.global g none)) t₁ c₁ l₁) x y) t₂ c₂ l₂
+  | .mk (.conv .functionDecay (.mk (.var (.global _ none)) t₁ c₁ l₁) x y rp) t₂ c₂ l₂ =>
+      .mk (.conv .functionDecay (.mk (.var (.global g none)) t₁ c₁ l₁) x y rp) t₂ c₂ l₂
   | e => e
 
 mutual
@@ -206,8 +206,8 @@ pointer converts to a null pointer; the frontend gives a cast to the
 same pointer type as `.cast`). -/
 def nullAddr (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf e) _ _ _ => nullArr r e
-  | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullAddr r p
-  | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullAddr r p
+  | .mk (.conv .pointerToPointer p _ _ _) _ _ _ => nullAddr r p
+  | .mk (.conv .cast p _ _ _) (.mk (.pointer _) _ _) _ _ => nullAddr r p
   | _ => false
 end
 
@@ -229,12 +229,12 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .alignofType t v e => .alignofType t v e
   | .labelAddr f l => .labelAddr f l
   | .vlaSizeof t e => .vlaSizeof t (mapExpr r e)
-  | .conv .arrayDecay e a b =>
+  | .conv .arrayDecay e a b rp =>
       -- An undefined weak array decays to a null pointer (the ELF linker's
       -- value for the undefined symbol): `xs != 0` is false.
-      if nullArr r e then .conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) a b
-      else .conv .arrayDecay (mapExpr r e) a b
-  | .conv k e a b => .conv k (mapExpr r e) a b
+      if nullArr r e then .conv .nullToPointer (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue loc) a b []
+      else .conv .arrayDecay (mapExpr r e) a b rp
+  | .conv k e a b rp => .conv k (mapExpr r e) a b rp
   | .unary o k e => .unary o k (mapExpr r e)
   | .logNot e => .logNot (mapExpr r e)
   | .arith o k a b f => .arith o k (mapExpr r a) (mapExpr r b) f
@@ -431,7 +431,7 @@ def exprPacks : Ast.Expr → Bool
   | .mk n _ _ _ => nodePacks n
 
 def nodePacks : ExprNode → Bool
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprPacks e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -521,13 +521,13 @@ makes the indirection undefined), or a conversion of one of those to an
 integer (`(long)&w`, 6.3.2.3p6, zero on x86-64; `Conv.ptrToInt`). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s none)) _ _ _)) _ _ _ => r.null s
-  | .mk (.conv .functionDecay (.mk (.var (.global s none)) _ _ _) _ _) _ _ _ => r.null s
-  | .mk (.conv .arrayDecay e _ _) _ _ _ => nullArr r e
-  | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullInitOK r p
-  | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
+  | .mk (.conv .functionDecay (.mk (.var (.global s none)) _ _ _) _ _ _) _ _ _ => r.null s
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ => nullArr r e
+  | .mk (.conv .pointerToPointer p _ _ _) _ _ _ => nullInitOK r p
+  | .mk (.conv .cast p _ _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => nullInitOK r p
-  | .mk (.conv .functionDecay (.mk (.deref p _) _ _ _) _ _) _ _ _ => nullInitOK r p
-  | .mk (.conv .pointerToInt p _ _) _ _ _ => nullInitOK r p
+  | .mk (.conv .functionDecay (.mk (.deref p _) _ _ _) _ _ _) _ _ _ => nullInitOK r p
+  | .mk (.conv .pointerToInt p _ _ _) _ _ _ => nullInitOK r p
   | _ => false
 
 /-- The declaration `g` is of the function that resolution makes of the
@@ -626,9 +626,9 @@ def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
   g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
 
 /-- The symbols that the typed static initialisers of `P`'s definitions
-refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
-may also refer to a symbol whose address its value does not need, as
-`_Bool b = f;` does. -/
+refer to, which `usedSyms` also counts (#922). A typed one may refer to
+a symbol whose address its value does not need, as `_Bool b = f;`
+does. -/
 def typedRefs (P : Program) : List String :=
   -- Every object; `liveTypedRefs` is the emitted ones'.
   P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
@@ -814,8 +814,8 @@ a conversion to a pointer type may be undefined, 6.3.2.3p7
 (`(int *)(char *)1`, misaligned). -/
 def litConst : Ast.Expr → Bool
   | .mk (.intConst _) _ _ _ | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => true
-  | .mk (.conv .nullToPointer e _ _) _ _ _ => litConst e
-  | .mk (.conv _ e _ _) t _ _ => !ptrQT t && litConst e
+  | .mk (.conv .nullToPointer e _ _ _) _ _ _ => litConst e
+  | .mk (.conv _ e _ _ _) t _ _ => !ptrQT t && litConst e
   | _ => false
 
 /-- An initialiser expression with no operation that may be undefined: a
@@ -826,9 +826,9 @@ function, not converted (a pointer conversion may be undefined,
 6.3.2.3p7: `(int *)&c` for a `char c` not aligned for `int`). -/
 def litInit : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var _) _ _ _)) _ _ _ => true
-  | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
-  | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
-  | .mk (.conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _) _ _ _ => true
+  | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _ _) _ _ _ => true
+  | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _ _) _ _ _ => true
+  | .mk (.conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _ _) _ _ _ => true
   | .mk (.addrOf (.mk (.stringLit _) _ _ _)) _ _ _ => true
   | e => litConst e
 
@@ -993,7 +993,7 @@ def exprAsms : Ast.Expr → List String
   | .mk n _ _ _ => nodeAsms n
 
 def nodeAsms : ExprNode → List String
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprAsms e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -1441,11 +1441,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   which the semantics does not model. -/
   envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
   /-- A reference of a typed initialiser that resolves in the units
-  still resolves after resolution. `unitSyms` counts `usedSyms`, which
-  a typed-only reference is not in, so the symbol could lose its block
-  (its definitions dropped for the environment's, or its only other
-  reference in a dropped weak body), and the typed initialiser could
-  not be evaluated at startup. -/
+  still resolves after resolution, so that the typed initialiser can be
+  evaluated at startup. `usedSyms` counts typed initialisers'
+  references (#922), so no known link breaks this; proving it
+  redundant is a follow-up. -/
   typedKept : ∀ (u : Nat) P', (L.resolveWith LE ch).units[u]? = some P' → ∀ s ∈ typedRefs P',
     L.resolve u s ≠ none → (L.resolveWith LE ch).resolve u s ≠ none
   /-- The external declarations of a symbol of the units that is no

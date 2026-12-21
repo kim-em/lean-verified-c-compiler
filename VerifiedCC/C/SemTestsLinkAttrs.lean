@@ -59,11 +59,11 @@ reject their mutations. The frontend-parsed tests are in
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_live`, `inline_chain_dead`, `owner_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `section_puts_refused`, `compiler_call_names`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
+  `typed_dropped_resolves`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `section_puts_refused`, `compiler_call_names`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
-  `typed_kept_refused`, `typed_kept_inline_resolves`, `inline_asm_refused`,
+  `typed_kept_resolves`, `typed_kept_inline_resolves`, `inline_asm_refused`,
   `null_kind_refused`, `weak_static_refused`, `alias_string_refused`,
   `local_kept_refused`, `env_kept_refused`, `foreign_kept_refused`, `mix_links`,
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
@@ -231,7 +231,7 @@ def mainBodyOf (L : Linked) : Option Stmt :=
 
 /-- The statement is `&*(int *)0;`. -/
 def isNullAddr : Option Stmt → Bool
-  | some (.expr (.mk (.addrOf (.mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _) _)
+  | some (.expr (.mk (.addrOf (.mk (.deref (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _ _) _ _ _) _)
       _ _ _)) _ _ _)) => true
   | _ => false
 
@@ -264,9 +264,9 @@ def nullCtx : Ctx := ⟨LNull, actA⟩
 give a null pointer (`Red.conv`, `Red.deref`, `Red.addrOf`), which is
 false (C17 6.5.3.2p3, 6.3.2.3p3). -/
 theorem weak_null_addr_false (m : Mem) :
-    Red nullCtx (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+    Red nullCtx (.op (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy [.val (.int 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧
-      Red nullCtx (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) false)
+      Red nullCtx (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default) false)
         intTy [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
       Red nullCtx (.op (.addrOf (nullDesig intTy .lvalue default)) ptrTy [.loc (.addr 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧
@@ -316,7 +316,7 @@ def fnPtrTyW : QualType := .mk (.pointer fnTyW) {} none
 
 /-- `w()` for `int w(void) __attribute__((weak));` -/
 def callW : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false []) fnPtrTyW .rvalue
     default) #[] voidFty false)
 
 def wFun : FunctionDecl := { fd "w" .external .none none with type := voidFty, attrs := weakA }
@@ -325,14 +325,14 @@ def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .e
 
 /-- The callee after resolution: `*(int (*)(void))0`, decayed. -/
 def calleeNull : Ast.Expr :=
-  .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
+  .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false []) fnPtrTyW .rvalue default
 
 /-- `callW`, a synthetic node with `ExprNode.call`'s `generated` flag set
 (lean-c-frontend#228), to check that the link rewrite keeps it. The
 frontend itself would not flag a call of `w` (its `GeneratedCallOK` asks a
 libatomic helper). -/
 def callWGen : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false []) fnPtrTyW .rvalue
     default) #[] voidFty true)
 
 /-- Link resolution (`Linked.resolveWith`) rewrites the callee of a
@@ -350,9 +350,9 @@ to a null pointer (`Red.conv`, `Red.deref`, `Red.funDecay`), and the
 call with a null callee is `Step.callUB`. -/
 theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     mainBodyOf (LCallW.resolveWith (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty false))) ∧
-      Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) fnPtrTyW .rvalue
+      Red ⟨LCallW, actA⟩ (.op (.deref (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) fnPtrTyW .rvalue
         default) false) fnTyW [.val (.ptr (.addr 0)) []]) m (.loc (.addr 0) []) m ∧
-      Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW
+      Red ⟨LCallW, actA⟩ (.op (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false []) fnPtrTyW
         [.loc (.addr 0) []]) m (.val (.ptr (.addr 0)) []) m ∧
       Step (LCallW.resolveWith (undefEnv "w") noInl) E []
         (.expr (.op (.call calleeNull #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
@@ -381,47 +381,63 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
     simp [Mem.norm] at hn
   · intro k hk; simp at hk; subst hk; rfl
 
-/-- An undefined weak array `xs` (declared `int xs[]` with `weak`, and
-not defined): the decay of `xs` is a null
-pointer (not a decay of `*(int (*)[])0`, which designates no array), so
+/-- An undefined weak array `xs` (declared `int xs[4]` with `weak`, and
+not defined; the semantics has no object of incomplete array type,
+`DeclTypeOK`): the decay of `xs` is a null
+pointer (not a decay of `*(int (*)[4])0`, which designates no array), so
 `xs != 0` is false and `int *p = xs;` holds a null pointer. -/
-def arrTy : QualType := .mk (.array intTy .incomplete) {} none
+def arrTy : QualType := .mk (.array intTy (.fixed 4)) {} none
 
 def xsDecl : GlobalVar := { gv "xs" .external .declaration with type := arrTy, attrs := weakA }
 
-def decayXs : Ast.Expr := .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTy .lvalue default) false false) ptrTy
+def decayXs : Ast.Expr := .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTy .lvalue default) false false []) ptrTy
   .rvalue default
 
 def LArr : Linked := LOf [unitOf #[xsDecl] #[mainFd { mainRet0 with body := .expr decayXs }]]
 
 def isNullConst : Option Stmt → Bool
-  | some (.expr (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _) _ _ _)) => true
+  | some (.expr (.mk (.conv .nullToPointer (.mk (.intConst 0) _ _ _) _ _ _) _ _ _)) => true
   | _ => false
 
 theorem weak_array_null (m : Mem) :
     isNullConst (mainBodyOf (LArr.resolveWith (undefEnv "xs") noInl)) = true ∧
-      Red ⟨LArr, actA⟩ (.op (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy [.val (.int 0) []]) m
+      Red ⟨LArr, actA⟩ (.op (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy [.val (.int 0) []]) m
         (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
   ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
+
+/-- The same for `int xs[]` with `weak`, undefined: the decay is null
+(`nullArr` rewrites the decay whatever the bound; an unresolved weak
+symbol leaves the link, so `DeclTypeOK` never sees the declaration). -/
+def arrTyInc : QualType := .mk (.array intTy .incomplete) {} none
+
+def xsDeclInc : GlobalVar := { xsDecl with type := arrTyInc }
+
+def decayXsInc : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTyInc .lvalue default) false false []) ptrTy .rvalue default
+
+theorem weak_array_incomplete_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDeclInc] #[mainFd { mainRet0 with body := .expr decayXsInc }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
 
 /-- `*&xs` designates the same array, and decays to a null pointer too. -/
 def derefAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))
-    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
-/-- `*(volatile int (*)[])&xs`: a pointer conversion keeps the address. -/
+/-- `*(volatile int (*)[4])&xs`: a pointer conversion keeps the address. -/
 def castAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
-    false false) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy
+    false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
-/-- `*(int (*)[])&xs`, a cast to the same pointer type, which the
+/-- `*(int (*)[4])&xs`, a cast to the same pointer type, which the
 frontend gives as `.cast`. -/
 def sameCastAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .cast
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
-    false false) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy
+    false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
 theorem weak_array_same_cast_null :
@@ -433,8 +449,8 @@ theorem weak_array_same_cast_null :
 array, so its decay is not made null (the indirection of the null
 address stays, and goes wrong). -/
 def castScalarW : Ast.Expr :=
-  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer addrW false false)
-    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false) ptrTy .rvalue default
+  .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer addrW false false [])
+    (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
 theorem weak_scalar_cast_not_null :
     isNullConst (mainBodyOf ((LOf [unitOf #[wDecl] #[mainFd { mainRet0 with body := .expr castScalarW }]]).resolveWith
@@ -612,7 +628,7 @@ theorem weak_static_refused :
   exact absurd ((h.weakExt 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
 
 /-- `(int *)&w`, with the frontend's same-type `.cast`. -/
-def castAddrW : Ast.Expr := .mk (.conv .cast addrW false false) ptrTy .rvalue default
+def castAddrW : Ast.Expr := .mk (.conv .cast addrW false false []) ptrTy .rvalue default
 
 /-- `int *p = ((int *)&w) + 0;`: refused (arithmetic on the null pointer;
 only `&w`, a weak array's decay, or a pointer conversion of one of them
@@ -834,12 +850,15 @@ def aWeakDef : GlobalVar := { gv "a" .external .definition with attrs := weakA }
 def bTypedA : GlobalVar :=
   { gv "b" .external .definition with init := some { typed := .scalar (ex (.var (.global "a"))), flat := #[.int 1 1] } }
 
-/-- A weak definition that the environment overrides is referred to by
-no typed initialiser: after resolution it could be no symbol of the
-link. -/
-theorem typed_dropped_refused : ¬ ∃ ch, (LOf [unitOf #[aWeakDef, bTypedA] #[]]).ResolveOK (overEnv "a") ch := by
-  rintro ⟨ch, h⟩
-  exact absurd (h.typedKept 0 _ rfl "a" (of_decide_eq_true rfl) (by decide)) (of_decide_eq_true rfl)
+/-- A weak definition that the environment overrides, referred to only
+by a typed initialiser (`_Bool b = a;`), keeps its block after
+resolution: the typed reference is a use (`usedSyms`, #922), so `a`
+stays a symbol of the link, now the environment's, and `typedKept`
+holds of it. -/
+theorem typed_dropped_resolves :
+    (LOf [unitOf #[aWeakDef, bTypedA] #[]]).resolve 0 "a" ≠ none ∧
+      ((LOf [unitOf #[aWeakDef, bTypedA] #[]]).resolveWith (overEnv "a") noInl).resolve 0 "a" ≠ none := by
+  decide
 
 /-- `int f(void) { return a; }`, weak. -/
 def fWeakA : FunctionDecl :=
@@ -852,11 +871,12 @@ from it by a typed initialiser only, and defines `f` weakly reading
 def LTypedKept : Linked :=
   LOf [unitOf #[gv "a" .external .declaration, bTypedA] #[fWeakA], unitOf #[] #[fDef 2 false]]
 
-/-- Resolution drops the weak `f`, the only reference to `a` that
-`usedSyms` counts, leaving `b`'s typed one: refused. -/
-theorem typed_kept_refused : ¬ LTypedKept.ResolveOK LinkEnv.plain noInl := by
-  intro h
-  exact absurd (h.typedKept 0 _ rfl "a" (by decide) (by decide)) (by decide)
+/-- Resolution drops the weak `f`, leaving `b`'s typed reference to
+`a`, which `usedSyms` counts (#922): `a` keeps its block, and
+`typedKept` holds of it. -/
+theorem typed_kept_resolves :
+    LTypedKept.resolve 0 "a" ≠ none ∧ (LTypedKept.resolveWith LinkEnv.plain noInl).resolve 0 "a" ≠ none := by
+  decide
 
 /-- A foreign `main` overriding the units' weak one: the closed semantics
 has no initial state (the program's entry would be the environment's). -/
@@ -902,7 +922,7 @@ is allowed in a typed initialiser (`nullInitOK`), as `&f` is. -/
 theorem weak_fun_decay_typed_ok :
     nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
       (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
-      (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+      (.mk (.conv .functionDecay (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false [])
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
   decide
 
@@ -916,19 +936,19 @@ allowed (`nullInitOK`), as `&w` is. -/
 theorem weak_conv_typed_ok :
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
-      (.mk (.conv .pointerToPointer addrW false false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
+      (.mk (.conv .pointerToPointer addrW false false []) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
       = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
       (.mk (.addrOf (.mk (.deref addrW false) intTy .lvalue default)) ptrTy .rvalue default) = true ∧
     nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
       (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
       (.mk (.conv .functionDecay (.mk (.deref (.mk (.conv .functionDecay
-          (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+          (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false [])
           (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false)
-        (.mk (.function mainTy) {} none) .lvalue default) false false)
+        (.mk (.function mainTy) {} none) .lvalue default) false false [])
         (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
-      (.mk (.conv .pointerToInt addrW false false) (.mk (.int .long) {} none) .rvalue default) = true := by
+      (.mk (.conv .pointerToInt addrW false false []) (.mk (.int .long) {} none) .rvalue default) = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1093,7 +1113,7 @@ def fnPtrTy : QualType := .mk (.pointer fnTy) {} none
 
 /-- `sq()`, a direct call. -/
 def callSq : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- `inline int sq(void) { return 3; }` -/
@@ -1295,7 +1315,7 @@ theorem inline_statics_distinct :
 /-- `sq(1, 2)`, a direct call of `int sq(int, ...)`. -/
 def callSqVar : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function varTy) {} none) .lvalue default)
-    false false) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
+    false false []) (.mk (.pointer (.mk (.function varTy) {} none)) {} none) .rvalue default)
     #[ex (.intConst 1), ex (.intConst 2)] varTy false)
 
 /-- `int sq(int n, ...) { return 4; }` -/
@@ -1695,14 +1715,15 @@ theorem inline_mixed_resolves :
 
 /-- `_Bool b = sq;` beside the inline-only `sq` and `main` calling it,
 with the external `sq` in another unit: calling the copy leaves `b`'s
-reference typed-only, but it still resolves (unit 1 defines `sq`), so
-`typedKept` allows that choice. -/
+reference the unit's only one to `sq`, which `usedSyms` counts (#922),
+and it still resolves (unit 1 defines `sq`), so `typedKept` allows that
+choice. -/
 def boolQT : QualType := .mk (.int .bool) {} none
 
 /-- `(_Bool)sq`: the decay of `sq` converted to `_Bool`. -/
 def sqToBool : Ast.Expr :=
   .mk (.conv .toBool (.mk (.conv .functionDecay (.mk (.var (.global "sq")) (.mk (.function mainTy) {} none) .lvalue default)
-    false false) (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false false) boolQT .rvalue default
+    false false []) (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false false []) boolQT .rvalue default
 
 def bSq : GlobalVar :=
   { gv "b" .external .definition with
@@ -1722,7 +1743,7 @@ theorem tsq_unit' {u : Nat} {P : Program} (h : LTypedSq.units[u]? = some P) : P 
 
 theorem typed_kept_inline_resolves :
     "sq" ∈ typedRefs UTypedSq ∧
-    ((LTypedSq.resolveWith LinkEnv.plain allInl).units[0]?.map fun P => (usedSyms P).contains "sq") = some false ∧
+    ((LTypedSq.resolveWith LinkEnv.plain allInl).units[0]?.map fun P => (usedSyms P).contains "sq") = some true ∧
     (LTypedSq.resolveWith LinkEnv.plain allInl).resolve 0 "sq" ≠ none ∧
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
@@ -2669,7 +2690,7 @@ with `EXT int end(void) __attribute__((weak));`, a call `end()`, and
 no unit defining `end`, GNU ld's `end` is the end of the image (a `NOTYPE` symbol), not a
 function the environment defines. -/
 def callEnd : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false) fnPtrTyW
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false []) fnPtrTyW
     .rvalue default) #[] voidFty false)
 
 def LLdRef : Linked :=
@@ -2745,10 +2766,10 @@ theorem dropped_init_refused :
     (¬ ∃ ch, LDroppedInit.ResolveOK LinkEnv.plain ch) ∧
       litInit (ex (.intConst 1)) = true ∧ litInit (ex (.addrOf (ex (.var (.global "a"))))) = true ∧
       litInit aPlus3 = false ∧
-      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false)) = false ∧
-      litInit (.mk (.conv .cast (.mk (.conv .cast (ex (.intConst 1)) false false) (.mk (.pointer SemTestsMainArgv.charTy) {} none) .rvalue
-        default) false false) ptrTy .rvalue default) = false ∧
-      litInit (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) = true := by
+      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false [])) = false ∧
+      litInit (.mk (.conv .cast (.mk (.conv .cast (ex (.intConst 1)) false false []) (.mk (.pointer SemTestsMainArgv.charTy) {} none) .rvalue
+        default) false false []) ptrTy .rvalue default) = false ∧
+      litInit (.mk (.conv .nullToPointer (ex (.intConst 0)) false false []) ptrTy .rvalue default) = true := by
   refine ⟨?_, by decide, by decide, by decide, by decide, by decide, by decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.droppedInit 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) (by decide) _ rfl
@@ -3464,7 +3485,7 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd _
        have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
          decide
-       exact .inl (key d hd))
+       exact key d hd)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
           objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
         decide
@@ -3540,7 +3561,7 @@ theorem weak_p_starts_null :
 /-- `main` naming the inline-only `sq` without calling it (`(void) sq;`, the
 designator decayed). -/
 def sqDecay : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default
 
 def mainNamesSq : FunctionDecl := mainFd { mainRet0 with body := .expr sqDecay }
 
@@ -3567,7 +3588,7 @@ def UVar (pack : Bool) : Program := unitOf #[] #[sqInl, vInl pack]
 /-- `UVar` with a `main` calling `v`. -/
 def UVarCalled (pack : Bool) : Program :=
   unitOf #[] #[sqInl, vInl pack, mainFd { mainRet0 with body := .expr (ex (.call (.mk (.conv .functionDecay
-    (.mk (.var (.global "v")) fnTy .lvalue default) false false) fnPtrTy .rvalue default) #[] mainTy false)) }]
+    (.mk (.var (.global "v")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default) #[] mainTy false)) }]
 
 /-- **The body of an inline-only definition GCC emits nothing for calls
 nothing** (`directlyCalled`, `bodyDead`), so `inlineExt` does not refuse
@@ -3588,7 +3609,7 @@ theorem variadic_inline_not_caller :
 def helperInl : FunctionDecl := { sqInl (.ret (some callSq)) with symbol := "helper", name := "helper", loc := posAt 60 }
 
 def callHelper : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false [])
     fnPtrTy .rvalue default) #[] mainTy false)
 
 /-- An inline-only `sq` that only calls itself. -/
@@ -3618,7 +3639,7 @@ theorem inline_chain_dead :
 `sq` (`p.0`, at offset 35), and `static const int k2` in the inline-only
 `helper` (at offset 70; `helper` at 60). -/
 def pHelperInit : GlobalInit :=
-  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false [])
       fnPtrTy .rvalue default),
     flat := #[.addr "helper" 0] }
 
@@ -3639,13 +3660,13 @@ theorem owner_static_dead :
 
 /-- `int (*p)(void) = sq;` -/
 def pSqInit : GlobalInit :=
-  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false)
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false [])
       fnPtrTy .rvalue default),
     flat := #[.addr "sq" 0] }
 
 /-- `sq` decayed to a pointer, in a body: `p = sq` without a call. -/
 def addrSq : Ast.Expr :=
-  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false []) fnPtrTy .rvalue default
 
 def pSq : GlobalVar := { gv "p" .external .definition with type := fnPtrTy, align := 8, init := some pSqInit }
 
@@ -3682,7 +3703,7 @@ theorem alias_static_init_renamed :
 def gInl : FunctionDecl := { sqInl (.ret (some (ex (.intConst 2)))) with name := "g", symbol := "g" }
 
 def callG : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- **The references in a copy are resolved too** (`inlineCopy`): with
@@ -3698,7 +3719,7 @@ def fWeakInlDecl : FunctionDecl :=
   { fd "f" .external .none none with type := mainTy, isInline := true, attrs := weakA }
 
 def callF : Ast.Expr :=
-  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "f")) fnTy .lvalue default) false false []) fnPtrTy .rvalue
     default) #[] mainTy false)
 
 /-- **A referenced weak inline declaration is refused too**: GCC ignores

@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
@@ -4199,7 +4199,9 @@ for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$roo
     "$root/tests/driver/frozen-kernel.sh"; do
   t=${ts##*/}; t=${t%.sh}
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
-    # Not a default target (lakefile.toml): built here once, for these tests only.
+    # Not a default target (lakefile.toml): built here once, for these tests
+    # (scripts/intake-lean-h.py, in the intake area, builds it too when the
+    # host's headers match its fixture's).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
@@ -4525,6 +4527,25 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# alloca-redeclaration.c is refused by an error at the call (line 9), not
+# the declaration (line 8), and not by the profile class alloca: the
+# frontend's refusal of the use comes first (lean-c-frontend#482).
+e="$out/reject-alloca-redeclaration.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "alloca-redeclaration\.c:9:[0-9]+: error: .*\[unsupported\.builtin-redeclaration\]$" < "$e" \
+   && ! has -F -- "[profile.alloca]" < "$e"; then
+  pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
+else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# extern-incomplete-array.c's three refusals (#1107): the decay of `a`
+# (slice.conv) and its type (slice.type) at the use, and the declaration
+# (slice.type).
+e="$out/reject-extern-incomplete-array.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: an array-to-pointer decay .*\[slice\.conv\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: a variable has type .*\[slice\.type\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:7:12: error: the global 'a' has type .*\[slice\.type\]$" < "$e"; then
+  pass "intake: extern-incomplete-array.c refuses the decay, the use and the declaration"
+else fail "intake: extern-incomplete-array.c: expected slice.conv and slice.type at 8:22 and slice.type at 7:12; $(head -3 "$e" 2>/dev/null)"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
@@ -4579,18 +4600,13 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
-# above, or, while driver.alignof-expr (#899, lean-c-frontend#462) refuses
-# that neighbour too, driver-reject/NAME-neighbour.c, which includes it
-# the same way and is refused for driver.alignof-expr at a line of the
-# included file. Another names its control in its comment.
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
-    # A neighbour's refusal is located in the file it includes.
-    loc=$f; inc=$(sed -n 's/^#include "\([a-z0-9-]*\.c\)"$/\1/p' "$f")
-    [ -n "$inc" ] && loc=${f%/*}/$inc
+    loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
     elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$loc:" | has -F -- "outside the verified subset"; then
       pass "intake: the driver refuses $n ($id)"
@@ -4608,15 +4624,11 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
     pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
   else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
-  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"; nd=accept
-  if ! [ -f "$nb" ]; then
-    nb="$root/tests/intake/driver-reject/${b%.c}-neighbour.c"; ninc=$b; nd=driver-reject
-    if ! has -F 'expect: driver.alignof-expr' < "$nb" 2>/dev/null; then nb=; fi
-  fi
-  if [ -n "$nb" ] && [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"
+  if [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
      && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
-    pass "intake: $n has its neighbour, $nd/${b%.c}-neighbour.c, which as gcc's program exits 0"
-  else fail "intake: $n has no accept/${b%.c}-neighbour.c (or driver-reject/ one refused as driver.alignof-expr) including it with NEIGHBOUR defined"; fi
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
@@ -4738,7 +4750,10 @@ nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void
 nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
 nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+# (A declaration of the builtin's name alone: since lean-c-frontend #482
+# a definition or use of a function with external linkage spelt as a
+# builtin is unsupported.builtin-redeclaration, reject/builtin-redeclaration.c.)
+nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return argc != 1; }\n"
 nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
@@ -5444,20 +5459,20 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # and nested braces (ri-agg-tls a thread-local union's, before its
 # thread-storage refusal; ri-agg-lit the earlier of a compound literal's
 # object and a later member's token).
-# ri-922 is issue #922's form: C.usedSyms takes no symbol from a typed
-# static initialiser, so a name the typed initialiser keeps and the flat
-# form drops (a _Bool's folded byte) would get no startup block and
-# InitExprsOK would hold vacuously; the scan refuses the name.
+# ri-922 is issue #922's form: a name the typed initialiser keeps and the
+# flat form drops (a _Bool's folded byte), which before #922 got no
+# startup block (C.usedSyms took no symbol from a typed static
+# initialiser), so InitExprsOK held vacuously; the scan refuses the name.
 # ri-agg-922 is the same name in an overridden member of an object
 # holding only integers (dropped from the typed initialiser too, c17-848-1),
 # refused as every element of such an object is scanned (but a string
 # literal, strElem, where no typed scalar is placed). DriverTests'
-# bool_init_typed_only_refs checks example shapes: a pointer member's
-# plain address and an overridden member keep no such name, but a
-# pointer condition does (lean-c-frontend#367 keeps it in the typed
-# form), which RC-1b admits in a pointer member as main admits it in a
-# pointer object: ri-922-cond (below) records both as admitted, #922's
-# case; ri-922-slice (below) is one the slice refuses.
+# bool_init_typed_only_refs checks that usedSyms leaves out no typed
+# reference of example shapes, among them a pointer condition
+# (lean-c-frontend#367 keeps it in the typed form), which RC-1b admits in
+# a pointer member as the driver admits it in a pointer object:
+# ri-922-cond (below) records both as admitted, #922's case; ri-922-slice
+# (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
@@ -5511,20 +5526,20 @@ if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake:
 else P="$out/ri-922-slice.c:2:50: error: the overflow predicates" awk \
     'index($0, ENVIRON["P"]) == 1 && / \[slice\.builtin\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
-# Issue #922's open case, admitted today: a pointer condition stays in
-# the typed initialiser (lean-c-frontend#367) and names `a`, which the
-# flat form drops, so with `a` only declared it gets no startup block
-# and InitExprsOK does not reach the misaligned conversion (C17
-# 6.3.2.3p7). Both forms pass the full intake, in a structure's pointer
-# member and in a pointer object, as on main (Codex round 17 on PR #848,
-# ruled pre-existing: #922's fix). This records the behaviour; when
-# #922 lands it changes.
+# Issue #922's case, admitted: a pointer condition stays in the typed
+# initialiser (lean-c-frontend#367) and names `a`, which the flat form
+# drops. Since #922 `a`, though only declared, gets a startup block, so
+# InitExprsOK reaches the misaligned conversion (C17 6.3.2.3p7) and the
+# undefined behaviour is the semantics' (SemTestsR2's
+# typed_only_misaligned_ub). Both forms pass the full intake, in a
+# structure's pointer member and in a pointer object (Codex round 17 on
+# PR #848).
 for t in 'ri-922-cond|extern int a[2];\nint b;\nstruct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };' \
          'ri-922-cond-obj|extern int a[2];\nint b;\nint *p = (int *)((char *)a + 1) ? &b : 0;'; do
   n=${t%%|*}; body=${t#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's open case)"
-  else fail "intake: $n.c: expected admission (issue #922's open case), got: $(head -3 "$out/s1.err")"; fi
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's case)"
+  else fail "intake: $n.c: expected admission (issue #922's case), got: $(head -3 "$out/s1.err")"; fi
 done
 # The overflow gate runs before BoolInit's: a member's overflow the
 # frontend reports (const.overflow) is refused as driver.overflow, not
@@ -5544,27 +5559,6 @@ else P="lean-cc: $out/ri-agg-rem.c:1:46: a '%' (or '%=') that the program does n
     'index($0, ENVIRON["P"]) == 1 && / \[driver\.folded-rem\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && ! grep -q 'driver\.bool-init' "$out/s1.err" \
   && pass "intake: ri-agg-rem.c refused at 1:46 as driver.folded-rem, before BoolInit" || fail "intake: ri-agg-rem.c: $(head -3 "$out/s1.err")"; fi
-# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,
-# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its
-# token with its code: #899's GNU __alignof__ of an expression with a
-# cast (lean-c-frontend#462), also with the cast in a macro (the scan
-# reads the preprocessed unit). The near miss, __alignof__ of a type
-# keyword, a file-scope typedef name and expressions with no conversion,
-# compiles with -c.
-for t in 'fd-alignof|long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }|2:22|alignof-expr' \
-         'fd-alignof-macro|long *p;\n#define P ((char *)(long *)((char *)p + 8))\nint f(void) { return __alignof__(*P); }|3:22|alignof-expr'; do
-  n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
-  else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
-    && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
-done
-for t in 'fd-ok-alignof|typedef long T;\nlong arr[4], *p = arr;\nint f(void) { long a = 0; return (int)a + __alignof__(long) + __alignof__(T) + __alignof__(*p) + __alignof__(p[1]) + __alignof__(arr) - 1; }'; do
-  n=${t%%|*}; body=${t#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
-    || fail "intake: $n.c must compile: $(head -3 "$out/s1.err")"
-done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper
@@ -6107,6 +6101,29 @@ done
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
   || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
+# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
+# issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
+# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
+# it builds only when the host's headers match the module's; it checks the
+# recorded inputs first). SKIP (printed with its reason) on a host whose Lean
+# toolchain's headers or system headers are not those the module lists; a
+# changed source, manifest or pin, or another Lean release selected by
+# `lean` (whose installation's Lake builds the tool, with no variable
+# selecting another Lean), fails on every host. Its output is exactly one result
+# line, consistent with its status.
+python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
+ilh=()
+if ! mapfile -t ilh < "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read"
+elif [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
+else
+  case "$r:${ilh[0]}" in
+    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh[0]#PASS }" ;;
+    "0:SKIP intake-lean-h: "?*) echo "${ilh[0]}" ;;
+    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}" ;;
+  esac
+fi
 fi # intake
 
 if area scripts; then
@@ -6782,19 +6799,20 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the six sub-harnesses' runs is checked by sub_harness with its
+# Each of the seven sub-harnesses' runs is checked by sub_harness with its
 # trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log")}
+        "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI and intake-lean-h unit-test runs are each checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -6942,6 +6960,10 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
 # areas this script's --list prints (which the planner runs to read them).
 python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
 sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
+# The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
+# (issue #933): on every host, whatever its headers.
+python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
+sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
 fi # scripts
 
 if area tracker; then

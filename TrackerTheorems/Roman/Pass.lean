@@ -130,7 +130,7 @@ theorem idx_place {p : Int} (hv : RV b bd bl P nv p un t) (w : Int) (l₁ l₂ :
     allSub_conv (va_rdVar (b := b + 3) (by simp [refBlock, hA.place]) (storeMem_blocks_ne (by bomega)))
       (allSub_var va_var),
     allSub_conv (la_rdVar (b := b + 3) (by simp [refBlock, hA.place]) (by bomega))
-      (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h))⟩
+      (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h))⟩
 
 /-- The index `place + k`. -/
 theorem idx_placeK {p : Int} (hv : RV b bd bl P nv p un t) {k : Int} (hk : FitsSigned 32 (p + k)) (w : Int)
@@ -141,8 +141,8 @@ theorem idx_placeK {p : Int} (hv : RV b bd bl P nv p un t) {k : Int} (hk : FitsS
   obtain ⟨-, hag, hla⟩ := idx_place hT hA hv w l[0]! l[1]!
   exact ⟨pv_placeK hT hA hv.place hk l,
     allSub_arith (va_arith (hag _ .refl) va_const) hag (allSub_const va_const),
-    allSub_arith (la_other fun _ _ _ _ _ _ h => by cases h) hla
-      (allSub_const (la_other fun _ _ _ _ _ _ h => by cases h))⟩
+    allSub_arith (la_other fun _ _ _ _ _ _ _ h => by cases h) hla
+      (allSub_const (la_other fun _ _ _ _ _ _ _ h => by cases h))⟩
 end
 
 section

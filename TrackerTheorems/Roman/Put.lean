@@ -70,7 +70,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {u b
 
 theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
     (hout : ptrCellAt P (b + 1) 0 8 = some (.blk bd 0)) (l₀ l₁ : SrcPos) :
-    ptrVal ⟨L, A⟩ P (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l₀) false false) tPC .rvalue l₁) =
+    ptrVal ⟨L, A⟩ P (.mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue l₀) false false []) tPC .rvalue l₁) =
       some (.blk bd 0) := by
   simp only [ptrVal, readPtr]
   simp [ptrTy, hA.declVol (L := L) (x := "out") (by simp [rmNames]), refBlock, hA.out, access_pc hT, hout, QualType.ty,
@@ -80,13 +80,13 @@ theorem ptrVal_out (hT : L.target = Target.x86_64_linux) (hA : RmA u b A)
 theorem ptrVal_letAdd (hL : RmLink L u bl) (hA : RmA u b A) (hlet : LetBlock bl P) {i : Ast.Expr} {idx : Nat}
     (hidx : idx < 7) (hi : pureVal ⟨L, A⟩ P i = some (idx : Int)) (l : List SrcPos) :
     ptrVal ⟨L, A⟩ P (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters
-      .lvalue l[0]!) false false) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx) ∧
-    ptrVal ⟨L, A⟩ P (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters .lvalue l[0]!) false false)
+      .lvalue l[0]!) false false []) tPCC .rvalue l[1]!) i 1 false) tPCC .rvalue l[2]!) = some (.blk bl idx) ∧
+    ptrVal ⟨L, A⟩ P (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none)) tLetters .lvalue l[0]!) false false [])
       tPCC .rvalue l[1]!) = some (.blk bl 0) := by
   obtain ⟨blk, hb, hok, hs⟩ := hlet.decay (A := A) hL.target l[0]!
   have hres : refBlock ⟨L, A⟩ (.global "letters" none) = some bl := by
     simp only [refBlock]; rw [hA.unit]; exact hL.resolveL
-  have hd := ptrVal_decay (X := ⟨L, A⟩) (m := P) (f₁ := false) (f₂ := false) (pt := tPCC) (cat := .rvalue)
+  have hd := ptrVal_decay (X := ⟨L, A⟩) (m := P) (f₁ := false) (f₂ := false) (rp := []) (pt := tPCC) (cat := .rvalue)
     (l' := l[1]!) rfl hres hb hok
   have hp := ptrVal_ptrAdd (sz := 1) (pt := tPCC) (cat := .rvalue) (l := l[2]!) hd hi hb hok.1 hok.2.1
     (Nat.zero_le _) (by omega) (by rw [hs]; omega)
@@ -115,21 +115,21 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
   have hob : (storeMem P (b + 2) 4 ((t.length : Int) + 1)).blocks (b + 1) = P.blocks (b + 1) :=
     storeMem_blocks_ne (by bomega)
   have hvol : volFree ⟨L, A⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (.mk (.var (.global "letters" none))
-      tLetters .lvalue li[0]!) false false) tPCC .rvalue li[1]!) i 1 false) tPCC .rvalue li[2]!) true) tCC .lvalue
+      tLetters .lvalue li[0]!) false false []) tPCC .rvalue li[1]!) i 1 false) tPCC .rvalue li[2]!) true) tCC .lvalue
       li[3]!) = true := by
     simp only [volFree, namedObj, ptrObj, pendAcc, hA.unit, hL.unit]
     generalize natIdx (constOff L.target false i) = o
     cases o <;> rfl
   have hrv : pureVal ⟨L, A⟩ P (letE i li) = some ((letter idx).toNat : Int) := by
     have := pureVal_derefInt (X := ⟨L, A⟩) (m := P) (p := .mk (.ptrAdd (.mk (.conv .arrayDecay
-      (.mk (.var (.global "letters" none)) tLetters .lvalue li[0]!) false false) tPCC .rvalue li[1]!) i 1 false) tPCC
-      .rvalue li[2]!) (sb := true) (l := li[3]!) (f₁ := false) (f₂ := false) (ty := tChar) (cat := .rvalue)
+      (.mk (.var (.global "letters" none)) tLetters .lvalue li[0]!) false false []) tPCC .rvalue li[1]!) i 1 false) tPCC
+      .rvalue li[2]!) (sb := true) (l := li[3]!) (f₁ := false) (f₂ := false) (rp := []) (ty := tChar) (cat := .rvalue)
       (l' := li[4]!) rfl hvol hpa (access_cchar hT)
     rw [this, letters_read hlet hidx]
   have hcv : convInt L.target .int ((t.length : Int) + 1) = (t.length : Int) + 1 :=
     convInt_int hT (by omega) (by omega)
   have hS : IAS.OK L A P
-      { O := .mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue lo[0]!) false false) tPC .rvalue lo[1]!
+      { O := .mk (.conv .lvalue (.mk (.var (.local "out")) tPC .lvalue lo[0]!) false false []) tPC .rvalue lo[1]!
         R := letE i li, lv := lvL "len" lo[2]!, pre := false, inc := true, k := .signed 32, ct := tInt, fe := false,
         tyI := tInt, catI := .rvalue, locI := lo[3]!, sz := 1, sub := false, tP := tPC, catP := .rvalue,
         locP := lo[4]!, sb := true, tL := tChar, lL := lo[5]!, ty := tChar, cat := .rvalue, loc := a, bx := b + 2,
@@ -161,17 +161,17 @@ theorem exec_put (hL : RmLink L u bl) (hA : RmA u b A) {i : Ast.Expr} {idx : Nat
       show AllSub (ValsAgree ⟨L, A⟩ (storeMem P (b + 2) 4 (convInt L.target .int ((t.length : Int) + 1))) P) _
       rw [hcv]
       have hdA : ValsAgree ⟨L, A⟩ (storeMem P (b + 2) 4 ((t.length : Int) + 1)) P (.mk (.conv .arrayDecay
-          (.mk (.var (.global "letters" none)) tLetters .lvalue li[0]!) false false) tPCC .rvalue li[1]!) :=
+          (.mk (.var (.global "letters" none)) tLetters .lvalue li[0]!) false false []) tPCC .rvalue li[1]!) :=
         va_decay rfl hres hlb
       have hpA := va_ptrAdd (sz := 1) (sub := false) (t := tPCC) (c := .rvalue) (l := li[2]!) hdA (hag _ .refl) hpd hlb
       exact allSub_conv (va_loadDeref hpA hpa hlb)
         (allSub_deref (va_deref hpA) (allSub_ptrAdd hpA (allSub_conv hdA (allSub_var va_var)) hag))
     avO := loadsAvoid_of (allSub_conv (la_rdVar (b := b + 1) (by simp [refBlock, hA.out]) (show b + 1 ≠ b + 2 by bomega))
-      (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h)))
+      (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
     avR := loadsAvoid_of (allSub_conv (la_loadDeref hpa hne₂)
-      (allSub_deref (la_other fun _ _ _ _ _ _ h => by cases h)
-        (allSub_ptrAdd (la_other fun _ _ _ _ _ _ h => by cases h)
-          (allSub_conv (la_other fun _ _ _ _ _ _ h => by cases h) (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h)))
+      (allSub_deref (la_other fun _ _ _ _ _ _ _ h => by cases h)
+        (allSub_ptrAdd (la_other fun _ _ _ _ _ _ _ h => by cases h)
+          (allSub_conv (la_other fun _ _ _ _ _ _ _ h => by cases h) (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h)))
           hla))) }
   refine exec_asgIncStmt hS ?_
   simp only [IAS.mS, IAS.wI]

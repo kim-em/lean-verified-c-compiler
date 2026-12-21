@@ -200,9 +200,9 @@ theorem valsAgree_refl {X : Ctx} {m : Mem} (e : Ast.Expr) : ValsAgree X m m e :=
 
 theorem LoadsAvoid.agree {X : Ctx} {m' m : Mem} {bx : BlockId} {e : Ast.Expr} (h : LoadsAvoid X m bx e)
     (hag : ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) : LoadsAvoid X m' bx e := by
-  intro s cst fe ty cat loc hs p hp
+  intro s cst fe rp ty cat loc hs p hp
   rw [(hag s (Sub.trans (.kid .refl .conv) hs)).2.2] at hp
-  exact h s cst fe ty cat loc hs p hp
+  exact h s cst fe rp ty cat loc hs p hp
 
 theorem TAvoid.src {bx : BlockId} {e : Ast.Expr} : TAvoid bx (.src e) := fun _ h => by cases h
 
@@ -1112,7 +1112,7 @@ theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R
 theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
     {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
     (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
-    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch S.Lx S.bo S.off S.c) := by
+    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch M S.Lx S.bo S.off S.c) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have ha := hS.acc
   cases hred
