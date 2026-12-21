@@ -6138,7 +6138,10 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
 `Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
 went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
-4`, without the artifact cache) and killed by the named test.
+4`, without the artifact cache) and killed by the named test, except
+the rows added by d72-unions U1 (#1086: `m72-union-unseq-members`,
+`-one` and the `-char*` rows), whose named tests are the expected
+witnesses, by inspection, until the weekly hosted run.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6147,10 +6150,10 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with union member accesses selecting two distinct members, or through a union member or a pointer with a union member access, a dereference and a character access through either; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
-| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference, a write through either and a character access through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq never refuses (a union member access, a dereference, a write not at the root through either, and a character access through either) | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-union-unseq-members` | Frontend/Slice | Slice.FullFacts.join: a union member selected in both operands counts twice, so one member selected twice counts as two distinct members (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
-| `m72-union-unseq-one` | Frontend/Slice | Slice.fullChecks: one union member selected, with a write through a union member, is refused as two would be (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
-| `m72-union-unseq-char` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are refused without a character access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-one` | Frontend/Slice | Slice.fullChecks: the first clause of slice.union-unseq needs one union member selected, not two distinct ones, beside a write not at the root through a union member | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq drops its character-access requirement (a union member access, a dereference and a write not at the root through either suffice) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
 | `m72-union-unseq-char-read` | Frontend/Slice | Slice.ExprNode.facts: a character read through a union member or a dereference is not a character access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
 | `m72-union-unseq-char-write` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's character store through a union member or a dereference is not a character access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
 | `m72-union-unseq-char-compound` | Frontend/Slice | Slice.ExprNode.facts: a compound assignment's character store through a union member or a dereference is not a character access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |

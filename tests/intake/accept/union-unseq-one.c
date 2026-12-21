@@ -5,8 +5,10 @@
    Slice.fullChecks): the shapes of WjCryptLib's SHA-1 `blk`, zlib's
    `tree[n].Dad = tree[m].Dad = (ush)node` (trees.c) and SQLite's
    `pLoop->u.btree.nEq = pLoop->nLTerm = nKeyCol` and `pOut->u.i =
-   p->apCsr[pOp->p1]->seqCount++`. Every pair of unsequenced accesses
-   here is to distinct objects, so each is defined (C17 6.5p2). */
+   p->apCsr[pOp->p1]->seqCount++`. In the execution from `main` (valid
+   indices, distinct entries to `dads`), every unsequenced pair of
+   accesses with a write is to distinct objects, so each is defined
+   (C17 6.5p2). */
 typedef union { unsigned char c[64]; unsigned l[16]; } block64;
 typedef struct {
   union { unsigned short freq; unsigned short code; } fc;

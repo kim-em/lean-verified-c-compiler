@@ -1239,8 +1239,8 @@ theorem d72_union_unseq :
 members its union member accesses select (`FullFacts.unionSel`, counted
 across all unions), and, beside a dereference, an access of character
 type through a union member or a dereference (`Slice.Expr.reprAccess`).
-Every member access selecting one member names one object where two
-share bytes; without a character access, the members are conflated only
+Where every member access selects one member, two scalar accesses
+through them to the same bytes are to one object; without a character access, the members are conflated only
 through a pointer the environment hands over or the program converts
 (docs/C-SEMANTICS.md, *Union members of the same size at the same
 offset*; #455). -/
@@ -1256,7 +1256,7 @@ theorem d72_union_unseq_members : True := by
   -- admitted: one member written and read, unsequenced: one object, undefined in C17 too (6.5p2)
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.i; }") (some [])
   -- admitted: a non-character access through a pointer beside a member's write, the documented gaps
-  run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { return ((g.i = 2) != 0) + (int)*q; }") (some [])
+  run_tac expectEq (ids? "union U { long l; long long ll; } g; long f(long long *q) { return ((g.l = 2) != 0) + (long)*q; }") (some [])
   -- admitted: a character access to a named object cannot share the union's bytes
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { unsigned char c; return ((g.i = (c = 2)) != 0) + (int)*q; }") (some [])
   -- admitted: a byte copy by a callee-like builtin through a pointer that may be into `g`, beside a member's
@@ -1268,6 +1268,7 @@ theorem d72_union_unseq_members : True := by
   -- character access (`slice.call-order` may still pair the write with the dereference)
   run_tac expectEq ((ids? "union U { int i; unsigned u; } g; unsigned x; int f(void *p, unsigned *ip) { return (g.i = 1) + (int)*ip + (__builtin_memcpy(&x, p, 4), 0); }").map (·.contains "slice.union-unseq")) (some false)
   run_tac expectEq ((ids? "union U { int i; unsigned u; } g; int f(int *p, unsigned *ip) { return (g.i = 1) + (int)*ip + __builtin_add_overflow(1, 2, p); }").map (·.contains "slice.union-unseq")) (some false)
+  run_tac expectEq ((ids? "union U { int i; unsigned u; } g; int f(unsigned char *p, unsigned *ip) { return (g.i = 1) + (int)*ip + __builtin_add_overflow(1, 2, p); }").map (·.contains "slice.union-unseq")) (some false)
   -- refused: two members, one written, unsequenced
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }") (some ["slice.union-unseq"])
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int h(int, unsigned); int f(void) { return h(g.i = 1, g.u); }") (some ["slice.union-unseq"])
@@ -1275,6 +1276,8 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union A { int i; unsigned j; }; union B { union A a; unsigned u; } b; int f(void) { return (b.a.i = 1) + (int)b.u; }") (some ["slice.union-unseq"])
   -- refused: two members of the inner union, reached through the outer one
   run_tac expectEq (ids? "union A { int i; unsigned j; }; union B { union A a; unsigned u; } b; int f(void) { return (b.a.i = 1) + (int)b.a.j; }") (some ["slice.union-unseq"])
+  -- refused: the first members of two different unions, two distinct `(composite, index)` pairs, conservatively
+  run_tac expectEq (ids? "union A { int i; unsigned j; } a; union B { int k; unsigned m; } b; int f(void) { return (a.i = 1) + b.k; }") (some ["slice.union-unseq"])
   -- refused: two members through `->`, of an array of unions, and of an anonymous union
   run_tac expectEq (ids? "union U { int i; unsigned u; }; int f(union U *p) { return (p->i = 1) + (int)p->u; }") (some ["slice.union-unseq"])
   run_tac expectEq (ids? "union U { int i; unsigned u; } a[2]; int f(void) { return (a[0].i = 1) + (int)a[1].u; }") (some ["slice.union-unseq"])
@@ -1288,6 +1291,16 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { g.i = ++*q; }") (some ["slice.union-unseq"])
   -- refused: a character write through a pointer at the root, a member's write nested
   run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { *q = (g.i = 2); }") (some ["slice.union-unseq"])
+  -- refused: a scalar character member read, beside a write through a pointer
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; int f(unsigned *p) { return (*p = 2) + g.c; }") (some ["slice.union-unseq"])
+  -- refused: a plain and a signed character read through a pointer
+  run_tac expectEq (ids? "union u { unsigned i; char c; } g; int f(char *q) { return ((g.i = 2) != 0) + *q; }") (some ["slice.union-unseq"])
+  run_tac expectEq (ids? "union u { unsigned i; signed char c; } g; int f(signed char *q) { return ((g.i = 2) != 0) + *q; }") (some ["slice.union-unseq"])
+  -- refused: a character compound assignment and increment through a pointer at the root, a member's write nested
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { *q += (g.i = 2); }") (some ["slice.union-unseq"])
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; void f(unsigned char *q) { ++*(q + (g.i = 0)); }") (some ["slice.union-unseq"])
+  -- admitted: a character member written and read with no dereference: one object, undefined in C17 too
+  run_tac expectEq (ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return (g.c = 1) + g.c; }") (some [])
   -- refused: a character member read, beside a write through a pointer
   run_tac expectEq (ids? "union u { unsigned i; unsigned char b[4]; } g; int f(unsigned *p) { return (*p = 2) + g.b[0]; }") (some ["slice.union-unseq"])
   trivial

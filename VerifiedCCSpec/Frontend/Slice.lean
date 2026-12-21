@@ -217,8 +217,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     of one, unless dereferenced directly (under pointer arithmetic, only
     an array's elements, also through `&*`; not through a conditional);
   - `slice.union-unseq`: a full expression writing through a union
-    member, not at its root, with union member accesses that select two
-    distinct members; or with a union member access, a dereference, a
+    member, not at its root, with union member accesses that select at
+    least two distinct `(composite, member index)` pairs; or with a union member access, a dereference, a
     write not at its root through a union member or a dereference, and
     a character-typed access through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
@@ -4283,9 +4283,10 @@ initialiser's value).
   unsigned u; } g` is undefined in the semantics, where 6.5p2 does not
   make it undefined for distinct members (6.2.5p20; *Known
   imprecisions*, *Union members of the same size at the same offset*).
-  When every member access selects the same member, two of them that
-  share bytes name one object, and an unsequenced pair is undefined in
-  C17 too. Also refused: a member access to a union, a dereference, a
+  When every member access selects the same member, two scalar accesses
+  through them to the same bytes are to one object, and an unsequenced
+  pair is undefined in C17 too (a whole structure access beside its
+  member's is kept placed and sequenced by `Slice.checkAggPlaced`). Also refused: a member access to a union, a dereference, a
   write, other than at the root, through a union member or a
   dereference, and an access of character type through a union member
   or a dereference (`((g.i = 2) != 0) + *q` with `q` an `unsigned char
@@ -4368,10 +4369,10 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   let f := if f0.call then Expr.facts cs addr true e (root := true) else f0
   (if 2 ≤ f.unionSel.length && f.unionWrite then
     reject "slice.union-unseq" e.loc
-      "an expression with a write, not at its root, through a union member, and an access to a distinct member of a union that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else if !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a union member access, a write, not at its root, through a union member or a pointer, and a character access through a union member or a pointer that may be to the bytes of another member, the two possibly unsequenced: the semantics may take it for an access to that member's representation, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a union member access, a dereference, a write, not at its root, through a union member or a pointer, and a character access through a union member or a pointer: the semantics may take a character access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

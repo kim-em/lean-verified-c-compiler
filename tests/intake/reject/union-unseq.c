@@ -6,7 +6,7 @@
    does not make it undefined (docs/C-SEMANTICS.md, Known imprecisions,
    "Union members of the same size at the same offset"; decision 72).
    The slice refuses a full expression whose member accesses to unions
-   select two distinct members, with a write, other than at its root,
+   select at least two distinct (composite, member index) pairs, with a write, other than at its root,
    through a union member.
    expect: slice.union-unseq */
 union U { int i; unsigned u; } g;
