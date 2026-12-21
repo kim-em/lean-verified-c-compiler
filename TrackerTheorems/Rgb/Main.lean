@@ -212,7 +212,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
     hPa ?_
   rintro _ ⟨fpa, hfa, rfl⟩
   have hcv : checksum &&& 16777215 < 2 ^ 32 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
-  refine reach_ready1_internal notAsm_discard hfa (pr_callsInternal hLp hi₆.pb)
+  refine reach_ready1_internal notAsm_discard (pr_callsInternal hLp hi₆.pb)
     ⟨_, pr_callStep hLp rfl hi₆.ok hi₆.pb rfl hcv hfa⟩ hPa fun st hs => ?_
   rw [pr_callStep_inv hLp hi₆.pb hcv hs]
   have hPl : ∀ p, WritesPre (rgbText (checksum &&& 0xffffff) ++ ['\n']) p → P (log₀ ++ evs₁ ++ p) := fun p hp' => by
@@ -228,8 +228,8 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩, -⟩ := hi₇.pb
   refine Exec.reach (exec_call1 notAsm_discard
     (show refBlock (mX L u b) (.global "putchar" none) = some bc from hLp.resolvePc) (v := 10) rfl _ .src) hPb ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
     (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₇.ext.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
