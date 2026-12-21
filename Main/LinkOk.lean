@@ -1373,6 +1373,248 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign c
       have hq : cpiece x.1 s b ∈ placedPiecesW commons (ours ++ foreign) := List.mem_append_right _ hcp
       exact after_of_piece hwf (hmem hq) (.inr rfl) (by simp [cpiece]) ha
 
+theorem dupLabels_count {ls : List Label} {l : Label} (h : l ∈ Link.dupLabels ls) : 2 ≤ ls.count l := by
+  unfold Link.dupLabels at h
+  obtain ⟨⟨l', i⟩, hm, rfl⟩ := List.mem_map.mp h
+  obtain ⟨hz, ht⟩ := List.mem_filter.mp hm
+  have hget := List.mem_zipIdx_iff_getElem?.mp hz
+  simp only at hget ht
+  have hi : i < ls.length := (List.getElem?_eq_some_iff.mp hget).1
+  have hl : ls[i] = l' := (List.getElem?_eq_some_iff.mp hget).2
+  have hc : ls.count l' = (ls.take i).count l' + (ls.drop i).count l' := by
+    rw [← List.count_append, List.take_append_drop]
+  have hd : ls.drop i = l' :: ls.drop (i + 1) := by rw [List.drop_eq_getElem_cons hi, hl]
+  rw [hc, hd, List.count_cons_self]
+  have : 0 < (ls.take i).count l' := List.count_pos_iff.mpr (by simpa using ht)
+  omega
+
+theorem externs_le (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) :
+    ∀ x ∈ (LinkWithFacts.linkWithL0 commons (ours ++ foreign) envRet prof).externs, x.2 ≤ 6 := by
+  intro x hx
+  simp only [LinkWithFacts.linkWithL0] at hx
+  obtain ⟨⟨f, d⟩, hy, hx⟩ := List.mem_filterMap.mp hx
+  obtain ⟨l, -, hy⟩ := List.mem_filterMap.mp hy
+  obtain ⟨⟨y, d'⟩, hw, he⟩ := Option.map_eq_some_iff.mp hy
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  split at hx
+  · rename_i hfl
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp hx
+    simp only [Bool.and_eq_true] at hfl
+    by_cases hdn : l ∈ definedNames units
+    · obtain ⟨c, hc, dd, hdd, rfl⟩ := hO.definedHas _ hdn
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
+      obtain ⟨x', hx', -, -, hw'⟩ := ours_res hO hF hi hdd
+      rw [hw'] at hw
+      simp only [Option.some.injEq, Prod.mk.injEq] at hw
+      obtain ⟨rfl, rfl⟩ := hw
+      rw [hx', ours_idx hi] at hfl
+      simp [hO.notForeign c hc] at hfl
+    · obtain ⟨hfw, -⟩ := winningDef_foreign hO hdn hw
+      exact hF.arity l y d' hfw hfl.2 n hn
+  · cases hx
+
+/-- **The link succeeds** on our components and foreign ones fit for the
+units, placed apart, with bases for the common allocations. -/
+theorem link_ok (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof)
+    (hP : PlacedW commons (ours ++ foreign)) :
+    Link.linkWith commons (ours ++ foreign) envRet prof =
+      .ok (LinkWithFacts.linkWithL commons (ours ++ foreign) envRet prof) := by
+  have hbad : Link.badCommons (ours ++ foreign) = [] := by
+    unfold Link.badCommons
+    rw [List.flatMap_eq_nil_iff]; intro c hc
+    rw [List.map_eq_nil_iff, List.filter_eq_nil_iff]; intro d hd
+    rcases List.mem_append.mp hc with h | h
+    · simp [Link.SymDef.commonValid, hO.regular c h d hd]
+    · simp [hF.commonValid c h d hd]
+  have hpL : (LinkWithFacts.linkWithL0 commons (ours ++ foreign) envRet prof).pieces =
+      Link.sortBy (·.base) (placedPiecesW commons (ours ++ foreign)) := placedW_fst _
+  have hwf := wf_of hO hF hP _ hpL (externs_le hO hF)
+  have herrs : LinkWithFacts.linkWithErrs commons (ours ++ foreign) envRet prof = [] := by
+    unfold LinkWithFacts.linkWithErrs
+    simp only [List.append_eq_nil_iff]
+    refine ⟨⟨⟨⟨⟨⟨⟨⟨?multi, ?undef⟩, ?notLabel⟩, ?two⟩, ?base⟩, ?noArity⟩, hwf⟩, ?env⟩, ?ro⟩
+    case multi =>
+      unfold LinkWithFacts.multiErrsW
+      apply List.filterMap_eq_nil_iff.mpr
+      intro l _
+      rw [if_pos (by rw [defsOf_strong_len]; exact strong_le hO hF l)]
+    case undef =>
+      unfold LinkWithFacts.undefErrsW
+      apply List.flatMap_eq_nil_iff.mpr
+      intro ⟨c, i⟩ hci
+      have hc : (ours ++ foreign)[i]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hci
+      dsimp only
+      split
+      · rfl
+      · rename_i hfor
+        rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, -, hf⟩
+        · apply List.map_eq_nil_iff.mpr
+          apply List.filter_eq_nil_iff.mpr
+          intro l hl
+          have hl := List.mem_eraseDups.mp hl
+          obtain ⟨hm, hnl⟩ := List.mem_filter.mp hl
+          have hnl : l ∉ c.labels := by simpa using hnl
+          have hne : Link.defsOf (ours ++ foreign) l ≠ [] := by
+            rcases hO.mentions c (List.mem_of_getElem? hc') l hm with h | h | h
+            · exact absurd h hnl
+            · obtain ⟨c', hc'', d, hd, rfl⟩ := hO.definedHas _ h
+              obtain ⟨i', hi'⟩ := List.mem_iff_getElem?.mp hc''
+              exact List.ne_nil_of_mem (mem_defsOf.mpr ⟨c', ours_idx (foreign := foreign) hi', hd, rfl⟩)
+            · obtain ⟨c', hc'', d, hd, rfl⟩ := hF.defines l h
+              obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc''
+              exact List.ne_nil_of_mem (mem_defsOf.mpr ⟨c', foreign_idx (ours := ours) hj, hd, rfl⟩)
+          simpa [List.isEmpty_iff] using hne
+        · exact absurd hf hfor
+    case notLabel =>
+      unfold LinkWithFacts.notLabelErrsW
+      apply List.flatMap_eq_nil_iff.mpr
+      intro ⟨c, i⟩ hci
+      have hc : (ours ++ foreign)[i]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hci
+      apply List.map_eq_nil_iff.mpr
+      apply List.filter_eq_nil_iff.mpr
+      intro d hd
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, not_and, Classical.not_not]
+      intro hr
+      rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, hc', -⟩
+      · exact hO.defLabel c (List.mem_of_getElem? hc') d hd
+      · exact hF.defLabels c (List.mem_of_getElem? hc') d hd hr
+    case two =>
+      unfold LinkWithFacts.twoLabelErrs
+      apply List.flatMap_eq_nil_iff.mpr
+      intro ⟨c, i⟩ hci
+      have hc : (ours ++ foreign)[i]? = some c := by simpa using List.mem_zipIdx_iff_getElem?.mp hci
+      dsimp only
+      split
+      · rename_i hf
+        apply List.map_eq_nil_iff.mpr
+        apply List.filter_eq_nil_iff.mpr
+        intro l hl h
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨e, he, hen⟩ := List.any_eq_true.mp h.1
+        have hn : e.name = l := by simp only [Bool.and_eq_true, beq_iff_eq] at hen; exact hen.1
+        have hcf : c ∈ foreign := by
+          rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, hc', -⟩
+          · rw [hO.notForeign c (List.mem_of_getElem? hc')] at hf; cases hf
+          · exact List.mem_of_getElem? hc'
+        have h1 := hF.oneLabel c hcf e he
+        have h2 := dupLabels_count hl
+        rw [hn] at h1; omega
+      · rfl
+    case base =>
+      unfold Link.commonBaseErrors
+      rw [List.append_eq_nil_iff]
+      constructor
+      · apply List.filterMap_eq_nil_iff.mpr
+        intro ⟨n, s, a⟩ hm
+        obtain ⟨b, hb, hba⟩ := hP.bases n s a hm
+        dsimp only
+        rw [hb]; simp [hba]
+      · apply List.filterMap_eq_nil_iff.mpr
+        intro n hn
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hn)
+        obtain ⟨s, a, hm⟩ := hP.only e he
+        have : (Link.commonResolved (ours ++ foreign)).any (·.1 == e.1) = true :=
+          List.any_eq_true.mpr ⟨_, hm, by simp⟩
+        simp [this]
+    case noArity =>
+      unfold LinkWithFacts.noArityErrsW
+      apply List.filterMap_eq_nil_iff.mpr
+      intro l hl
+      obtain ⟨c, hcf, hm⟩ := List.mem_flatMap.mp (List.mem_eraseDups.mp hl)
+      obtain ⟨hc, hnf⟩ := List.mem_filter.mp hcf
+      have hco : c ∈ ours := by
+        rcases List.mem_append.mp hc with h | h
+        · exact h
+        · simp [hF.isForeign c h] at hnf
+      split
+      · rename_i y d hw
+        by_cases hd : l ∈ definedNames units
+        · obtain ⟨c', hc', dd, hdd, rfl⟩ := hO.definedHas _ hd
+          obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc'
+          obtain ⟨x', hx', -, -, hw'⟩ := ours_res hO hF hi hdd
+          rw [hw'] at hw
+          simp only [Option.some.injEq, Prod.mk.injEq] at hw
+          obtain ⟨rfl, rfl⟩ := hw
+          rw [hx', ours_idx hi]
+          simp [hO.notForeign c' hc']
+        · obtain ⟨hfw, j, fc, hfc, -, hdfc, hdn⟩ := winningDef_foreign hO hd hw
+          rcases hO.mentions c hco l hm with h | h | h
+          · rcases hO.labelsIn c hco l h with hr | hr
+            · exact absurd (hdn ▸ hr) (hF.defsApart fc (List.mem_of_getElem? hfc) d hdfc)
+            · exact absurd hr hd
+          · exact absurd h hd
+          · cases hfunc : d.func
+            · simp
+            · have := hF.hasArity l h y d hfw hfunc
+              simp [Option.isSome_iff_ne_none.mp this]
+      · rfl
+    case env =>
+      unfold LinkWithFacts.envErrsL
+      cases prof
+      case lib => simp
+      obtain ⟨-, j, c, hj, p, hp, hk, hl, hkeep⟩ := hF.envRetLabel rfl
+      simp only [show (Link.Profile.exe == Link.Profile.lib) = false from rfl, Bool.false_or]
+      rw [ite_eq_left]
+      apply List.any_eq_true.mpr
+      refine ⟨Link.eraseWith (ours ++ foreign) (ours.length + j) p c, ?_, ?_⟩
+      · rw [hpL, mem_sortBy]; exact mem_placed_comp (foreign_idx hj) hp
+      · have hE : ErasedW (ours ++ foreign) (ours.length + j) c envRet = false := by
+          have := keeps_foreign hO hF hj envRet; rw [hkeep] at this; simpa using this
+        simp only [eraseWith_foreign, eraseWith_kind, hk, hF.isForeign c (List.mem_of_getElem? hj), Bool.true_and,
+          beq_self_eq_true, decide_eq_true_eq]
+        exact mem_eraseWith_labels.mpr ⟨hl, hE⟩
+    case ro =>
+      unfold LinkWithFacts.roObjErrsL
+      split
+      · rfl
+      · apply List.filterMap_eq_nil_iff.mpr
+        intro ⟨l, n⟩ hx
+        obtain ⟨c, hcf, hxc⟩ := List.mem_flatMap.mp hx
+        obtain ⟨hc, hnf⟩ := List.mem_filter.mp hcf
+        have hco : c ∈ ours := by
+          rcases List.mem_append.mp hc with h | h
+          · exact h
+          · simp [hF.isForeign c h] at hnf
+        dsimp only
+        split
+        next a ha =>
+          rw [ite_eq_left (Or.inr (writable_after hO hF hP _ hpL hwf hco hxc (x := (l, n)) ha))]
+        next => rfl
+  rw [LinkWithFacts.linkWith_eq]
+  simp [hbad, herrs]
+
+/-- **The link exports exactly the functions the units define.** -/
+theorem exported_iff (hO : OursOk units ours) (hF : ForeignFor units foreign commons envRet prof) (n : Label) :
+    n ∈ (LinkWithFacts.linkWithL commons (ours ++ foreign) envRet prof).exported ↔ n ∈ definedFuns units := by
+  show n ∈ (LinkWithFacts.linkWithL0 commons (ours ++ foreign) envRet prof).exported ↔ _
+  simp only [LinkWithFacts.linkWithL0, List.mem_filterMap]
+  constructor
+  · rintro ⟨⟨f, d⟩, hw, hx⟩
+    obtain ⟨l, -, hl⟩ := hw
+    obtain ⟨⟨y, d'⟩, hwin, he⟩ := Option.map_eq_some_iff.mp hl
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    obtain ⟨-, hy⟩ := winningDef_name hwin
+    obtain ⟨c, hc, hd, -⟩ := LinkWithFacts.linkInputs_mem hy
+    simp only [hc, Option.map_some, Option.getD_some] at hx
+    split at hx
+    · rename_i hfl
+      cases hx
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfl
+      rcases idx_cases hF hc with ⟨-, hc'⟩ | ⟨-, -, hf⟩
+      · exact (hO.funcs _).mp ⟨c, List.mem_of_getElem? hc', d', hd, hfl.2, rfl⟩
+      · rw [hf] at hfl; cases hfl.1
+    · cases hx
+  · intro hn
+    obtain ⟨c, hc, d, hd, hfn, rfl⟩ := (hO.funcs n).mpr hn
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hc
+    obtain ⟨x, hx, -, -, hw⟩ := ours_res hO hF hi hd
+    refine ⟨(false, d), ⟨d.name, List.mem_eraseDups.mpr (List.mem_map.mpr
+      ⟨d, List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, hd⟩, rfl⟩), ?_⟩, ?_⟩
+    · rw [hw]; simp [hx, ours_idx hi, hO.notForeign c hc]
+    · simp [hfn]
+
 end link
 
 end VerifiedCC.Main.LinkOk
