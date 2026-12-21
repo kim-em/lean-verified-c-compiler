@@ -8,8 +8,7 @@ generate.py; docs/TRACKER.md, Theorems).
 ValueError with the reason: the table holds `[[theorem]]` rows and nothing
 else; each row has exactly the keys `program` (a program of programs.toml),
 `namespace` (a Lean name), `ast` and `file` (repository-relative `.lean`
-paths; `ast` may instead be a non-empty list of them, the program's units
-in link order, each once), `statements` (two Lean names, the C theorem's,
+paths), `statements` (two Lean names, the C theorem's,
 then the machine-code corollary's), `summary` (the page's statement of the
 fact in words: one line of at most SUMMARY_MAX printable characters, not
 starting or ending with whitespace) and, optionally, `proofs` (two Lean
@@ -21,7 +20,7 @@ module of the featured fact and its theorem's Lean name, both or neither;
 docs/design/TRACKER-THEOREMS.md sections 3.6 and 10.1); no two rows share a
 program, namespace, ast module, file, world or math module, and no module
 is two of a row's or two rows' ast, file, world and math. Each returned
-row also has `asts` (its ast modules as a list) and `libc` (resolved).
+row also has `libc` (resolved).
 """
 import os
 import re
@@ -74,12 +73,7 @@ def load(path, programs_path, text=None):
             raise ValueError(f"{path}: {prog!r}: not a program of programs.toml")
         if not (isinstance(r["namespace"], str) and LEAN_NAME.fullmatch(r["namespace"])):
             raise ValueError(f"{path}: {prog}: bad namespace {r['namespace']!r}")
-        a = r["ast"]
-        asts = [a] if isinstance(a, str) else a
-        if not (isinstance(asts, list) and asts and all(isinstance(x, str) and LEAN_FILE.fullmatch(x) for x in asts)
-                and len(set(asts)) == len(asts)):
-            raise ValueError(f"{path}: {prog}: bad ast {a!r} (a .lean path, or a non-empty list of distinct ones)")
-        for k in ("file", "world", "math"):
+        for k in ("ast", "file", "world", "math"):
             if k in r and not (isinstance(r[k], str) and LEAN_FILE.fullmatch(r[k])):
                 raise ValueError(f"{path}: {prog}: bad {k} {r[k]!r}")
         if ("math" in r) != ("fact" in r):
@@ -113,11 +107,8 @@ def load(path, programs_path, text=None):
     # and no other row's.
     seen = {}
     for r in rows:
-        a = r["ast"]
-        for k, m in [("ast", x) for x in ([a] if isinstance(a, str) else a)] + \
-                [(k, r[k]) for k in ("file", "world", "math") if k in r]:
+        for k, m in [(k, r[k]) for k in ("ast", "file", "world", "math") if k in r]:
             if m in seen:
                 raise ValueError(f"{path}: {r['program']}: its {k} {m} is also {seen[m]}")
             seen[m] = f"{r['program']}'s {k}"
-    return [dict(r, proofs=list(r.get("proofs", [])), asts=[r["ast"]] if isinstance(r["ast"], str) else list(r["ast"]),
-                 libc=list(r.get("libc", DEFAULT_LIBC))) for r in rows]
+    return [dict(r, proofs=list(r.get("proofs", [])), libc=list(r.get("libc", DEFAULT_LIBC))) for r in rows]

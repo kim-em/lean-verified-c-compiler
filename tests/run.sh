@@ -24,7 +24,7 @@ area_list=(
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py"
   "tracker: tests/tracker_test.py"
-  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --replay: committed modules checked, generated rows replayed against TrackerTheorems/Generated.toml, built and audited; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -6529,94 +6529,30 @@ sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
 fi # tracker
 
 if area theorems; then
-# --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in the
-# gate's order, each stage taking only what the one before validated:
-# 1. replay (theorem-ast.py --replay): each committed program module is
-#    the unit lean-cc compiles now (SKIP on a host whose system headers
-#    are not those the module lists), and each row whose program modules
-#    are generated is replayed against the committed
-#    TrackerTheorems/Generated.toml (every field compared, its fetched
-#    record verified; SKIP for a missing prerequisite); it writes the
-#    modules it validated and lists exactly those rows and their own
-#    module closures ($out/theorems-replayed.json; never a scan of
-#    TrackerTheorems/Generated/, which can hold stale files);
-# 2. build: those closures (and the umbrella TrackerTheoremsGen only when
-#    every generated row replayed), if the replay passed;
-# 3. proof check (theorem-proofs.py --replayed): each proof that
-#    theorems.toml names proves its statement with the standard axioms
-#    only; a generated row not replayed and built is a missing
-#    prerequisite;
-# 4. audit: the replayed closures, textual and semantic (Audit.lean
-#    audits every TrackerTheorems module its roots import), if the proof
-#    check passed.
-# With TRACKER_THEOREM_GATE=1 (the tracker collection job's environment),
-# or under the merge gate (whose fixed environment carries
-# VCC_GATE_ENV=1), a missing prerequisite is a FAIL of both checkers,
-# reported as such.
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
+# 1. theorem-ast.py --check: each program module is the unit lean-cc
+#    compiles now (SKIP on a host whose system headers are not those the
+#    module lists);
+# 2. theorem-proofs.py: each proof that theorems.toml names proves its
+#    statement with the standard axioms only.
+# With TRACKER_THEOREM_GATE=1, or under the merge gate (whose fixed
+# environment carries VCC_GATE_ENV=1), a module whose listed headers this
+# host lacks is a FAIL, reported as a missing prerequisite.
 gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
-replayed="$out/theorems-replayed.json"
-rm -f "$replayed"
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --replay --replayed-out "$replayed" "${gate[@]}")
-  else targs=(--replayed "$replayed" "${gate[@]}"); fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}"); else targs=(); fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
-  if [ "$tn" = theorem-ast ]; then
-    # A replay that did not pass validates nothing for the stages after it.
-    if [ "$trc" -ne 0 ] || [ ! -s "$replayed" ]; then printf '{"rows": [], "modules": [], "complete": false}\n' > "$replayed"; fi
-    mapfile -t genm < <(python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); print("\n".join(j["modules"] + (["TrackerTheoremsGen"] if j["complete"] else [])))' "$replayed" | sed '/^$/d')
-    if [ "${#genm[@]}" -gt 0 ]; then
-      if (cd "$root" && lake build "${genm[@]}" > "$out/theorems-gen-build.log" 2>&1); then
-        pass "theorems: the replayed rows' modules build"
-      else
-        fail "theorems: the replayed rows' modules build ($(tail -3 "$out/theorems-gen-build.log"))"
-        printf '{"rows": [], "modules": [], "complete": false}\n' > "$replayed"; genm=()
-      fi
-    fi
-  elif [ "${#genm[@]}" -gt 0 ] && [ "$trc" -eq 0 ]; then
-    genf=(); for m in "${genm[@]}"; do genf+=("${m//.//}.lean"); done
-    if (cd "$root" && python3 -I scripts/audit_source.py "${genf[@]}" \
-          && lake env lean --run scripts/Audit.lean "${genm[@]}") > "$out/theorems-gen-audit.log" 2>&1; then
-      pass "theorems: the replayed rows' modules pass the audit"
-    else fail "theorems: the replayed rows' modules pass the audit ($(tail -3 "$out/theorems-gen-audit.log"))"; fi
-  fi
 done
-# The audit reaches a generated row's own modules: a scratch row's proof
-# module with a planted, unused @[implemented_by] helper fails when named,
-# and so does a root that only imports a helper module carrying one,
-# while the same root without it passes. Scratch modules under the
-# git-ignored TrackerTheorems/Generated/, built without the artifact cache.
-probe="$root/TrackerTheorems/Generated/AuditProbe"
-rm -rf "$probe"; mkdir -p "$probe"
-impl=implemented_by
-printf 'def plantedImpl (n : Nat) : Nat := n\n@[%s plantedImpl] def planted (n : Nat) : Nat := n\ntheorem fact : 1 = 1 := rfl\n' "$impl" > "$probe/Proof.lean"
-printf 'def helperImpl (n : Nat) : Nat := n\n@[%s helperImpl] def helper (n : Nat) : Nat := n\n' "$impl" > "$probe/Helper.lean"
-printf 'import TrackerTheorems.Generated.AuditProbe.Helper\ntheorem root : 1 = 1 := rfl\n' > "$probe/Root.lean"
-printf 'theorem clean : 1 = 1 := rfl\n' > "$probe/Clean.lean"
-pm=TrackerTheorems.Generated.AuditProbe
-if (cd "$root" && LAKE_ARTIFACT_CACHE=false lake build "$pm.Proof" "$pm.Root" "$pm.Clean" > "$out/theorems-auditprobe-build.log" 2>&1); then
-  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Proof") > "$out/theorems-auditprobe-proof.log" 2>&1; ap=$?
-  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Root") > "$out/theorems-auditprobe-root.log" 2>&1; ar=$?
-  (cd "$root" && lake env lean --run scripts/Audit.lean "$pm.Clean") > "$out/theorems-auditprobe-clean.log" 2>&1; ac=$?
-  if [ "$ap" -ne 0 ] && grep -q "planted is @\[$impl" "$out/theorems-auditprobe-proof.log" \
-      && [ "$ar" -ne 0 ] && grep -q "helper is @\[$impl" "$out/theorems-auditprobe-root.log" && [ "$ac" -eq 0 ]; then
-    pass "theorems: the audit fails a generated row's planted helper, named or only imported, and passes the row without it"
-  else fail "theorems: the audit fails a generated row's planted helper, named or only imported, and passes the row without it (exits $ap $ar $ac)"; fi
-else fail "theorems: the audit probe's scratch modules build ($(tail -3 "$out/theorems-auditprobe-build.log"))"; fi
-rm -rf "$probe" "$root/.lake/build/lib/lean/TrackerTheorems/Generated/AuditProbe" \
-  "$root/.lake/build/ir/TrackerTheorems/Generated/AuditProbe"
 # The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
 # table's rows, independent tables, one per rule of theorem-proofs.py
-# that a change of the table can break, each with the verdicts it owes.
-# A Lean-dependent case takes only the rows whose program modules are
-# present (a generated row not replayed on this host would be a valid
-# SKIP); a case with no such row to perturb is a SKIP. A missing
-# prerequisite has its own case (missing, missinggate).
+# that a change of the table can break, each with the verdicts it owes;
+# a case with no row to perturb is a SKIP.
 negs=(swapped:"a proof of another statement is refused"
       otherast:"a proof about another module's program is refused"
       otherstmt:"a statement other than its place's generic statement is refused"
@@ -6625,9 +6561,7 @@ negs=(swapped:"a proof of another statement is refused"
       bypass:"a proof that does not use the row's named fact is refused"
       impuremath:"a math module that imports the semantics is refused"
       otherworld:"a statement whose world is not the row's world module's is refused"
-      libc:"a world listing a library function with no contract in this revision is refused"
-      missing:"a generated row whose modules are not written is a SKIP"
-      missinggate:"with --gate, a generated row whose modules are not written is a FAIL, as a missing prerequisite")
+      libc:"a world listing a library function with no contract in this revision is refused")
 python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" <<'PY'
 import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
@@ -6636,15 +6570,10 @@ with open(sys.argv[2], encoding="utf-8") as f:
     rows = tomlsubset.loads(f.read()).get("theorem", [])
 out_dir, root = sys.argv[3], sys.argv[5]
 templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
-GENERATED = "TrackerTheorems/Generated/"
 
 
 def mod(path):
     return path.removesuffix(".lean").replace("/", ".")
-
-
-def asts(r):
-    return [r["ast"]] if isinstance(r["ast"], str) else list(r["ast"])
 
 
 def write(name, table, expect):
@@ -6655,35 +6584,24 @@ def write(name, table, expect):
         f.write("".join(expect))
 
 
-def verdicts(r, why, kind="FAIL"):
+def fails(r, why):
     ns = r["namespace"]
-    return [f"{kind} {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
+    return [f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
             for i, (st, p) in enumerate(zip(r["statements"], r["proofs"]))]
 
 
-def fails(r, why):
-    return verdicts(r, why)
-
-
-def present(r):
-    return all(os.path.isfile(os.path.join(root, a)) for a in asts(r))
-
-
-# The proved rows whose modules are on this host: a generated row not
-# replayed here would owe a SKIP, not the case's FAIL.
-proved = [r for r in rows if len(r.get("proofs", [])) == 2 and present(r)]
-committed = [r for r in proved if len(asts(r)) == 1 and not asts(r)[0].startswith(GENERATED)]
+proved = [r for r in rows if len(r.get("proofs", [])) == 2]
 # Each proved row's proofs swapped: each is refused, its type the other statement.
 write("swapped", [dict(r, proofs=r["proofs"][::-1]) for r in proved],
       [x for r in proved for x in fails(dict(r, proofs=r["proofs"][::-1]),
                                         lambda i: "the proof's declared type is not the statement")])
-# Each proved row's first unit said to be another committed module: the
-# next committed row's unit (rotated, so no module is named twice), or,
-# for a single one, a shared module of the library. Each proof is
-# refused, as about another module's program.
-wrong = ([asts(committed[(i + 1) % len(committed)])[0] for i in range(len(committed))] if len(committed) >= 2
-         else ["TrackerTheorems/Common.lean"] * len(committed))
-oa = [dict(r, ast=[w] + asts(r)[1:]) for r, w in zip(committed, wrong)]
+# Each proved row's unit said to be another row's module: the next proved
+# row's (rotated, so no module is named twice), or, for a single one, a
+# shared module of the library. Each proof is refused, as about another
+# module's program.
+wrong = ([proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))] if len(proved) >= 2
+         else ["TrackerTheorems/Common.lean"] * len(proved))
+oa = [dict(r, ast=w) for r, w in zip(proved, wrong)]
 write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
                        fails(r, lambda i, w=w: f"unit 1 of the statement is not a program declared in {mod(w)}")])
 # Each proved row's statements (and proofs) in the other order: each
@@ -6732,15 +6650,6 @@ write("otherworld", ow, [x for r in ow for x in
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
                                                  " revision (WorldFits: putchar only)")])
-# The first row, its units said to be two generated modules no host has:
-# a SKIP (a missing prerequisite) of each statement, or with --gate a FAIL.
-first = [r for r in rows if len(r.get("proofs", [])) == 2][:1]
-ms = [dict(r, ast=["TrackerTheorems/Generated/NoSuch/A.lean", "TrackerTheorems/Generated/NoSuch/B.lean"])
-      for r in first]
-why = ("its generated program modules are not written on this host (TrackerTheorems/Generated/NoSuch/A.lean,"
-       " TrackerTheorems/Generated/NoSuch/B.lean): fetch the record and run scripts/tracker/theorem-ast.py --replay")
-write("missing", ms, [x for r in ms for x in verdicts(r, lambda i: why, "SKIP")])
-write("missinggate", ms, [x for r in ms for x in verdicts(r, lambda i: "a missing prerequisite: " + why)])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
 with open(sys.argv[4], "w", encoding="utf-8") as f:
@@ -6757,18 +6666,14 @@ for neg in "${negs[@]}"; do
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     # No proved row to perturb (a table of draft rows only): nothing to refuse.
     echo "SKIP theorems: $nd (no row of theorems.toml to perturb)"; continue; fi
-  # The SKIP case owes exit status 0 and SKIP lines only; every other a FAIL
-  # of each listed verdict, and exit status 1.
-  if [ "$nn" = missing ]; then nargs=(); want_rc=0; kind=SKIP; else want_rc=1; kind=FAIL; nargs=(); fi
-  [ "$nn" = missinggate ] && nargs=(--gate)
+  # Each case owes a FAIL of each listed verdict, and exit status 1.
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
-    "${nargs[@]}" > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
   while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
     < "$out/theorems-$nn.expect"
-  if [ "$src" = "$want_rc" ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
-      && [ "$(grep -cE '^(FAIL|SKIP) ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ] \
-      && [ "$(grep -c "^$kind " "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -qE '^(PASS|SKIP) ' "$out/theorem-proofs-$nn.log" \
+      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
 done
