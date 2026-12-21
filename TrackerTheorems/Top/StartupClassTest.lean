@@ -21,7 +21,8 @@ namespace TrackerTheorems.Top.StartupClassTest
 open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTests
   VerifiedCC.C.SemTestsLinkAttrs TrackerTheorems.Common
 
-/-- `extern int counter;`, used by `main`, defined by no unit. -/
+/-- A declaration of `int counter` with external linkage and no
+initialiser, used by `main`, defined by no unit. -/
 def LEnv : Linked := LOf [unitA]
 
 theorem env_object_refused : ¬ StartupClass LEnv := fun h =>
