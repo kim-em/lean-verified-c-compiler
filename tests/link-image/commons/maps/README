@@ -1,0 +1,19 @@
+GNU ld 2.41 maps (binutils 2.41-50.amzn2023, GNU as 2.41, GCC 11.5) of
+hand-written `.comm` units, saved from the probes of
+docs/design/COMMON-EVIDENCE.md section 10 and parsed by
+tests/lean/CommonEvidenceTests.lean (`Driver.CommonEvidence.parseLinkMap`).
+Ours is `.comm x,4,4` unless stated. Freestanding links are
+`ld -e _start -Map=NAME.map INPUTS -o NAME`; hosted ones `gcc ... -Wl,-Map=NAME.map`.
+
+p1-o1.map    P1: ours.o weak.o (a weak `x = 7` in .data): x in ours.o's COMMON row.
+p1-cref.map  The same link with --cref (its OUTPUT line rewritten to `cref`).
+p2-g1.map    P13: --gc-sections, ours.o alone: its COMMON row discarded.
+p2-th.map    P17: sf.o thin.a, thin.a's fx.o pulled for f: the member spelled as its path.
+p3-a3.map    P8: --whole-archive lib2.a: `lib2.a(m2.o)  (--whole-archive)`.
+p3-c1.map    Hosted non-PIE gcc link of m.o with ./libx.so: libgcc_s under LOAD, CRT
+             `(size before relaxing)` rows, groups.
+p3-c2.map    The same link as a PIE (Scrt1.o).
+p5-q.map     P19: s2.o la.a b.o la.a, b.o pulling la.a(m.o): s2.o, b.o, la.a(m.o) under one
+             `*(.text .stub .text.* ...)` statement.
+p6-u.map     P21: a.o b.o, unsorted.
+p6-v.map     P21: the same with --sort-section=alignment (SORT_BY_ALIGNMENT selectors).

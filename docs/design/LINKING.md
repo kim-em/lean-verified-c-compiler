@@ -707,7 +707,7 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`), and `-shared` (a shared object, with the C library or without it). Outside it by its options: a user's `-static` or `-z lazy` executable link with the host C library (refused under `-shared`). Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these, in an executable's link, gets a note on standard error (under `-shared` each is refused: docs/DRIVER.md, *Shared objects*) (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`), and `-shared` (a shared object, with the C library or without it). Outside it by its options: a user's `-static` or `-z lazy` executable link with the host C library (refused under `-shared`). Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone; a kept unit whose only definitions are common symbols is a third case, which is checked, through the link's evidence: docs/design/COMMON-EVIDENCE.md). Each of these, in an executable's link, gets a note on standard error (under `-shared` each is refused: docs/DRIVER.md, *Shared objects*) (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's `-shared` links and checks one (PIC PR 6b; docs/DRIVER.md, *Shared objects*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
@@ -754,7 +754,12 @@ docs/TRUST.md. A link in scope, where the check is mandatory, can
 still leave it nothing to check, and the check does not run: one that
 included none of the recorded units its inputs carry (an archive of
 lean-cc's units of which it took no member), or whose kept units have
-no code or data (declarations alone, `CUnit.hasCheckedBytes`). An
+no code or data (declarations alone, `CUnit.hasCheckedBytes`). A kept
+unit whose only definitions are common symbols is a third case: it has
+no code or data in its pieces, but its commons are checked, through the
+map and the inputs of the link (docs/design/COMMON-EVIDENCE.md;
+docs/DRIVER.md, *Links with common symbols*), so a link of such units
+is checked. An
 executable's link of either kind gets a note (`Driver.uncheckedNote`,
 with that reason); under `-fvcc-require-image-check` it gets a refusal
 instead, after the link, publishing neither the executable nor a
@@ -796,7 +801,8 @@ checks its C units' images but not their C interface. With no unit with
 code or data from any of them (none at all, or only declarations, such
 as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
 byte would be foreign and the comparisons vacuous, so the check refuses
-to run. `--loader-only` is a separate invocation, which takes neither
+to run; a unit with a common definition counts, since its commons are
+checked. `--loader-only` is a separate invocation, which takes neither
 `--unit` nor `--c-unit` and replays no record, and checks the loader's view
 alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the

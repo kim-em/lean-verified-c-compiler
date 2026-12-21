@@ -82,6 +82,8 @@ import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
+import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
@@ -89,10 +91,13 @@ import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.ImageOpaque
+import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
+import VerifiedCC.Target.ImageCommonsTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Target.ProviderForTests

@@ -11160,6 +11160,18 @@ check is to refuse foreign storage before the intake admits commons
 (#960). GCC's own stronger alignment of a common symbol is not
 modelled; C17 guarantees only the type's (6.2.8). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
+The linked-image check of a link to which a unit of ours contributes a
+common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
+accepts. These are refusals of the check, its completeness limits, not
+departures of these semantics, and no decision-72 row: a link whose
+input-section statements are all sorted (`SORT…` in a script, or
+`--sort-section`; `commonOrderUnknown`), a foreign declare-only object
+whose extent runs across an evidence piece's boundary (`declsFit`),
+rows of our names in forms the evidence does not admit (TLS, IFUNC,
+`STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
+section; `commonInputForm`), and a default common of ours that the link
+makes `GLOBAL HIDDEN` (`visibility`), among others; docs/TRUST.md,
+*Links with common symbols of ours*, lists them.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one

@@ -466,6 +466,61 @@ inductive Problem where
   entry of a table one names) fails `initFiniProblems` for the reason
   `why`. -/
   | initFini (what why : String)
+  -- The refusals of a link with commons (docs/design/COMMON-EVIDENCE.md,
+  -- section 8; `ImageCommons.checkFileCommons`).
+  /-- A standalone check with our commons and no link map (`--link-map`). -/
+  | commonNoMap
+  /-- A check with our commons that includes a registered `--unit`, `unit`
+  (no source: `ourCommonNames` and `srcAt` are source-relative). -/
+  | commonRegistered (unit : String)
+  /-- A line of a table the map parser reads fits none of its records. -/
+  | commonMapUnreadable (line : String)
+  /-- A section the evidence of `name` reads (`what`) has no map row. -/
+  | commonMapIncomplete (name : Label) (what : String)
+  /-- An input the evidence needs cannot be identified or read (`what`). -/
+  | commonInputUnknown (what : String)
+  /-- Two occurrences share the spelling `input`, where ownership is read. -/
+  | commonInputAmbiguous (input : String)
+  /-- The relative input order of the relevant occurrences cannot be read
+  from one `SORT`-free statement (`why`). -/
+  | commonOrderUnknown (why : String)
+  /-- The input `input` has a row of our name `name` outside the admitted
+  forms (`why`). -/
+  | commonInputForm (input : String) (name : Label) (why : String)
+  /-- Unit `unit`'s input cannot be shown to be its object (`why`). -/
+  | commonUnitInput (unit : String) (why : String)
+  /-- The section of a regular row of `name` in `input` is not placed
+  once, at its size (`why`). -/
+  | commonInputSection (input : String) (name : Label) (why : String)
+  /-- The common allocation of `name` is not witnessed (`why`). -/
+  | commonAllocation (name : Label) (why : String)
+  /-- An active script assignment targets our name `name`. -/
+  | commonAssigned (name : Label)
+  /-- The regular provider of `name` is not the witnessed row where the
+  image and the model put it (`why`). -/
+  | commonProvider (name : Label) (why : String)
+  /-- A foreign regular winner of `name` with input `st_size = 0`. -/
+  | commonProviderUnsized (name : Label)
+  /-- A function wins over our object common `name`. -/
+  | commonProviderKind (name : Label)
+  /-- The image row of `name` differs from the model's (`why`). -/
+  | commonRow (name : Label) (why : String)
+  /-- The model's and the witness's contributions to `name` differ. -/
+  | commonContribution (name : Label)
+  /-- A row of `name`'s evidence is in the discarded list (`why`). -/
+  | commonDiscarded (name : Label) (why : String)
+  /-- A unit discarded whole has a common definition. -/
+  | commonDiscardedUnit (unit : String)
+  /-- A shared object (`lib`) check with our commons. -/
+  | commonShared
+  /-- Our name `name` is in the image's `.dynsym`. -/
+  | commonDynamic (name : Label)
+  /-- An `R_X86_64_COPY` relocation names our name `name`, or copies into
+  one of the link's common pieces. -/
+  | commonCopy (name : Label)
+  /-- `checkFile` (the common-free entry) is given unit `unit` with the
+  common-form definition `name`. -/
+  | commonEntry (unit : String) (name : Label)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -555,6 +610,30 @@ instance : ToString Problem where
       s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' prototype gives {n}:{p.sig}"
     | .sseArity n k =>
       s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
+    | .commonNoMap => "our units contribute a common symbol, and the check has no link map (--link-map): the link's resolution of it cannot be established"
+    | .commonRegistered u => s!"our units contribute a common symbol, and the check includes the registered unit {u} (--unit), which has no source"
+    | .commonMapUnreadable l => s!"link map: the line {reprStr l} fits none of the records the check reads"
+    | .commonMapIncomplete n w => s!"common {n}: {w} has no row in the link map (kept or discarded)"
+    | .commonInputUnknown w => s!"link with our commons: {w}"
+    | .commonInputAmbiguous i => s!"link with our commons: two selected inputs are spelled {i}, and the map cannot tell their rows apart"
+    | .commonOrderUnknown w => s!"link with our commons: the input order cannot be identified: {w}"
+    | .commonInputForm i n w => s!"common {n}: the input {i} has a row of it the check does not admit: {w}"
+    | .commonUnitInput u w => s!"unit {u}: its input in the link cannot be shown to be its object: {w}"
+    | .commonInputSection i n w => s!"common {n}: the section of its row in {i}: {w}"
+    | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
+    | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
+    | .commonProvider n w => s!"common {n}: its regular provider: {w}"
+    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so GNU ld's output size depends on the input order"
+    | .commonProviderKind n => s!"common {n}: a function wins over our object common"
+    | .commonRow n w => s!"common {n}: the image's symbol row: {w}"
+    | .commonContribution n => s!"common {n}: the model's contributions are not the link's (the input witness's)"
+    | .commonDiscarded n w => s!"common {n}: {w} is in the map's discarded list"
+    | .commonDiscardedUnit u => s!"unit {u}: discarded whole, and it has a common definition, whose request took part in the link's resolution"
+    | .commonShared => "a shared object (lib) check with our common symbols is not supported"
+    | .commonDynamic n => s!"common {n}: it is in the image's dynamic symbol table, so its binding could be dynamic"
+    | .commonCopy n => s!"common {n}: an R_X86_64_COPY relocation names it or copies into a common allocation"
+    | .commonEntry u n =>
+      s!"unit {u}: {n} is a common definition, which only the common-aware check (checkFileCommons, with the link map) admits"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -1173,10 +1252,13 @@ def relroRanges (f : Elf.File) : List (Nat × Nat) :=
     (lo, hi)
 
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
-`foreignPiecesFast`, equal to it). -/
+`foreignPiecesFast`, equal to it), linked by `lk` (`Link.link`; the
+tests also run it with `linkWith []` on the same components, the
+opaque path's transfer, `ImageOpaque.checkFile_nil_linkWith`). -/
 def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
     (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) : Except (List Problem) (List Problem × Linked) := do
+    (envRet : Label) (lk : List Component → Label → Except (List LinkError) Linked := link) :
+    Except (List Problem) (List Problem × Linked) := do
   let syms := f.definedSymbols
   let ours ← (units.mapM (place f.sections syms)).mapError ([·])
   let ourPieces := ours.flatMap (·.pieces)
@@ -1244,7 +1326,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     visProblems syms units (ours ++ [fc]) f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
-  match link (ours ++ [fc]) envRet with
+  match lk (ours ++ [fc]) envRet with
   -- Each nonempty candidate the link dropped (`Linked.relroKept`) is
   -- recorded as `relroDropped`, whatever the foreign symbols' recorded
   -- sizes (`--unit` checks no `Open.objsFit`).
@@ -2055,9 +2137,10 @@ def beyondLoadsProblems (f : Elf.File) (L : Linked) : List Problem :=
   L.pieces.filterMap fun p => if f.loads.any (p.hi ≤ ·.pages.2) then none else some (.beyondLoads p.base)
 
 /-- **The checks of a PIE** (rules 1–4; none for an `ET_EXEC` file). -/
-def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface)
+    (commonAligns : List (Label × Nat) := []) : List Problem :=
   if f.isPie then
-    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface commonAligns ++ beyondLoadsProblems f L
   else []
 
 /-- `absWordValue` in the link model `M` (the fast check passes the
@@ -2410,13 +2493,16 @@ theorem relativeProblemsFast_nil {f : Elf.File} {L : Linked}
 
 /-- `pieProblems` with `absCodeProblemsFast` and `relativeProblemsFast`. -/
 def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
-    (iface : Option Open.Iface) : List Problem :=
+    (iface : Option Open.Iface) (commonAligns : List (Label × Nat) := []) : List Problem :=
   if f.isPie then
-    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface commonAligns ++
+      beyondLoadsProblems f L
   else []
 
 theorem pieProblemsFast_nil {f : Elf.File} {L : Linked} {units : List CompiledUnit} {iface : Option Open.Iface}
-    (h : pieProblemsFast (labelMap L) f L units iface = []) : pieProblems f L units iface = [] := by
+    {commonAligns : List (Label × Nat)}
+    (h : pieProblemsFast (labelMap L) f L units iface commonAligns = []) :
+    pieProblems f L units iface commonAligns = [] := by
   unfold pieProblemsFast at h
   unfold pieProblems
   split at h
@@ -2869,6 +2955,24 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
         else none
       why.map (.sharedExport d.name ·)
 
+/-- **The legacy entry's gate** (docs/design/COMMON-EVIDENCE.md, section
+5.1): `checkFile` reads every definition as regular (`Link.link`), so a
+unit with a common-form definition gets one `commonEntry` for each such
+definition. `checkFile` appends them to its problems, after every other
+check has run and reported; the common-aware entry is
+`ImageCommons.checkFileCommons`. -/
+def commonEntryProblems (units : List CompiledUnit) : List Problem :=
+  units.flatMap fun u => (u.defs.filter (·.form != .regular)).map fun d => .commonEntry u.name d.name
+
+theorem commonEntryProblems_nil {units : List CompiledUnit} (h : commonEntryProblems units = []) :
+    ∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular := by
+  intro u hu d hd
+  unfold commonEntryProblems at h
+  rw [List.flatMap_eq_nil_iff] at h
+  have := h u hu
+  rw [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
+  simpa using this d hd
+
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
@@ -2897,7 +3001,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
         imageProblemsFast m f R L start ++ arityProblems protos foreign ++ sseProblems foreign ++
         (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
-        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units
+        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units ++ commonEntryProblems units
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -3182,7 +3286,8 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∀ p ∈ L.pieces, 0 < p.base) ∧
       (∀ p ∈ protos, ∀ d ∈ foreign, d.name = p.name → d = p) ∧
       (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) ∧
-      sharedExportProblems L.addr f L units = [] := by
+      sharedExportProblems L.addr f L units = [] ∧
+      (∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular) := by
   unfold checkFile at h
   simp only [modelFast_eq, imageProblemsFast_eq] at h
   cases hp : Elf.parse b with
@@ -3197,7 +3302,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩, hce⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
@@ -3215,7 +3320,138 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
           boundaryProblems_nil hb, exportProblems_nil hx, fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1,
           fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
           arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
-          by rwa [labelMap_get] at hsh⟩
+          by rwa [labelMap_get] at hsh, commonEntryProblems_nil hce⟩
+
+/-! ## The facts about the linked program (docs/design/COMMON-EVIDENCE.md, section 5.7) -/
+
+/-- **The facts an accepted verdict states about the linked program `L`
+and the image** (`f`, its loader view `R`), parameterised by every input
+they read: `objdump`'s `listing`, the startup symbol `start`, the
+interface `iface`, the prototypes `protos` and the declared foreign
+contracts `contracts` (`arityProblems`), and the units (`pieProblems`,
+`sharedExportProblems`). They are `checkFile_nil`'s conclusions after
+its model and link equations, factored out so that the opaque path
+(`checkFile_nil_facts`) and the common path
+(`ImageCommons.checkFileCommons_nil`) state the same ones; each
+builder's own success is stated beside them. `commonAlign` is
+obligation (a) (section 5.5): in a PIE, the alignment of each common
+allocation of `L` (`Linked.resolution`, foreign requests included)
+divides every load bias; it holds vacuously of a link with no common
+storage, such as `link`'s (no input definitions). -/
+structure ImageFacts (f : Elf.File) (R : RawImage) (L : Linked) (listing : String) (start : Option Label)
+    (iface : Option Open.Iface) (protos contracts : List ForeignFn) (units : List CompiledUnit) : Prop where
+  check : check L R = []
+  reloc : relocProblems f L = []
+  readBack : readBackProblems L R listing = []
+  image : imageProblems f R L start = []
+  pie : pieProblems f L units iface = []
+  wf : L.wfErrors = []
+  initMem : InitMem L R.dataByte
+  codeUnmapped : ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none
+  segCode : ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a →
+    a < (L.hull .text).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)
+  segRo : ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a →
+    a < (L.hull .rodata).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)
+  boundary : ∀ st, BoundaryAddrs (L.toImage st) R
+  exported : ∀ st g, (L.toImage st).exported g → ∃ pc, (L.toImage st).addr g = some pc ∧ Fetch (L.toImage st) pc
+  entryExec : f.isShared = false → (R.codeByte f.header.entry).isSome
+  entryOutside : f.isShared = false → ∀ p ∈ L.pieces, p.foreign = false →
+    ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)
+  entryStart : f.isShared = false → ∀ l, start = some l →
+    ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry
+  piecesAbove : ∀ p ∈ L.pieces, 0 < p.base
+  arity : ∀ p ∈ protos, ∀ d ∈ contracts, d.name = p.name → d = p
+  ifaceFits : ∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true
+  sharedExport : sharedExportProblems L.addr f L units = []
+  commonAlign : f.isPie = true → ∀ n s a, L.resolution n = some (.commonStorage s a) →
+    a ≠ 0 ∧ f.biasAlign % a = 0
+
+/-- `L` without what only `linkWith` records (its input definitions, the
+pieces' owners, the common pieces and the split tails): what every fact
+of `ImageFacts` but `commonAlign` reads. -/
+def stripLinked (L : Linked) : Linked :=
+  { L with inputs := [], owners := [], commonPieces := [], commonTails := [] }
+
+/-- `link` records none of what `stripLinked` drops. -/
+theorem link_strip {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) : stripLinked L = L := by
+  unfold link at h
+  obtain ⟨-, rfl⟩ := ite_ok h
+  rfl
+
+/-- `link` keeps no input definitions, so no name resolves. -/
+theorem link_resolution {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) (n : Label) : L.resolution n = none := by
+  unfold link at h
+  obtain ⟨-, rfl⟩ := ite_ok h
+  simp [Linked.resolution, expectedResolution, commonRequests]
+
+/-- **`ImageFacts` moves along `stripLinked`**: every fact but
+`commonAlign` reads only what `strip` keeps (each by `rfl`), and
+`commonAlign` moves with the common resolutions (`hres`). -/
+theorem ImageFacts.of_strip {f : Elf.File} {R : RawImage} {L L' : Linked} {listing : String}
+    {start : Option Label} {iface : Option Open.Iface} {protos contracts : List ForeignFn}
+    {units : List CompiledUnit} (h : ImageFacts f R L listing start iface protos contracts units)
+    (hs : (stripLinked L) = (stripLinked L'))
+    (hres : ∀ n s a, L'.resolution n = some (.commonStorage s a) → L.resolution n = some (.commonStorage s a)) :
+    ImageFacts f R L' listing start iface protos contracts units := by
+  have e : ∀ {α : Type} (F : Linked → α), F L = F (stripLinked L) → F L' = F (stripLinked L') → F L = F L' :=
+    fun F h1 h2 => by rw [h1, h2, hs]
+  have ep : ∀ (F : Linked → Prop), F L = F (stripLinked L) → F L' = F (stripLinked L') → F L → F L' :=
+    fun F h1 h2 hx => (e F h1 h2) ▸ hx
+  have hstrip : (stripLinked L') = (stripLinked L) := hs.symm
+  have hp : L'.pieces = L.pieces := by have := congrArg Linked.pieces hstrip; exact this
+  have hd : ∀ x a, L'.dirBytes x a = L.dirBytes x a := fun x a => by
+    show L'.dirBytes x a = L.dirBytes x a
+    have : (stripLinked L').dirBytes x a = (stripLinked L).dirBytes x a := by rw [hstrip]
+    exact this
+  refine
+    { check := ep (fun L => LinkCheck.check L R = []) rfl rfl h.check
+      reloc := ep (fun L => relocProblems f L = []) rfl rfl h.reloc
+      readBack := ep (fun L => readBackProblems L R listing = []) rfl rfl h.readBack
+      image := ep (fun L => imageProblems f R L start = []) rfl rfl h.image
+      pie := ep (fun L => pieProblems f L units iface = []) rfl rfl h.pie
+      wf := ep (fun L => L.wfErrors = []) rfl rfl h.wf
+      initMem := ⟨fun p hp' => h.initMem.mapped p (hp ▸ hp'), fun p hp' hf hk x hx => by
+          obtain ⟨bs, hb, hm⟩ := h.initMem.bytes p (hp ▸ hp') hf hk x hx
+          exact ⟨bs, (hd _ _).trans hb, hm⟩,
+        fun p hp' => h.initMem.zero p (hp ▸ hp')⟩
+      codeUnmapped := ep (fun L => ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none)
+        rfl rfl h.codeUnmapped
+      segCode := ep (fun L => ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a →
+        a < (L.hull .text).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) rfl rfl h.segCode
+      segRo := ep (fun L => ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a →
+        a < (L.hull .rodata).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) rfl rfl h.segRo
+      boundary := ep (fun L => ∀ st, BoundaryAddrs (L.toImage st) R) rfl rfl h.boundary
+      exported := ep (fun L => ∀ st g, (L.toImage st).exported g →
+        ∃ pc, (L.toImage st).addr g = some pc ∧ Fetch (L.toImage st) pc) rfl rfl h.exported
+      entryExec := h.entryExec
+      entryOutside := ep (fun L => f.isShared = false → ∀ p ∈ L.pieces, p.foreign = false →
+        ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) rfl rfl h.entryOutside
+      entryStart := h.entryStart
+      piecesAbove := ep (fun L => ∀ p ∈ L.pieces, 0 < p.base) rfl rfl h.piecesAbove
+      arity := h.arity
+      ifaceFits := ep (fun L => ∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true)
+        rfl rfl h.ifaceFits
+      sharedExport := ep (fun L => sharedExportProblems L.addr f L units = []) rfl rfl h.sharedExport
+      commonAlign := fun hpie n s a hr => h.commonAlign hpie n s a (hres n s a hr) }
+
+/-- **`checkFile_nil`'s facts as `ImageFacts`**, with the declared
+contracts `foreign` as `contracts`: a passing common-free check
+establishes them of `model`'s `L`. -/
+theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
+        link (ours ++ [fc]) envRet = .ok L) ∧
+      ImageFacts f R L listing start iface protos foreign units ∧
+      (∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular) := by
+  obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, hwf, hinit, hcu, hseg, hro, hb,
+    hx, he1, he2, he3, hz, har, hif, hsh, hreg⟩ := checkFile_nil h
+  exact ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩,
+    ⟨hc, hrel, hrb, him, hpie, hwf, hinit, hcu, hseg, hro, hb, hx, he1, he2, he3, hz, har, hif, hsh,
+      fun _ n s a hres => by rw [link_resolution hl n] at hres; cases hres⟩, hreg⟩
 
 /-! ## The unit as assembly source -/
 
