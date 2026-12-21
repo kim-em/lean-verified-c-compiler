@@ -92,4 +92,40 @@ theorem noHit_local {L : C.Linked} {a : C.Act} {m : C.Mem} {x : String} {b : C.B
     (hA : ActNoVol m a) (hx : varBlock L a (.local x) = some b) : IR.NoVolHit m b off n :=
   IR.NoVolHit.of_none fun blk hb => hA x b hx blk hb
 
+/-- **The shapes of an ordinary access** (`accessed` with a designator):
+its first operand is the location and its source is the first source
+operand, or an overflow builtin's third, pointer, operand, whose
+object is `addrObj` of the third argument. -/
+theorem accessed_loc {r : C.RExpr} {p : C.Ptr} {t : QualType} {e : Ast.Expr} (h : C.accessed r = some (p, t, some e)) :
+    (∃ n ty fp ks es, r = .op n ty (.loc p fp :: ks) ∧ (C.kidsOf n = some (e :: es) ∨ C.vmKids n = some (e :: es))) ∨
+    (∃ o args nm fe ty k₁ k₂ fp q, r = .op (.builtin (.overflow o) args nm fe) ty [k₁, k₂, .val (.ptr p) fp] ∧
+      args.toList[2]? = some q ∧ C.addrObj q = some e) := by
+  unfold C.accessed at h
+  split at h <;> (try cases h)
+  all_goals first
+    | (exact .inl ⟨_, _, _, _, _, rfl, .inl rfl⟩)
+    | (exact .inl ⟨_, _, _, _, _, rfl, .inr rfl⟩)
+    | skip
+  obtain ⟨_, -, he⟩ := Option.map_eq_some_iff.1 h
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, -, he⟩ := he
+  obtain ⟨q, hq, hq'⟩ := Option.bind_eq_some_iff.1 he
+  exact .inr ⟨_, _, _, _, _, _, _, _, q, rfl, hq, hq'⟩
+
+/-- **A named lvalue's evaluated location is in its root's block** (D2,
+`KidOK`; settled items 17, 27). -/
+theorem named_root_block {L : C.Linked} {a : C.Act} {X : Ctx} {e : Ast.Expr} {p : C.Ptr} {fp o}
+    (hk : KidOK L a e (.loc p fp)) (hc : ChainL e) (hn : namedObj X e = some o) :
+    ∃ r b₀ o₀, rootL e = some r ∧ p = .blk b₀ o₀ ∧ varBlock L a r = some b₀ := by
+  obtain ⟨r, hr⟩ := Option.isSome_iff_exists.1 (namedObj_root e hc hn)
+  obtain ⟨-, b₀, o₀, hb, rfl⟩ := rootAt_blk (hk true (varBlock L a r) ⟨r, by simp [hr], rfl⟩)
+  exact ⟨r, b₀, o₀, hr, rfl, hb⟩
+
+/-- **A named pointer operand's value is in its root's block** (D2). -/
+theorem named_root_block_ptr {L : C.Linked} {a : C.Act} {q : Ast.Expr} {p : C.Ptr} {fp r}
+    (hk : KidOK L a q (.val (.ptr p) fp)) (hr : rootP q = some r) :
+    ∃ b₀ o₀, p = .blk b₀ o₀ ∧ varBlock L a r = some b₀ := by
+  obtain ⟨-, b₀, o₀, hb, rfl⟩ := rootAt_ptr (hk false (varBlock L a r) ⟨r, by simp [hr], rfl⟩)
+  exact ⟨b₀, o₀, rfl, hb⟩
+
 end VerifiedCC.Proof.Lower
