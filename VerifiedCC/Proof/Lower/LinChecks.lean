@@ -60,6 +60,8 @@ def Stmt.Every : Stmt → Prop
   | .goto _ _ => True
   -- The compare chain's tests (`Linearise.caseTest`) branch on `e`.
   | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every
+  -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
+  | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => False
 end
 
 section
@@ -78,6 +80,7 @@ theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' P
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h h'
   | goto => trivial
   | switch e b ih => exact ⟨⟨⟨h.1.1, h'.1.1⟩, fun lo hi => ⟨h.1.2 lo hi, h'.1.2 lo hi⟩⟩, ih h.2 h'.2⟩
+  | dynAlloc | dynFree | dynExit | alloca => exact h.elim
 
 theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (.int w s)), PC c → PC' c)
     (hR : ∀ v, PR v → PR' v) (s : Stmt) (h : s.Every PI PC PR) : s.Every PI' PC' PR' := by
@@ -91,6 +94,7 @@ theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h
   | goto => trivial
   | switch e b ih => exact ⟨⟨hC _ h.1.1, fun lo hi => hC _ (h.1.2 lo hi)⟩, ih h.2⟩
+  | dynAlloc | dynFree | dynExit | alloca => exact h.elim
 
 /-- An `Lc.Ok` body (`Stmt.check`): calls agree with their signatures,
 returned values have the result type. -/
@@ -111,6 +115,7 @@ theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s
   | ret v =>
     intro _ h e he; subst he
     simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
+  | dynAlloc | dynFree | dynExit | alloca => intro _ h; simp [Stmt.check] at h
 
 theorem every_seqList : ∀ {l : List Stmt}, (∀ s ∈ l, s.Every PI PC PR) → (Compile.Lower.seqList l).Every PI PC PR
   | [], _ => trivial
@@ -134,13 +139,16 @@ variable (PI : IR.Instr → Prop) (PC : ∀ {w : Bits} {s : Bool}, Expr (.int w 
 def InstEvery : Cfg.Inst → Prop
   | .op i => PI i
   | .alloc _ | .free _ => True
+  -- Milestone 9's dynamic allocations: linearisation of an `Lc.Ok` unit
+  -- makes none.
+  | .dynAlloc .. | .alloca .. => False
 
 /-- A terminator: a jump without arguments, a branch on a `PC` condition
-with argument-free edges, or a `PR` return. -/
+with argument-free edges, or a `PR` return with an empty `first`. -/
 def TermEvery : Cfg.Term → Prop
   | .jump e => e.args = []
   | .branch c t f => PC c ∧ t.args = [] ∧ f.args = []
-  | .ret v => PR v
+  | .ret v first => PR v ∧ first = []
   | .trap => True
 
 def TailEvery (t : Tail) : Prop := (∀ i ∈ t.1, InstEvery PI i) ∧ TermEvery PC PR t.2
@@ -177,14 +185,14 @@ theorem tailEvery_branch {w : Bits} {s : Bool} {c : Expr (.int w s)} {l₁ l₂ 
     TailEvery PI PC PR ([], .branch c ⟨l₁, []⟩ ⟨l₂, []⟩) := by
   exact And.intro (fun _ hx => nomatch hx) (And.intro h (And.intro rfl rfl))
 
-theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v) := by
-  exact And.intro (fun _ hx => nomatch hx) h
+theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v []) := by
+  exact And.intro (fun _ hx => nomatch hx) ⟨h, rfl⟩
 
 theorem tailEvery_goto (l : IR.Label) : TailEvery PI PC PR ([], goto l) := ⟨by simp, rfl⟩
 
 theorem tailEvery_exit (hn : PR none) : ∀ (env : List Ctl) (n : Nat) (acc : List SlotId),
     TailEvery PI PC PR (exitTail env n acc)
-  | [], _, _ => ⟨by simp [exitTail], hn⟩
+  | [], _, _ => ⟨by simp [exitTail], hn, rfl⟩
   | .scope _ :: env, n, _ => by simp only [exitTail]; exact tailEvery_exit hn env n _
   | .target _ :: _, 0, acc => by
     refine ⟨fun i hi => ?_, rfl⟩
@@ -267,6 +275,8 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
   | .trap, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
+  | .dynAlloc .., _, _, _, h, _, _ | .dynFree _, _, _, _, h, _, _ | .dynExit .., _, _, _, h, _, _
+  | .alloca .., _, _, _, h, _, _ => h.elim
   | .label l b, env, k, st, h, hk, hs | .case l _ _ b, env, k, st, h, hk, hs | .dflt l b, env, k, st, h, hk, hs => by
     obtain ⟨kb, sb⟩ := go_every hn b env k st h hk hs
     exact ⟨tailEvery_goto _, stEvery_emit sb kb⟩
@@ -280,7 +290,7 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
 body is `Every`. -/
 theorem every_blocks (hn : PR none) {f : Lc.Func} (h : f.body.Every PI PC PR) :
     ∀ lb ∈ (lineariseFunc f).blocks, BlockEvery PI PC PR lb.2 := by
-  have := go_every hn f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn⟩ (fun _ h => nomatch h)
+  have := go_every hn f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn, rfl⟩ (fun _ h => nomatch h)
   exact stEvery_emit (stEvery_fresh this.2) this.1
 
 end
@@ -1110,6 +1120,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
     cases i with
     | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
+    | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
   · cases hb : b.term with
     | jump e =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
@@ -1123,7 +1134,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
       rw [hb] at ht hs; simp only [TermEvery] at ht
       cases v with
       | none => simp [termSlots] at hs
-      | some e => exact (ht.1 e rfl) s (by simpa [termSlots] using hs)
+      | some e => exact (ht.1.1 e rfl) s (by simpa [termSlots] using hs)
     | trap => rw [hb] at hs; simp [termSlots] at hs
 
 /-- A lowered unit is `Lc.Ok`. -/
@@ -1159,17 +1170,23 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
-    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq'⟩
+    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
+      Lc.Func.dyns_of_check (by
+        simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn)⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
+      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | branch c t f =>
         rw [hterm] at this; simp only [TermEvery] at this
         simp [termExtra, this.2.1, this.2.2]
-      | jump _ | ret _ | trap => rfl
+      | ret _ _ =>
+        rw [hterm] at this; simp only [TermEvery] at this
+        simp [termExtra, this.2]
+      | jump _ | trap => rfl
   · simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
     intro g hg
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
@@ -1184,13 +1201,14 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       cases i with
       | op i => exact this.2
       | alloc _ | free _ => rfl
+      | dynAlloc _ _ | alloca _ _ => simp [InstEvery] at this
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with
       | ret v =>
         rw [hterm] at this; simp only [TermEvery] at this
         cases v with
         | none => rfl
-        | some e => exact decide_eq_true (this.2 e rfl)
+        | some e => exact decide_eq_true (this.1.2 e rfl)
       | jump _ => rfl
       | branch _ _ _ => rfl
       | trap => rfl

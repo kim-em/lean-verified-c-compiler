@@ -91,8 +91,8 @@ theorem funBack_commit (m : Mem) (p : Ptr) (s : Bool) : FunBack m (m.commit p s)
 theorem funBack_commitAdd (m : Mem) (p : Ptr) (k : Int) : FunBack m (m.commitAdd p k) :=
   .of_blocks (commitAdd_blocks m p k)
 
-theorem funBack_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (w : Bool) (o : Owner) (rl : Bool := false) :
-    FunBack m (m.alloc n al v (.object w) o rl).1 := by
+theorem funBack_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (v : List (Nat × Nat)) (w : Bool) (o : Owner) (rl : Bool) :
+    FunBack m (m.alloc n al ty v (.object w) o rl).1 := by
   intro b blk hb hf
   rw [alloc_blocks] at hb
   split at hb
@@ -447,7 +447,7 @@ theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack 
   | read h _ ih => exact (funBack_readOK h).trans ih
   | write h1 _ _ ih => exact (funBack_update_of h1.1 (by rfl)).trans ih
   | @alloc m _ _ n _ blk _ _ hb _ _ _ ih =>
-    refine ((funBack_alloc m n 1 [] true .envHeap).trans (funBack_update_of hb (by rfl))).trans ih
+    refine ((funBack_alloc m n 1 .unknown [] true .envHeap false).trans (funBack_update_of hb (by rfl))).trans ih
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
@@ -508,8 +508,8 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
   induction h with
   | nil => exact ⟨.refl _, fun _ h => by cases h⟩
   | @cons a m x xs lv n a' m' bs _ _ _ _ ih =>
-    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 := funBack_alloc m _ _ _ _ _ _
-    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2] := by
+    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 := funBack_alloc m _ _ _ _ _ _ _
+    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) .unit (regLikeIn a.body lv)).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
@@ -524,10 +524,10 @@ theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param}
   induction h with
   | nil => exact ⟨.refl _, fun _ h => by cases h⟩
   | @cons a m p ps v vs n c al m₂ a' m' bs _ _ _ hin _ ih =>
-    have hk : FunBack m (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 := funBack_alloc m _ _ _ _ _
+    have hk : FunBack m (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 := funBack_alloc m _ _ _ _ _ _ _
     have hk₂ := funBack_initialise hin
-    have hnew : ScopeObjs (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1
-        [(m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2] := by
+    have hnew : ScopeObjs (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1
+        [(m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
@@ -536,10 +536,10 @@ theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param}
       · exact ((hnew.back hk₂).back ih.1) _ (List.mem_singleton_self _)
       · exact ih.2 b hb⟩
   | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ _ _ _ _ hin _ ih =>
-    have hk : FunBack m (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 := funBack_alloc m _ _ _ _ _
+    have hk : FunBack m (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 := funBack_alloc m _ _ _ _ _ _ _
     have hk₂ := funBack_initAgg hin
-    have hnew : ScopeObjs (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1
-        [(m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2] := by
+    have hnew : ScopeObjs (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1
+        [(m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
@@ -549,10 +549,10 @@ theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param}
       · exact ih.2 b hb⟩
 
   | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ _ _ _ _ _ _ _ hin _ ih =>
-    have hk : FunBack m (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 := funBack_alloc m _ _ _ _ _
+    have hk : FunBack m (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1 := funBack_alloc m _ _ _ _ _ _ _
     have hk₂ := funBack_initialise hin
-    have hnew : ScopeObjs (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1
-        [(m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2] := by
+    have hnew : ScopeObjs (m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).1
+        [(m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
@@ -644,21 +644,21 @@ variable {L : Linked} {E : EnvSpec} {log : List Event}
 blocks and the two areas are objects. -/
 theorem stateObjs_vaEntry {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs ks osz lay}
     (hs : ScopeObjs m ks) (hb : BindParams L a m ps vs a' m' bs) :
-    ScopeObjs (((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).1.vaInstall (m'.alloc vaRegSaveSize 16 []).2
-        ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).2 lay)
-      ((bs ++ [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).2]) ++ ks) := by
+    ScopeObjs (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1.vaInstall (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2
+        ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2 lay)
+      ((bs ++ [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2]) ++ ks) := by
   obtain ⟨hk, hn⟩ := bindParams_objs hb
-  have hk₁ : FunBack m' ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).1 :=
-    (funBack_alloc _ _ _ _ _ _).trans (funBack_alloc _ _ _ _ _ _)
-  have hk₂ := funBack_vaInstall ((m'.alloc vaRegSaveSize 16 []).2) (((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).2)
-    lay ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).1
-  have hRO : ScopeObjs ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).1
-      [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc osz 16 []).2] := by
+  have hk₁ : FunBack m' ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1 :=
+    (funBack_alloc _ _ _ _ _ _ _ _).trans (funBack_alloc _ _ _ _ _ _ _ _)
+  have hk₂ := funBack_vaInstall ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2) (((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2)
+    lay ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1
+  have hRO : ScopeObjs ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).1
+      [(m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).2, ((m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc osz 16 .untyped [] (.object true) .unit false).2] := by
     intro b hb blk hblk
     simp only [List.mem_cons, List.not_mem_nil, or_false, alloc_snd] at hb
     rw [alloc_blocks, alloc_blocks] at hblk
     rcases hb with rfl | rfl
-    · have hne : m'.next ≠ (m'.alloc vaRegSaveSize 16 []).1.next := by simp [Mem.alloc]
+    · have hne : m'.next ≠ (m'.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.next := by simp [Mem.alloc]
       rw [if_neg hne, if_pos rfl] at hblk; cases hblk; rfl
     · rw [if_pos rfl] at hblk; cases hblk; rfl
   exact (((hn.back hk₁).append hRO).back hk₂).append (hs.back ((hk.trans hk₁).trans hk₂))
@@ -770,7 +770,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     rw [hsc, List.append_assoc]
     exact hn.append (by simpa [Cont.scopes] using hs.back hb)
   | vlaBoundV _ _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
-  | vlaAllocV => exact ScopeObjs.back hs (funBack_alloc _ _ _ _ _ _)
+  | vlaAllocV => exact ScopeObjs.back hs (funBack_alloc _ _ _ _ _ _ _ _)
   | vlaFreeS => exact ScopeObjs.back hs (funBack_freeAll _ _)
   | vlaExitS _ hl =>
     simp only [StateObjs, Cont.scopes, List.append_assoc] at hs ⊢
@@ -782,9 +782,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     intro x hx blk hblk
     rcases List.mem_append.1 hx with hx | hx
     · rcases mem_scopes_addBase hx with hx | rfl
-      · exact (hs.back (funBack_alloc _ _ _ _ true .unit)) x (List.mem_append_left _ hx) blk hblk
+      · exact (hs.back (funBack_alloc _ _ _ _ _ true .unit _)) x (List.mem_append_left _ hx) blk hblk
       · rw [alloc_blocks, ite_eq_left (by simp)] at hblk; cases hblk; rfl
-    · exact (hs.back (funBack_alloc _ _ _ _ true .unit)) x (List.mem_append_right _ hx) blk hblk
+    · exact (hs.back (funBack_alloc _ _ _ _ _ true .unit _)) x (List.mem_append_right _ hx) blk hblk
   | stmtExprS _ _ hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)

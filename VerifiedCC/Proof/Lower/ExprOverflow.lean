@@ -204,7 +204,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         have hacc₂ := hacc'.symm.trans hacc''
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
-        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')⟩
+        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst') (henv.novol.hit _ _ _)⟩
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
 

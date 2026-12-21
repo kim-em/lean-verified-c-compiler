@@ -111,17 +111,36 @@ theorem layout_double_stack :
 
 def undefs : Nat → AByte := fun _ => .undef
 
-def blkOf (size align a : Nat) : Block :=
+/-- `struct __va_list_tag`, the element of the target's `va_list`
+(`__builtin_va_list`, System V AMD64 ABI §3.5.7), entry 0 of its table. -/
+def vaTagComp : Composite :=
+  { tag := some "__va_list_tag", isUnion := false,
+    members := #[{ name := some "gp_offset", type := .mk (.int .uint) {} none, offset := 0, align := 4 },
+      { name := some "fp_offset", type := .mk (.int .uint) {} none, offset := 4, align := 4 },
+      { name := some "overflow_arg_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 8, align := 8 },
+      { name := some "reg_save_area", type := .mk (.pointer (.mk .void {} none)) {} none, offset := 16, align := 8 }],
+    size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- The declared type of a `va_list` object: `struct __va_list_tag[1]`. -/
+def vaListTy : DeclTy :=
+  .declared
+    { target := T, unit := 0, comps := #[vaTagComp], enums := #[],
+      type := .mk (.array (.mk (.composite 0) {} none) (.fixed 1)) {} none }
+
+/-- A placed block of declared type `ty` (`vaListTy` for a `va_list`,
+`untyped` for the register save and overflow areas, as `Mem.vaInstall`'s
+callers allocate them), indeterminate. -/
+def blkOf (ty : DeclTy) (size align a : Nat) : Block :=
   { size, align, contents := undefs, alive := true, addr := some a, exposed := false, born := 0,
-    died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+    died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty }
 
 /-- `ap` (0) at 16, the second `va_list` (3) at 48, the register save
 area (1) at 128, the overflow area (2) at 512: placed, all indeterminate,
 no slot. -/
 def base : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (blkOf 24 8 16) else if b = 1 then some (blkOf 176 16 128) else
-      if b = 2 then some (blkOf 32 16 512) else if b = 3 then some (blkOf 24 8 48) else none,
+      if b = 0 then some (blkOf vaListTy 24 8 16) else if b = 1 then some (blkOf .untyped 176 16 128) else
+      if b = 2 then some (blkOf .untyped 32 16 512) else if b = 3 then some (blkOf vaListTy 24 8 48) else none,
     next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
@@ -1155,7 +1174,7 @@ environment's, holding the `int` 5 at 8 and no slot record: a `va_list`
 that an external variadic function started and passed to a function of
 the units (C11 7.16p3). -/
 def mEnvArea : Mem :=
-  ((apAt 8 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
+  ((apAt 8 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 8 ((bytesOfInt 4 5).map .int)
 
 /-- **`va_arg` reads an area of the environment's** without the record's
 checks (`VaEnvArea`, a refinement): the `int` 5. -/
@@ -1186,7 +1205,7 @@ environment's holding the `int` 11 at its start, with `reg_save_area`
 never written: the psABI lets an external variadic function whose named
 parameters take all the registers omit the register save area. -/
 def mEnvStk : Mem :=
-  ((base.update 2 { blkOf 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
+  ((base.update 2 { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 2 0 ((bytesOfInt 4 11).map .int)).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.blk 2 0))
 
 /-- **A read from the overflow area of an environment's list does not
@@ -1210,7 +1229,7 @@ theorem va_arg_env_no_reg : Red X (argR intTy ap) mEnvStk (.val (.int 11) []) (a
 environment allocated (`EnvOp.alloc`: alignment 1) at address 1032,
 holding the `__int128` 2^70 at offset 8, address 1040. -/
 def mEnvOvf : Mem :=
-  apAt 48 0 ((base.update 2 { blkOf 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
+  apAt 48 0 ((base.update 2 { blkOf .unknown 32 1 1032 with owner := .envHeap }).setAt 2 8 ((bytesOfInt 16 (2 ^ 70)).map .int))
 
 /-- **A 16-byte `va_arg` from an overflow area the environment allocated
 rounds the address** (`vaOvfOff`, psABI §3.5.7): 1032 to 1040, offset 8,
@@ -1439,7 +1458,7 @@ theorem va_arg_in_order :
 /-- `mVa2` with an overflow area (2) of 16 bytes, which the `__int128`
 fills, and `ap` holding `gp_offset` 40 and the overflow pointer `po`. -/
 def mVa3 : Mem :=
-  ({ base with blocks := fun b => if b = 2 then some (blkOf 16 16 512) else base.blocks b }).vaInstall 1 2
+  ({ base with blocks := fun b => if b = 2 then some (blkOf .untyped 16 16 512) else base.blocks b }).vaInstall 1 2
     (match vaLayout T 40 48 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
 
 def apAmb (po : Ptr) : Mem :=
@@ -1549,7 +1568,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
 function with no variadic argument started, which the psABI lets leave
 both areas out. -/
 def mEnvEmpty : Mem :=
-  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of an environment's empty `va_list` steps**, though
@@ -1567,7 +1586,7 @@ into the units' second `va_list` (3). -/
 def mEC : Mem :=
   ((mEnvEmpty.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvEmpty 0 0 vaListSize)).setLive 3 0 true
 
-theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
+theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
 
 /-- **And the copy can be copied again** (C11 7.16.1.2p2: the copy is
 initialised), in the units' storage, with neither pointer written. -/
@@ -1602,7 +1621,7 @@ theorem va_copy_null_copies : ∃ m', Red X (copyR (.blk 3 0) ap) apNull (.val .
 /-- A `va_list` of the environment's (block 0) with both pointers null:
 one never started, or one it started and then zeroed. -/
 def mEnvZero : Mem :=
-  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.addr 0) ++ ptrFrags (.addr 0))
 
 /-- `mEnvZero` once `va_copy(ap2, ap)` copied it into the units' second
@@ -1610,7 +1629,7 @@ def mEnvZero : Mem :=
 def mEZ : Mem :=
   ((mEnvZero.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvZero 0 0 vaListSize)).setLive 3 0 true
 
-theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
+theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
 
 /-- **`va_copy` accepts a list of the environment's whose pointers are
 both null** (no `VaStarted`), **and then its copy**, in the units'
@@ -1636,7 +1655,7 @@ object): an external variadic function with no variadic argument
 started it there, in the storage `&ap` of a caller of the units passed
 it (C11 7.16p3), leaving both pointers unwritten. -/
 def mUnitEmpty : Mem :=
-  (mVa.update 0 (blkOf 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
+  (mVa.update 0 (blkOf vaListTy 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of that list steps too** (C11 7.16.1.2 does not ask who
 owns `src`). -/
@@ -1862,7 +1881,7 @@ def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
-    died := none, volatile := [], kind := .function (some 0) "f" }
+    died := none, volatile := [], kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1902,10 +1921,10 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
 /-- `n` bound. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
-    died := none, volatile := [], kind := localKind intTy }
+    died := none, volatile := [], kind := localKind intTy, owner := .unit, ty := LV.declTy 0 intTy }
 
 def mN : Mem :=
-  ((mF.alloc 4 4 [] (localKind intTy)).1.commit (.blk 1 0) true).update 1
+  ((mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1.commit (.blk 1 0) true).update 1
     (Mem.setBytes nBlk 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
 
 def layF : List VaSlot :=
@@ -1914,11 +1933,11 @@ def layF : List VaSlot :=
   | none => []
 
 /-- The memory once `f` is entered. -/
-def mE : Mem := ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 layF
+def mE : Mem := ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 layF
 
 /-- `f`'s named `int n` bound to 1, in `mN`. -/
 theorem bind_n : ∃ a' bs, BindParams LV (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' mN bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -1936,7 +1955,7 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
         (.stmt s k' a' stk' mE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 48, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -2091,7 +2110,7 @@ def layFD : List VaSlot :=
   | none => []
 
 /-- The memory once `f` is entered from `f(1, 5, 2.5)`. -/
-def mED : Mem := ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 layFD
+def mED : Mem := ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 layFD
 
 /-- **A trailing `double` enters with the call** (`CallStep.internalVa`):
 `f(1, 5, 2.5)` steps into `f`, the `double` in the first vector register
@@ -2104,7 +2123,7 @@ theorem call_va_enters_double (E : EnvSpec) (log : List Event) (c : ExprCont) (k
         (.stmt s k' a' stk' mED) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mED.vaSlots 2 48 = some (0, dblTy.ty, 16, 48, 3, 0) ∧
       mED.vaSlots 2 8 = some (0, intTy.ty, 8, 48, 3, 0) := by
-  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 [] (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 →
+  have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (LV.declTy 0 intTy) [] (localKind intTy) .unit false).1 ∨ m = ((mN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
@@ -2134,7 +2153,7 @@ theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nS : ∃ a' m' bs, BindParams LVS (Act.start 0 fdS bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LVS.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2225,7 +2244,7 @@ theorem va_out_of_slice_aapcs64 (t : QualType) :
 def LVA : Linked := { target := Target.aarch64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 theorem bind_nA : ∃ a' m' bs, BindParams LVA (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (LVA.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2602,7 +2621,7 @@ theorem va_arg_float_of_double_no_step (r' : RExpr) (m' : Mem) :
 /-- `ap` at `fp_offset` 48 over a register save area (1) of the
 environment's holding 2.5 at 48 and no slot record. -/
 def mEnvD : Mem :=
-  ((apF 8 48 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).setAt 1 48 (l25.map .int)
+  ((apF 8 48 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 48 (l25.map .int)
 
 /-- **An SSE read of an area of the environment's** takes the
 `VaEnvArea` arm (c17-55): 2.5. -/
@@ -2619,7 +2638,7 @@ theorem va_arg_double_env_area :
 environment's holding 2.5 at its start, with `reg_save_area` never
 written. -/
 def mEnvStkD : Mem :=
-  ((base.update 2 { blkOf 32 16 512 with owner := .envHeap }).setAt 2 0 (l25.map .int)).setAt 0 0
+  ((base.update 2 { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 2 0 (l25.map .int)).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 176).map .int ++ ptrFrags (.blk 2 0))
 
 /-- **An SSE read from an environment's overflow area needs no
@@ -2670,7 +2689,7 @@ def l25f : List (BitVec 8) := [0, 0, 32, 64]
 /-- `ap` at `fp_offset` 48 over a register save area of the
 environment's holding only the 4 bytes of `2.5f` at 48. -/
 def mEnvF : Mem :=
-  ((apF 8 48 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).setAt 1 48 (l25f.map .int)
+  ((apF 8 48 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).setAt 1 48 (l25f.map .int)
 
 /-- **`va_arg(ap, float)` of an area of the environment's is a 4-byte
 read** (c17-55; GCC's expansion traps instead): `2.5f`, and `fp_offset`
@@ -2736,8 +2755,8 @@ theorem va_arg_double_ovf_skips_int :
 (1) holding 2.5 at 168 and an overflow area (2) holding 1.5, both the
 environment's. -/
 def mCut : Mem :=
-  ((((apF 8 168 0 base).update 1 { blkOf 176 16 128 with owner := .envHeap }).update 2
-    { blkOf 32 16 512 with owner := .envHeap }).setAt 1 168 (l25.map .int)).setAt 2 0 (l15.map .int)
+  ((((apF 8 168 0 base).update 1 { blkOf .unknown 176 16 128 with owner := .envHeap }).update 2
+    { blkOf .unknown 32 16 512 with owner := .envHeap }).setAt 1 168 (l25.map .int)).setAt 2 0 (l15.map .int)
 
 /-- **At `fp_offset` 168 the read is from the overflow area**, the
 psABI's cutoff (`168 + 16 > 176`; GCC's `fp_offset > 175` would read the

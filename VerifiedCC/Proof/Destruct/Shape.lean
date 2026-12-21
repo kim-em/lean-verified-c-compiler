@@ -452,7 +452,7 @@ theorem exec_unit : exec (P.map Destruct.unit) FL = exec P FL := by
   cases i <;> simp only [exec, writable_unit]
 
 theorem vexec_unit : vexec (P.map Destruct.unit) FL = vexec P FL := by
-  funext R a m i
+  funext R Ro a m i
   cases i <;> simp only [vexec, writable_unit]
 
 /-- A function found in the units is one of a unit's functions. -/

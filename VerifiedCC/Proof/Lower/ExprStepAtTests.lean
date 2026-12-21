@@ -335,6 +335,14 @@ def ppI : Instr → String
   | .vload (t := t) x p al ch =>
     s!"t{x.idx}:{tyS t} := vload{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
   | .vstore (t := t) p v al => s!"vstore<{tyS t}> {ppE p} {ppE v} @{al}"
+  | .ptrAddDyn x p k sub st => s!"t{x.idx}:ptr := ptrAddDyn {ppE p} {ppE k} sub {sub} *{ppE st}"
+  | .ptrDiffDyn x p q st => s!"t{x.idx}:i64 := ptrDiffDyn({ppE p}, {ppE q}) /{ppE st}"
+  | .aload (t := t) x p al o fn =>
+    s!"t{x.idx}:{tyS t} := aload{if fn then " fnptr" else ""} {ctor (reprStr o)} {ppE p} @{al}"
+  | .astore (t := t) p v al o => s!"astore<{tyS t}> {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
+  | .armw (t := t) op x p v al o fn =>
+    s!"t{x.idx}:{tyS t} := armw{if fn then " fnptr" else ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
+  | .afence o => s!"afence {ctor (reprStr o)}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"
@@ -362,6 +370,10 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
+  | .dynAlloc sl n => s!"dynAlloc {sl} {ppE n}"
+  | .dynFree ss => s!"dynFree {ss}"
+  | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
+  | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
 
 /-- A lowered path frame, with its payload. -/
 def ppF : Lc.PathFrame → String

@@ -269,7 +269,7 @@ def dxUnit : Mx.Unit where
 
 /-- The destructed unit's assembly. -/
 def dxAsm : Except String String := do
-  match emit { unitTag := "dx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (Destruct.unit dxUnit) spillAll with
+  match emit { debugLines := false, debugPrefixMap := [], unitTag := "dx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (Destruct.unit dxUnit) spillAll with
   | .error e => throw s!"the destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -277,7 +277,7 @@ def dxAsm : Except String String := do
 it, under other names. -/
 def dxAllocAsm : Except String String := do
   let m := { dxUnit with funcs := dxUnit.funcs.map fun f => { f with name := { name := f.name.name ++ "_ra" } } }
-  match emit { unitTag := "dxra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (prepare m) place with
+  match emit { debugLines := false, debugPrefixMap := [], unitTag := "dxra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (prepare m) place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

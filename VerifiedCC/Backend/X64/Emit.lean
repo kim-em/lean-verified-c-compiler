@@ -37,7 +37,7 @@ label), lays out the unit's data from its `DataItem`s, and builds both
 
 Both come from one list of `EItem`s per section, so they cannot drift
 apart; the `.text` program items add the functions' CFI directives
-(`funcItems`) and, when the unit asks for them (`Mx.Unit.lines`), their
+(`funcItems`) and, when the unit is compiled with them (`Compile.Opts.debugLines`), their
 line rows (`.loc` items, `funcLines`, with the program's file table,
 `lineFiles`: D1b2, `Backend/X64/Lines.lean`), and with those erased they
 are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
@@ -270,8 +270,8 @@ def funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assig
 
 /-! ### Line rows
 
-Milestone 11, D1b2 (`Backend/X64/Lines.lean`): when the unit asks for
-them (`Mx.Unit.lines`), each function's items get their `.loc` rows
+Milestone 11, D1b2 (`Backend/X64/Lines.lean`): when the unit is compiled
+with them (`Compile.Opts.debugLines`), each function's items get their `.loc` rows
 (`funcLines`) and the program its file table (`lineFiles`). -/
 
 /-- The positions of the directives of function `fi`'s code
@@ -298,24 +298,27 @@ def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignm
       (jumpTo (blockLabel o fi f.entry)).length) none ++ blocks ++ tramps ++ [none]
   else []
 
-/-- The presumed file names of a unit's positions that the file table
-can hold (`fileNameOk`), each once, in order of first appearance in
-the functions in unit order: each function's definition's, then those
-of its position table in table order, not code order (for a function
-whose table is the shape of its blocks, `Mx.Func.posAligned`). -/
-def lineFiles (u : Mx.Unit) : List String :=
+/-- The presumed file names of a unit's positions under the debug prefix
+maps `maps` (`Target.mapName`) that the file table can hold (`fileNameOk`, of
+the mapped name), each once, in order of first appearance in the
+functions in unit order: each function's definition's, then those of its
+position table in table order, not code order (for a function whose
+table is the shape of its blocks, `Mx.Func.posAligned`). -/
+def lineFiles (maps : List (String × String)) (u : Mx.Unit) : List String :=
   (dedupNames (u.funcs.flatMap fun f =>
-    f.declPos.toList.map (·.file) ++
+    (f.declPos.toList.map (·.file) ++
       if f.posAligned then f.pos.flatMap fun (_, bp) => (bp.body.filterMap id ++ bp.term.toList).map (·.file)
-      else [])).filter fileNameOk
+      else []).map (Target.mapName maps))).filter fileNameOk
 
 /-- Function `fi`'s items `its` with their rows (`locate`), in a file
-table of `n` entries indexed by `idx`: its start row is its definition's
-position's, or, with none, the placeholder's. -/
+table of `n` entries indexed by `idx`, each position's name under the
+unit's debug prefix maps (`mapPos`, `Compile.Opts.debugPrefixMap`): its
+start row is its definition's position's, or, with none, the
+placeholder's. -/
 def funcLines (idx : Std.HashMap String Nat) (n : Nat) (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func)
     (a : Assignment) (its : List (Item X86Asm.x86_64)) : List (Item X86Asm.x86_64) :=
-  locate ((f.declPos.map (rowOf idx n)).getD (n + 1, placeholderLine)) none
-    ((codePos o fns fi f a).map (·.map (rowOf idx n))) its
+  locate ((f.declPos.map (rowOf idx n ∘ mapPos o.debugPrefixMap)).getD (n + 1, placeholderLine)) none
+    ((codePos o fns fi f a).map (·.map (rowOf idx n ∘ mapPos o.debugPrefixMap))) its
 
 /-- A `.loc` of the placeholder file, in a table of `n` entries. -/
 def isPlaceholderLoc (n : Nat) : Item X86Asm.x86_64 → Bool
@@ -530,19 +533,21 @@ label is tag-qualified, `symLabel`, never a C identifier.) -/
 def undefVis (vi : Std.HashMap String Bool) (refs : Std.HashSet String) (n : String) : VerifiedAsm.Visibility :=
   if vi[n]? == some true && refs.contains n then .hidden else .default
 
-/-- The file table the unit's rows are made from: `lineFiles` when the
-unit asks for line rows (`Mx.Unit.lines`), else none. -/
-def lineTbl (u : Mx.Unit) : List String := if u.lines then lineFiles u else []
+/-- The file table the unit's rows are made from: `lineFiles`, under the
+unit's debug prefix maps (`Compile.Opts.debugPrefixMap`), when the unit
+is compiled with line rows (`Compile.Opts.debugLines`), else none. -/
+def lineTbl (o : Opts) (u : Mx.Unit) : List String := if o.debugLines then lineFiles o.debugPrefixMap u else []
 
 /-- The items of the unit's `.text` section: its start label, then each
-function's items (`funcItems`), with their rows when the unit asks for
-them (`funcLines`, from `lineTbl`). -/
+function's items (`funcItems`), with their rows when the unit is
+compiled with them (`Compile.Opts.debugLines`; `funcLines`, from
+`lineTbl`). -/
 def textItems (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : List (Item X86Asm.x86_64) :=
   let fns := funcNames u
-  let tbl := lineTbl u
+  let tbl := lineTbl o u
   let idx := fileIndex tbl
   .kraken (.label (startLabel o .text)) :: u.funcs.zipIdx.flatMap fun (f, fi) =>
-    if u.lines then funcLines idx tbl.length o fns fi f (alloc f) (funcItems o fns fi f (alloc f))
+    if o.debugLines then funcLines idx tbl.length o fns fi f (alloc f) (funcItems o fns fi f (alloc f))
     else funcItems o fns fi f (alloc f)
 
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
@@ -584,7 +589,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
       { name := g.name.name, func := false, size := g.size })
-  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if u.lines then filesOf (lineTbl u) textItems else [] }
+  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if o.debugLines then filesOf (lineTbl o u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
     writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size)
@@ -1332,14 +1337,5 @@ def Emit.frameOfSym (objs : List Obj) (s : C.Sym) : Option Bridge.FrameLayout :=
   match s.unit with
   | none => objs.findSome? (·.frames.lookup s.name)
   | some u => objs[u]?.bind fun o => o.frames.lookup (o.tag ++ "." ++ s.name)
-
-/-- The flat layout of a linked program built from emitted units: symbols
-at their linked addresses, each function's frame as emission laid it
-out, the loader's stack. -/
-def Emit.layout (L : Link.Linked) (objs : List Obj) (st : Link.Linked.Stack) : Bridge.FlatLayout where
-  symAddr s := (Emit.symName objs s).bind fun n => (L.addr n).map (·.toBitVec.toNat)
-  frame := Emit.frameOfSym objs
-  stackLo := st.stackLo
-  top := st.top
 
 end VerifiedCC.Backend.X64

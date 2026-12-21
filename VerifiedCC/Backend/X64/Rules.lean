@@ -558,7 +558,10 @@ def instrDst : IR.Instr → Option ATemp
   | .farith (f := f) x .. => some ⟨.flt f, x⟩
   | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. => none
+  | .ptrAddDyn x .. => some ⟨.ptr, x⟩
+  | .ptrDiffDyn x .. => some ⟨.offset, x⟩
+  | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -859,6 +862,13 @@ inductive FSig where
   matches one and no tile fuses one into another instruction. -/
   | vload (t : Sty)
   | vstore (t : Sty)
+  /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
+  `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
+  through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
+  (the dynamic forms) and PR A4 (the atomic operations); their fixed
+  rule emits no code and is never reached from a checked unit. -/
+  | dyn
   deriving DecidableEq, Repr
 
 /-- A signature of the IR. -/
@@ -946,19 +956,21 @@ instance : HasSig IR.Instr where
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf
     | .op i => sigOf i
     | .alloc _ => .fixed .alloc
     | .free _ => .fixed .free
+    | .dynAlloc .. | .alloca .. => .fixed .dyn
 
 instance : HasSig Cfg.Term where
   sigOf
     | .jump _ => .fixed .jump
     | .branch (w := w) (s := s) .. => .fixed (.branch w s)
-    | .ret none => .fixed (.ret none)
-    | .ret (some e) => .fixed (.ret (some e.1))
+    | .ret none _ => .fixed (.ret none)
+    | .ret (some e) _ => .fixed (.ret (some e.1))
     | .trap => .fixed .trap
 
 /-- Every integer and pointer type. -/
@@ -1009,7 +1021,7 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.dyn]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
@@ -1045,11 +1057,12 @@ def FSig.Node : FSig → Type
   | .trap => Unit
   | .vload t => Temp t × Expr .ptr
   | .vstore t => Expr .ptr × Expr t
+  | .dyn => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .dyn => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

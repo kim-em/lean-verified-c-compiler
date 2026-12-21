@@ -32,8 +32,9 @@ but not `TypedAt false`:
 - `ParamOK` refuses a K&R `float` parameter passed as a `double`, which C
   converts at entry, and admits a `double` parameter passed as a
   `double`. The intake at the flag refuses a K&R definition with a
-  floating parameter (`slice.function`), so no unit it admits needs that
-  conversion;
+  `float` parameter (`slice.function`), so no unit it admits needs that
+  conversion; it admits a static K&R definition with a `double` one,
+  and a direct call of it;
 - the definitions' facts at the flag are satisfiable: `f` lowers at
   `true`, and every definition of the unit is `DefOKAt true` with its
   lowering (`DefsOKAt true [dblUnit]`), and so is
@@ -158,8 +159,8 @@ slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
-      [{ id := 0, size := 8, align := 8, volatile := [] }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl⟩, ?_⟩
+      [{ id := 0, size := 8, align := 8, volatile := [], type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl, rfl, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -169,13 +170,126 @@ chunk of its floating IR type. -/
 example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
     C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
 
-/- The intake at the flag refuses a K&R definition with a floating
-parameter, whose argument C converts at entry (`C.BindParams.consFlt`),
-and admits a prototyped `float` parameter. -/
+/- The intake at the flag refuses a K&R definition with a `float`
+parameter, whose argument C converts at entry (C17 6.9.1p10,
+`C.BindParams.consFlt`): a static one for that parameter alone (passed
+as a `double`), an external one for its missing prototype too; and
+admits a prototyped `float` parameter, and a static K&R definition with
+a `double` one, which comes in as itself, with a direct call passing it
+a `float`, promoted to `double` (6.5.2.2p6). -/
 #guard StepAtTests.lowersAt "int f(x) float x; { return 0; }" = some (false, false)
-#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" =
-  some #["slice.function", "slice.function", "slice.function"]
+#guard StepAtTests.rejectsAt "int f(x) float x; { return 0; }" = some #["slice.function", "slice.function"]
+#guard StepAtTests.lowersAt "static int f(x) float x; { return 0; }" = some (false, false)
+#guard StepAtTests.rejectsAt "static int f(x) float x; { return 0; }" = some #["slice.function"]
 #guard StepAtTests.lowersAt "int f(float x) { return 0; }" = some (true, false)
+#guard StepAtTests.lowersAt "static int f(x) double x; { return 0; }" = some (true, false)
+#guard StepAtTests.lowersAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
+  some (true, false)
+
+/-- The lowered signatures at the flag of a unit's definitions (their
+parameters and result). -/
+def knrSigsAt (src : String) : Option (List (List IR.Sty × Option IR.Sty)) :=
+  match parse src with
+  | .ok p => match lowerAt true p with
+    | .ok U => some (U.funcs.map fun fn => (fn.sig.params, fn.sig.ret))
+    | .error _ => none
+  | .error _ => none
+
+/-- The calls of a statement: each one's direct callee's name (`none`
+for an indirect call), signature (its parameters and result) and
+arguments' types. -/
+def knrCalls : Lc.Stmt → List (Option String × (List IR.Sty × Option IR.Sty) × List IR.Sty)
+  | .instr (.call _ f sig args) =>
+    [((match f with | .direct r => some r.name | .indirect _ => none), (sig.params, sig.ret), args.map (·.1))]
+  | .seq a b | .ite _ a b => knrCalls a ++ knrCalls b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => knrCalls b
+  | _ => []
+
+/-- The calls in function `f` of a unit lowered at the flag. -/
+def knrCallsAt (src f : String) : Option (List (Option String × (List IR.Sty × Option IR.Sty) × List IR.Sty)) :=
+  match parse src with
+  | .ok p => match lowerAt true p with
+    | .ok U => (U.funcs.find? (·.name.name == f)).map (knrCalls ·.body)
+    | .error _ => none
+  | .error _ => none
+
+/-- The temporary an expression reads, if it is one. -/
+def knrTempOf {t : IR.Sty} : IR.Expr t → Option Nat
+  | .temp x => some x.idx
+  | _ => none
+
+/-- The loads of a statement from a slot (the slot and the temporary
+written), its `float`-to-`double` conversions (`fconv`: the temporary
+read, if one, and the one written), and the temporaries its calls pass
+(`none` for an argument that is no temporary). -/
+def knrFlow : Lc.Stmt → List (Nat × Nat) × List (Option Nat × Nat) × List (List (Option Nat))
+  | .instr (.load x (.slot s) _ _) => ([(s, x.idx)], [], [])
+  | .instr (.fconv (f := f) (f' := f') x a) =>
+    ([], if f == .f32 && f' == .f64 then [(knrTempOf a, x.idx)] else [], [])
+  | .instr (.call _ _ _ args) => ([], [], [args.map fun e => knrTempOf e.2])
+  | .seq a b | .ite _ a b =>
+    let (l, c, d) := knrFlow a; let (l', c', d') := knrFlow b; (l ++ l', c ++ c', d ++ d')
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => knrFlow b
+  | _ => ([], [], [])
+
+/-- Whether function `f` of a unit lowered at the flag passes, as the one
+argument of its one call, the `float`-to-`double` conversion of a value
+loaded from its first parameter's slot. -/
+def knrPromotedAt (src f : String) : Bool :=
+  match parse src with
+  | .ok p => match lowerAt true p with
+    | .ok U => match U.funcs.find? (·.name.name == f) with
+      | some fn =>
+        let (ls, cs, calls) := knrFlow fn.body
+        match calls, fn.params with
+        | [[some i]], (s0, _) :: _ =>
+          cs.any fun (src, dst) => dst == i && match src with
+            | some j => ls.any fun (s, t) => s == s0 && t == j
+            | none => false
+        | _, _ => false
+      | none => false
+    | .error _ => false
+  | .error _ => false
+
+/- The K&R `double` definition is lowered at `double` (`.flt .f64`),
+parameter and result, as the call passing a promoted `float` is: `g`'s
+call of `f` has the signature `(double) -> double` and passes a `double`
+(the promoted `float`, C17 6.5.2.2p6), the result of converting `x`
+(`knrPromotedAt`: loaded from `x`'s slot and converted; a constant, or
+another `float` local, fails it). -/
+#guard knrSigsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" =
+  some [([.flt .f64], some (.flt .f64)), ([.flt .f32], some (.flt .f64))]
+#guard knrCallsAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g" =
+  some [(some "f", ([.flt .f64], some (.flt .f64)), [.flt .f64])]
+#guard knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(x); }" "g"
+#guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { return f(1.0); }" "g"
+#guard !knrPromotedAt "static double f(x) double x; { return x; } double g(float x) { float y = 1.0f; return f(y); }" "g"
+
+/- The SSE bound of a static K&R definition and its direct call: eight
+`double` parameters are admitted and lowered at the flag; nine get
+`bounds.params` at the definition and at the call. -/
+#guard StepAtTests.rejectsAt ("static double f(" ++ ",".intercalate ((List.range 8).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 8).map (s!"double a{·}; ")) ++ "{ return a7; } double g(double x) { return f(" ++
+  ",".intercalate ((List.range 8).map fun _ => "x") ++ "); }") = some #[]
+#guard StepAtTests.lowersAt ("static double f(" ++ ",".intercalate ((List.range 8).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 8).map (s!"double a{·}; ")) ++ "{ return a7; } double g(double x) { return f(" ++
+  ",".intercalate ((List.range 8).map fun _ => "x") ++ "); }") = some (true, false)
+#guard StepAtTests.rejectsAt ("static double f(" ++ ",".intercalate ((List.range 9).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; }\ndouble g(double x) { return f(" ++
+  ",".intercalate ((List.range 9).map fun _ => "x") ++ "); }") = some #["bounds.params", "bounds.params"]
+
+/-- The intake's refusals at the flag, each with its line. -/
+def rejectLinesAt (src : String) : Option (Array (String × Option Nat)) :=
+  match parse src with
+  | .ok p => some ((sourceRejectionsAt true p).map fun r => (r.id, r.loc.map (·.line)))
+  | .error _ => none
+
+/- The nine-SSE refusals are one at the definition (line 1) and one at
+the call (line 2). -/
+#guard (rejectLinesAt ("static double f(" ++ ",".intercalate ((List.range 9).map (s!"a{·}")) ++ ") " ++
+  String.join ((List.range 9).map (s!"double a{·}; ")) ++ "{ return a8; }\ndouble g(double x) { return f(" ++
+  ",".intercalate ((List.range 9).map fun _ => "x") ++ "); }")).map (·.qsort (fun a b => a.2.getD 0 < b.2.getD 0)) =
+  some #[("bounds.params", some 1), ("bounds.params", some 2)]
 
 /-! ### The definitions' facts at the flag -/
 
@@ -205,7 +319,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
-      by rw [Lc.Func.abiParams, hp]; rfl⟩
+      by rw [Lc.Func.abiParams, hp]; rfl, fun p hp => by simp [jumpBody] at hp⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -232,10 +346,10 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
 theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
-    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [] }] := by
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }] := by
   have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
-      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [] }]
-      | .error _ => false) = true := by decide
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }]
+      | .error _ => false) = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
   | ok fn =>
     rw [h] at hok
@@ -260,10 +374,10 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_⟩
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -276,6 +390,11 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
+    · -- Its `double` parameter has no volatile byte.
+      intro p hp n
+      simp only [gBody, List.mem_singleton] at hp
+      subst hp
+      rfl
 
 /-! ### A call with a floating argument and result -/
 

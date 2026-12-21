@@ -49,6 +49,9 @@ theorem exitTail_noalloc : ∀ (env : List Ctl) (n : Nat) (acc : List SlotId) {s
     cases acc <;> simp [exitTail, freeOf]
   | .target _ :: env, n + 1, acc, _, _ => exitTail_noalloc env n acc
 
+theorem dynExitTail_noalloc (xs : List SlotId) (t : Tail) {ss b} : (dynExitTail xs t).1 ≠ .alloc ss :: b := by
+  unfold dynExitTail; split <;> simp
+
 theorem freeOf_append_alloc {X : List SlotId} {l b : List Cfg.Inst} {ss : List SlotId}
     (h : freeOf X ++ l = .alloc ss :: b) : freeOf X = [] := by
   cases X with
@@ -91,6 +94,9 @@ theorem go_alloc : ∀ (s : Lc.Stmt) (env : List Ctl) (kt : Tail) (st : St) {ss 
     exact .inl (List.sublist_append_left _ _)
   | .ret _, _, _, _, _, _, h => by simp [go] at h
   | .label .., _, _, _, _, _, h | .case .., _, _, _, _, _, h | .dflt .., _, _, _, _, _, h => by simp [go] at h
+  | .dynAlloc .., _, _, _, _, _, h | .dynFree _, _, _, _, _, _, h | .alloca .., _, _, _, _, _, h => by
+    simp [go] at h
+  | .dynExit xs j, env, kt, st, _, _, h => absurd h (dynExitTail_noalloc xs _)
   | .switch e body, env, kt, st, _, _, h => by
     obtain ⟨c, tl, fl, hsh⟩ := switch_shape e body env kt st
     rw [hsh] at h; cases h
