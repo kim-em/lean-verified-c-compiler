@@ -1301,6 +1301,11 @@ theorem d72_call_order_sep : True := by
   run_tac expectEq (ids? "int x; int peek(void); int g(int k) { return (x = 1) + (k ? (peek() && x) : x); }") (some ["slice.call-order"])
   -- admitted: the root compound read and a write every call precedes
   run_tac expectEq (ids? "int x; int f(void); void g(void) { x += (f(), x = 1, 1); }") (some [])
+  -- admitted on main, with no call: two stores through pointers that the
+  -- environment may make to same-size members of one union (settled
+  -- ruling 7 of #1042 rests on this; docs/C-SEMANTICS.md, *Pointers the
+  -- environment hands over*)
+  run_tac expectEq (ids? "int f(int *p, unsigned *q) { return (*p = 1) + (int)(*q = 2U); }") (some [])
   trivial
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
