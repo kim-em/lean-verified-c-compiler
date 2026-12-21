@@ -652,6 +652,16 @@ root = "scripts/tracker/classics"
 srcs = ["gcdkr.c"]
 link = true
 run = true
+
+[[program]]
+name = "powkr"
+title = "Powers modulo a prime (external K&R definitions)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["powkr.c"]
+link = true
+run = true
 witness = "functions"
 
 [[program]]
@@ -873,12 +883,12 @@ witness = "tls"
 
 [[program]]
 name = "crc32"
-title = "CRC-32 (-g)"
+title = "CRC-32 (-g3)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["crc32.c"]
-defs = ["-g"]
+defs = ["-g3"]
 link = true
 run = true
 witness = "hardening-debug"

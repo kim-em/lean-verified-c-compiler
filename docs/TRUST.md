@@ -87,11 +87,12 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines maps p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines, debugPrefixMap := maps } p)`:
   the profile, the code model, the effective visibility (`hidden`:
-  `-fvisibility=hidden`, #245) and the optimisation level it is given
-  reach the `Opts` of the statements; that the driver gives the profile
+  `-fvisibility=hidden`, #245), the optimisation level and the line
+  rows (`lines`, *The line rows* below) it is given reach the `Opts` of
+  the statements; that the driver gives the profile
   its flags, its `-std=` or a record select (`Codegen.profile`,
   `Options.withStd`, a record's dialect), the code model of the PIE and
   PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
@@ -269,6 +270,52 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The line rows.** At a debug level above 0 (`-g`, `-g1`, `-g2`) a unit
+is compiled with `Compile.Opts.debugLines`, under which emission writes
+`.loc` line rows and their `.file` table (docs/DRIVER.md, *Line
+tables*). The statements quantify over each unit's `Opts`, this field
+included, and no execution rule reads the rows (`itemsModel` passes over
+them, above), so they hold for either value and for links that mix
+them. As with the level, what the driver is trusted for is which value
+reaches `compileProgram`: that `compileToAsm` passes
+`Codegen.debugLines` (the `driver-eq` and `emit-eq` equations of
+`main-compiler.txt` take it as a parameter, as they take the level);
+that the record writer (`CUnit.recordOf`, `UnitRecord.debugWord`)
+stores the level and DWARF version the unit was compiled at, and the
+replay (`UnitRecord.decode`, `CUnit.replayDriverOptions`,
+`CUnit.compileRecorded`) recompiles with them; that the AST record's
+identity names the value its unit was compiled with; that the checker
+of a record written for a compiled unit (`AstRecord.checkSource`)
+compares the recorded level and version with the unit note's, while the
+checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
+and version 0; and that
+a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
+only value a frozen unit is compiled with. The same holds of the debug
+prefix maps (`Compile.Opts.debugPrefixMap`, D1b3b), which rewrite the
+file table's names: the statements cover every value; the driver is
+trusted for passing `Codegen.debugPrefixMap` (the `driver-eq` and
+`emit-eq` equations take it as a parameter too), for recording it in the
+unit note (`UnitRecord.Record.debugMaps`) and the AST record
+(`config.codegen.debugPrefixMap`, which the identity names), for the
+replay's compiling with the recorded maps and the AST record's check
+comparing them with the note's, and for `[]` in a frozen compile, in
+`ImageCert.check`'s reconstruction and in `AstRecord.checkFrozen`'s
+requirement. A unit's DWARF version and its compilation directory are
+assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
+compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
+`PWD`), outside the printed assembly and so outside the record's hash,
+and so is the `.file 0` line the driver puts before the printed program
+under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+directory, the source path and the maps) and of the compiled unit, which
+the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
+the debug sections' presence, which follows from the recorded level and
+whether the unit has code, is not yet checked; D1b3b-ii adds both
+checks, at the checked link and at `--check-image`
+(docs/design/HARDENING.md, D1b3b-ii).
+The sections GNU `as` writes from the rows (`.debug_line`,
+`.debug_info` and their companions) are not loaded and not in the
+model: the rows are unverified metadata.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass
@@ -563,7 +610,7 @@ would fit:
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
-  System V layouts assumed in `C/Value.lean`'s documentation;
+  System V layouts assumed in `C/Layout.lean`'s documentation;
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
   more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
@@ -691,10 +738,13 @@ definition, though C17 6.9p3 does (a constraint, which GCC diagnoses in
 pedantic C17): such a unit is inside the totality domain. The units' own linking
 conditions, a premise, are the model's well-formedness check
 (`C.Linked.WF`), not a complete C17 link check. It compares the
-declarations of a name only among the symbols the units define or use
-(`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
-another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
-compatible types. And it compares alignments by divisibility
+types of a name's declarations only among the symbols the units define
+or use (`Linked.syms`), so `extern int x;` in one unit and `extern long
+x;` in another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
+compatible types. Its name guard (`Linked.WF.noreturnNames`) compares
+every function declaration with external linkage, used or not: an unused `_Noreturn int f(void);`
+in one unit and an unused `int r(void) __asm__("f");` in another fail
+it. And it compares alignments by divisibility
 (`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be
 equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
 _Alignas(4) int g[6];` in another unit passes the intake and the link
@@ -926,8 +976,10 @@ each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
 (`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`; the slice refuses K&R
-definitions, where the passed type is the promoted one), the body's
+judgement's `ParamsOK` (`param_slice`), or, for a static definition
+without a prototype, its parameters' declared types (`Slice.defType`;
+the slice refuses a parameter whose passed type, the promoted one, is
+another), the body's
 statements (`stmt_of`), the objects they name being in scope
 (`scoped_of`), `break` and `continue` inside their loops and `switch`es
 (`jumps_of`), and the labels and `goto`s (`labelsOk_of`). The facts of an
@@ -939,7 +991,10 @@ discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
 call's direct callee, which is not an expression the slice checks on its
 own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
-`Compatible` (`res_call`). An initialisation step's subobject
+`Compatible` when the declaration and the call's type both have a
+prototype, and otherwise, for a direct call without a prototype of a
+static definition, from `Slice.unprotoCallOk`
+(`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
 depth (`initStep_of`). A string step (`InitStep.string path units
@@ -1716,7 +1771,11 @@ assumes of the other code in the process:
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
-  The slice refuses `volatile`, so no compiled unit has one yet.
+  The slice refuses `volatile` on the objects and accesses it checks (an
+  unused declaration, and an unused table entry's members, are not
+  checked for it; the incomplete-entry check covers the whole table),
+  so no compiled
+  unit's linked modelled storage has a volatile byte yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -2908,7 +2967,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-6`) and the AST record carry the visibility, and the
+  (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4159,7 +4218,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-6`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

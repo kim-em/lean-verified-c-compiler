@@ -130,7 +130,7 @@ issues = [727]
 
 [[unblocker]]
 id = "functions"
-title = "Further function forms (_Noreturn, unprototyped functions)"
+title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
@@ -481,6 +481,16 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
+# A call without a prototype that is not a direct call of a static
+# definition of the unit, whose merged type has no prototype, with
+# matching parameters (Slice.unprotoCallOk; "a call without a prototype
+# of 'f', whose merged type has one" for the merged-prototype
+# restriction): the functions unblocker's remaining forms.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype\\b"
+unblocker = "functions"
+
 # A call of a variadic function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
 # floating scalar, an argument of a type outside the slice included) or
@@ -490,6 +500,15 @@ unblocker = "varargs-defs"
 [[rule]]
 code = "slice.call"
 unblocker = "unclassified"
+
+# main declared _Noreturn, a constraint violation (C17 6.7.4p4), and a
+# _Noreturn function whose assembler symbol is 'main' (an intake
+# restriction: closedInitA refuses such an entry), refused by
+# design (Slice.checkNoreturn), not further function forms.
+[[rule]]
+code = "slice.function"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+unblocker = "unsupported"
 
 [[rule]]
 code = "slice.function"
@@ -870,6 +889,12 @@ unblocker = "attributes"
 [[rule]]
 code = "slice.placement-attribute"
 unblocker = "attributes"
+
+# A noreturn that GCC ignores (Driver.NoreturnAttr): refused until the
+# frontend records only the effective promise.
+[[rule]]
+code = "slice.noreturn-attribute"
+unblocker = "frontend"
 
 [[rule]]
 code = "slice.align"

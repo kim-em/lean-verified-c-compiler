@@ -290,6 +290,17 @@ load's access: after its `callPre`. -/
   (`retWidthOk`, from `unitChecks`): an SSE result is 32 or 64 bits. -/
   retsOk : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
     ∀ lb ∈ f.blocks, retWidthOk f lb.2.term = true
+  /-- The flat layout has no volatile bytes (`Emit.layout`: the lowering
+  refuses volatile objects of static storage duration), so `Mx`'s
+  ordinary accesses refuse the reserved bytes only (`Mx.ordReserved_nil`);
+  volatile part (c), c-1c-iii, drops this. -/
+  noVols : E.FL.vols = []
+
+/-- With the layout's volatile bytes absent (`Placed.noVols`), `Mx`'s
+ordinary accesses refuse the reserved bytes only. -/
+theorem Placed.ord {E : ECtx} (hP : Placed E) (a : Mx.Act) (stk : List Mx.Frame) :
+    Mx.ordReserved E.FL a stk = Mx.accReserved E.FL a stk :=
+  Mx.ordReserved_nil hP.noVols a stk
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=

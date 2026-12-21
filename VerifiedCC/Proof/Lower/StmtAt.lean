@@ -82,14 +82,14 @@ theorem msAt_reach {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs hS.novol hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
     exact Matched.reach (ret_step (i := i) hS.units hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>
@@ -123,20 +123,24 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
-(`ObjPos`): `Lower.correct`'s conclusion at `fl`. `correctAt` discharges
-both premises: the setting from the lowering at `fl` and the linked
+(`ObjPos`) and whose blocks' volatile range lists are empty (`NoVolMem`): `Lower.correct`'s
+conclusion at `fl`. `correctAt` discharges all three premises: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the
 object sizes from the lowering and the startup memory's `InitMem`
-(`objPos_init`). The memory is a startup memory up to recorded placement
-facts (`Progress.InitMemUpTo`), as in `CorrectStatement`. -/
+(`objPos_init`), and the empty volatile ranges (`hnv`, the start of
+`InvAt.novol`) from `novol_init_of`, with the incomplete-entry fact from
+the intake (`check_incompleteAt`). The memory is a startup memory up to
+recorded placement facts (`Progress.InitMemUpTo`), as in
+`CorrectStatement`. -/
 theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
-    (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀) :
+    (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀) (hnv : IR.NoVolMem m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
-    fun _ h => nomatch h⟩
+    (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
+    fun m h => by cases h; exact hnv⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
@@ -145,7 +149,7 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf⟩
+  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf, objsNoVol_of_lower hl⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources
@@ -161,5 +165,7 @@ theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hm
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
+    (IR.NoVolMem.of_blocks (m := { m₀ with constraints := [] }) rfl (novol_init_of hl hwf hm.1 fun _ hP =>
+      SliceCheck.check_incompleteAt (VolFree.inSlice_of_lowers hl (List.mem_iff_getElem?.1 hP).choose_spec)))
 
 end VerifiedCC.Proof.Lower

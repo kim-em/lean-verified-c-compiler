@@ -87,9 +87,9 @@ def mixed : Pass where
 
 -- No counts at `O0`; at every other level, constant folding's row alone,
 -- counting each of the three functions once.
-#guard (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
+#guard (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
-  match (Opt.run { unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
+  match (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
   | [("fold", c, n, 0)] => c + n == 3
   | _ => false
 

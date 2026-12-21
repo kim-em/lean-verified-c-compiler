@@ -161,9 +161,9 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | vol h | volWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv FL a stk) a m i with h' | h'
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · rw [he] at h'; cases h'
-      · have : vexec P FL (rsv FL a stk) a m i = _ := h
+      · have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
   | _ => simp [exec] at he
 
@@ -239,7 +239,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
-  cases hfi : fa.instr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+  cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r

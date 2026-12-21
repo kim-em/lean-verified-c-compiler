@@ -44,7 +44,7 @@ private def compiles (args : List String) : Option (Array (String × String)) :=
 side pass of `-save-temps` and `-H`. -/
 private def ppOuts (args : List String) : Option (Array String) :=
   (steps args).map fun ss => ss.filterMap fun
-    | .host "preprocess" _ a _ => (a.toList.dropWhile (· != "-o")).drop 1 |>.head?
+    | .host "preprocess" _ a _ _ => (a.toList.dropWhile (· != "-o")).drop 1 |>.head?
     | _ => none
 
 /-- The dependency files the compile steps write. -/
@@ -412,8 +412,46 @@ private def leancFlags : List String :=
 #guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map (·.optLevel) == some .O3
 #guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map
   (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
-#guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
+-- Debug information (D1b3a): levels 1 and 2 are honoured, with the
+-- DWARF version as an independent setting, as GCC 11.5 has them.
+#guard ["-g", "-g1", "-g2", "-ggdb", "-ggdb1", "-ggdb2", "-gdwarf", "-gdwarf-4", "-g3 -g0", "-g3 -g2"].all fun a =>
+  honoured ("f.c" :: a.splitOn " ")
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+#guard (refusal ["f.c", "-ggdb3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+-- A bare `-g` or `-ggdb` does not lower an earlier `-g3`; it raises `-g1`.
+#guard (refusal ["f.c", "-g3", "-g"]).isSome && (refusal ["f.c", "-g3", "-ggdb"]).isSome
+#guard ([["-g1", "-g"], ["-g1", "-ggdb"], ["-g1", "-gdwarf-4"], ["-g2", "-g1"], ["-gdwarf-4", "-g0"], ["-g0", "-gdwarf-4"],
+    ["-gdwarf-4", "-gdwarf"], ["-gdwarf"], ["-g"]].map fun a => (cg ("f.c" :: a)).map fun c => (c.debugLevel, c.dwarfVersionOf)) ==
+  [some (2, 5), some (2, 5), some (2, 4), some (1, 5), some (0, 4), some (2, 4), some (2, 4), some (2, 5), some (2, 5)]
+-- The modifiers at a debug level above 0: a positive one is refused, by
+-- its last spelling; a negative one is honoured; at level 0 all are.
+#guard ["-gcolumn-info", "-gstrict-dwarf", "-grecord-gcc-switches", "-gstatement-frontiers", "-gvariable-location-views",
+    "-ginline-points", "-gas-locview-support", "-gz", "-gz=zlib"].all fun m =>
+  (refusal ["f.c", "-g", m]).map (·.startsWith s!"lean-cc: '{m}' is not supported") == some true && honoured ["f.c", "-g0", m]
+#guard ["-gno-column-info", "-gno-strict-dwarf", "-gno-record-gcc-switches", "-gno-statement-frontiers",
+    "-gno-variable-location-views", "-gno-inline-points", "-gno-as-locview-support", "-gno-pubnames", "-gno-gnu-pubnames",
+    "-gno-split-dwarf", "-gz=none"].all fun m => honoured ["f.c", "-g", m]
+#guard honoured ["f.c", "-g", "-gcolumn-info", "-gno-column-info"] && honoured ["f.c", "-g", "-gz", "-gz=none"]
+#guard (refusal ["f.c", "-g", "-gno-column-info", "-gcolumn-info"]).isSome
+#guard (refusal ["f.c", "-gsplit-dwarf"]).isNone && (ok ["f.c", "-gsplit-dwarf"]).isNone
+-- `-fdebug-prefix-map=` is honoured at every level (D1b3b: the compiler
+-- maps the names it writes); the unit is compiled with the maps, in
+-- command-line order, at a debug level above 0, and with none at level 0.
+#guard honoured ["f.c", "-g", "-fdebug-prefix-map=/a=/b"] && honoured ["f.c", "-g1", "-fdebug-prefix-map=/a=/b"]
+#guard honoured ["f.c", "-g0", "-fdebug-prefix-map=/a=/b"]
+#guard (cg ["f.c", "-g", "-fdebug-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d"]).map (·.debugPrefixMap) ==
+  some [("/a", "/b"), ("/c", "/d")]
+#guard (cg ["f.c", "-g0", "-fdebug-prefix-map=/a=/b"]).map (·.debugPrefixMap) == some []
+#guard (cg ["f.c", "-fdebug-prefix-map=/a=/b"]).map (·.debugPrefixMap) == some []
+-- Split at the last `=`, as GCC 11.5 splits it; `-ffile-prefix-map=`
+-- is not a debug map here (refused with C input, R3).
+#guard (cg ["f.c", "-g", "-fdebug-prefix-map=/d/e=q=/Z", "-fdebug-prefix-map==/E"]).map (·.debugPrefixMap) ==
+  some [("/d/e=q", "/Z"), ("", "/E")]
+#guard Driver.debugMapOf? "-fdebug-prefix-map=/d=/x=y" == some ("/d=/x", "y")
+#guard Driver.debugMapOf? "-fdebug-prefix-map=/d" == none
+-- Without `=`, refused at any level, as GCC refuses it.
+#guard ["-g", "-g0"].all fun g => (ok ["f.c", g, "-fdebug-prefix-map=/d"]).isNone
+#guard (ok ["f.c", "-g", "-fdebug-prefix-map=/d=/e"]).isSome
 -- The verified backend always emits CFI (asynchronous unwind tables):
 -- either kind of table, and unwinding through its frames, is honoured, and
 -- asking for none is accepted (the tables are emitted all the same).
@@ -489,10 +527,10 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 -- A dependency file the driver names as the link's output is not
 -- written there: not published for C, `/dev/null` for `.S`.
 #guard copies ["-MD", "x.c", "-o", "app.d"] == some #[]
-#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ => has a ["-MF", "/dev/null"] | _ => false) == some true
+#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ _ => has a ["-MF", "/dev/null"] | _ => false) == some true
 #guard (copies ["-MD", "x.c", "-o", "app"]).map (·.map (·.2)) == some #["app.d"]
 -- Without -MD there is no dependency option to give: none for `.S`.
-#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ => a.contains "-MF" | _ => false) == some false
+#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ _ => a.contains "-MF" | _ => false) == some false
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
@@ -524,21 +562,21 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
     | .copy s d _ => some (s, d) | _ => none) == some [(#["/T/0-a.d", "/T/1-b.d"], "all.d")]
 #guard (steps ["-MD", "a.c", "s.S", "-o", "app"]).map (·.toList.filterMap fun
     | .copy s d _ => some (s, d)
-    | .host "assemble" _ a _ => if a.contains "assembler-with-cpp" then some (a.extract (a.size - 2) a.size, "MF") else none
+    | .host "assemble" _ a _ _ => if a.contains "assembler-with-cpp" then some (a.extract (a.size - 2) a.size, "MF") else none
     | _ => none) == some [(#["-MF", "/T/dep-0.d"], "MF"), (#["/T/0-a.d", "/T/dep-0.d"], "app.d")]
 -- The assembly's private file is its last -MF (gcc takes the last), and a
 -- -MT target spelled -MF is left as it is.
 #guard (steps ["-MD", "-MF", "all.d", "-MT", "-MF", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .host "assemble" _ a _ => some ((a.extract (a.size - 2) a.size).toList, has a ["-MT", "-MF"]) | _ => none) ==
+    | .host "assemble" _ a _ _ => some ((a.extract (a.size - 2) a.size).toList, has a ["-MT", "-MF"]) | _ => none) ==
   some [(["-MF", "/T/dep-0.d"], true), (["-MF", "/T/dep-1.d"], true)]
 -- A dependency file forwarded with -Wp, or -Xpreprocessor (assembly only:
 -- refused with C) is gcc's to write, each unit's in turn: the host steps
 -- keep the forwarded words, with no -MF of the driver's after them.
 #guard (steps ["-MD", "-MF", "d.d", "-Wp,-MF,all.d", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .copy .. => some none | .host "assemble" _ a _ => some (some (a.contains "-Wp,-MF,all.d" && !a.any (·.startsWith "/T/dep")))
+    | .copy .. => some none | .host "assemble" _ a _ _ => some (some (a.contains "-Wp,-MF,all.d" && !a.any (·.startsWith "/T/dep")))
     | _ => none) == some [some true, some true]
 #guard (steps ["-MD", "-Xpreprocessor", "-MF", "-Xpreprocessor", "all.d", "m.S", "n.S", "-o", "app"]).map (·.toList.filterMap fun
-    | .copy .. => some none | .host "assemble" _ a _ => some (some (has a ["-Xpreprocessor", "all.d"] && !a.any (·.startsWith "/T/dep")))
+    | .copy .. => some none | .host "assemble" _ a _ _ => some (some (has a ["-Xpreprocessor", "all.d"] && !a.any (·.startsWith "/T/dep")))
     | _ => none) == some [some true, some true]
 -- With -c even one assembly unit's file is published by a checked copy.
 #guard (steps ["-c", "-MD", "-MF", "a.o", "a.c", "b.S"]).map (·.toList.filterMap fun

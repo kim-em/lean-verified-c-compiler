@@ -82,6 +82,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
       rw [convInt_int hT (by omega) (by omega)]
     · intro _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
   rw [pureVal, hcast]
   simp [intTy_tInt, arithIntOf, Ast.Expr.ty, pureVal]
   exact intArith_add_signed ⟨by omega, by omega⟩

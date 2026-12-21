@@ -22,7 +22,10 @@ frontend's, so that the lowering's simulation relates equal memories:
 * instructions are the shared rules (`IR.InstrStep`, and
   `IR.VolInstrStep` for a volatile access, with its event) over the
   activation's slots and temporaries; one with no step is undefined
-  (`instrUB`, `volUB`), as a redex of the C semantics with no rule is;
+  (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
+  with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
+  `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
+  is outside it);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -383,7 +386,8 @@ inductive Step : State → Option Event → State → Prop
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
-  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  /-- A volatile access with no step is undefined (as `C.Step.volUB` is
+  for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/
   | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
