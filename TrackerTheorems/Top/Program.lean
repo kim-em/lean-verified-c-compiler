@@ -348,7 +348,7 @@ theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {commons : Li
     {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {A : Nat → Prop}
     {c₀ : C.State × List C.Event} {prof : Link.Profile}
     (hL : LinkedFrom Compile.compileObj [(o, program)] bases commons foreign envRet L prof)
-    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ prof)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc Target.x86_64_linux [(o, program)]) s₀ prof)
     (hs : ImageStart [(o, program)] (linkedOf program o) L s₀ c₀) :
     Safe (C.openLTS (linkedOf program o) (env A)) c₀ ∧
       ∀ b, Behaves (C.openLTS (linkedOf program o) (env A)) c₀ b → Outcome output b := by
