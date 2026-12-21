@@ -354,6 +354,7 @@ import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.Proof.Ssa.Value
 import VerifiedCC.Proof.Ssa.ValueTests
 import VerifiedCC.IR.Cfg.LtsTests
+import VerifiedCC.IR.Cfg.SemAgreeTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
 import VerifiedCC.Proof.Lower.MatchCont
@@ -547,6 +548,7 @@ import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Emit.LayoutVolTests
 import VerifiedCC.Proof.Emit.QuietInTests
 import VerifiedCC.Proof.Emit.QuietVolDepsTests
+import VerifiedCC.Proof.Lower.VolWholeTests
 import VerifiedCC.Proof.Emit.CallVolTests
 import VerifiedCC.Proof.Alloc.Lookup
 import VerifiedCC.Proof.Alloc.Exec
