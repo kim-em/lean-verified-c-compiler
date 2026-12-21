@@ -283,6 +283,9 @@ structure Func where
   sig : Sig
   /-- Every automatic object: parameters and block-scope objects. -/
   slots : List SlotDecl
+  /-- The tables interpreting the slots' types (`SlotDecl.type`): the
+  target and the function's unit's composite and enum tables. -/
+  tables : ObjTables := {}
   /-- The dynamic slots (milestone 9: the variable length arrays), apart
   from the static `slots`. -/
   dyns : List DynDecl := []
@@ -442,6 +445,9 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .vstore p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAddDyn _ p k _ st => p.slotRefs ++ k.slotRefs ++ st.slotRefs
   | .ptrDiffDyn _ p q st => p.slotRefs ++ q.slotRefs ++ st.slotRefs
+  | .aload _ p _ _ _ => p.slotRefs
+  | .astore p v _ _ | .armw _ _ p v _ _ _ => p.slotRefs ++ v.slotRefs
+  | .afence _ => []
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -462,6 +468,10 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .vstore p v _ => p.temps ++ v.temps
   | .ptrAddDyn x p k _ st => (x.idx, .ptr) :: p.temps ++ k.temps ++ st.temps
   | .ptrDiffDyn x p q st => (x.idx, .offset) :: p.temps ++ q.temps ++ st.temps
+  | .aload (t := t) x p _ _ _ => (x.idx, t) :: p.temps
+  | .astore p v _ _ => p.temps ++ v.temps
+  | .armw (t := t) _ x p v _ _ _ => (x.idx, t) :: p.temps ++ v.temps
+  | .afence _ => []
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/

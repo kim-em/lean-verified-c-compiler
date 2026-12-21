@@ -191,7 +191,7 @@ def main (args : List String) : IO UInt32 := do
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
                        hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel,
-                       debugLines := o.codegen.debugLines }
+                       debugLines := o.codegen.debugLines, debugPrefixMap := [] }
   for _ in [0:runs] do
     let (obj, asm, line) ← run opts ik.unit
     -- What `lean-cc` refuses after emission is refused here too.

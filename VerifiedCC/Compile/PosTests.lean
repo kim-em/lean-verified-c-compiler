@@ -86,7 +86,7 @@ def parse (src : String) : Except String LeanCFrontend.Ast.Program :=
   (Lc.LowerTests.parse src).map (Frontend.Slice.prune (fun _ => false))
 
 def optsAt (l : OptLevel) : Opts :=
-  { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := l }
+  { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := l }
 
 def get {α : Type} (what : String) : Except String α → IO α
   | .ok a => pure a

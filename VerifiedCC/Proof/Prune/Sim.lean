@@ -224,17 +224,31 @@ theorem callInShape_pr {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
 
 end
 
-theorem allocSlots_pr {f : Func} {σ m ss σ' m' bs} :
-    AllocSlots (pruneFunc f) σ m ss σ' m' bs ↔ AllocSlots f σ m ss σ' m' bs := by
-  constructor <;> intro h <;> induction h with
+theorem allocSlots_congr {f g : Func} {u σ m ss σ' m' bs} (hs : g.slotDecl = f.slotDecl)
+    (ht : g.tables = f.tables) (h : AllocSlots g u σ m ss σ' m' bs) : AllocSlots f u σ m ss σ' m' bs := by
+  induction h with
   | nil => exact .nil
-  | cons h₁ h₂ _ ih => exact .cons (by rw [pruneFunc_slotDecl] at *; exact h₁) h₂ ih
+  | cons h₁ h₂ _ ih =>
+    rw [ht] at h₂ ih ⊢
+    exact .cons (hs ▸ h₁) h₂ ih
 
-theorem bindParams_pr {f : Func} {σ m ps vs σ' m' bs} :
-    BindParams (pruneFunc f) σ m ps vs σ' m' bs ↔ BindParams f σ m ps vs σ' m' bs := by
-  constructor <;> intro h <;> induction h with
+theorem bindParams_congr {f g : Func} {u σ m ps vs σ' m' bs} (hs : g.slotDecl = f.slotDecl)
+    (ht : g.tables = f.tables) (h : BindParams g u σ m ps vs σ' m' bs) : BindParams f u σ m ps vs σ' m' bs := by
+  induction h with
   | nil => exact .nil
-  | cons h₁ h₂ h₃ _ ih => exact .cons (by rw [pruneFunc_slotDecl] at *; exact h₁) h₂ h₃ ih
+  | cons h₁ h₂ h₃ _ ih =>
+    rw [ht] at h₂ h₃ ih ⊢
+    exact .cons (hs ▸ h₁) h₂ h₃ ih
+
+theorem allocSlots_pr {f : Func} {u σ m ss σ' m' bs} :
+    AllocSlots (pruneFunc f) u σ m ss σ' m' bs ↔ AllocSlots f u σ m ss σ' m' bs :=
+  ⟨allocSlots_congr (pruneFunc_slotDecl f) (pruneFunc_tables f),
+    allocSlots_congr (pruneFunc_slotDecl f).symm (pruneFunc_tables f).symm⟩
+
+theorem bindParams_pr {f : Func} {u σ m ps vs σ' m' bs} :
+    BindParams (pruneFunc f) u σ m ps vs σ' m' bs ↔ BindParams f u σ m ps vs σ' m' bs :=
+  ⟨bindParams_congr (pruneFunc_slotDecl f) (pruneFunc_tables f),
+    bindParams_congr (pruneFunc_slotDecl f).symm (pruneFunc_tables f).symm⟩
 
 /-! ## The stacks -/
 

@@ -31,8 +31,8 @@ theorem mainAct_locals (u : Nat) (bi : BlockId) : (mainAct u bi).locals "i" = so
 
 /-- `i`'s block, allocated in `m`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (m : Mem) : Mem × BlockId :=
-  m.alloc 4 (localAlign L.target (L.comps u) mainLV) (volRanges L.target (L.comps u) 4 mainLV.type)
-    (localKind mainLV.type) (regLike := regLikeIn mainBody mainLV)
+  m.alloc 4 (localAlign L.target (L.comps u) mainLV) (L.declTy u mainLV.type) (volRanges L.target (L.comps u) 4 mainLV.type)
+    (localKind mainLV.type) .unit (regLikeIn mainBody mainLV)
 
 theorem iAlloc_snd {L : Linked} {u : Nat} (m : Mem) : (iAlloc L u m).2 = m.next := by simp [Mem.alloc]
 
@@ -42,7 +42,7 @@ include hT
 
 theorem localAlign_i : localAlign L.target (L.comps u) mainLV = 4 := by rw [hT]; rfl
 
-theorem iAlloc_eq (m : Mem) : iAlloc L u m = m.alloc 4 4 [] (.object true) .unit (regLikeIn mainBody mainLV) := by
+theorem iAlloc_eq (m : Mem) : iAlloc L u m = m.alloc 4 4 (L.declTy u mainLV.type) [] (.object true) .unit (regLikeIn mainBody mainLV) := by
   simp only [iAlloc, localAlign_i hT, mainLV_type, volRanges_int hT]; rfl
 
 theorem allocLocals_main {m : Mem} (hpl : ∃ pl, Consistent (iAlloc L u m).1 pl) :

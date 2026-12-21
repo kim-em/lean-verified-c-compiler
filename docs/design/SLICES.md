@@ -96,7 +96,8 @@ model*).
   (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), which the frontend makes for the
-  arguments of a call without a prototype (outside the slice) and the
+  arguments of a call without a prototype (in the slice for a static
+  definition: *Functions without a prototype*, below) and the
   trailing arguments of a variadic call (6.5.2.2p6, p7; in the slice
   since *Calls of variadic functions*, below).
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
@@ -217,7 +218,7 @@ stays refused, and so does the alignment of an aligned typedef.
     (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not
     defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
-  included) stays refused.
+  included) of an object pointer is admitted since #808 (*`void *`*).
 * `Typed` compares slice types, so it is unchanged: the operands of an
   assignment, the arguments of a call and the parameters of a definition
   have one slice type whatever their qualifiers. The totality proof from
@@ -334,7 +335,9 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
   integer reads of its members with a byte holding `.undef`);
   no structure or union reachable from the type of a
-  global or function the unit defines or uses, through pointer members
+  global or function the unit defines or uses (of a definition, the
+  type it is entered at, `defType`, so a K&R parameter's type counts,
+  `knr-enum-member.c`), through pointer members
   too, has an enumerated member or a member holding a complex or
   atomic type (`checkLinkReach`, `linkFree`; of an unused
   declaration of a symbol another unit contributes, the driver's link
@@ -876,8 +879,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   later operation that needs the alignment (an `int` load), not at a
   null comparison or a one-byte copy, so the direct spelling is less
   defined than that one. A cast of a pointer to its
-  own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  own type, the frontend's identity `cast`, is admitted since #808
+  (`Slice.identityPtrCast`, `C.Conv.castPtr`: the value unchanged;
+  `tests/intake/accept/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
@@ -1325,8 +1329,11 @@ checks the psABI's bound, from 1 to 8, at the callee.
   #692's S3b), and a trailing argument whose type is not an integer or
   pointer type of the slice (`slice.type`; a `double` trailing argument
   is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
-  emission proof needs (`Bounds` bounds only fixed parameters: of the
-  definitions, the used declarations and the calls' function types, at
+  emission proof needs (for a call through a variadic prototype,
+  `Bounds` bounds only its fixed parameters; a call without a prototype
+  it bounds at its arguments, `Slice.callType`, *Functions without a
+  prototype* below. `Bounds` bounds the definitions, the used
+  declarations and the calls' function types at
   22 INTEGER and eight SSE ones, so a call through a variadic prototype
   of 23 INTEGER parameters also gets `bounds.params`; one through a
   prototype of seven INTEGER parameters is in the intake, its foreign
@@ -1359,6 +1366,112 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
+
+## Functions without a prototype (the `functions` unblocker, PR B)
+
+The intake admits a function without a prototype (C17 6.7.6.3p14: a K&R
+definition with an identifier list, or a definition `T f() { ... }`,
+6.9.1p7: neither gives a prototype) when it is a static function the unit
+defines, and a call through a type without a prototype when it is a
+direct call of such a definition, the function's type (merged over its
+declarations) having no prototype (`Slice.checkFunction`,
+`Slice.unprotoCallOk`, `slice.call`). The call must pass as many
+arguments as the definition has parameters, each of a type (after the
+default argument promotions, which the frontend applies) compatible with
+its parameter's declared type (`C.funCompat` of the call's type,
+`Slice.callType`, with the type the definition is entered at,
+`Slice.defType`: its result and its parameters' declared types). The
+definition's parameters must have types the promotions leave unchanged
+(a parameter "passed with another type" is refused as before: `char`,
+`short`, `float`), so the declared type is the promoted one 6.5.2.2p6
+compares with, and the call is one 6.5.2.2p6 defines without its
+exceptions. The call is typed at the arguments' types (`Typed.node'`,
+`Typed.calleeCompat`) and lowered at their signature (the call branch of
+`Lower`, `Lower.sigOf?` of `Slice.callType`), which is the signature the
+definition is lowered at (`Lower.func`, `Lower.sigOf?` of
+`Slice.defType`), the two types being compatible. `scripts/tracker/classics/gcdkr.c`
+compiles.
+
+Refused, with their C17 status:
+
+* an external function without a prototype, a declaration of a symbol
+  the unit uses or a definition the intake keeps (another unit or the
+  environment can call or define it, and the slice lowers such a call by
+  a prototype; an unused declaration, `int unused();`, skips this
+  intake prototype check, though it still takes part in the link's
+  compatibility check when its symbol is in the program, C17 6.2.7p2): defined by C17, a slice restriction
+  (`tests/intake/reject/knr.c`, `knr-empty-ext.c` for an external
+  definition with an empty list, `unproto.c`);
+* a call through a type without a prototype of a function whose type
+  has one (`int f(); ... f(1) ... int f(int x) { ... }`): defined by C17
+  when the promoted arguments are compatible with the parameters
+  (6.5.2.2p6, the definition's type including a prototype, so neither
+  exception applies; `f(1L)` is undefined), refused either way, a slice
+  restriction (`knr-later-proto.c`);
+* a parameter the promotions change (`static int f(x) char x; { ... }`,
+  `short`, `float`): a call whose promoted argument matches the
+  promoted parameter type (`f(3)` for a `char` or `short` parameter,
+  `f(3.0f)`, passed as a `double`, for a `float` one; subject to
+  6.5.2.2p6's exceptions)
+  is defined by C17 (6.9.1p10 converts the value on entry), `f(3L)` is
+  not; refused either way, a slice restriction, as before
+  (`knr-char-param.c`);
+* a K&R definition of a function declared with a prototype (`static int
+  f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
+  declarator gives no prototype; the two types are compatible by
+  6.7.6.3p15 and the function has their composite type, 6.2.7p3–p4), a
+  slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`:
+  with the prototype after the definition, 6.2.7p4 gives the later
+  declaration the composite type; the frontend records that merged
+  prototype in the function's entry, so the intake refuses the K&R body
+  whichever declaration comes first);
+* a call with another number of arguments, including one with arguments
+  of a function defined with `()`: undefined (6.5.2.2p6;
+  `knr-arity.c`, `knr-empty-args.c`);
+* a call whose promoted argument type is incompatible with the
+  promoted type of its parameter (both after the default argument
+  promotions; `f(3)` for a `char` parameter is compatible, above):
+  undefined (6.5.2.2p6; `knr-long-arg.c`, `f(1L)` for an `int`, and `knr-int-zero.c`, `f(0)` for an `int *`
+  parameter), except for its two exceptions, which C17
+  defines and the slice refuses (a restriction: the C semantics has them,
+  `C.ArgsOK`, but the proof does not cover them yet): a signed integer
+  type for the corresponding unsigned one or the reverse, the value
+  representable in both (`knr-sign.c`), and two pointers each to a
+  character type or `void`, qualified or not, `char *` for `unsigned char
+  *` (`knr-char-ptr.c`) or for `void *` (`knr-void-ptr.c`);
+* a call through a pointer to a function type without a prototype, which
+  is not a direct call (`knr-indirect.c`; the slice's calls are direct,
+  `Typed.calleeCompat`).
+
+The proof needs no change to a trusted definition of the C semantics or
+of Lc. A direct call's callee is found by symbol in the unit
+(`Typed.calleeCompat`), and the block the call reaches at run time is a
+function block of that symbol: `Proof/Lower/FunBlocks.lean` states, of
+every function block that exists, that it is the link's definition of
+its symbol or the environment's (`FunBlocks`, an invariant of `InvAt`,
+`InvAt.funs`, for every function symbol so that other callers can use
+it; that the blocks exist at startup is `InitMem`'s), and
+`Proof/Lower/CallTarget.lean` shows that for a static definition the
+definition the call reaches is the unit's own (`callTarget`), at the
+type the intake checked. Tests: `tests/intake/accept/knr-static.c` (K&R
+and `()` definitions, an `int` passed a promoted `signed char`, an
+order-sensitive `long` pair beyond 32 bits, a pointer and no parameter,
+a typed null pointer, run against gcc), the reject fixtures above
+(`knr-long-arg.c` with the call in an initialiser, `knr-int-zero.c` an
+integer zero for a pointer parameter, `knr-proto-after.c` the prototype
+after the definition), `tests/run.sh`'s parameter bounds of a K&R
+definition and its call (22 `int` parameters compiled and run, the
+seventh and 22nd observed, 23 refused at both), its K&R parameter
+refusals (a `volatile int` for its type alone, a `float` as passed
+with another type) and its admitted `double` parameter (compiled and
+run, a `2.5` argument observed), the merged-prototype
+diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
+and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
+cases (a direct call passing a `float` as a `double` lowers at the
+flag, at `double` signatures; eight `double` parameters admitted, nine
+refused at the definition and the call). `scripts/tracker/classics/powkr.c`, with external K&R
+definitions, is the functions unblocker's only-blocker demo now that
+`gcdkr.c` compiles.
 
 ## `_Noreturn` functions (the `functions` unblocker)
 

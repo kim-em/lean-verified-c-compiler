@@ -74,7 +74,7 @@ def checkPipeline : IO PUnit := do
         let g := middle lc
         unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
         unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
-        let o : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+        let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
         unless (compileUnit o p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
         unless readyError (checkLinearised refuseAll g) do
           throw (IO.userError s!"{f.path}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
@@ -116,7 +116,7 @@ def hasSub (s t : String) : Bool := (s.splitOn t).length > 1
 
 def deadSrc : String := "void side(void);\nvoid f(void) { return; dead: side(); }\n"
 
-def deadOpts : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def deadOpts : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def deadCheck : Bool :=
   match Lc.LowerTests.parse deadSrc with

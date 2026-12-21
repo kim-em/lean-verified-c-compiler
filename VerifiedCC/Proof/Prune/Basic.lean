@@ -221,6 +221,7 @@ variable {f : Func}
 @[simp] theorem pruneFunc_params (f : Func) : (pruneFunc f).params = f.params := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_entry (f : Func) : (pruneFunc f).entry = f.entry := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_declPos (f : Func) : (pruneFunc f).declPos = f.declPos := by unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_tables (f : Func) : (pruneFunc f).tables = f.tables := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_abiParams (f : Func) : (pruneFunc f).abiParams = f.abiParams := by
   simp only [Func.abiParams, pruneFunc_params, pruneFunc_sig]
 @[simp] theorem pruneFunc_slotIds (f : Func) : (pruneFunc f).slotIds = f.slotIds := by

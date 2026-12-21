@@ -59,7 +59,7 @@ at the next two blocks. -/
 theorem bindParams_ck (hT : L.target = Target.x86_64_linux) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0), .int 8] (ckAct u m.next)
-      (ckEntry m bd) (List.range' m.next 2) := by
+      (ckEntry L u m bd) (List.range' m.next 2) := by
   have := bindParams_args (ckArgs_fit hT bd) (a := Act.start u ckDecl ckBody) hs
   rwa [ckBody_names] at this
 
@@ -67,7 +67,7 @@ theorem bindParams_ck (hT : L.target = Target.x86_64_linux) {pl : BlockId → Na
 only binding of `checksum`'s parameters is `bindParams_ck`'s. -/
 theorem bindParams_ck_inv (hT : L.target = Target.x86_64_linux) {a' : Act} {m' : Mem} {bs' : List BlockId}
     (h : BindParams L (Act.start u ckDecl ckBody) m ckBody.params.toList [.ptr (.blk bd 0), .int 8] a' m' bs') :
-    bs' = List.range' m.next 2 ∧ a' = ckAct u m.next ∧ m' = ckEntry m bd := by
+    bs' = List.range' m.next 2 ∧ a' = ckAct u m.next ∧ m' = ckEntry L u m bd := by
   have := bindParams_args_inv (ckArgs_fit hT bd) h
   rwa [ckBody_names] at this
 

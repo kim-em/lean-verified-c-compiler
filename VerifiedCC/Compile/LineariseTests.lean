@@ -36,7 +36,10 @@ def x1 : Temp .cint := ⟨1⟩
 def set1 : Instr := .set x0 (.const (s := true) (w := .b32) 1)
 def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 4, 4, true, [], false⟩, ⟨3, 4, 4, true, [], false⟩]
+/-- `int`, the slots' declared type. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+
+def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 4, 4, true, [], false, intQ⟩, ⟨3, 4, 4, true, [], false, intQ⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], body }

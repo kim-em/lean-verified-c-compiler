@@ -158,7 +158,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
           · exact ⟨none, _, .callUB h⟩
         | _ => simp [Cfg.isCall] at hc
     | alloc ss =>
-      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).slots m ss σ m' bs
+      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).unit (cact a live).slots m ss σ m' bs
       · obtain ⟨σ, m', bs, h⟩ := h; exact ⟨none, _, .alloc h⟩
       · refine ⟨none, _, .allocUB (fun x hx => ?_) h⟩
         have hx' := hF.alloc_static (lookup_mem hb) (ss := ss) (by rw [hbody]; simp) hx

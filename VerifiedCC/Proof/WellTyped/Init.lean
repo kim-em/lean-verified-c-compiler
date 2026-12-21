@@ -181,7 +181,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hg : Good X.P.composites ty)
     (hobj : ObjTy ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st true).rejections.isEmpty = true)
-    (hm : (Slice.compInitStep X.P.composites loc' ty st true).rejections.isEmpty = true)
+    (hm : (Slice.compInitStep X.P.composites X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true = true := by
   cases st with
   | store path v =>

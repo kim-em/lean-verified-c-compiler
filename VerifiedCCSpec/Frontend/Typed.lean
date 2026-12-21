@@ -196,13 +196,21 @@ parameters and result slice types (or `void`; floating ones too with
 `floats`). A call is typed at `Slice.callType` (for a variadic type, its
 parameters followed by the trailing arguments' types, not variadic), so
 this, with `argList`, checks a variadic call's trailing argument types
-at the flag (`node'`); and a definition is typed at its own type
-(`func`), so a variadic definition fails it. `Slice` checks more:
+at the flag (`node'`); and a definition is typed at the type it is
+entered at (`func`, `Slice.defType`: its own type, or, for one without
+a prototype, its result and declared parameter types), so a variadic
+definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
 refuses floating trailing arguments whatever the flag and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
-variadic definitions with their own message. Since the call's type is
-prototyped, C's check of an external call against the environment's
+variadic definitions with their own message. `Slice.callType` always
+has a prototype, even for a call through a type without one (whose
+`callType` lists the arguments' promoted types), so the lowered call's
+signature is always a prototype's; a call through a source type without
+a prototype is a direct call of a definition of the unit, never an
+external call (`Slice.unprotoCallOk`; the proofs' `CallTarget`, so that
+an external call's source type `fty` is prototyped, `call_reach`). For
+an external call, with its source type prototyped, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
 call's and whose result is the call's
@@ -221,8 +229,9 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
 parameters (`Slice.callType`: for a variadic type, at least its named
 parameters' number), and a call through a variadic type at most
 `Slice.maxCallArgs` of class INTEGER and `Slice.maxSseArgs` of class
-SSE (`Slice.checkVaArgs`; `Bounds` bounds the others through their
-callee's declaration). -/
+SSE (`Slice.checkVaArgs`; `Bounds.checkNode` bounds the others at the
+call's type, a call without a prototype at `Slice.callType`, its
+arguments' types). -/
 def callArity (fty : FunType) (args : Array Expr) : Bool :=
   args.size == (callType fty args).params.length &&
     (!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&
@@ -244,8 +253,12 @@ calls through the type of the function designator, which is its
 declaration's, so this holds of its output. It relates the function
 types: the lowering gives a direct call `sigOf?` of its call type
 (`Slice.callType`), which is the declaration's signature for a
-non-variadic type and extends its parameters, with the same result, for
-a variadic one. -/
+non-variadic prototyped type and extends its parameters, with the same
+result, for a variadic one or one without a prototype (by the
+arguments' promoted types: for a direct call of a static K&R definition
+`f(3)`, `fty.params` is empty and the call type has one `int`
+parameter, which the definition's entry type, `Slice.defType`,
+matches). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
@@ -435,8 +448,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .conv .pointerToInt e _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
   | .conv .intToPointer e _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
   -- Between integer types, never to `_Bool` (whose conversion is
-  -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
-  | .conv k e _ _, fl => intConv k && expr X e fl && isIntTy e && (qIsIntTy ty && !qIsBool ty)
+  -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
+  -- a cast of a pointer to its own type (`Slice.identityPtrCast`, #808:
+  -- `C.Conv.castPtr`, the value unchanged).
+  | .conv k e _ _, fl => intConv k && expr X e fl &&
+      ((isIntTy e && (qIsIntTy ty && !qIsBool ty)) || Slice.identityPtrCast k e.ty ty)
   | .unary _ k e, fl => arithOk k (tyOf e) && expr X e fl && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e, fl => expr X e fl && isScalar e && qIsInt ty
   | .arith op k a b _, fl => arithOk k (tyOf a) && expr X a fl && expr X b fl && isIntTy a && rightOk op a b &&
@@ -478,10 +494,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _, fl => lvalue X l fl && isPtr l && QualType.slice? ty == tyOf l
   -- A call through a variadic type is typed at the type it passes its
-  -- arguments as (`callType`: the trailing ones at their own types).
+  -- arguments as (`callType`: the trailing ones at their own types); so is
+  -- a call without a prototype (all of them), whose callee's definition
+  -- takes those types (`Slice.unprotoCallOk`).
   | .call fn args fty _, fl => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
       callArity fty args && argList X args.toList (callType fty args).params fl &&
-      calleeCompat X fty fn
+      (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl => expr X e fl && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
@@ -832,8 +850,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : (flo
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
-    funTypeOk f.type &&
+    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
+    funTypeOk (Slice.defType f b) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -848,9 +866,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : (flo
     vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome || (QualType.flt? p.var.type).isSome) &&
-    b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
-    b.params.toList.map (fun p => QualType.flt? p.var.type) == f.type.params.map QualType.flt? &&
-    funTypeOk f.type true &&
+    b.params.toList.map (fun p => QualType.slice? p.var.type) == (Slice.defType f b).params.map QualType.slice? &&
+    b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
+    funTypeOk (Slice.defType f b) true &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
