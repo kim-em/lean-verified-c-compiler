@@ -11,8 +11,8 @@ import TrackerTheorems.Logic.InitStatic
 `rand_seeded`'s block-scope `static unsigned long next = 1;` has static
 storage duration (C17 6.2.4p3) and no linkage (6.2.2p6); the frontend
 lifts it to an object of the unit, of no linkage, with the symbol
-`next.0` (`declLocs` at block scope). The linked unit's symbols are
-`next.0` (block 0), `putchar`, `rand_seeded`, `print_uint` and `main`
+`next.rand_seeded.0` (`declLocs` at block scope). The linked unit's symbols are
+`next.rand_seeded.0` (block 0), `putchar`, `rand_seeded`, `print_uint` and `main`
 (blocks 1 to 4), and it has no string literals. In a startup memory
 (`C.InitMem`) block 0 is the unit's private, writable, 8-byte object
 aligned to 8, holding 1 (its initialiser, C17 6.7.9p10 does not apply:
@@ -30,7 +30,7 @@ abbrev linked (o : Compile.Opts) : C.Linked := srcOf Target.x86_64_linux [(o, pr
 /-- The unit's object declaration named `name`, the first in
 `program.globals`, which also lists external declarations (`stdout`);
 `get!` panics for a name absent from them. Used for `next`, whose
-symbol is `next.0`. -/
+symbol is `next.rand_seeded.0`. -/
 def staticDef (name : String) : GlobalVar := (program.globals.toList.find? (·.name == name)).get!
 
 /-- The bytes of `next` at startup: those of the `unsigned long` 1. -/
@@ -40,16 +40,16 @@ section
 variable (o : Compile.Opts)
 
 theorem linked_syms :
-    (linked o).syms = [⟨some 0, "next.0"⟩, ⟨none, "putchar"⟩, ⟨some 0, "rand_seeded"⟩, ⟨some 0, "print_uint"⟩,
+    (linked o).syms = [⟨some 0, "next.rand_seeded.0"⟩, ⟨none, "putchar"⟩, ⟨some 0, "rand_seeded"⟩, ⟨some 0, "print_uint"⟩,
       ⟨none, "main"⟩] := by rfl
 
 theorem linked_strs : (linked o).strs = [] := by rfl
 
 theorem noInitAddrs_linked : noInitAddrs (linked o) = true := by rfl
 
-theorem objDefs_next : (linked o).objDefs ⟨some 0, "next.0"⟩ = [(0, staticDef "next")] := by rfl
+theorem objDefs_next : (linked o).objDefs ⟨some 0, "next.rand_seeded.0"⟩ = [(0, staticDef "next")] := by rfl
 
-theorem funDecls_next : (linked o).funDecls ⟨some 0, "next.0"⟩ = [] := by rfl
+theorem funDecls_next : (linked o).funDecls ⟨some 0, "next.rand_seeded.0"⟩ = [] := by rfl
 
 theorem objSize_next : objSize (linked o).target ((linked o).comps 0) (staticDef "next").type.ty = some 8 := by
   rfl
@@ -65,14 +65,14 @@ theorem staticDef_next_align : (staticDef "next").align = 8 := by rfl
 
 theorem objKind_next : objKind (staticDef "next").type = .object true := by rfl
 
-theorem staticDef_next_symbol : (staticDef "next").symbol = "next.0" := by rfl
+theorem staticDef_next_symbol : (staticDef "next").symbol = "next.rand_seeded.0" := by rfl
 
 /-- **`next` at startup**: block 0 is the unit's private, writable,
 live 8-byte object aligned to 8, with no volatile bytes, holding 1. -/
 theorem init_next {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
     ∃ blk, m.blocks 0 = some blk ∧ InitObj (staticDef "next") 8 nextBytes blk ∧ blk.kind = .object true ∧
       blk.align = 8 ∧ blk.shared = false ∧ blk.exposed = false := by
-  have hs : (linked o).syms[0]? = some ⟨some 0, "next.0"⟩ := by rw [linked_syms]; rfl
+  have hs : (linked o).syms[0]? = some ⟨some 0, "next.rand_seeded.0"⟩ := by rw [linked_syms]; rfl
   obtain ⟨blk, hb, hi⟩ := init_obj hm hs (objDefs_next o) (funDecls_next o) (objSize_next o)
     (initBytes_next o) (volRanges_next o)
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner

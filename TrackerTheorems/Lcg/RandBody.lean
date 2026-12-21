@@ -20,8 +20,8 @@ The definition of `rand_seeded` in the frozen AST (`program`),
 
 and its parts, named, with their shapes, proved by evaluation
 (`randBody_body`). The block-scope static is the unit's object of
-symbol `next.0` (`Start.lean`), which the body names as a global
-(`.global "next.0" none`); the block declares no automatic object. The
+symbol `next.rand_seeded.0` (`Start.lean`), which the body names as a global
+(`.global "next.rand_seeded.0" none`); the block declares no automatic object. The
 `UL` constants are `unsigned long` constants (C17 6.4.4.1p5), `seed` is
 converted to `unsigned long` by the assignment (6.5.16.1p2), and the
 result to `int` by the cast (6.3.1.3p1: in range, so unchanged).
@@ -70,7 +70,7 @@ abbrev rEntry (L : Linked) (u : Nat) (m : Mem) (r s : Int) : Mem :=
 /-! ### The body -/
 
 /-- `next`, an lvalue. -/
-abbrev lvNext (l : SrcPos) : Expr := .mk (.var (.global "next.0" none)) tULong .lvalue l
+abbrev lvNext (l : SrcPos) : Expr := .mk (.var (.global "next.rand_seeded.0" none)) tULong .lvalue l
 
 /-- The rvalue of `next`. -/
 abbrev rdNext (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvNext l₁) false false []) tULong .rvalue l₂
