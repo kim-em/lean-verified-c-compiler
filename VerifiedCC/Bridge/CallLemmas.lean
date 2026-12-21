@@ -57,7 +57,7 @@ theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.
     ∃ o, fa.fl.slotOff s = some o ∧ x = fa.base - o ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧
       ∀ i, i < d.size → fa.inSlot (x + i) = true := by
   obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot d hdm
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
   rw [hid] at ho
   simp only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
   refine ⟨o, ho, hx.symm, h1, h2, fun i hi => ?_⟩
@@ -504,7 +504,7 @@ theorem slot_off {fn : Func} {fl : FrameLayout} (hfl : fl.WF fn) {s : SlotId} {d
     ∃ o, fl.slotOff s = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
       o % d.align = 0 := by
   obtain ⟨hm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h⟩ := hfl.slot d hm
+  obtain ⟨o, ho, h⟩ := hfl.slot8 d hm
   rw [hid] at ho
   exact ⟨o, ho, h⟩
 
