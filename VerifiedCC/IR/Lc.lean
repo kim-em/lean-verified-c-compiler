@@ -766,15 +766,43 @@ theorem labelTable_getD (ps : List (Nat × List SlotId)) (l : Nat) :
           · obtain ⟨p, hp, he⟩ := ih h; exact ⟨p, List.mem_cons_of_mem _ hp, he⟩
       exact Nat.lt_succ_of_le (labelTable_max_ge _ _ (List.mem_map_of_mem hp))
 
-/-- The stack at label `l` of the function body (`Stmt.labelStacks`), read
-from a table built once (`labelTable`), so that each lookup is constant
-time; `Func.dynLabels_eq` gives it as the list lookup. -/
-def Func.dynLabels (f : Func) : Nat → List SlotId :=
-  let t := labelTable (f.body.labelStacks [])
-  fun l => (t[l]?).getD []
+/-- The stacks of the labels, for constant-time lookup: an array indexed
+by label (`labelTable`) when the labels are dense (the largest at most
+`4 * n + 16` for `n` entries, as in a checked function, whose labels are
+`0`, ..., `n - 1`), and the list itself otherwise, so that storage stays
+proportional to the number of labels. -/
+structure LabelTab where
+  dense : Option (Array (List SlotId))
+  stacks : List (Nat × List SlotId)
+
+/-- Build the table of `ps` once. -/
+def labelTab (ps : List (Nat × List SlotId)) : LabelTab where
+  dense := if (ps.map (·.1)).foldr max 0 ≤ 4 * ps.length + 16 then some (labelTable ps) else none
+  stacks := ps
+
+/-- The stack at label `l`, `[]` for a label with none. -/
+def LabelTab.get (t : LabelTab) (l : Nat) : List SlotId :=
+  match t.dense with
+  | some a => (a[l]?).getD []
+  | none => (t.stacks.lookup l).getD []
+
+theorem labelTab_get (ps : List (Nat × List SlotId)) (l : Nat) :
+    (labelTab ps).get l = (ps.lookup l).getD [] := by
+  unfold labelTab LabelTab.get
+  split <;> rename_i h <;> split at h
+  · cases h; exact labelTable_getD ps l
+  · cases h
+  · cases h
+  · rfl
+
+/-- The stack at label `l` of the function body (`Stmt.labelStacks`), from
+its table (`labelTab`); `Func.dynLabels_eq` gives it as the list lookup.
+The decision of `Func.DynScoped` (`Func.dynScopedB`) builds the table
+once and passes `LabelTab.get` of it. -/
+def Func.dynLabels (f : Func) : Nat → List SlotId := (labelTab (f.body.labelStacks [])).get
 
 theorem Func.dynLabels_eq (f : Func) (l : Nat) : f.dynLabels l = ((f.body.labelStacks []).lookup l).getD [] :=
-  labelTable_getD _ l
+  labelTab_get _ l
 
 /-- The slots of the `dynAlloc`s of `s`, one entry per allocation site:
 `List.count x s.dynSites` is the number of sites of slot `x`. -/
@@ -805,7 +833,16 @@ each dynamic slot has at most one allocation site (`Func.OneDynSite`,
 so that a slot names one instance). A premise of `Linearise.correct`. -/
 def Func.DynScoped (f : Func) : Prop := f.body.dyn f.dynLabels [] [] = some [] ∧ f.OneDynSite
 
-instance (f : Func) : Decidable f.DynScoped := inferInstanceAs (Decidable (_ = _ ∧ _))
+/-- The decision of `Func.DynScoped`: the label table is built here, once,
+and `Stmt.dyn` reads it through a closure over it. -/
+def Func.dynScopedB (f : Func) : Bool :=
+  let t := labelTab (f.body.labelStacks [])
+  f.body.dyn t.get [] [] == some [] && decide f.OneDynSite
+
+theorem Func.dynScopedB_iff (f : Func) : f.dynScopedB = true ↔ f.DynScoped := by
+  simp [Func.dynScopedB, Func.DynScoped, Func.dynLabels]
+
+instance (f : Func) : Decidable f.DynScoped := decidable_of_iff _ f.dynScopedB_iff
 
 /-- Every function of the unit is `DynScoped`. -/
 def Unit.DynScoped (u : Unit) : Prop := ∀ f ∈ u.funcs, f.DynScoped

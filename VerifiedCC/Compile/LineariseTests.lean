@@ -920,6 +920,17 @@ theorem dynScoped_duplicate_case :
       ¬ (dynFn (.switch (.temp x0) (.seq (.case 0 0 0 (.seq .skip A)) (.case 1 0 0 F)))).DynScoped := by
   decide
 
+/-- The label table (`Lc.labelTab`): an array for dense labels, the list
+for sparse ones, so that `.label 1000000000 .skip` is decided without a
+table of 10^9 entries; first entry wins in both. -/
+theorem labelTab_cases :
+    (Lc.labelTab [(0, []), (1, [9])]).dense.isSome = true ∧ (Lc.labelTab [(1000000000, [])]).dense = none ∧
+      (Lc.labelTab [(1, [9]), (1, [8])]).get 1 = [9] ∧ (Lc.labelTab [(1000000000, [9]), (1000000000, [8])]).get 1000000000 = [9] ∧
+      (Lc.labelTab [(1000000000, [9])]).get 0 = [] := by
+  decide
+
+#guard decide (dynFn (.label 1000000000 (.seq A (.seq F (.ret none))))).DynScoped
+
 /-! #### The compiled dynamic statements -/
 
 /-- `A; F; alloca xp n4; return`. -/
