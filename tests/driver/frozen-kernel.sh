@@ -124,12 +124,12 @@ if ! : > "$out/fixture-fm.log"; then
 else
   frc=0; "$fx" "$dir/m.json" fm.c "$out/fm" >> "$out/fixture-fm.log" 2>&1 || frc=$?
   if [ "$frc" != 0 ]; then
-    fail "frozen-kernel: the elaboration of fm.c failed (exit $frc): $(tail -2 "$out/fixture-fm.log" | tr '\n' ' ')"
+    fail "frozen-kernel: vcc-frozen-fixture failed on fm.c (exit $frc): $(tail -2 "$out/fixture-fm.log" | tr '\n' ' ')"
   else
     crc=0; cmp -s "$out/fm.record.json" "$dir/m.records/fm.c.json" || crc=$?
     case $crc in
       0) pass "frozen-kernel: the expected record of fm.c is a new elaboration's" ;;
-      1) fail "frozen-kernel: the expected record of fm.c differs from a new elaboration's ($(diff "$dir/m.records/fm.c.json" "$out/fm.record.json" | head -4 | tr '\n' ' '))" ;;
+      1) fail "frozen-kernel: the expected record of fm.c differs from a new elaboration's ($(cmp "$dir/m.records/fm.c.json" "$out/fm.record.json" 2>&1 | head -1))" ;;
       *) fail "frozen-kernel: the expected record of fm.c cannot be compared with a new elaboration's (cmp exit $crc)" ;;
     esac
   fi
@@ -149,7 +149,8 @@ fi
 # exactly the two lines, in order. The expected file, written first, must
 # hold them (so that two empty files cannot match), and both capture
 # files must be created before the tool runs. A mismatch shows both sides
-# with `sed -n l`, which escapes every byte and ends each line with `$`.
+# as Python byte-string literals (`repr` of the bytes), so a missing or
+# extra newline, or any other byte, shows.
 expect_fm='<cfrontend-include>/math.h
 sys/math.h'
 if ! printf '%s\n' "$expect_fm" > "$out/sysfiles-fm.expected" \
@@ -165,7 +166,7 @@ else
     crc=0; cmp -s "$out/sysfiles-fm.expected" "$out/sysfiles-fm.txt" || crc=$?
     case $crc in
       0) pass "frozen-kernel: --system-files names the frontend's header of fm.c's record by its presumed name" ;;
-      1) fail "frozen-kernel: --system-files on fm.c's record prints $(sed -n l "$out/sysfiles-fm.txt" | tr '\n' ' ')instead of $(sed -n l "$out/sysfiles-fm.expected" | tr '\n' ' ')" ;;
+      1) fail "frozen-kernel: --system-files on fm.c's record prints $(python3 -I -c 'import sys; print(repr(open(sys.argv[1], "rb").read()))' "$out/sysfiles-fm.txt" 2>&1) instead of $(python3 -I -c 'import sys; print(repr(open(sys.argv[1], "rb").read()))' "$out/sysfiles-fm.expected" 2>&1)" ;;
       *) fail "frozen-kernel: --system-files' output on fm.c's record cannot be compared (cmp exit $crc)" ;;
     esac
   fi
