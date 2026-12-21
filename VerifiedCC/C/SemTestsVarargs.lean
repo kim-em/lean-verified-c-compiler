@@ -2800,4 +2800,53 @@ theorem va_arg_double_of_long_ovf_no_step (r' : RExpr) (m' : Mem) :
     cases hs
     exact not_ok_long_double v hok
 
+/-! ### The environment reads the overflow area (varargs-defs, PR 1a)
+
+The compiled code keeps a variadic activation's overflow area `O` where
+the psABI puts the stack arguments: in the caller's frame, at the
+caller's stack pointer of the call (docs/C-SEMANTICS.md, *Variadic
+functions*; the flat bridge's `TA(O)`). The C semantics judges the
+environment's accesses by sharing alone (`Mem.SharedAt`, `Mem.ReadOK`),
+never by whose frame a block is in, so passing `ap` to `vsprintf` lets
+the library read the stack arguments as the psABI says. -/
+
+/-- `mVa` once `ap` has been passed to an external function: the call's
+sharing closure has shared `ap`, both areas and the string `s` that a
+register slot points to (`va_list_shares_areas`), here all four
+blocks. -/
+def mVaShared : Mem :=
+  { mVa with blocks := fun b => (mVa.blocks b).map fun blk => { blk with shared := true } }
+
+theorem mVaShared_closed : Mem.ExposeClosure [] mVaShared mVaShared :=
+  .done fun b blk _ hb => by
+    simp only [mVaShared, Option.map_eq_some_iff] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    rfl
+
+/-- **The environment's read of a stack argument of a variadic call is
+permitted, and is no contract violation**: during the pending call of
+`vsprintf` that `ap` was passed to (`Frame.pending`), the library reads
+the first byte of the overflow area `O` (block 2, at 512), the `int` 11
+the caller passed on the stack (`install_bytes`), and gets 11
+(`Mem.EnvOps`). Neither memory arm of `EnvViolation` applies (no
+`EnvBadOps`), and with no contract (`EnvSpec.any`) neither does any
+other: the event is not an environment violation, wherever the compiled
+code keeps `O`. -/
+theorem env_reads_overflow_area (log : List Event) (args : List AbiVal) (ret : QualType) (e : RExpr)
+    (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) :
+    Mem.EnvOps (EnvSpec.any.area log) mVaShared [.read 512 11] mVaShared ∧
+      ¬ EnvViolation L EnvSpec.any log (.pending "vsprintf" args [] ret e c k a :: stk) mVaShared
+        (.envStep [.read 512 11]) := by
+  have hsh : Mem.SharedAt mVaShared 512 2 _ 512 := ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  have hok : Mem.ReadOK mVaShared 512 11 mVaShared :=
+    ⟨2, _, 512, mVaShared, hsh, noFrags _ _ (by decide), .inl (by decide), mVaShared_closed⟩
+  have hops : ∀ A, Mem.EnvOps A mVaShared [.read 512 11] mVaShared := fun _ => .read hok .nil
+  refine ⟨hops _, ?_⟩
+  rintro (hb | ⟨m₁, -, hnp | hc⟩)
+  · cases hb with
+    | readBad h => exact h _ _ _ hsh
+    | read _ h => cases h
+  · exact hnp _ _ _ _ _ _ _ _ _ rfl
+  · exact hc trivial
+
 end VerifiedCC.C.SemTestsVarargs
