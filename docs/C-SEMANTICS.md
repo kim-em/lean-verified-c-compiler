@@ -5646,17 +5646,44 @@ Not covered, stuck:
 
 Excluded, wrong until the frontend is fixed:
 
-* the `sizeof` operands of VLA type that read a pointer and that the
-  frontend does not evaluate (`trivialSizeofOperand`, a syntactic
-  check): `*p`, `p[0]` and chains of them where `p` is a named pointer
-  variable read by lvalue conversion (`sizeof *p`, `sizeof p[0][0]`).
-  (A bare VLA name, `sizeof a`, is also not evaluated, which is right:
-  designating `a` reads nothing, and its size is the saved bounds'.) For
-  these the frontend gives only the size computation, although 6.5.3.4p2
-  evaluates the operand. So the semantics makes no read of `p`: no volatile event if `p` is `volatile` (an
-observable difference, 5.1.2.3p6), and no undefined behaviour if `p` is
-null, dangling or indeterminate (6.5.3.2p4). Any other operand, such as
-`*(0, p)`, is evaluated, volatile reads included;
+* the `sizeof` operands of VLA type that the pinned frontend does not
+  evaluate. Its rule (`trivialSizeofOperand` and `trivialSizeofPointer`,
+  lean-c-frontend `LeanCFrontend/Elab/Body.lean`, mutually recursive,
+  on the elaborated operand) erases a named object (`sizeof a`) and `*e`
+  for a pointer `e` that is, recursively: the decay of an operand the
+  rule erases; such a pointer plus the literal `0` (a subscript `e[0]`);
+  the conversion of the literal `0` to a null pointer (`nullToPointer`,
+  as in `(Row *)0` for `typedef int Row[n]`, or the `0` arm of a
+  conditional); or a conditional whose condition the elaborated operand
+  gives as an integer constant (`intConst`) and whose selected arm is
+  such a pointer (only that arm is evaluated, C17 6.5.15p4). For an erased operand the frontend gives only the size
+  computation, a bare `vlaSizeof` with no decay and no read of the
+  pointer, as `SemTestsVlaFrontend.frontend_sizeof_null_cond_elided`
+  checks for each spelling below. Two groups are erased:
+  * null designators: `sizeof *(0 ? p : 0)`, `sizeof ((0 ? p : 0)[0])`
+    and `sizeof *(1 ? 0 : p)` for `int (*p)[n]`, and `sizeof *(Row *)0`
+    and `sizeof ((Row *)0)[0]`. A discarded `sizeof *(0 ? p : 0)` gives
+    the size (`SemTestsVla.vla_sizeof_null_cond_elided`), where
+    6.5.3.4p2 evaluates the operand and 6.5.3.2p4 (and, for the
+    subscript, 6.5.6p8) makes it undefined. <a id="c17-1084-3"></a>*More defined than C17 (6.5.3.4p2, 6.5.3.2p4, 6.5.6p8): forbids* treating as undefined, or as unreachable, a `sizeof` of VLA type whose operand is one of these erased null designators: the semantics computes the size from the saved bounds;
+  * designators of a named array: `sizeof a` for `int a[n]`, and `sizeof
+    *b`, `sizeof b[0]` and `sizeof *(1 ? b : 0)` for `int b[2][n]`, which
+    designate an object of the array and read nothing, so erasing them is
+    C17's outcome, except for a `register` array: `register int b[2][n];
+    sizeof b[0];` is erased too, where the subscript's decay of `b` is
+    undefined (6.5.2.1p2, 6.3.2.1p3), the case of the `register` VLA
+    below.
+
+  Outside the rule, the operand is evaluated: `sizeof *(int (*)[n])0`,
+  whose type name has a bound of its own, `sizeof *(0 ? p : (void
+  *)0)`, whose selected arm is a converted `void *`, not the literal
+  `0`, and, since lean-c-frontend #219's fix in the pinned frontend,
+  `sizeof *p` for a named pointer `p`, volatile or not, and `sizeof
+  p[0][0]` for `int (*p)[2][n]`, which read `p`
+  (`SemTestsVlaFrontend.frontend_sizeof_deref_evaluates`; *The `sizeof
+  *p` operand*, under *Intake refusals for VLAs* below). For `int
+  (*p)[n]`, `p[0][0]` is an `int`, of fixed size, and `sizeof p[0][0]`
+  is a constant that reads nothing, as 6.5.3.4p2 asks;
 * a `register` VLA: `register int a[n]; a[0] = 1;` decays `a`, which
   6.3.2.1p3 makes undefined. The frontend rejects an explicit `&a` but
   keeps no `register` mark in `LocalVar`, so the decay is an ordinary
@@ -5718,8 +5745,15 @@ restores main's early read:
    kept out by `slice.vla` and, independently, by `slice.type`, which
    refuses a volatile pointer to a VLA (tests/lean/IntakeTests.lean, the
    `int (*volatile p)[n]` guard);
-3. the non-volatile `sizeof *p` elision below, kept out by `slice.vla`
-   only (lean-c-frontend #219);
+3. the evaluated `sizeof *p` operand over shorter live storage
+   (*The `sizeof *p` operand* below, [c17-1084-2](#c17-1084-2)), kept
+   out today by `slice.vla`, and on its witnesses also by `slice.type`
+   and `slice.conv` (and on the source path by the driver's
+   `profile.vla`); 7b, which admits the VLA types and conversions, needs
+   a guard of its own on the operand's extent. The pinned frontend
+   evaluates `sizeof *p` since lean-c-frontend #219's fix, so the elision
+   this case named before is gone, and the decay it evaluates asks the
+   row's whole extent;
 4. **blocker:** the non-volatile VLA pointer's `p += e` early read of a
    pointer held as an integer's representation, which `heldBytes`
    refuses (*Pointer updates* above; with `u.bits = (unsigned
@@ -5766,18 +5800,56 @@ the frontend fixes that made them unneeded: lean-c-frontend #142, #186,
 expression of such an update, which `Stmt.vmRmwCall` also refused, is
 now the known imprecision *Callee-like builtins and deferred
 read-modify-write stores*, shared with `i++`: lifting `slice.vla`
-requires its fix or a refusal that counts the VLA updates.) The `sizeof`
-case has no AST trace and so no refusal of its own. The pinned frontend
-keeps the read of a `volatile` pointer in `sizeof *p` of VLA type (its
-`trivialSizeofPointer` skips a named pointer's read only through a
-non-volatile lvalue), so the volatile read event is there. What remains
-is that elision: for a non-volatile named pointer `p`, `sizeof *p` reads
-no `p`, so a null, dangling or indeterminate `p`, whose read or
-dereference C17 makes undefined (6.5.3.4p2, 6.5.3.2p4), is defined in
-the semantics. Lifting `slice.vla` requires the frontend to evaluate the
-operand or the intake to refuse it (lean-c-frontend
-[#219](https://github.com/kim-em/lean-c-frontend/issues/219)).
+requires its fix or a refusal that counts the VLA updates.)
 `Frontend/Slice.lean`'s `slice.vla` rule points here.
+
+**The `sizeof *p` operand.** The elision this case once named is gone
+from the pinned frontend: lean-c-frontend
+[#219](https://github.com/kim-em/lean-c-frontend/issues/219)'s fix
+(95117f83, decision 55), in the effective pin since #749's bump
+(cd0ea7c50), evaluates the operand of `sizeof *p` for a named pointer
+`p` to a VLA type, volatile or not (C17 6.5.3.4p2). `sizeof *p;` is
+`(void)` of the decay of `*p`, then the `vlaSizeof`, of type `size_t`,
+whose size reads the saved bound
+(`SemTestsVlaFrontend.frontend_sizeof_deref_evaluates`). `p` is read;
+`Red.deref` turns its value into a runtime location (any pointer value
+gives one, a null one included); and the decay of `*p`
+(`Red.arrayDecay`) asks `Mem.Resolve` for the row's exact extent from
+the saved bounds at that location (`decayExtent`; C17 6.3.2.1p3 exempts
+the operand of `sizeof` from decay, and the frontend lowers its
+evaluation to one). A discarded `sizeof *p` whose `p` is read
+successfully and whose row lies whole and aligned in a live block gives
+the size (`SemTestsVla.vla_sizeof_deref_live`;
+`vla_sizeof_deref_from_load` runs it from the load of `p`, the read's
+footprint carried to the value). For the other tested pointer values,
+each read successfully, the decay has no step: a null `p`, for which the
+semantics gave the size before the fix (the AST then read no
+non-volatile `p`; a `volatile` `p`'s read was already kept,
+lean-c-frontend #141), a dangling `p`, or one past the whole allocation
+reaches `.wrong`, since array decay is in `NodeInSlice` and
+`Step.exprUB` takes the undefined transition
+(`vla_sizeof_deref_null_ub`, `vla_sizeof_deref_dangling_ub`,
+`vla_sizeof_deref_one_past_ub`; C17 6.5.3.4p2 evaluates the operand, and
+6.5.3.2p4 and 6.5.6p8 make the indirection undefined, so C17 requires no
+result of these executions). For a `p` whose read gives no pointer
+value, an earlier step has none. A `p` one past an inner array (`int
+a[2][2][n]; int (*p)[n] = a[0] + 2;`) whose row lies whole and aligned
+inside the block resolves under the block-based rule, and the statement
+gives the size (`vla_sizeof_deref_inner_one_past`), although C17 6.5.6p8
+forbids the evaluated indirection (6.5.3.4p2). <a id="c17-1084-1"></a>*More defined than C17 (6.5.6p8, 6.5.3.4p2): forbids* treating as undefined an evaluated `sizeof` operand `*p` of VLA type whose pointer `p` is one past an inner array and whose whole row, aligned, `Mem.Resolve` finds inside the object's live block, as `sizeof *p` for `int a[2][2][n]; int (*p)[n] = a[0] + 2;` (the decay checks the block, not the inner array, and gives the size); where the row does not fit in the block, the decay has no step. The decay's extent check
+also applies to a designator over shorter live storage: `char a[2];
+char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` asks three bytes of
+the two-byte `a` and reaches `.wrong` (`vla_sizeof_deref_short_ub`).
+This document reads `*p` there as designating the storage at `p`'s
+address with `p`'s pointee type, `char[3]`, and an evaluated `sizeof`
+operand as exempt from decay and accessing no byte (6.3.2.1p3,
+6.5.3.4p2), so that C17 gives the size. C17 does not say outright
+whether such a designator, larger than the `char[2]` object the
+converted pointer reaches (6.3.2.3p1, 6.3.2.1p1, 6.5.3.2p4), is an
+invalid indirection; if it is, `.wrong` is C17's outcome and the entry
+below is a conservative classification. <a id="c17-1084-2"></a>*Less defined than C17 (6.3.2.1p3, 6.5.3.4p2): kept out by* `slice.vla`, which refuses every `vlaSizeof` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard among others (on these witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`): an evaluated `sizeof` operand of VLA type designating live storage shorter than its type's size has no result in the semantics, where, on the reading above, C17 computes the size from the type. 7b, which admits the VLA types and conversions, needs a guard of its own on the operand's extent. The null designators the
+frontend still erases are under *Excluded, wrong until the frontend is
+fixed* above ([c17-1084-3](#c17-1084-3)).
 
 * **A `return` with a statement expression in a VLA's scope**
   (`vlaExitRetStmtExpr`; tests/lean/IntakeTests.lean
@@ -13101,6 +13173,8 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variable length arrays and `alloca`](#c17-121) | 6.5p2 | treating as undefined, or reordering, a side effect in an evaluated `sizeof` operand of VLA type that is unsequenced with another access to the same object in the full expression |
 | [Variable length arrays and `alloca`](#c17-122) | 6.7.6.2p5 | (withdrawn: the bound is evaluated by a `vlaBound` entry statement, which the semantics checks positive) |
 | [Variable length arrays and `alloca`](#c17-123) | 6.7.6.2p6 | assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption) |
+| [Variable length arrays and `alloca` (the `sizeof` operands the frontend does not evaluate, null designators)](#c17-1084-3) | 6.5.3.4p2, 6.5.3.2p4, 6.5.6p8 | treating as undefined, or as unreachable, a `sizeof` of VLA type whose operand is a null designator the pinned frontend erases (`sizeof *(0 ? p : 0)`, `sizeof ((Row *)0)[0]`; `SemTestsVlaFrontend.frontend_sizeof_null_cond_elided`, `SemTestsVla.vla_sizeof_null_cond_elided`): the semantics computes the size from the saved bounds |
+| [Intake refusals for VLAs (the evaluated `sizeof *p` operand, a pointer one past an inner array)](#c17-1084-1) | 6.5.6p8, 6.5.3.4p2 | treating as undefined an evaluated `sizeof *p` of VLA type whose pointer is one past an inner array and whose whole row, aligned, `Mem.Resolve` finds inside the object's live block (`int a[2][2][n]; int (*p)[n] = a[0] + 2;`; `SemTestsVla.vla_sizeof_deref_inner_one_past`) |
 | [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9) |
 | [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
 | [Compound literals](#c17-43) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
@@ -13223,7 +13297,8 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
 | [Variadic functions (`va_copy` of a list whose `gp_offset` is indeterminate)](#c17-167) | 7.16.1.2p2 | `slice.expr` (tests/intake/reject/va-copy-env.c); fix: [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975) |
 | [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the pointer from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where the compiled unit receives from foreign code a pointer designating the member (a result, a callback's argument, a write into shared pointer storage or, as far as c17-154's rebuilt pointer gives a block ending there, a foreign pointer object's startup value; a row pointer, which `s.rows` already is, or a `void *` either unit converts), decoded at the end of its object's block; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
-| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
+| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); and the evaluated `sizeof *p` operand over shorter live storage (case 3 of that list, [c17-1084-2](#c17-1084-2), its own row below; the `sizeof *p` elision, lean-c-frontend #219, is gone from the pinned frontend) |
+| [Intake refusals for VLAs (the evaluated `sizeof *p` operand over shorter live storage)](#c17-1084-2) | 6.3.2.1p3, 6.5.3.4p2 | `slice.vla`, which refuses every `vlaSizeof` today (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard (on the witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`); 7b, which admits the VLA types and conversions, needs a guard on the operand's extent: `char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` reaches `.wrong` (the decay asks the row's three bytes of the two-byte `a`; `SemTestsVla.vla_sizeof_deref_short_ub`), where, on the entry's reading of the designation, C17 exempts the operand from decay and computes the size from the type, reading no byte |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
