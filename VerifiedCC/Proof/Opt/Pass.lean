@@ -44,9 +44,10 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   left out). An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
-* `Some`: a pass applied to some of the units of a link (mixed levels),
-  each transformed unit in SSA of its non-floating temporaries
-  (`Cfg.SsaInt`) if the pass needs it (`needsSsa`).
+* `Some`: a pass applied to some of the units of a link (mixed levels);
+  `Some.apply` asks that the input unit it transforms be in SSA of its
+  non-floating temporaries (`Cfg.SsaInt`) if the pass needs it
+  (`needsSsa`).
 * `Pass.Correct`: the contract. `runOn_refines`: passes that meet it,
   each unit at its own level, refine their input: `Sem.Refines`
   unconditionally, and `Opt.Refines (ModelOnly gs)` under `NoModelOnly`
@@ -246,8 +247,9 @@ theorem runOn_append (qs : List Pass) (P : Pass) (o : Opts) (g : Cfg.Unit) :
   rw [List.filter_append, List.foldl_append]
   by_cases h : P.levels.contains o.optLevel <;> simp [h]
 
-/-- One more pass, on the units of its level, each in SSA of its
-non-floating temporaries: a pass applied to some of them. -/
+/-- One more pass, on the units of its level: a pass applied to some
+of them, given every unit after the earlier passes in SSA of its
+non-floating temporaries (whether its level runs the pass or not). -/
 theorem some_runOn (qs : List Pass) (P : Pass) :
     ∀ us : List (Opts × Cfg.Unit), (∀ p ∈ us, Cfg.SsaInt (runOn qs p.1 p.2)) →
       P.Some (us.map fun p => runOn qs p.1 p.2) (us.map fun p => runOn (qs ++ [P]) p.1 p.2)
@@ -260,7 +262,8 @@ theorem some_runOn (qs : List Pass) (P : Pass) :
     · exact .apply (some_runOn qs P us hs') fun _ => hs (o, g) List.mem_cons_self
     · exact .keep (some_runOn qs P us hs')
 
-/-- Passes that meet the contract keep `Pre` and `Cfg.SsaInt`. -/
+/-- Passes that meet the contract keep `Cfg.SsaInt` of an input with
+`Pre` (which each keeps, for the next). -/
 theorem foldl_ssaInt : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Cfg.SsaInt g →
     Cfg.SsaInt (ps.foldl (fun g P => P.unit g) g)
   | [], _, _, _, h => h

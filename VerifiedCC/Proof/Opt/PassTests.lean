@@ -22,9 +22,11 @@ tests are `Proof/Opt/FoldTests.lean`).
   `idle_correct`): a pass that keeps its input does, so the contract is
   satisfiable as stated; so does `seesSsa`, which keeps its input and
   sets `needsSsa` (M2), and the schedule's guarantee holds of it, on
-  units in SSA of their non-floating temporaries (`Cfg.SsaInt`); a
-  transformed unit in `Pass.Some` carries that premise only for such a
-  pass.
+  units in SSA of their non-floating temporaries (`Cfg.SsaInt`). For a
+  pass that needs SSA, a unit it changed in `Pass.Some` is in
+  `Cfg.SsaInt` (`ssaInt_of_some`), and an unchanged one is admitted
+  without it; `Some.apply` takes the premise of its input unit, which
+  `seesSsa` (an identity pass) is given.
 * At `O0` the middle end is `middle`, and a unit carries no counts; at
   every other level it carries one row, constant folding's, counting
   each function once.
@@ -303,6 +305,30 @@ it; `refusing`, which does not need it, without. -/
 example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : seesSsa.Some gs gs') (hs : Cfg.SsaInt g) :
     seesSsa.Some (g :: gs) (seesSsa.unit g :: gs') :=
   .apply h fun _ => hs
+
+/-- For a pass that needs SSA, a unit it changed in `Pass.Some` is in
+`Cfg.SsaInt`: only `apply` can change it, and `apply` asks for it. -/
+theorem ssaInt_of_some {P : Pass} (hn : P.needsSsa = true) {g : Cfg.Unit} {gs gs' : List Cfg.Unit}
+    (hne : P.unit g ≠ g) (h : P.Some (g :: gs) (P.unit g :: gs')) : Cfg.SsaInt g := by
+  have key : ∀ as bs, P.Some as bs → as = g :: gs → bs = P.unit g :: gs' → Cfg.SsaInt g := by
+    intro as bs h ha hb
+    cases h with
+    | nil => cases ha
+    | keep _ =>
+      rename_i g₀ _ _ _
+      have h₁ : g₀ = g := (List.cons.inj ha).1
+      have h₂ : g₀ = P.unit g := (List.cons.inj hb).1
+      exact absurd (h₂.symm.trans h₁) hne
+    | apply _ hs =>
+      rename_i g₀ _ _ _
+      have h₁ : g₀ = g := (List.cons.inj ha).1
+      subst h₁
+      exact hs hn
+  exact key _ _ h rfl rfl
+
+/-- An unchanged unit is admitted without it (`keep`). -/
+example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : seesSsa.Some gs gs') : seesSsa.Some (g :: gs) (g :: gs') :=
+  .keep h
 
 example {g : Cfg.Unit} {gs gs' : List Cfg.Unit} (h : refusing.Some gs gs') :
     refusing.Some (g :: gs) (refusing.unit g :: gs') :=

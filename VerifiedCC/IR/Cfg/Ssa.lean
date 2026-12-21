@@ -87,7 +87,8 @@ def Unit.Ssa (g : Unit) : Prop := ∀ f ∈ g.funcs, Cfg.Ssa f
 section 2.3; M2): `Ssa`'s conditions, with one definition site and
 dominance asked of the temporaries of non-floating type only. SSA
 construction renames only those (docs/design/SSA.md, section 3.4), so
-its output has this form whatever its input's floating temporaries do
+its output has this form, for an input with `Cfg.Ok` and distinct block
+parameters, whatever its floating temporaries do
 (`Proof.Ssa.construct_ssaInt`); every middle-end pass keeps it
 (`Opt.Pass.Correct.keepsSsa`). -/
 structure SsaIntF (f : Func) : Prop where

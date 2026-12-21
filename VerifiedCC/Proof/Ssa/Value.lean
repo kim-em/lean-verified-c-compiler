@@ -10,23 +10,26 @@ import VerifiedCC.Proof.Ssa.Form
 docs/design/OPT.md, section 2.3 (M2). In units whose non-floating
 temporaries are in SSA form (`Cfg.SsaInt`), an equation `x := e` of a
 function (`Eqn`: an instruction `set` with a non-floating destination,
-whose operands are non-floating temporaries, and with no slot address,
-`noSlot`) holds at every point of an activation of the function that
+every temporary `e` reads non-floating, and no slot address, `noSlot`)
+holds at every point of an execution's activation of the function that
 the definition strictly precedes (`Scope`: earlier in the same block,
 or in another block that dominates the point's): `e`, evaluated there,
-gives `x`'s value (`ssa_value`).
+gives `x`'s value (`ssa_value_at`, at the point the execution tracks,
+`Track`; `ssa_value`, at some point, for a reachable state).
 
-The proof is an invariant of `Cfg.lts`'s reachable states (`ValInv`): every
-running activation and every suspended caller is at a point of its
-function where every equation in scope holds (`Holds`). An instruction
-keeps it (`holds_step`): its destination is no in-scope equation's
-destination (one definition site) and no operand of one (dominance, and
-dominance between distinct reachable blocks is antisymmetric,
-`dom_antisymm`); an edge keeps it (`holds_edge`): the target's
-parameters are likewise neither; an entry has no equation in scope
-(`holds_entry`). A slot address is excluded because a dynamic slot's
-instance changes during an activation (`Step.dynAlloc`), the floating
-temporaries because construction does not rename them
+The proof is an invariant of the states with their execution's points
+(`At`, kept at the points `adv` gives, `at_step`): every running
+activation and every suspended caller is at its point, where every
+equation in scope holds (`Holds`). An instruction keeps it
+(`holds_step`): its destination is no in-scope equation's destination
+(one definition site) and no operand of one (dominance, and dominance
+between distinct reachable blocks is antisymmetric, `dom_antisymm`);
+an edge keeps the equations in scope at its target (`holds_edge`): the
+target's parameters are likewise neither their destinations nor their
+operands; an entry has no equation in scope (`holds_entry`). A slot
+address is excluded because a slot's instance changes during an
+activation (`Step.alloc` on reentering a scope, `Step.dynAlloc`), the
+floating temporaries because construction does not rename them
 (docs/design/SSA.md, section 3.4).
 -/
 
@@ -126,8 +129,9 @@ theorem eval_noSlot {X X' : Ctx} (hs : X.sym = X'.sym) (ρ : Temps) :
   | _, .ftoi a, h => by simp only [noSlot] at h; simp only [Expr.eval, eval_noSlot hs ρ a h]
 
 /-- **An equation of `f`**: `x := e` at position `j` of block `l`, with a
-non-floating destination, non-floating operands and no slot address
-(the SSA value lemma's hypotheses, docs/design/OPT.md, section 5, M2). -/
+non-floating destination, every temporary `e` reads non-floating
+(constants of any type are allowed), and no slot address (the SSA value
+lemma's hypotheses, docs/design/OPT.md, sections 2.3 and 3.3, M2). -/
 structure Eqn (f : Func) {t : Sty} (x : Temp t) (e : Expr t) (l : IR.Label) (j : Nat) : Prop where
   site : ∃ b, f.block l = some b ∧ b.body[j]? = some (.op (.set x e))
   nf : t.isFlt = false
@@ -136,7 +140,9 @@ structure Eqn (f : Func) {t : Sty} (x : Temp t) (e : Expr t) (l : IR.Label) (j :
 
 /-- The definition at position `j` of block `l'` strictly precedes the
 point before position `i` of block `l`: earlier in the same block, or
-in another block that dominates `l`. -/
+in another block that dominates `l`. (At an unreachable `l`,
+dominance is vacuous; `Holds` asks `l` reachable, and `Eqn` the
+definition's site.) -/
 def Scope (f : Func) (l' : IR.Label) (j : Nat) (l : IR.Label) (i : Nat) : Prop :=
   (l' = l ∧ j < i) ∨ (l' ≠ l ∧ Dominates f l' l)
 
@@ -179,8 +185,9 @@ theorem not_operand {f : Func} (hs : SsaIntF f) {l : IR.Label} {i : Nat} (hr : R
 
 /-! ### The steps -/
 
-/-- Equations in scope at a later position are in scope at an earlier
-one but for the definition between them. -/
+/-- Every equation in scope at an earlier position of a block is in
+scope at a later one, so the later position's `Holds` gives the
+earlier's. -/
 theorem Holds.mono {f : Func} {X : Ctx} {ρ : Temps} {l : IR.Label} {i i' : Nat} (hi : i ≤ i')
     (h : Holds f X ρ l i') : Holds f X ρ l i :=
   ⟨h.1, fun t x e l' j he hsc => h.2 t x e l' j he (hsc.imp (fun ⟨a, b⟩ => ⟨a, by omega⟩) id)⟩
@@ -314,40 +321,6 @@ theorem drop_eq_cons {α : Type} : ∀ {l : List α} {n : Nat} {x : α} {r : Lis
 theorem length_le_of_drop_nil {α : Type} {l : List α} {n : Nat} (h : l.drop n = []) : l.length ≤ n :=
   List.drop_eq_nil_iff.mp h
 
-/-- An activation of `a.fn` running `body` then `term`: at a point of a
-block of its function, in SSA form of its non-floating temporaries,
-where the equations in scope hold. -/
-def ActOk (gs : List Cfg.Unit) (a : Act) (body : List Inst) (term : Term) : Prop :=
-  SsaIntF a.fn ∧ ∃ l i b, a.fn.block l = some b ∧ body = b.body.drop i ∧ term = b.term ∧
-    Holds a.fn (a.ctx gs) a.temps l i
-
-/-- A suspended caller, at a call with destination `dst` (its rest of the
-block `body` then `term`), where the equations in scope before the call
-hold. -/
-def CallerOk (gs : List Cfg.Unit) (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act) : Prop :=
-  SsaIntF a.fn ∧ ∃ l i b f sig args, a.fn.block l = some b ∧ b.body[i]? = some (.op (.call dst f sig args)) ∧
-    body = b.body.drop (i + 1) ∧ term = b.term ∧ Holds a.fn (a.ctx gs) a.temps l i
-
-def FrameOk (gs : List Cfg.Unit) : Frame → Prop
-  | .internal dst body term a => CallerOk gs dst body term a
-  | .pending _ _ _ _ dst body term a => CallerOk gs dst body term a
-
-/-- **The invariant** of the reachable states. -/
-def ValInv (gs : List Cfg.Unit) : State → Prop
-  | .run body term a stk _ => ActOk gs a body term ∧ ∀ fr ∈ stk, FrameOk gs fr
-  | .wait stk _ => ∀ fr ∈ stk, FrameOk gs fr
-  | _ => True
-
-theorem framesOk_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} (ev : C.Event), (∀ fr ∈ stk, FrameOk gs fr) →
-    ∀ fr ∈ recordEv stk ev, FrameOk gs fr
-  | [], _, _ => by simp [recordEv]
-  | .pending f args hist rt dst body term a :: stk, ev, h => by
-    simp only [recordEv, List.mem_cons, forall_eq_or_imp] at h ⊢
-    exact ⟨h.1, h.2⟩
-  | .internal dst body term a :: stk, ev, h => by
-    simp only [recordEv, List.mem_cons, forall_eq_or_imp] at h ⊢
-    exact ⟨h.1, framesOk_recordEv ev h.2⟩
-
 theorem funcIn_mem {gs : List Cfg.Unit} {u : Nat} {sym : String} {fn : Func} (h : funcIn gs u sym = some fn) :
     ∃ g ∈ gs, fn ∈ g.funcs := by
   unfold funcIn at h
@@ -355,33 +328,140 @@ theorem funcIn_mem {gs : List Cfg.Unit} {u : Nat} {sym : String} {fn : Func} (h 
   · next g hg => exact ⟨g, List.mem_of_getElem? hg, List.mem_of_find?_eq_some h⟩
   · cases h
 
+theorem length_recordEv : ∀ (stk : List Frame) (ev : C.Event), (recordEv stk ev).length = stk.length
+  | [], _ => rfl
+  | .pending .. :: _, _ => rfl
+  | .internal .. :: stk, ev => by simp [recordEv, length_recordEv stk ev]
+
+/-! ### Points of an execution
+
+A point is a block label and a position in its body (`Pt`). Along an
+execution, `adv` gives the points of the new state's activations from
+the old state's (`Track`): the running activation's first, then each
+suspended caller's, innermost first, at its call. The point of an
+activation is the execution's, not the state's: two executions can
+reach one state with different points. -/
+
+/-- A point: a block label and a position in its body. -/
+abbrev Pt := IR.Label × Nat
+
+/-- **The points after a step** from `s`, with points `pts`, to `s'`: the
+next position after an instruction or a returned call; the edge's
+target, at 0, after a jump or the taken branch edge; a callee's entry,
+at 0, pushed in front of its caller's point (kept at its call) after an
+internal call or a callback; the caller's point dropped into its pending
+frame after an external call, and the returning activation's dropped
+after a return out. -/
+def adv (gs : List Cfg.Unit) : State → List Pt → State → List Pt
+  | .run (_ :: _) _ _ stk _, (l, i) :: ps, .run _ _ a' stk' _ =>
+    if stk'.length = stk.length then (l, i + 1) :: ps else (a'.fn.entry, 0) :: (l, i) :: ps
+  | .run [] (.jump e) _ _ _, _ :: ps, .run _ _ _ _ _ => (e.target, 0) :: ps
+  | .run [] (.branch c t f) a _ m, _ :: ps, .run _ _ _ _ _ =>
+    match (instrSem.eval (a.ctx gs) a.temps c).bind (C.truth m) with
+    | some b => ((if b then t else f).target, 0) :: ps
+    | none => ps
+  | .run [] (.ret _ _) _ _ _, _ :: (l, i) :: ps, .run _ _ _ _ _ => (l, i + 1) :: ps
+  | .run [] (.ret _ _) _ _ _, _ :: ps, .wait _ _ => ps
+  | .wait stk _, pts, .run _ _ a' stk' _ =>
+    if stk'.length = stk.length then (a'.fn.entry, 0) :: pts
+    else match pts with
+      | (l, i) :: ps => (l, i + 1) :: ps
+      | [] => []
+  | _, pts, _ => pts
+
+/-- **An execution's points**: `Track gs E m₀ c pts` when `c` is
+reached from `(.wait [] m₀, [])` along an execution whose points, by
+`adv` at each step, are `pts` at `c`. -/
+inductive Track (gs : List Cfg.Unit) (E : C.EnvSpec) (m₀ : C.Mem) : State × List C.Event → List Pt → Prop
+  | start : Track gs E m₀ (.wait [] m₀, []) []
+  | step {c c' : State × List C.Event} {pts : List Pt} {ev : Option C.Event} :
+      Track gs E m₀ c pts → (lts gs E).step c ev c' → Track gs E m₀ c' (adv gs c.1 pts c'.1)
+
+/-- Every execution has its points. -/
+theorem track_of_star {gs : List Cfg.Unit} {E : C.EnvSpec} {m₀ : C.Mem} {c c' : State × List C.Event}
+    {tr : List C.Event} (h : Sem.Star (lts gs E) c tr c') {pts : List Pt} (ht : Track gs E m₀ c pts) :
+    ∃ pts', Track gs E m₀ c' pts' := by
+  induction h generalizing pts with
+  | refl => exact ⟨pts, ht⟩
+  | step hs _ ih => exact ih (.step ht hs)
+
+/-! ### The invariant -/
+
+/-- An activation of `a.fn` running `body` then `term` at point `p`:
+in SSA form of its non-floating temporaries, at position `p.2` (at most
+the body's length) of block `p.1`, where the equations in scope hold. -/
+def ActAt (gs : List Cfg.Unit) (a : Act) (body : List Inst) (term : Term) (p : Pt) : Prop :=
+  SsaIntF a.fn ∧ ∃ b, a.fn.block p.1 = some b ∧ p.2 ≤ b.body.length ∧ body = b.body.drop p.2 ∧ term = b.term ∧
+    Holds a.fn (a.ctx gs) a.temps p.1 p.2
+
+/-- A suspended caller at point `p`: at a call with destination `dst`,
+at position `p.2` of block `p.1`, its rest of the block `body` then
+`term`, where the equations in scope before the call hold. -/
+def CallerAt (gs : List Cfg.Unit) (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act) (p : Pt) : Prop :=
+  SsaIntF a.fn ∧ ∃ b f sig args, a.fn.block p.1 = some b ∧ b.body[p.2]? = some (.op (.call dst f sig args)) ∧
+    body = b.body.drop (p.2 + 1) ∧ term = b.term ∧ Holds a.fn (a.ctx gs) a.temps p.1 p.2
+
+def FrameAt (gs : List Cfg.Unit) : Frame → Pt → Prop
+  | .internal dst body term a, p => CallerAt gs dst body term a p
+  | .pending _ _ _ _ dst body term a, p => CallerAt gs dst body term a p
+
+/-- Each suspended frame at its point, innermost first. -/
+inductive FramesAt (gs : List Cfg.Unit) : List Frame → List Pt → Prop
+  | nil : FramesAt gs [] []
+  | cons {fr : Frame} {p : Pt} {stk : List Frame} {ps : List Pt} : FrameAt gs fr p → FramesAt gs stk ps →
+      FramesAt gs (fr :: stk) (p :: ps)
+
+/-- **The invariant** of a state with points `pts`: the running
+activation, then each suspended caller, at its point. -/
+def At (gs : List Cfg.Unit) : State → List Pt → Prop
+  | .run body term a stk _, p :: ps => ActAt gs a body term p ∧ FramesAt gs stk ps
+  | .run _ _ _ _ _, [] => False
+  | .wait stk _, ps => FramesAt gs stk ps
+  | _, _ => True
+
+theorem framesAt_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} {ps : List Pt} (ev : C.Event),
+    FramesAt gs stk ps → FramesAt gs (recordEv stk ev) ps
+  | [], _, _, h => by cases h; exact .nil
+  | .pending .. :: _, _ :: _, _, .cons h₁ h₂ => .cons h₁ h₂
+  | .internal .. :: _, _ :: _, ev, .cons h₁ h₂ => .cons h₁ (framesAt_recordEv ev h₂)
+
 /-- A started activation is at its entry, where no equation is in scope. -/
-theorem actOk_start {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {u : Nat} {sym : String} {fn : Func}
+theorem actAt_start {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {u : Nat} {sym : String} {fn : Func}
     (hf : funcIn gs u sym = some fn) {eb : Block} (heb : fn.block fn.entry = some eb) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) : ActOk gs (Act.start u fn σ bs) eb.body eb.term := by
+    (bs : List C.BlockId) : ActAt gs (Act.start u fn σ bs) eb.body eb.term (fn.entry, 0) := by
   obtain ⟨g, hg, hfn⟩ := funcIn_mem hf
-  exact ⟨hgs g hg fn hfn, fn.entry, 0, eb, heb, rfl, rfl, holds_entry _ _ _⟩
+  exact ⟨hgs g hg fn hfn, eb, heb, Nat.zero_le _, rfl, rfl, holds_entry _ _ _⟩
 
 /-- An activation after an instruction at its point. -/
-theorem actOk_next {gs : List Cfg.Unit} {a a' : Act} {ins : Inst} {body : List Inst} {term : Term}
-    (h : ActOk gs a (ins :: body) term) (hfn : a'.fn = a.fn) (hX : (a.ctx gs).sym = (a'.ctx gs).sym)
+theorem actAt_next {gs : List Cfg.Unit} {a a' : Act} {ins : Inst} {body : List Inst} {term : Term} {l : IR.Label}
+    {i : Nat} (h : ActAt gs a (ins :: body) term (l, i)) (hfn : a'.fn = a.fn) (hX : (a.ctx gs).sym = (a'.ctx gs).sym)
     (hρ : ∀ y, y ∉ ins.defs → a'.temps y = a.temps y)
     (hset : ∀ (t : Sty) (z : Temp t) (e₀ : Expr t), ins = .op (.set z e₀) →
       e₀.eval (a.ctx gs) a.temps = some (a'.temps ⟨t, z⟩)) :
-    ActOk gs a' body term := by
-  obtain ⟨hs, l, i, b, hb, hbody, hterm, hH⟩ := h
+    ActAt gs a' body term (l, i + 1) := by
+  obtain ⟨hs, b, hb, -, hbody, hterm, hH⟩ := h
   obtain ⟨hi, hrest⟩ := drop_eq_cons hbody.symm
-  unfold ActOk; rw [hfn]
-  exact ⟨hs, l, i + 1, b, hb, hrest.symm, hterm, holds_step hs hb hi hH hX hρ hset⟩
+  have hlt : i < b.body.length := (List.getElem?_eq_some_iff.mp hi).1
+  unfold ActAt; rw [hfn]
+  exact ⟨hs, b, hb, hlt, hrest.symm, hterm, holds_step hs hb hi hH hX hρ hset⟩
+
+/-- An activation at a call, suspended. -/
+theorem callerAt_of {gs : List Cfg.Unit} {a : Act} {dst : Option ATemp} {f : Callee} {sig : Sig} {args : List AExpr}
+    {body : List Inst} {term : Term} {p : Pt} (h : ActAt gs a (.op (.call dst f sig args) :: body) term p) :
+    CallerAt gs dst body term a p := by
+  obtain ⟨hs, b, hb, -, hbody, hterm, hH⟩ := h
+  obtain ⟨hi, hrest⟩ := drop_eq_cons hbody.symm
+  exact ⟨hs, b, f, sig, args, hb, hi, hrest.symm, hterm, hH⟩
 
 /-- The caller after its call returns `v` into `dst`. -/
-theorem actOk_ret {gs : List Cfg.Unit} {dst : Option ATemp} {body : List Inst} {term : Term} {a : Act} (v : C.Val)
-    (h : CallerOk gs dst body term a) : ActOk gs (a.setDst dst v) body term := by
-  obtain ⟨hs, l, i, b, f, sig, args, hb, hi, hbody, hterm, hH⟩ := h
+theorem actAt_ret {gs : List Cfg.Unit} {dst : Option ATemp} {body : List Inst} {term : Term} {a : Act} (v : C.Val)
+    {l : IR.Label} {i : Nat} (h : CallerAt gs dst body term a (l, i)) : ActAt gs (a.setDst dst v) body term (l, i + 1) := by
+  obtain ⟨hs, b, f, sig, args, hb, hi, hbody, hterm, hH⟩ := h
   have hfn : (a.setDst dst v).fn = a.fn := by cases dst <;> rfl
   have hX : (a.ctx gs).sym = ((a.setDst dst v).ctx gs).sym := by cases dst <;> rfl
-  unfold ActOk; rw [hfn]
-  refine ⟨hs, l, i + 1, b, hb, hbody, hterm, holds_step hs hb hi hH hX ?_ ?_⟩
+  have hlt : i < b.body.length := (List.getElem?_eq_some_iff.mp hi).1
+  unfold ActAt; rw [hfn]
+  refine ⟨hs, b, hb, hlt, hbody, hterm, holds_step hs hb hi hH hX ?_ ?_⟩
   · intro y hy
     cases dst with
     | none => rfl
@@ -391,119 +471,145 @@ theorem actOk_ret {gs : List Cfg.Unit} {dst : Option ATemp} {body : List Inst} {
   · intro t z e₀ he; cases he
 
 /-- An activation at the end of its block, taking an edge of its
-terminator. -/
-theorem actOk_take {gs : List Cfg.Unit} {a a' : Act} {term : Term} {e : Edge} {blk : Block}
-    (h : ActOk gs a [] term) (he : e ∈ term.edges) (ht : Take instrSem gs a e blk a') :
-    ActOk gs a' blk.body blk.term := by
-  obtain ⟨hs, l, i, b, hb, hbody, rfl, hH⟩ := h
+terminator, at the edge's target. -/
+theorem actAt_take {gs : List Cfg.Unit} {a a' : Act} {term : Term} {e : Edge} {blk : Block} {p : Pt}
+    (h : ActAt gs a [] term p) (he : e ∈ term.edges) (ht : Take instrSem gs a e blk a') :
+    ActAt gs a' blk.body blk.term (e.target, 0) := by
+  obtain ⟨hs, b, hb, -, hbody, rfl, hH⟩ := h
   obtain ⟨hblk, vs, -, -, rfl⟩ := ht
-  exact ⟨hs, e.target, 0, blk, hblk, rfl, rfl,
+  exact ⟨hs, blk, hblk, Nat.zero_le _, rfl, rfl,
     holds_edge hs hb he hblk (hH.mono (length_le_of_drop_nil hbody.symm)) vs⟩
 
-/-- **The invariant is kept by every step** of units in SSA form of their
-non-floating temporaries. -/
-theorem valInv_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {log : List C.Event}
-    {s s' : State} {ev : Option C.Event} (hi : ValInv gs s) (h : Step instrSem gs E log s ev s') : ValInv gs s' := by
+theorem run_pts {gs : List Cfg.Unit} {body : List Inst} {term : Term} {a : Act} {stk : List Frame} {m : C.Mem}
+    {pts : List Pt} (h : At gs (.run body term a stk m) pts) : ∃ l i ps, pts = (l, i) :: ps := by
+  cases pts with
+  | nil => exact h.elim
+  | cons p ps => exact ⟨p.1, p.2, ps, rfl⟩
+
+/-- **The invariant is kept by every step**, at the points `adv` gives,
+in units in SSA form of their non-floating temporaries. -/
+theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {log : List C.Event}
+    {s s' : State} {pts : List Pt} {ev : Option C.Event} (hi : At gs s pts) (h : Step instrSem gs E log s ev s') :
+    At gs s' (adv gs s pts s') := by
   cases h with
   | op _ _ hx =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_next ha rfl rfl (instrStep_frame hx) (instrStep_set hx), hstk⟩
-  | opUB => trivial
+    simp only [adv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (instrStep_frame hx) (instrStep_set hx), hstk⟩
   | vol hv _ hx =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_next ha rfl rfl (volInstrStep_frame hx) (fun t z e₀ he => absurd he (vol_not_set hv t z e₀)),
-      framesOk_recordEv _ hstk⟩
-  | volUB => trivial
+    simp only [adv, length_recordEv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (volInstrStep_frame hx) (fun t z e₀ he => absurd he (vol_not_set hv t z e₀)),
+      framesAt_recordEv _ hstk⟩
   | call hc =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    obtain ⟨hs, l, i, b, hb, hbody, hterm, hH⟩ := ha
-    obtain ⟨hi', hrest⟩ := drop_eq_cons hbody.symm
-    have hco : CallerOk gs _ _ _ _ := ⟨hs, l, i, b, _, _, _, hb, hi', hrest.symm, hterm, hH⟩
     cases hc with
     | internal _ _ _ _ _ _ hf _ _ _ heb =>
-      refine ⟨actOk_start hgs hf heb _ _, ?_⟩
-      simp only [List.mem_cons, forall_eq_or_imp]
-      exact ⟨hco, hstk⟩
-    | external =>
-      simp only [ValInv, List.mem_cons, forall_eq_or_imp]
-      exact ⟨hco, hstk⟩
-  | callUB => trivial
+      simp only [adv, List.length_cons, Nat.succ_ne_self, ite_false]
+      exact ⟨actAt_start hgs hf heb _ _, .cons (callerAt_of ha) hstk⟩
+    | external => exact FramesAt.cons (callerAt_of ha) hstk
   | alloc _ =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
-  | allocUB => trivial
+    simp only [adv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
   | free =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
+    simp only [adv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
   | dynAlloc =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
-  | dynAllocUB => trivial
+    simp only [adv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (fun _ _ => rfl) (fun _ _ _ he => by cases he), hstk⟩
   | alloca =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    refine ⟨actOk_next ha rfl rfl (fun y hy => ?_) (fun _ _ _ he => by cases he), hstk⟩
+    simp only [adv, ite_true]
+    refine ⟨actAt_next ha rfl rfl (fun y hy => ?_) (fun _ _ _ he => by cases he), hstk⟩
     simp only [Inst.defs, List.mem_singleton] at hy
     simp [Temps.set, hy]
-  | allocaUB => trivial
   | jump ht =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    exact ⟨actOk_take ha (by simp [Term.edges]) ht, hstk⟩
-  | branch _ _ ht =>
+    exact ⟨actAt_take ha (by simp [Term.edges]) ht, hstk⟩
+  | branch hv hb ht =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨ha, hstk⟩ := hi
-    refine ⟨actOk_take ha ?_ ht, hstk⟩
+    have hv' : instrSem.eval _ _ _ = _ := hv
+    simp only [adv, hv', Option.bind_some, hb]
+    refine ⟨actAt_take ha ?_ ht, hstk⟩
     split <;> simp [Term.edges]
-  | branchUB => trivial
-  | edgeUB => trivial
-  | branchEdgeUB => trivial
   | retInternal =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨_, hstk⟩ := hi
-    simp only [List.mem_cons, forall_eq_or_imp] at hstk
-    exact ⟨actOk_ret _ hstk.1, hstk.2⟩
-  | retIndetUB => trivial
+    cases hstk with
+    | cons hq hrest =>
+      rename_i q ps'
+      obtain ⟨l', i'⟩ := q
+      exact ⟨actAt_ret _ hq, hrest⟩
   | retOut =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
     obtain ⟨_, hstk⟩ := hi
-    exact framesOk_recordEv _ hstk
-  | retOutUB => trivial
-  | retUB => trivial
-  | trap => trivial
+    simp only [adv]
+    exact framesAt_recordEv _ hstk
   | extRet =>
-    simp only [ValInv, List.mem_cons, forall_eq_or_imp] at hi
-    exact ⟨actOk_ret _ hi.1, hi.2⟩
+    cases hi with
+    | cons hq hrest =>
+      rename_i q ps
+      obtain ⟨l, i⟩ := q
+      simp only [adv, List.length_cons, ite_false, Nat.ne_of_lt (Nat.lt_succ_self _)]
+      exact ⟨actAt_ret _ hq, hrest⟩
   | callIn _ ht _ _ _ heb =>
     obtain ⟨_, _, _, _, _, _, _, hf⟩ := ht
-    exact ⟨actOk_start hgs hf.2 heb _ _, framesOk_recordEv _ hi⟩
-  | callInUB => trivial
-  | exit => trivial
-  | abort => trivial
+    simp only [adv, length_recordEv, ite_true]
+    exact ⟨actAt_start hgs hf.2 heb _ _, framesAt_recordEv _ hi⟩
   | envIdle => exact hi
   | envStep =>
-    simp only [ValInv, List.mem_cons, forall_eq_or_imp] at hi ⊢
-    exact hi
-  | envBad => trivial
+    cases hi with
+    | cons hq hrest => exact FramesAt.cons hq hrest
+  | _ => trivial
 
-/-- The invariant holds of every state reachable from a waiting one. -/
-theorem valInv_star {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {c c' : State × List C.Event}
-    {tr : List C.Event} (h : Sem.Star (lts gs E) c tr c') (hi : ValInv gs c.1) : ValInv gs c'.1 := by
+/-- **An execution's points carry the invariant.** -/
+theorem track_at {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {m₀ : C.Mem}
+    {c : State × List C.Event} {pts : List Pt} (h : Track gs E m₀ c pts) : At gs c.1 pts := by
   induction h with
-  | refl => exact hi
-  | step hs _ ih => exact ih (valInv_step hgs hi hs.1)
+  | start => exact FramesAt.nil
+  | step _ hs ih => exact at_step hgs ih hs.1
 
-/-- **The SSA value lemma** (docs/design/OPT.md, sections 2.3 and 5, M2).
-In units in SSA form of their non-floating temporaries (`Cfg.SsaInt`),
-in every state reachable from the start `(.wait [] m₀, [])` that runs an
-activation `a`, the activation is at the point before position `i` of a
-reachable block `l` of its function, and every equation `x := e` of the
-function (`Eqn`: non-floating destination and operands, no slot
-address) whose definition strictly precedes that point (`Scope`) holds
-there: `e`, evaluated in the activation's context and temporaries, is
-`x`'s value. -/
+/-- **The SSA value lemma** (docs/design/OPT.md, sections 2.3 and 3.3,
+M2). In units in SSA form of their non-floating temporaries
+(`Cfg.SsaInt`), along an execution from `(.wait [] m₀, [])` (`Track`)
+whose state runs an activation `a` at point `(l, i)`: `l` is a reachable
+block of `a.fn`, `i` at most its body's length, the state's
+instructions and terminator are that block's from position `i`, and every
+equation `x := e` of the function (`Eqn`: a non-floating destination,
+every temporary `e` reads non-floating, no slot address) whose
+definition strictly precedes the point (`Scope`) holds there: `e`,
+evaluated in the activation's context and temporaries, is `x`'s value. -/
+theorem ssa_value_at {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {m₀ : C.Mem}
+    {body : List Inst} {term : Term} {a : Act} {stk : List Frame} {m : C.Mem} {log : List C.Event}
+    {l : IR.Label} {i : Nat} {ps : List Pt} (h : Track gs E m₀ (.run body term a stk m, log) ((l, i) :: ps)) :
+    ∃ b, a.fn.block l = some b ∧ i ≤ b.body.length ∧ body = b.body.drop i ∧ term = b.term ∧ Reachable a.fn l ∧
+      ∀ (t : Sty) (x : Temp t) (e : Expr t) (l' : IR.Label) (j : Nat), Eqn a.fn x e l' j → Scope a.fn l' j l i →
+        e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩) := by
+  obtain ⟨⟨_, b, hb, hle, hbody, hterm, hH⟩, -⟩ := track_at hgs h
+  exact ⟨b, hb, hle, hbody, hterm, hH.1, hH.2⟩
+
+/-- The value lemma at some point of every reachable running state
+(`ssa_value_at`, at the point of an execution reaching it). -/
 theorem ssa_value {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSpec} {m₀ : C.Mem}
     {tr : List C.Event} {body : List Inst} {term : Term} {a : Act} {stk : List Frame} {m : C.Mem}
     {log : List C.Event} (h : Sem.Star (lts gs E) (.wait [] m₀, []) tr (.run body term a stk m, log)) :
-    ∃ l i b, a.fn.block l = some b ∧ body = b.body.drop i ∧ term = b.term ∧ Reachable a.fn l ∧
+    ∃ l i b, a.fn.block l = some b ∧ i ≤ b.body.length ∧ body = b.body.drop i ∧ term = b.term ∧ Reachable a.fn l ∧
       ∀ (t : Sty) (x : Temp t) (e : Expr t) (l' : IR.Label) (j : Nat), Eqn a.fn x e l' j → Scope a.fn l' j l i →
         e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩) := by
-  obtain ⟨⟨_, l, i, b, hb, hbody, hterm, hH⟩, -⟩ := valInv_star hgs h (by simp [ValInv])
-  exact ⟨l, i, b, hb, hbody, hterm, hH.1, hH.2⟩
+  obtain ⟨pts, ht⟩ := track_of_star h .start
+  obtain ⟨l, i, ps, rfl⟩ := run_pts (track_at hgs ht)
+  exact ⟨l, i, ssa_value_at hgs ht⟩
 
 end VerifiedCC.Proof.Ssa

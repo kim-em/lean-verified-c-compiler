@@ -10,7 +10,8 @@ sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 2.1; and the compile-time cap calculator, `scripts/compile_caps.py`,
 section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
 PR 1c (#863: constant folding, M1, the first pass of the schedule; section
-3.3, *M1*); the rest has not (section 8). It fixes
+3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
+SSA value lemma, no code change; section 2.3); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -431,8 +432,8 @@ step into one from a state reachable from `s` is taken from a state `MO`
 marks. `Opt.Refines.refines` gives `Sem.Refines`, `Opt.Refines.refl`
 holds, and `Opt.Refines.trans` composes two links under the premise on
 the last source only. `Opt.run_refines` (and `runOn_refines`, for any
-list of passes meeting the contract) takes `Pre` of every input unit and
-`Start` of the input units, and concludes, for units each at its own
+list of passes meeting the contract) takes `Pre` and, since M2,
+`Cfg.SsaInt` of every input unit and `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines (ModelOnly gs)` under `NoModelOnly` of the input, for
 `gs` the input units. The main
@@ -1064,9 +1065,10 @@ SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
 the construction's output (`Ssa.construct_ssa` needs `FloatSsa`, which
 the pipeline does not establish), together with the facts SSA gives.
 The framework's part is the `needsSsa` premise (section 2.1), which
-`Some` takes only of the units the pass transforms: `Opt.run`
-discharges it for each pass that sets it, on each unit whose level runs
-that pass, from preservation facts of the passes that unit ran before it.
+`Some` takes only of the units the pass transforms: the schedule's
+proof (`runOn_refines`, `Opt.run_refines`) discharges it for each pass
+that sets it, on each unit whose level runs that pass, from the
+preservation facts of the passes that unit ran before it (`runOn_ssaInt`).
 From M2 on, every pass also keeps `SsaInt` of its output; the floats
 slice establishes `FloatSsa` and from then every pass keeps full SSA,
 as PLAN.md's SSA middle end asks (neither selection's nor allocation's
@@ -1092,21 +1094,36 @@ targets, so its definition sites, paths and dominance, and a rewriter
 that reads no temporary its input did not (`VarsSub`, `exprVars_foldE`)
 adds no use (`Proof/Opt/MapSsa.lean`, `ssaIntF_map`).
 
-The SSA value lemma (`Proof.Ssa.ssa_value`, `Proof/Ssa/Value.lean`):
-for units all in `Cfg.SsaInt`, in every state reachable from
-`(.wait [] m₀, [])` that runs an activation `a`, the activation is at
-the point before position `i` of a reachable block `l` of `a.fn`, its
-remaining instructions and terminator those of that block, and every
-equation `Eqn a.fn x e l' j` (the instruction at position `j` of block
-`l'` is `set x e`, `x` non-floating, every temporary of `e`
-non-floating, and no `.slot` in `e`, `noSlot`) whose definition
-strictly precedes the point (`Scope`: `l' = l ∧ j < i`, or `l' ≠ l` and
-`l'` dominates `l`) holds there:
-`e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. A slot address is
-excluded because `Step.dynAlloc` changes a dynamic slot's instance
-within an activation; floating temporaries because construction does
-not rename them. The proof is an invariant of the reachable states
-(`ValInv`), which also holds at every suspended caller, at its call.
+The SSA value lemma (`Proof.Ssa.ssa_value_at`, `Proof/Ssa/Value.lean`)
+is stated at an execution's points. `Track gs E m₀ c pts` holds when an
+execution from `(.wait [] m₀, [])` reaches `c`. `pts` lists the points
+of its activations, as `adv` computes them step by step: the running
+activation's first, then each suspended caller's, at its call. A point
+is a block label and a position.
+
+For units all in `Cfg.SsaInt`, suppose the state runs an activation `a`
+at point `(l, i)`. Then:
+
+* `l` is a reachable block of `a.fn`, and `i` is at most the block's
+  length;
+* the remaining instructions and terminator are that block's, from
+  position `i`;
+* every equation `Eqn a.fn x e l' j` holds there:
+  `e.eval (a.ctx gs) a.temps = some (a.temps ⟨t, x⟩)`. The equation's
+  instruction at position `j` of block `l'` is `set x e`, with `x`
+  non-floating, every temporary `e` reads non-floating, and no `.slot`
+  in `e` (`noSlot`). Its definition strictly precedes the point
+  (`Scope`): `l' = l ∧ j < i`, or `l' ≠ l` and `l'` dominates `l`.
+
+A pass's proof that tracks the point it analyses in its own simulation
+takes it from `at_step`. `ssa_value` is the corollary for a reachable
+state at some point.
+
+A slot address is excluded because a slot's instance changes within an
+activation: `Step.alloc` on reentering a scope (C17 6.2.4p6), and
+`Step.dynAlloc` (6.2.4p7). Floating temporaries are excluded because
+construction does not rename them. The proof is the invariant `At` of
+a state with its points, which also covers each suspended caller.
 
 ### 2.4 Totality
 
@@ -1525,8 +1542,9 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   into edge arguments; before B2 it is emitted with the present `cmov`
   sequence.
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
-  lemma's exact hypotheses (non-floating destination and operands, no
-  `.slot`, strictly after the definition), and `SsaInt` preserved by
+  lemma's exact hypotheses (a non-floating destination, every temporary
+  read non-floating, no `.slot`, the definition strictly before a
+  reachable point of the execution), and `SsaInt` preserved by
   every pass (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at

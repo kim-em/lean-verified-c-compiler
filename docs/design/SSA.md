@@ -716,8 +716,9 @@ are `rwBlock_params_nodup`.
 Without `FloatSsa`, the same proof gives SSA of the non-floating
 temporaries (`Cfg.SsaInt`, M2): `func_ssaInt` and `construct_ssaInt`,
 whose dominance clause is `dom_nf` (the non-floating case `dom_func`
-also uses). This is the form the middle end's passes take
-(docs/design/OPT.md, section 2.3).
+also uses). The schedule's proof takes it of every input unit, and a
+pass that sets `needsSsa` may assume it of each unit it transforms
+(`Pass.Some.apply`; docs/design/OPT.md, section 2.3).
 
 * **The certificate's new conditions.** `CertOk` (the invariant of the
   construction, `Proof/Ssa/Construct.lean`) gains three fields, with

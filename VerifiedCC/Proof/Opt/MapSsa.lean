@@ -13,7 +13,7 @@ expressions (`mapFunc k`) keeps its labels, block parameters,
 instruction destinations and edge targets, so its definition sites,
 paths, reachability and dominance are the input's; when the rewriter
 reads no temporary its input did not (`VarsSub k`), every use is one of
-the input's, so `Cfg.SsaInt` is kept (`ssaInt_map`).
+the input's, so `Cfg.SsaIntF` is kept (`ssaIntF_map`).
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -131,7 +131,7 @@ theorem useAt_map (hk : VarsSub k) {f : Func} {x : ATemp} {l : Label} {i : Nat}
   · simp only [mapBlock, List.length_map] at hi hx
     exact .inr ⟨hi, mapTerm_uses hk hx⟩
 
-/-- **A rewrite that reads no new temporary keeps `Cfg.SsaInt`** of a
+/-- **A rewrite that reads no new temporary keeps `Cfg.SsaIntF`** of a
 function. -/
 theorem ssaIntF_map (hk : VarsSub k) {f : Func} (h : SsaIntF f) : SsaIntF (mapFunc k f) where
   ok := funcOk_map k h.ok
