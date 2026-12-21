@@ -28,7 +28,7 @@ theorem view_shape {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtExpr? (.
     (∃ sty scat sloc cst fe ty cat loc,
       E = .mk (.conv .toVoid (.mk (.stmtExpr #[] body none) sty scat sloc) cst fe) ty cat loc) ∨
     (∃ t v zty zc zl cst fe lty lc ll sty scat sloc ty cat loc,
-      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v) zty zc zl) cst fe) lty lc ll)
+      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v false) zty zc zl) cst fe) lty lc ll)
         (.mk (.stmtExpr #[] body none) sty scat sloc)) ty cat loc) := by
   have hb : ∀ {S : Ast.Expr}, Expr.voidStmtExprBody? S = some body →
       ∃ sty scat sloc, S = .mk (.stmtExpr #[] body none) sty scat sloc := by

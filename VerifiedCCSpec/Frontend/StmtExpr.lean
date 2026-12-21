@@ -67,7 +67,7 @@ def Stmt.voidStmtExpr? : Stmt → Option (Array Stmt)
   | .expr e@(.mk (.stmtExpr _ _ _) _ _ _) => Expr.voidStmtExprBody? e
   | .expr (.mk (.conv .toVoid e@(.mk (.stmtExpr _ _ _) _ _ _) _ _) ty _ _) =>
     if isVoidQ ty then Expr.voidStmtExprBody? e else none
-  | .expr (.mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType _ _) _ _ _) _ _) lty _ _)
+  | .expr (.mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType _ _ false) _ _ _) _ _) lty _ _)
       e@(.mk (.stmtExpr _ _ _) _ _ _)) ty _ _) =>
     if isVoidQ lty && isVoidQ ty then Expr.voidStmtExprBody? e else none
   | _ => none

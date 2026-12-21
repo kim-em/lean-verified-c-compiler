@@ -824,7 +824,7 @@ theorem other_builtins_rejected :
 
 private def sizeQ : QualType := .mk (.int .ulong) {} none
 private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
-private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v) sizeQ .rvalue (at_ "t.c")
+private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v false) sizeQ .rvalue (at_ "t.c")
 private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
   .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
 
@@ -864,6 +864,16 @@ theorem memcpy_value_discarded :
       idsOf (check (inBody #[.ite mc .null .null])),
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
       [[], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+/-- A `__builtin_memcpy` whose size is a `sizeof` or alignof marked
+`erasedVM` is refused (the size path does not reach `checkExpr`); the
+unmarked `sizeof` is admitted. -/
+theorem memcpy_size_erased_vm_rejected :
+    idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.sizeofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 false) sizeQ .rvalue (at_ "t.c")] vpQ)])) = ["slice.expr"] ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, sizeofQ 4] vpQ)])) = [] := by
   decide +kernel
 
 private def convOf (q : QualType) : Expr :=
@@ -1164,16 +1174,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -2372,7 +2382,23 @@ private def withP (ss : Array Stmt) : Program :=
   unit #[mkFn "f" "t.c" .external [] #[pVar] (.block #["p"] (ss.push (.ret (some i0))))]
 
 theorem sizeof_alignof_accepted :
-    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4) ulQ), .expr (ex (.alignofType intQ 4) ulQ)])) = [] := by
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 false) ulQ), .expr (ex (.alignofType intQ 4 false) ulQ)])) = [] := by
+  decide +kernel
+
+/-- A function declared with a qualified function type
+(`FunctionDecl.typeQuals`, lean-c-frontend#384: `const FT f;`) is refused;
+without the qualifiers the same function is accepted. -/
+theorem function_type_quals_rejected :
+    idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { volatile := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { const := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0])) = [] := by
+  decide +kernel
+
+/-- A `sizeof` or alignof whose operand had a size expression the
+frontend dropped (`erasedVM`, lean-c-frontend#386) is refused. -/
+theorem sizeof_alignof_erased_vm_rejected :
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 true) ulQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (ex (.alignofType intQ 4 true) ulQ)])) = ["slice.vla"] := by
   decide +kernel
 
 /-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS
@@ -3248,4 +3274,75 @@ theorem variadic_definition_refused :
       ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel
+
+/-! ### Functions without a prototype (the `functions` unblocker, PR B) -/
+
+private def uintQ : QualType := .mk (.int .uint) {} none
+private def chQ' : QualType := .mk (.int .char) {} none
+private def unprotoTy : FunType := .mk intQ [] false false
+
+/-- A parameter declared with type `q`, passed as `q`. -/
+private def knrParam (n : String) (q : QualType) : Param :=
+  { var := { name := n, type := q, align := 4, loc := at_ "t.c" }, incoming := q }
+
+/-- `static int g(a) T a; { return 0; }` for each `T` of `ps`, a K&R
+definition without a prototype (`knr`), or `T g() { ... }` (`ps` empty). -/
+private def knrFn (ps : List QualType) (knr : Bool := true) (linkage : Linkage := .internal) : FunctionDecl :=
+  { mkFn "g" "t.c" linkage [] #[] ret0 with
+    type := unprotoTy,
+    body := some { params := (ps.zipIdx.map fun (q, i) => knrParam s!"a{i}" q).toArray, locals := #[], knr, body := ret0 } }
+
+/-- **A direct call without a prototype** (`Slice.unprotoCallOk`): of a
+unit's definition `g`, with as many arguments as parameters of
+compatible types, is accepted (an `int`, a `long`, none); with another
+number of arguments, an `int` for an `unsigned int` (an exception of
+C17 6.5.2.2p6, refused), or of a function the unit only declares, it is
+not; nor is a call through a prototype `int (char)` of a `char`
+definition without one (`C.funCompat` of the declared types: `char`
+changes under the promotions), or through a type without a prototype
+that has a parameter list (the frontend gives it none), or through a
+type without a prototype of a definition whose type has one (`int f();`
+then `int f(int x) { ... }`, a slice restriction). -/
+theorem unproto_call_checked :
+    [unprotoCallOk #[knrFn [intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [lQ]] vaFn unprotoTy #[l0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[],
+      unprotoCallOk #[knrFn [intQ, intQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [] false] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [uintQ]] vaFn unprotoTy #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with body := none }] vaFn unprotoTy #[i0],
+      unprotoCallOk #[] vaFn unprotoTy #[i0],
+      unprotoCallOk #[knrFn [chQ']] vaFn (.mk intQ [chQ'] false true) #[i0],
+      unprotoCallOk #[knrFn [intQ]] vaFn (.mk intQ [intQ] false false) #[i0],
+      unprotoCallOk #[{ knrFn [intQ] with type := .mk intQ [intQ] false true }] vaFn unprotoTy #[i0]] =
+    [true, true, true, false, false, false, false, false, false, false, false] := by
+  decide +kernel
+
+/-- **A function without a prototype is in the slice only as a static
+definition** (`Slice.checkFunction`): an external K&R definition and a
+static declaration are refused; and a K&R definition with a prototype
+is refused, without one admitted. -/
+theorem unproto_function_checked :
+    (idsOf (checkFunction (knrFn [intQ])).rejections,
+      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+  decide +kernel
+
+/-- `static int g(a) float a; { return 0; }`, `a` passed as a `double`. -/
+private def knrFltFn : FunctionDecl :=
+  let pa : Param := { knrParam "a" fltQ with incoming := dblQ }
+  { knrFn [] with body := some { params := #[pa], locals := #[], knr := true, body := ret0 } }
+
+/-- A K&R `float` parameter passed as a `double`: without the floats
+flag both types are outside the slice, and the parameter is still
+refused as passed with another type (`slice.function`, besides the
+types' `slice.type`); a `double` one passed as itself is refused for its
+type alone. -/
+theorem unproto_param_passed :
+    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel

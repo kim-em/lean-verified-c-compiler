@@ -336,11 +336,12 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
-   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 5 ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 6 ] \
    && [ "$(member ol1.o.vcc.json config.codegen.debugLevel)" = 0 ] && [ "$(member ol1.o.vcc.json config.codegen.dwarfVersion)" = 0 ] \
+   && [ "$(member ol1.o.vcc.json config.codegen.debugPrefixMap)" = "[]" ] \
    && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0) in a version-5 record, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 (debug level 0, DWARF version 0, no prefix maps) in a version-6 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
 # A frozen compile has no debug setting: its record edited to level 1 at
 # DWARF 5 (a valid pair for a source unit) is refused, though the
@@ -349,6 +350,11 @@ py 'import json,sys; r=json.load(open(sys.argv[1])); c=r["config"]["codegen"]; c
 if "$cc" --check-ast-record=ol1g.json ol1.o > ol1g.log 2>&1; then fail "check: a frozen record edited to debug level 1 accepted"
 elif has "debug level is not 0, the only one a frozen unit is compiled at" < ol1g.log; then pass "check: a frozen record edited to debug level 1 at DWARF 5 is refused"
 else fail "check: a frozen record edited to debug level 1: $(tail -2 ol1g.log)"; fi
+# Nor debug prefix maps: its record edited to carry one is refused.
+py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["debugPrefixMap"]=[["/a","/b"]]; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1m.json
+if "$cc" --check-ast-record=ol1m.json ol1.o > ol1m.log 2>&1; then fail "check: a frozen record edited to carry a debug prefix map accepted"
+elif has "debug prefix maps" < ol1m.log; then pass "check: a frozen record edited to carry a debug prefix map is refused"
+else fail "check: a frozen record with a debug prefix map: $(tail -2 ol1m.log)"; fi
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
 "$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
   || { has "compiles to other assembly" < ol1e.log && pass "check: an -O1 frozen record edited to O0 is refused by the replayed assembly" \
@@ -396,6 +402,28 @@ done
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
        || fail "refuse: manifest: $(tail -1 r3.log)"; }
+# A document that does not declare the pinned encoder's capabilities (one
+# from an earlier frontend) is refused: the record would claim them.
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); d.pop("capabilities", None); json.dump(d, open(sys.argv[2], "w"))' fa.ast.json nocap.ast.json
+"$cc" --compile-frozen --ast=nocap.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o rc.o -fvcc-ast-record=rc.o.vcc.json -fPIE > rc.log 2>&1 && fail "refuse: a document without the capabilities accepted" \
+  || { has "does not declare the capabilities" < rc.log && [ ! -e rc.o ] && [ ! -e rc.o.vcc.json ] \
+       && pass "refuse: a document without the pinned encoder's capabilities, nothing written" \
+       || fail "refuse: capabilities: $(tail -1 rc.log)"; }
+# Each capability is required, not just one: a document keeping only the
+# other is refused, naming the missing one.
+for keep in sizeof-erased-vm used-externals; do
+  case $keep in sizeof-erased-vm) miss=used-externals ;; *) miss=sizeof-erased-vm ;; esac
+  python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); assert sys.argv[3] in d["capabilities"], d.get("capabilities")
+d["capabilities"] = [sys.argv[3]]; json.dump(d, open(sys.argv[2], "w"))' fa.ast.json "one-$keep.ast.json" "$keep"
+  rm -f rk.o rk.o.vcc.json
+  "$cc" --compile-frozen --ast="one-$keep.ast.json" --pinned-record=fa.record.json --manifest=a/m.json --package=pkg     -o rk.o -fvcc-ast-record=rk.o.vcc.json -fPIE > rk.log 2>&1 && fail "refuse: a document with only $keep accepted"     || { has -F -- "does not declare the capabilities [$miss] of" < rk.log \
+         && [ ! -e rk.o ] && [ ! -e rk.o.vcc.json ] \
+         && pass "refuse: a document with only $keep, naming $miss, nothing written" \
+         || fail "refuse: only $keep: $(tail -1 rk.log)"; }
+done
 # No output overwrites an input, or the other output through a hard link.
 cp fa.ast.json in.ast.json
 "$cc" --compile-frozen --ast=in.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \

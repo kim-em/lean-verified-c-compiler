@@ -440,7 +440,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
     | .flt _ => fail "a floating-typed integer constant"
-  | .sizeofType _ v, fl | .alignofType _ v, fl => do
+  | .sizeofType _ v _, fl | .alignofType _ v _, fl => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
     match ← styOf X.T ty fl with
@@ -1301,7 +1301,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T f.type floats)
+    (sigOf? T (Frontend.Slice.defType f body) floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }

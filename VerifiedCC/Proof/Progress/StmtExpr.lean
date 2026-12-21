@@ -48,7 +48,7 @@ theorem voidStmtExpr?_eq {E : Ast.Expr} {body : Array Stmt} (h : Stmt.voidStmtEx
     (∃ ty cat loc, E = .mk (.stmtExpr #[] body none) ty cat loc) ∨
     (∃ S cst fe ty cat loc, E = .mk (.conv .toVoid S cst fe) ty cat loc ∧ Expr.voidStmtExprBody? S = some body) ∨
     (∃ t v zty zcat zloc cst fe lty lcat lloc S ty cat loc,
-      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v) zty zcat zloc) cst fe) lty lcat lloc) S) ty cat loc ∧
+      E = .mk (.comma (.mk (.conv .toVoid (.mk (.sizeofType t v false) zty zcat zloc) cst fe) lty lcat lloc) S) ty cat loc ∧
         Expr.voidStmtExprBody? S = some body) := by
   unfold Stmt.voidStmtExpr? at h
   split at h
@@ -165,7 +165,7 @@ theorem red_src_comma {a b ty cat loc} (h : Red X (.src (.mk (.comma a b) ty cat
     r' = .op (.comma a b) ty [.src a] ∧ m' = m := by
   cases h <;> simp_all [kidsOf, vmKids]
 
-theorem red_src_sizeof {t v ty cat loc} (h : Red X (.src (.mk (.sizeofType t v) ty cat loc)) m r' m') :
+theorem red_src_sizeof {t v ev ty cat loc} (h : Red X (.src (.mk (.sizeofType t v ev) ty cat loc)) m r' m') :
     r' = .val (.int v) [] ∧ m' = m := by
   cases h <;> simp_all [kidsOf, vmKids]
 

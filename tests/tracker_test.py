@@ -60,7 +60,7 @@ DEMOS = {
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
-        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
@@ -74,9 +74,10 @@ DEMOS = {
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
-# #692's S3b; dsum: arrays of double and pointers to them, #869;
-# heapsort: structure assignment, #771).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "dsum", "heapsort"]
+# #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
+# dsum: arrays of double and pointers to them, #869; heapsort: structure
+# assignment, #771).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "heapsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -268,6 +269,9 @@ check("compile_cmd: every compiler gets -std=gnu17",
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",
+      gen.classify("slice.stmt-expr", "a statement expression at statement position is in the slice only if ...", rules) == "gnu-ext"
+      and gen.classify("slice.expr", "statement expressions are outside the slice", rules) == "gnu-ext")
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
@@ -282,6 +286,15 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
+check("classify: a call without a prototype outside the slice is functions",
+      gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
+                   "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
+                   "match in number and type is outside the slice", rules) == "functions"
+      and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
+                       "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
+                       "to static definitions without one; to bring the call in, declare a prototype compatible with the definition "
+                       "before the call, under which each argument must convert to its parameter's type as by assignment",
+                       rules) == "functions")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
 # rule (unclassified) says; bounds.params, a refusal, is not one.
@@ -1385,8 +1398,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; dsum, #869) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("dsum", "dsum.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1395,7 +1408,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel and dsum classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr and dsum classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1530,7 +1543,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "dsum", "mandel"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "mandel"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5400,14 +5413,14 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
-         (os.path.join("Driver", "Frontend.lean"), "asmSharedFold"): 1}
+         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
       not codeless_ and code_names_ == {"overflow": "overflow", "overflowCheck": "overflow-check",
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
-                                        "hiddenSysdef": "hidden-sysdef", "asmSharedFold": "asm-shared-fold"}
+                                        "hiddenSysdef": "hidden-sysdef", "alignofComma": "alignof-comma"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5417,7 +5430,7 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 # catch-all) and holds whatever its message (no `match`).
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
-             "driver.hidden-sysdef": "pic", "driver.asm-shared-fold": "asm"}
+             "driver.hidden-sysdef": "pic", "driver.alignof-comma": "driver"}
 
 
 def dcode_rule_ok_(c_):
@@ -5506,6 +5519,16 @@ else:
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
                   + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
+            # The general refusal of a call without a prototype, as lean-cc
+            # prints it (knr-arity.c), is classified functions: a change of
+            # its text cannot move such refusals to unclassified unseen.
+            kr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-arity.c")],
+                                 capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+            kd_ = [d_ for d_ in collect.parse_diagnostics(kr_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
+            check("demos through lean-cc: knr-arity.c's slice.call refusal, as lean-cc prints it, is classified functions"
+                  + ("" if kd_ else f": {kr_.stderr[-300:]!r}"),
+                  kr_.returncode == 1 and bool(kd_)
+                  and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)

@@ -199,8 +199,8 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .floatConst v => .floatConst v
   | .complexConst a b => .complexConst a b
   | .stringLit s => .stringLit s
-  | .sizeofType t v => .sizeofType t v
-  | .alignofType t v => .alignofType t v
+  | .sizeofType t v e => .sizeofType t v e
+  | .alignofType t v e => .alignofType t v e
   | .labelAddr f l => .labelAddr f l
   | .vlaSizeof t e => .vlaSizeof t (mapExpr r e)
   | .conv .arrayDecay e a b =>

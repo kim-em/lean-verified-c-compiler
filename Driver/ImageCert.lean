@@ -131,7 +131,7 @@ def check (cert : List Entry) (rs : List Replay) (key : String → String := Sha
     -- recorded value here, never a default.
     let o : Compile.Opts :=
       { unitTag := r.tag, profile := r.profile, codeModel := r.codeModel, hiddenDefault := false, optLevel := r.optLevel,
-        debugLines := false }
+        debugLines := false, debugPrefixMap := [] }
     (o, r.unit)
 
 end Driver.ImageCert

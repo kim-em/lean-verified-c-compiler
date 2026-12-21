@@ -87,8 +87,8 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl lines p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines maps p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines, debugPrefixMap := maps } p)`:
   the profile, the code model, the effective visibility (`hidden`:
   `-fvisibility=hidden`, #245), the optimisation level and the line
   rows (`lines`, *The line rows* below) it is given reach the `Opts` of
@@ -148,14 +148,30 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
-  A known wrong value in it, which the intake does not yet refuse:
-  GNU `__alignof__` applied to an expression that designates an object
-  declared with an alignment other than its type's (`aligned`, raised or
-  lowered) folds to a constant that, for some spellings, is not GCC's
-  (`extern long a __attribute__((aligned(4)));`: `__alignof__(*&a)` is
-  8, GCC gives 4; with `aligned(16)`, 8 for GCC's 16), at the pins
-  before and after #887 (lean-c-frontend#356; the driver's refusal is
-  #899);
+  Known wrong values in it (GCC's, compared with GCC 11 and 14), which
+  the intake does not yet refuse, all in GNU extensions and present at
+  `9d5795b4` and `a467f1b8` alike: GNU `__alignof__` of a function declared
+  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N); of the
+  pointee of a pointer assignment's result, to the outer type's
+  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
+  GCC gives 8; also for `p += 1` and `p -= i`); and a statement
+  expression whose body ends in a declaration that defines no object (a
+  typedef, `extern int x;`, a prototype, a tag) has type `void`, so that
+  its `sizeof` is 1 (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8,
+  skipping the declaration; a result-type difference, which also changes
+  `__alignof__` and a `_Generic` selection on it). Reported to
+  lean-c-frontend (PR #978's review, round 1). A fourth, new at `a467f1b8`,
+  GNU `__alignof__` of a comma expression folded from its right operand
+  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
+  refused on the source path (`driver.alignof-comma`). And on
+  `--compile-frozen` only, from a producer that runs the pinned frontend
+  without its VLA refusal: a statement expression the frontend folds
+  away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
+  document has no marked node for the intake to refuse
+  (`(void)({ (sizeof(int (*)[++n]), x); });` keeps no `sizeofType`),
+  though it declares the capability `sizeof-erased-vm`; a frozen unit's
+  theorem is about the AST as given (PR #978's review, round 3; reported
+  to lean-c-frontend);
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,
@@ -291,10 +307,28 @@ compares the recorded level and version with the unit note's, while the
 checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
 and version 0; and that
 a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
-only value a frozen unit is compiled with. A unit's DWARF version is an
-assembler option (`Build.debugAsmArgs`, `--gdwarf-N`), outside the
-printed assembly and so outside the record's hash; it is recorded but
-not yet read back from the object (docs/design/HARDENING.md, D1b3b).
+only value a frozen unit is compiled with. The same holds of the debug
+prefix maps (`Compile.Opts.debugPrefixMap`, D1b3b), which rewrite the
+file table's names: the statements cover every value; the driver is
+trusted for passing `Codegen.debugPrefixMap` (the `driver-eq` and
+`emit-eq` equations take it as a parameter too), for recording it in the
+unit note (`UnitRecord.Record.debugMaps`) and the AST record
+(`config.codegen.debugPrefixMap`, which the identity names), for the
+replay's compiling with the recorded maps and the AST record's check
+comparing them with the note's, and for `[]` in a frozen compile, in
+`ImageCert.check`'s reconstruction and in `AstRecord.checkFrozen`'s
+requirement. A unit's DWARF version and its compilation directory are
+assembler inputs (`Build.debugAsmArgs`: `--gdwarf-N` and the
+compilation directory's `--debug-prefix-map` rule; `Build.assembleEnv`'s
+`PWD`), outside the printed assembly and so outside the record's hash,
+and so is the `.file 0` line the driver puts before the printed program
+under DWARF 5 (`CUnit.file0Asm`), a function of the record (the version, the
+directory, the source path and the maps) and of the compiled unit, which
+the replay regenerates. The DWARF version is recorded but not yet read back from the object, and
+the debug sections' presence, which follows from the recorded level and
+whether the unit has code, is not yet checked; D1b3b-ii adds both
+checks, at the checked link and at `--check-image`
+(docs/design/HARDENING.md, D1b3b-ii).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
 model: the rows are unverified metadata.
@@ -958,8 +992,10 @@ each function definition (`Typed.func`, `func_of`) from its
 `FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
 and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
 (`local_ok`), each parameter's slice type, its prototype's, from the
-judgement's `ParamsOK` (`param_slice`; the slice refuses K&R
-definitions, where the passed type is the promoted one), the body's
+judgement's `ParamsOK` (`param_slice`), or, for a static definition
+without a prototype, its parameters' declared types (`Slice.defType`;
+the slice refuses a parameter whose passed type, the promoted one, is
+another), the body's
 statements (`stmt_of`), the objects they name being in scope
 (`scoped_of`), `break` and `continue` inside their loops and `switch`es
 (`jumps_of`), and the labels and `goto`s (`labelsOk_of`). The facts of an
@@ -971,7 +1007,10 @@ discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
 call's direct callee, which is not an expression the slice checks on its
 own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
-`Compatible` (`res_call`). An initialisation step's subobject
+`Compatible` when the declaration and the call's type both have a
+prototype, and otherwise, for a direct call without a prototype of a
+static definition, from `Slice.unprotoCallOk`
+(`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
 depth (`initStep_of`). A string step (`InitStep.string path units
@@ -2943,7 +2982,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-7`) and the AST record carry the visibility, and the
+  (`vcc-unit-8`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4194,7 +4233,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-7`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

@@ -481,6 +481,16 @@ code = "slice.function"
 match = "\\bhas a variadic definition\\b"
 unblocker = "varargs-defs"
 
+# A call without a prototype that is not a direct call of a static
+# definition of the unit, whose merged type has no prototype, with
+# matching parameters (Slice.unprotoCallOk; "a call without a prototype
+# of 'f', whose merged type has one" for the merged-prototype
+# restriction): the functions unblocker's remaining forms.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype\\b"
+unblocker = "functions"
+
 # A call of a variadic function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
 # floating scalar, an argument of a type outside the slice included) or
@@ -962,16 +972,6 @@ unblocker = "atomics"
 code = "slice.asm-shared"
 unblocker = "asm"
 
-# The driver's temporary refusal of every unit that uses
-# __builtin_constant_p and in which __asm__ labels give one symbol several
-# C names (driver.asm-shared-fold): the pinned
-# frontend can fold __builtin_constant_p of an expression comparing their
-# addresses to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
-# the frontend's fix.
-[[rule]]
-code = "driver.asm-shared-fold"
-unblocker = "asm"
-
 [[rule]]
 code = "slice.complex"
 unblocker = "complex"
@@ -1002,9 +1002,12 @@ unblocker = "driver"
 # '%=' the program does not evaluate (folded, or in a discarded operand
 # of sizeof); a static initialiser that could form a pointer, convert one
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
-# driver's own checks, issue #54.
+# driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
+# comma (driver.alignof-comma), a temporary guard for the pinned
+# frontend's fold of a comma's alignment from its right operand only
+# (PR #978), lifted with the frontend's fix.
 [[rule]]
-code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
 
 # A visibility the driver refuses (#245): driver.visibility for what

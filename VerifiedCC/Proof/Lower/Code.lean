@@ -107,10 +107,10 @@ next fresh temporary `n'`. -/
 inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option AExpr → Nat → Prop
   | intConst {fl v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
       LowRAt X fl (.mk (.intConst v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | sizeofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.sizeofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | alignofType {fl t v ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.alignofType t v) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | sizeofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.sizeofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
+  | alignofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | load {fl e ty c l n code a n₁ t al cf fe} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
       LowRAt X fl (.mk (.conv .lvalue e cf fe) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
@@ -374,6 +374,20 @@ inductive LowArgsAt (X : ECtx) : Bool → List Ast.Expr → Nat → List St → 
   | cons {fl e es n c v n₁ cs vs n₂} : LowRAt X fl e n c (some v) n₁ → LowArgsAt X fl es n₁ cs vs n₂ →
       LowArgsAt X fl (e :: es) n (c ++ cs) (v :: vs) n₂
 end
+
+/-- What a call's callee lowers to, of its source expression `fn`: for a
+named function, the direct callee of its reference (`CalleeRAt.direct`).
+It holds of the call node whatever its operand has become, so the
+simulation of a call can tell which function a direct call names. -/
+def CalleeOf (X : ECtx) (fn : Ast.Expr) (c : Callee) : Prop :=
+  ∀ f, directOf fn = some f → ∃ ln, C.declLinkage X.P f = some ln ∧ c = .direct (refOf f ln)
+
+theorem calleeOf_of {X : ECtx} {fl : Bool} {fn : Ast.Expr} {n : Nat} {code : List St} {c : Callee} {n' : Nat}
+    (h : CalleeRAt X fl fn n code c n') : CalleeOf X fn c := by
+  cases h with
+  | direct hd hl => intro f hf; rw [hd] at hf; cases hf; exact ⟨_, hl, rfl⟩
+  | indirect hd _ => intro f hf; rw [hd] at hf; cases hf
+
 
 /-- `rvalue X e` without `floats`. -/
 abbrev LowR (X : ECtx) := LowRAt X false

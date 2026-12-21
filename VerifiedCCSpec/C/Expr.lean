@@ -1208,11 +1208,18 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
   /-- `sizeof` of a type that is not a variable length array (C11
   6.5.3.4p2): an integer constant, the size the frontend computed, of
-  type `size_t`. The operand is not evaluated. -/
-  | sizeofType {t v ty cat loc m} : Red X (.src (.mk (.sizeofType t v) ty cat loc)) m (.val (.int v) []) m
+  type `size_t`. The operand is not evaluated. The marker `e` (`erasedVM`:
+  the operand as written, which the frontend dropped, had a variable
+  length array declarator's size expression, whose evaluation C17
+  6.7.6.2p5 leaves unspecified where it cannot change the result (and
+  6.5.3.4p2 evaluates the operand of a `sizeof` of a variable length
+  array type; `_Alignof`'s, 6.5.3.4p3, is not evaluated), or a variably
+  modified operand of GNU `typeof`, the frontend's extension) changes neither; the intake refuses a marked node
+  (`slice.vla`). -/
+  | sizeofType {t v e ty cat loc m} : Red X (.src (.mk (.sizeofType t v e) ty cat loc)) m (.val (.int v) []) m
   /-- `_Alignof` (C11 6.5.3.4p3): an integer constant, the alignment the
   frontend computed, of type `size_t`. -/
-  | alignofType {t v ty cat loc m} : Red X (.src (.mk (.alignofType t v) ty cat loc)) m (.val (.int v) []) m
+  | alignofType {t v e ty cat loc m} : Red X (.src (.mk (.alignofType t v e) ty cat loc)) m (.val (.int v) []) m
   /-- A floating constant (C11 6.4.4.2): the bit pattern the frontend
   gives it, in its type's format (`fltConst`; a pattern of another
 format has no rule). -/
@@ -2895,8 +2902,8 @@ designation needs; `none` for any other
 expression. -/
 def constVal (T : Target) : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
-  | .mk (.sizeofType _ n) _ _ _ => some n
-  | .mk (.alignofType _ n) _ _ _ => some n
+  | .mk (.sizeofType _ n _) _ _ _ => some n
+  | .mk (.alignofType _ n _) _ _ _ => some n
   | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
     match fltFmt T fk with
     | some f =>
