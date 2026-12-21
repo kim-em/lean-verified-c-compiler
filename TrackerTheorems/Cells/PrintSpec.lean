@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Cells.Program
-import TrackerTheorems.Cells.Output
+import TrackerTheorems.Cells.Model
 import TrackerTheorems.Decimal
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Keeps

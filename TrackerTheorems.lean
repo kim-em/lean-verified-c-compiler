@@ -147,7 +147,8 @@ import TrackerTheorems.Ptrdiff.Machine
 import TrackerTheorems.Math.Hex
 import TrackerTheorems.Cells.Program
 import TrackerTheorems.Cells.Spec
-import TrackerTheorems.Cells.Output
+import TrackerTheorems.Cells.Model
+import TrackerTheorems.Cells.Math
 import TrackerTheorems.Cells.PrintSpec
 import TrackerTheorems.Cells.PrintBody
 import TrackerTheorems.Cells.PrintCall
