@@ -364,6 +364,14 @@ def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Opti
   let m' ← copyPieces R W d s 8 0 (n / 8) m
   copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'
 
+/-- Write the byte 0 at `d + o` for each offset `o` of `pad`, in order
+(a structure assignment's padding, `Instr.copy`), each a program store. -/
+def zeroBytes (R W : Nat → Bool) (d : BitVec 64) : List Nat → FMem → Option FMem
+  | [], m => some m
+  | o :: os, m => do
+      let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat [0]
+      zeroBytes R W d os m'
+
 /-- One instruction other than a call or a volatile access (those are
 `FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
@@ -421,11 +429,12 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .ptrTruth x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (boolBits (v != 0)), m)
-  | .copy d s n _ => do
+  | .copy d s n pad => do
       let dv ← a.eval FL d
       let sv ← a.eval FL s
       let m' ← copyBytes R W dv sv n m
-      pure (a.temps, m')
+      let m'' ← zeroBytes R W dv pad m'
+      pure (a.temps, m'')
   | .call .. => none
   | @Instr.farith f x op p q => do
       let v ← a.eval FL p

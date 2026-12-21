@@ -182,8 +182,8 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | copy dd s n pad =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
-    | copy hn hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
-      exact ⟨_, .copy hn (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
+    | copy hn hpad hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
+      exact ⟨_, .copy hn hpad (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7 h8, rfl, rfl⟩
     | copyZero hd hs h1 h2 =>
       exact ⟨_, .copyZero (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
@@ -262,9 +262,9 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
   | ptrToInt hp h1 h2 h3 => exact ⟨_, .ptrToInt (by rw [eval_ren hu]; exact hp) h1 h2 h3, _, rfl, rfl⟩
   | intToPtr he h1 => exact ⟨_, .intToPtr (by rw [eval_ren hu]; exact he) h1, _, rfl, rfl⟩
   | ptrTruth hp h1 => exact ⟨_, .ptrTruth (by rw [eval_ren hu]; exact hp) h1, _, rfl, rfl⟩
-  | copy hn hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
+  | copy hn hpad hd hs h1 h2 h3 h4 h5 h6 h7 h8 =>
     simp only [instrUses, List.mem_append] at hu
-    exact ⟨_, .copy hn (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
+    exact ⟨_, .copy hn hpad (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7 h8, rfl, rfl⟩
   | copyZero hd hs h1 h2 =>
     simp only [instrUses, List.mem_append] at hu

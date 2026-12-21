@@ -935,7 +935,7 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-      n (ce ++ [.instr (.copy p q sz [])]) (MRPAt X G fl n none n₂) := by
+      n (ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : ce = []
   · subst h0; simpa using DecompAt.own (.copy (.aggOp hk hl he hz)) hg ht
   · have hK : IsCtx (fun x => C.RExpr.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -985,7 +985,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
     DecompAt L a X G Y ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-      n (cl ++ ce ++ [.instr (.copy p q sz [])]) (MRPAt X G fl n none n₂) := by
+      n (cl ++ ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : cl = []
   · subst h0
     have hkid : C.kidsOf (.conv .lvalue e cf fe rp) = some [e] := rfl
@@ -994,7 +994,7 @@ theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz}
     simpa using dec_assignAggOp hk hl (.src he) hz
       (fun h1 h2 h3 => de h1 (gr_src h2) (tr_src h3)) hg' ht'
   · exact (DecompAt.lift (isCtx_two_left _ _ _) (Nat.le_refl _) (da h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
-      (rest := ce ++ [.instr (.copy p q sz [])]) fun ρ' m' e' c h _ => by
+      (rest := ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites k sz))]) fun ρ' m' e' c h _ => by
         simpa using MRAt.assignAgg (cf := cf) (fe := fe) (rty := rty) (c' := c') (l' := l') (ty := ty) hk h he hz).code
       (by simp)
 

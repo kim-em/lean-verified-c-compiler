@@ -176,7 +176,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   (whatever its body does), builtin (even a pure one) or `volatile` read,
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
   before, #358; `checkAggPlaced`), of a structure
-  of 1 to `maxCopySize` bytes with no padding byte whose members at any
+  of 1 to `maxCopySize` bytes whose members at any
   depth are only of integer, pointer, `float`, `double`, nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
   conversion of a designator of the same type.
@@ -3250,11 +3250,12 @@ def compOk (cs : Array Composite) (c : Nat) : Bool :=
 /-! ### Structure assignment (the aggregates unblocker's PR B)
 
 A structure assignment `l = r` (`C.Red.loadAgg` of `r`, then
-`C.Red.assignAgg`) is in the slice for the structures whose bytes it
-copies unchanged: those with no padding byte (`C.PadAt`) at any depth, so
-that `C.PadStore`, which lets a padding byte take any value on the store
-(C17 6.2.6.1p6), stores the value's bytes as they are, and the lowered
-byte copy is the store. -/
+`C.Red.assignAgg`) is in the slice for the structures whose layout is
+known (`C.LaidOut`) and whose padding (`C.PadAt`) is that of their
+members and their gaps: no union, bit-field or `long double` at any
+depth. The store is `C.PadStore`'s: each member byte as it is, each
+padding byte any integer byte (C17 6.2.6.1p6; the lowered copy writes
+zero there). -/
 
 /-- The largest structure an assignment of the slice copies, in bytes,
 the bound of `__builtin_memcpy`'s constant size (`memcpySize?`): the
@@ -3262,19 +3263,17 @@ lowered copy is one instruction, unrolled into 8-byte pieces and a tail
 of 1-byte pieces. -/
 def maxCopySize : Nat := 4096
 
-/-- A type whose objects have no padding byte and no volatile part, and
-whose layout is known (`C.LaidOut`), for a structure assignment
+/-- A type whose objects have no volatile part, and whose layout is
+known (`C.LaidOut`), for a structure assignment
 (`copyOk`): an integer, pointer, `float` or `double` type (no
 `long double`, whose bytes past its format's ten are padding,
 `C.PadAt.flt`); an array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
-storage size (`C.layoutSize`), and cover every byte of its size. The
-bound is checked at each structure before its bytes are, and an array of
-no element (a GNU zero-length array) is refused, so each structure the
-check visits is at most `maxCopySize` bytes, its byte walk scanning its
-members for each byte. `fuel` bounds the depth of structures within
+storage size (`C.layoutSize`); the bytes no member covers are padding
+(`C.PadAt.comp`). An array of no element (a GNU zero-length array) is
+refused. `fuel` bounds the depth of structures within
 structures: a structure met with no fuel left is refused (`false`), so
 running out narrows the slice and admits nothing. `copyOk` gives it
 `cs.size + 1`, the number of entries of the table plus one: a
@@ -3292,18 +3291,14 @@ def copyTyOk (cs : Array Composite) : Nat → CType → Bool
     | some d =>
       !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
         d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
-          (VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty).isSome && copyTyOk cs fuel mb.type.ty) &&
-        (List.range d.size).all (fun o => d.members.any (fun mb => decide (mb.offset ≤ o) &&
-          match VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty with
-          | some s => decide (o < mb.offset + s)
-          | none => false))
+          (VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty).isSome && copyTyOk cs fuel mb.type.ty)
     | none => false
   | _, _ => false
 termination_by fuel t => (fuel, sizeOf t)
 
 /-- A structure the slice assigns (`checkAggAssign`): of the slice
-(`compOk`), with no padding byte, volatile part or union at any depth
-(`copyTyOk`), of a size from 1 to `maxCopySize` bytes. -/
+(`compOk`), with no volatile part, union, bit-field or `long double` at
+any depth (`copyTyOk`), of a size from 1 to `maxCopySize` bytes. -/
 def copyOk (cs : Array Composite) (c : Nat) : Bool :=
   compOk cs c &&
     (match VerifiedCC.C.compSize cs c with
@@ -3319,7 +3314,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, float, double, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

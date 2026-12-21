@@ -200,10 +200,10 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
   | copy d s n pad =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := h
+    obtain ⟨v, hv, w, hw, m₁, hm, m₂, hz, rfl, rfl⟩ := h
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
-      hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
+      hv, hw, Option.bind_eq_bind, Option.bind_some, hm, hz]; rfl
   | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [FAct.instr] at h
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,

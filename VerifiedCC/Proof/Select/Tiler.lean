@@ -443,6 +443,7 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     | (obtain ⟨_, -, rfl, -⟩ := hi; simp only [instrDst, FTemps.get_set_same])
     | (obtain ⟨_, -, _, -, rfl, -⟩ := hi; simp only [instrDst, FTemps.get_set_same])
     | (obtain ⟨_, -, _, -, _, -, rfl, -⟩ := hi; simp only [instrDst])
+    | (obtain ⟨_, -, _, -, _, -, _, -, rfl, -⟩ := hi; simp only [instrDst])
     | skip
   all_goals (try (obtain ⟨_, -, _, -, hi⟩ := hi; split at hi; · cases hi
                   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hi)))

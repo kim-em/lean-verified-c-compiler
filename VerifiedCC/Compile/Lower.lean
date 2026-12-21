@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
 import VerifiedCC.Compile.Overflow
+import VerifiedCC.Compile.PadMask
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
@@ -640,16 +641,16 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       | .mk (.conv .lvalue e _ _ _) _ _ _ =>
         -- A structure assignment (`Red.loadAgg` of `e`, then
         -- `Red.assignAgg`): the two addresses, then a `copy` of the
-        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
-        -- which the intake checks too), so the store keeps them as they
-        -- are (`PadStore`). No value: the slice admits it only where its
+        -- structure's bytes that writes zero at its padding bytes
+        -- (`aggPad`), one of the stores `PadStore` allows (C17
+        -- 6.2.6.1p6). No value: the slice admits it only where its
         -- value is discarded.
         if Frontend.Slice.copyOk X.P.composites k then do
           let a ← lvalue X l fl
           let b ← lvalue X e fl
           match C.objSize X.T X.P.composites l.ty.ty with
           | some n =>
-            emitI (.copy a b n [])
+            emitI (.copy a b n (aggPad X.T X.P.composites k n))
             pure none
           | none => fail "a structure assignment of unknown size"
         else fail "a structure assignment of a structure the slice does not copy"

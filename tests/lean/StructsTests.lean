@@ -6,6 +6,7 @@ import LeanCFrontend.Syntax.Parser
 import LeanCFrontend.Elab.Decl
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Compile.PadMask
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsCommon
@@ -1578,10 +1579,11 @@ def idsNF? (src : String) : Option (List String) :=
   (elab? src).map fun p => (Slice.checkAt false p).toList.map (·.id)
 
 /-- From source: a structure assignment is admitted where its value is
-discarded, of a structure of no padding byte whose members are integers,
-pointers, `float`, `double`, arrays and such structures (here nested two deep); it is
-refused for a padding byte (inside, at the end, or in a member structure
-or a member array's elements), a union, a bit-field, a volatile
+discarded, of a structure whose members are integers, pointers,
+`float`, `double`, arrays and such structures (here nested two deep),
+with padding bytes too (inside, at the end, in a member structure or a
+member array's elements, beside a `double`); it is refused for a union
+(also as a member), a bit-field, a volatile
 designator, a packed structure (`compOk`), more than 4096 bytes, a used
 value (also in the floats slice), a `long double` member, and a right operand that is no
 designator. -/
@@ -1591,10 +1593,13 @@ theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct i { int a; }; struct o { struct i in; long b; } x; void f(void) { x.in = x.in; }") true
   run_tac expectEq (accepted "struct i { int a; }; struct m { struct i in[2]; }; struct o { struct m m; int b; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (accepted "struct s { char c[3]; } a[2]; void f(void) { int i; for (i = 0; i < 1; a[i] = a[i + 1], i++) ; }") true
-  run_tac expectEq (ids? "struct s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct s { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in; } x, y; void f(void) { x = y; }") (some ["slice.type"])
-  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in[2]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { char c; int a; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct s { int a; char c; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct i { char c; int a; }; struct o { struct i in[2]; } x, y; void f(void) { x = y; }") (some [])
+  run_tac expectEq (ids? "struct s { char k; double d; float x; } x; void f(struct s *p) { *p = x; x = x; }") (some [])
+  run_tac expectEq (ids? "union u { int a; char c; }; struct s { char k; union u v; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "union u { int a; char c; }; struct s { union u v[2]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "union u { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a : 3; int b; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq ((ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
@@ -1618,7 +1623,7 @@ theorem agg_assign_source : True := by
   -- the same without the floats slice's flag (`checkAt false`, both checks)
   run_tac expectEq ((elab? "struct S { float f[2][2]; double d; } x, y; void g(void) { x = y; }").map (fun p =>
     (Slice.checkAt false p).isEmpty && Typed.checkAt false p)) (some true)
-  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some [])
   run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (idsNF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
@@ -1720,11 +1725,10 @@ def sOf (t : QualType) (size : Nat) : Composite := comp #[{ name := some "m", ty
 
 /-- `Slice.copyTyOk`: a structure of integers, pointers, arrays of them
 and such structures, with `float` and `double` members and elements,
-every byte a member's, is admitted; a union, an
+padding bytes or none (inside, at the end, in a member structure or in
+a member array's elements), is admitted; a union, an
 incomplete structure, one with a flexible array member, a volatile
-member or element, a bit-field, a `long double` member, a padding byte
-(inside, at the end, in a member structure or in a member array's
-elements), an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
+member or element, a bit-field, a `long double` member, an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
 met with no fuel left is refused, so running out admits nothing; a
 structure that holds itself (a cyclic table, which the frontend never
 builds) exhausts `copyOk`'s bound, `cs.size + 1`. -/
@@ -1742,10 +1746,10 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) false
-  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 3 (.composite 1)) false
+  run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) true
+  run_tac expectEq (Slice.copyTyOk #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 3 (.composite 1)) true
   run_tac expectEq (Slice.copyTyOk #[sSelf] (#[sSelf].size + 1) (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "z", type := .mk (.array intTy (.fixed 0)) {} none, offset := 0, align := 4 }, memN "b" 0] 4 4] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 5000)) {} none, offset := 0, align := 1 }] 5000 1] 2 (.composite 0)) false
@@ -1753,6 +1757,23 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sAB] 1 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sAB, sOut] 1 (.composite 1)) false
   run_tac expectEq (Slice.copyTyOk #[sAB, sOut] (#[sAB, sOut].size + 1) (.composite 1)) true
+  trivial
+
+/-- `Compile.aggPad`, the offsets a structure assignment's lowered copy
+zeroes (its padding bytes, `C.PadAt`; `Frontend.padB_iff` proves it for
+every type of `copyTyOk`): 1 to 3 of `sPad`, 5 to 7 of `sTail`, none of
+`sAB`; a member structure's, and each element's of a member array;
+from source, those beside a `double` and at the end. -/
+theorem agg_pad : True := by
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad] 0 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sTail] 0 8) [5, 6, 7]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sAB] 0 8) []
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (compTy 0) 8] 1 8) [1, 2, 3]
+  run_tac expectEq (Compile.aggPad Target.x86_64_linux #[sPad, sOf (.mk (.array (compTy 0) (.fixed 2)) {} none) 16] 1 16) [1, 2, 3, 9, 10, 11]
+  run_tac expectEq ((elab? "struct s { char k; double d; float x; } x;").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Compile.aggPad Target.x86_64_linux p.composites c 24
+    | _ => [])) (some [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23])
   trivial
 
 /-- `Slice.copyOk` and `Slice.checkAggAssign`: a structure of the slice
@@ -1764,13 +1785,14 @@ theorem agg_copy_ok : True := by
   run_tac expectEq (Slice.copyOk #[sAB, sOut] 1) true
   run_tac expectEq (Slice.copyOk cs 3) false
   run_tac expectEq (Slice.copyOk cs 2) false
-  run_tac expectEq (Slice.copyOk #[sPad] 0) false
+  run_tac expectEq (Slice.copyOk #[sPad] 0) true
+  run_tac expectEq (Slice.copyOk #[{ sAB with isUnion := true }] 0) false
   run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4096)) {} none, offset := 0, align := 1 }] 4096 1] 0) true
   run_tac expectEq (Slice.copyOk #[comp #[{ name := some "m", type := .mk (.array chTy (.fixed 4100)) {} none, offset := 0, align := 1 }] 4100 1] 0) false
   run_tac expectEq (rejIds (Slice.checkAggAssign #[sAB] pos0 (cLv "x" 0))) ([])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 (cLv "x" 0))) (["slice.type"])
-  run_tac expectEq (rejIds (Slice.checkAggAssign #[sPad] pos0 iL)) ([])
-  run_tac expectEq (rejIds (Slice.compExpr #[sPad] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 (cLv "x" 0))) (["slice.type"])
+  run_tac expectEq (rejIds (Slice.checkAggAssign #[{ sAB with isUnion := true }] pos0 iL)) ([])
+  run_tac expectEq (rejIds (Slice.compExpr #[{ sAB with isUnion := true }] #[] (cAsg 0 (cLv "x" 0) (cRv (cLv "y" 0))))) (["slice.type"])
   trivial
 
 /-- `Slice.aggAssignShape`: the assignment, both designators and the
@@ -1806,7 +1828,8 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (.mk (.conv .cast (cLv "y" 0) false false []) (compTy 0) .rvalue pos0) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "w" 0)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "z" 1)) (compTy 0) false) false
-  run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
+  run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) true
+  run_tac expectEq (Typed.aggAssignOk (aggX #[{ sAB with isUnion := true }, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
   trivial
 
 /-! ### An incomplete table entry with members (a malformed table) -/

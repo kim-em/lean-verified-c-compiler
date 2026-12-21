@@ -154,6 +154,21 @@ def ARmwOp.apply : ARmwOp → Sty → Val → Val → Option Val
   | .xor, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a ^^^ BitVec.ofInt w.n b).toNat))
   | _, _, _, _ => none
 
+/-- The bytes `bs` with each offset of `pad` replaced by the integer
+byte 0 (`Instr.copy`'s padding offsets). -/
+def zeroPad (pad : List Nat) (bs : List C.AByte) : List C.AByte :=
+  bs.mapIdx fun i b => if i ∈ pad then .int 0 else b
+
+@[simp] theorem zeroPad_nil (bs : List C.AByte) : zeroPad [] bs = bs := by
+  apply List.ext_getElem <;> simp [zeroPad]
+
+theorem zeroPad_getElem? (pad : List Nat) (bs : List C.AByte) (i : Nat) :
+    (zeroPad pad bs)[i]? = bs[i]?.map (fun b => if i ∈ pad then .int 0 else b) := by
+  simp [zeroPad, List.getElem?_mapIdx]
+
+@[simp] theorem zeroPad_length (pad : List Nat) (bs : List C.AByte) : (zeroPad pad bs).length = bs.length := by
+  simp [zeroPad]
+
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
 the temporaries and the memory after it. An ordinary access is
@@ -246,14 +261,18 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   destination's writable; the two ranges disjoint, as `Red.memcpy` asks,
   or the same (a structure assignment `s = s`, `Red.assignAgg`, which is
   defined for an exact overlap, C17 6.5.16.1p3, where `Red.memcpy` has
-  no step); the bytes are copied as abstract bytes. -/
-  | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
+  no step); the bytes are copied as abstract bytes, except that each
+  offset of `pad`, all below `n`, is written as the integer byte 0
+  (`zeroPad`: a structure assignment's padding, one of the bytes
+  `C.PadStore` allows, C17 6.2.6.1p6). -/
+  | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} {pad : List Nat} : 0 < n → (∀ o ∈ pad, o < n) →
+      d.eval X ρ = some (.ptr pd) →
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
-      InstrStep X ρ (.copy d s n []) m ρ
-        (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
+      InstrStep X ρ (.copy d s n pad) m ρ
+        (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (zeroPad pad (Mem.getBytes blks os n))))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
   checks and picks (the IR has no footprints: a C copy whose operands'
   accesses conflict is undefined, which the lowering proof handles,

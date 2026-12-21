@@ -14,8 +14,10 @@ The operands' code has run: C catches up on the left designator and on
 the right one, under its lvalue conversion. Then the lowered `copy` of
 the structure's size is C's two steps: `Red.loadAgg`, which reads the
 right object's bytes, and `Red.assignAgg`, which stores them into the
-left one, keeping them as they are since the structure has no padding
-(`Slice.copyOk`, `padStore_iff`). The two make the same pointer checks
+left one, taking the store that keeps every member byte and writes 0 at
+each padding byte, as the `copy` does (`Compile.aggPad`; `PadStore`
+allows it, `padStore_of`, since the offsets are the padding bytes,
+`padB_iff`). The two make the same pointer checks
 as the `copy` but for alignment, which only C checks, and the same
 picks of ambiguous pointers (`commit_comm`, `resolve_commit`). An exact
 overlap (`s = s`) is defined in both; an inexact one (`AggSrcOverlap`)
@@ -188,13 +190,13 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
     (hpa : pa.eval G ρ = some (.ptr ql)) (hpb : pb.eval G ρ = some (.ptr qe))
     (hk : lv.ty.ty = .composite k) (hek : e.ty.ty = .composite k)
     (hsz : C.objSize L.target (L.comps a.unit) (.composite k) = some sz) (hsz0 : 0 < sz)
-    (hpad : ∀ o, ¬ C.PadAt L.target (L.comps a.unit) lv.ty.ty o)
+    (hpad : ∀ o, o ∈ Compile.aggPad X.T X.P.composites k sz ↔ o < sz ∧ C.PadAt L.target (L.comps a.unit) lv.ty.ty o)
     (hagl : AggOK L.target (L.comps a.unit) (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty)
     (hage : AggOK L.target (L.comps a.unit) (.conv .lvalue e cf fe rp) rty) (hnvm : NoVolMem m) :
-    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m' →
+    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz)) m ρ' m' →
       CUm L a G ρ' (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m m' none) ∧
-      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m') →
+      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz)) m ρ' m') →
         Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
           [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m) := by
   have hK := isCtx_two_right (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty (.loc ql f₁)
@@ -241,17 +243,25 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
   | @mk blkD hres2 hblkD hwr hlen =>
   have hnl' : C.objSize L.target (L.comps a.unit) lv.ty.ty = some _ := hnl
   rw [hk, hsz] at hnl'; cases hnl'
-  have hr2 := C.Red.assignAgg (r := .mk (.conv .lvalue e cf fe rp) rty c' l') (ty := ty) hvl hnvl hcl' hnl hall hnc hps
-    (.mk hres2 hblkD hwr hlen) hwc hov
   have hlo : C.LaidOut L.target (L.comps a.unit) lv.ty.ty := hagl.2.2.2.2
-  obtain rfl := (padStore_iff hlo hpad).1 hps
+  -- The store C takes: the bytes read, each padding byte zeroed.
+  have hbl : (C.Mem.getBytes blkS oS sz).length = sz := hps.2.1.symm.trans hlen
+  have hps' : C.PadStore L.target (L.comps a.unit) lv.ty.ty (C.Mem.getBytes blkS oS sz)
+      (zeroPad (Compile.aggPad X.T X.P.composites k sz) (C.Mem.getBytes blkS oS sz)) := by
+    refine padStore_of hlo (zeroPad_length _ _) fun i hi => ?_
+    rw [zeroPad_getElem?, List.getElem?_eq_getElem hi]
+    by_cases hp : C.PadAt L.target (L.comps a.unit) lv.ty.ty i
+    · exact .inr ⟨hp, by simp [(hpad i).2 ⟨by omega, hp⟩]⟩
+    · exact .inl ⟨hp, by simp [show i ∉ Compile.aggPad X.T X.P.composites k sz from fun h => hp ((hpad i).1 h).2]⟩
+  have hr2 := C.Red.assignAgg (r := .mk (.conv .lvalue e cf fe rp) rty c' l') (ty := ty) hvl hnvl hcl' hnl hall hnc hps'
+    (.mk hres2 hblkD hwr (by rw [zeroPad_length, hbl])) hwc hov
   have hRd := (resolve_commit hsz0).1 hres2
   have hbD : m.blocks bD = some blkD := by rw [← commit_blocks m qe true]; exact hblkD
   have hdisj := (not_aggSrcOverlap_read hsz0).1 hov
-  refine ⟨fun ρ' m' hi => ?_, fun hno => absurd ⟨ρ, _, .copy hsz0 hpa hpb (resolve_one hRd) (resolve_one hres) hbD hwr hblkS hdisj
+  refine ⟨fun ρ' m' hi => ?_, fun hno => absurd ⟨ρ, _, .copy hsz0 (fun o ho => ((hpad o).1 ho).1) hpa hpb (resolve_one hRd) (resolve_one hres) hbD hwr hblkS hdisj
     (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩ hno⟩
   cases hi with
-  | @copy _ _ _ _ _ bd od bs os blkd blks _ _ hd hs hRd' hRs' hbd _ hbs _ =>
+  | @copy _ _ _ _ _ bd od bs os blkd blks _ _ _ _ hd hs hRd' hRs' hbd _ hbs _ =>
     rw [hpa] at hd; cases hd
     rw [hpb] at hs; cases hs
     obtain ⟨rfl, rfl⟩ := resolve_det hRd hRd'
@@ -271,10 +281,10 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Q
     (ht : TRAt Y fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
-    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m' →
+    (∀ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz)) m ρ' m' →
       CUm L a G ρ' (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m m' none) ∧
-      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz []) m ρ' m') →
+      ((¬ ∃ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz)) m ρ' m') →
         Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
           [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m) := by
   have hA := henv.atom
@@ -302,6 +312,9 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Q
     rw [henv.T, henv.comps, ← hA.T]; exact hz.2
   rw [hk, ← henv.T, hsz] at hn₀; cases hn₀
   rw [← henv.T] at hpad
+  have hT : X.T = L.target := hA.T.trans henv.T.symm
+  have hpad' : ∀ o, o ∈ Compile.aggPad X.T X.P.composites k sz ↔ o < sz ∧ C.PadAt L.target (L.comps a.unit) lv.ty.ty o := by
+    intro o; rw [Compile.mem_aggPad, hT, ← henv.comps, ← hk, hpad o]
   have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hce := MLAt.catchUp (m := m) hA he rfl (gr_kid hgc (by simp)) (tr_kid htc (by simp))
   have hKl := isCtx_two_left (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty (.op (.conv .lvalue e cf fe rp) rty [ke])
@@ -310,7 +323,7 @@ theorem copy_aggSteps {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Q
       (isCtx_one (.conv .lvalue e cf fe rp) rty)
     rcases hce with ⟨qe, f₃, hse, hqe⟩ | hwe
     · have hpre := (hsl.ctx hKl).trans (hse.ctx hKe)
-      obtain ⟨h1, h2⟩ := copy_aggLocs (f₁ := f₁) (f₃ := f₃) hql hqe hk hek hsz h0 hpad hagl hage henv.novol
+      obtain ⟨h1, h2⟩ := copy_aggLocs (f₁ := f₁) (f₃ := f₃) hql hqe hk hek hsz h0 hpad' hagl hage henv.novol
       exact ⟨fun ρ' m' hi => (h1 ρ' m' hi).pre hpre, fun hno => (h2 hno).pre hpre⟩
     · have hw := (hwe.ctx hKe).pre (hsl.ctx hKl)
       exact ⟨fun _ _ _ => .inr hw, fun _ => hw⟩
@@ -327,7 +340,7 @@ theorem copy_aggHeadOp {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : 
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) n (.instr (.copy pa pb sz [])) [] none n₂ := by
+      [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) n (.instr (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz))) [] none n₂ := by
   obtain ⟨h1, h2⟩ := copy_aggSteps henv hg ht hk hl he hz
   exact HeadOKAt.instr rfl h1 RB.none (by have := (MLAt.bounds hl).1; have := (MLAt.bounds he).1; omega) h2
 
@@ -338,7 +351,7 @@ theorem copy_aggHead {fl : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : Qu
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : LowLAt X fl e n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) n (.instr (.copy pa pb sz [])) [] none n₂ := by
+      [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) n (.instr (.copy pa pb sz (Compile.aggPad X.T X.P.composites k sz))) [] none n₂ := by
   obtain ⟨hg', ht'⟩ := assignAgg_unfold hg ht
   obtain ⟨h1, h2⟩ := copy_aggSteps henv hg' ht' hk hl (.src he) hz
   have hpre : RStar L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m

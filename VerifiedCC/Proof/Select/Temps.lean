@@ -234,11 +234,11 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
   | copy d s n pad =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := h
+    obtain ⟨v, hv, w, hw, m₁, hm, m₂, hz, rfl, rfl⟩ := h
     refine ⟨e₂, ?_, hA⟩
     simp only [Cfg.FAct.instr, eval_congr hA (e := d) (fun r hr => hS r (by simp [Instr.temps, hr])),
       eval_congr hA (e := s) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw,
-      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+      Option.bind_eq_bind, Option.bind_some, hm, hz]; rfl
   | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [Cfg.FAct.instr] at h
   | farith x op p q =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,

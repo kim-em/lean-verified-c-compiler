@@ -307,8 +307,8 @@ as `while`'s was.
 The slice is done in three steps, each fully checked: layout and member
 access; copies and initialisers of whole structures; passing and
 returning by value under the ABI. The first step is in; of the second,
-structure assignment of structures with no padding byte is in (the
-aggregates unblocker's PR B, below), and initialisation from a
+structure assignment is in (the aggregates unblocker's PR B, below,
+and, for structures with padding, the nauty padding lift), and initialisation from a
 structure value is not yet.
 
 **Step 1: layout and member access.** The layout is the frontend's
@@ -438,7 +438,7 @@ its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
-(`maxCopySize`), with no padding byte, and whose members at any depth
+(`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
 are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
 structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
@@ -448,18 +448,21 @@ nests deeper is refused). Neither operand is `volatile`.
 The lowering takes both addresses and emits the IR's `copy` of the
 structure's size (`Lower.rvalueNode`), the instruction
 `__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
-x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
+x`, defined by 6.5.16.1p3, where `Red.memcpy` has none), with the
+structure's padding offsets (`Compile.aggPad`; `__builtin_memcpy`
+passes none), at which the same instruction then writes 0 (the
+instruction selector's zeroing tail of byte stores); the proof is
 `ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
-padding rule `PadStore` keeping every byte since there is no padding).
+padding rule `PadStore` keeping every member byte and letting each
+padding byte be 0, `Frontend.padB_iff` proving the offsets are the
+padding bytes, `C.PadAt`; tests/intake/accept/struct-assign-pad.c).
 These rules are gates in addition to the slice's other refusals, which
 still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
 `tests/lean/StructsTests.lean`) is an obscure corner or a later step:
 
-* a structure with a padding byte (6.2.6.1p6 lets the store change it,
-  `PadStore`, which stores a `.undef` padding byte as a concrete one, so
-  the byte copy, keeping the marker, would not be a store the semantics
-  has), a union (a slice restriction: whole-union assignment is
-  defined, 6.5.16.1p2), a
+* a union, at any depth (a slice restriction: whole-union assignment is
+  defined, 6.5.16.1p2, and its padding is where the member last stored
+  does not reach, 6.2.6.1p7, which the zeroing does not model), a
   bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more

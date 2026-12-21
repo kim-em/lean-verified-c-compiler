@@ -262,12 +262,12 @@ inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
   | agg {lv e cf fe rp rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → LowLAt X fl e n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-        n [.instr (.copy a b sz [])] none n₂
+        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))] none n₂
   /-- The same, the right operand unfolded (`MRAt.assignAggOp`). -/
   | aggOp {lv e cf fe rp rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → MLAt X G ρ m fl ke n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-        n [.instr (.copy a b sz [])] none n₂
+        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))] none n₂
 
 end
 

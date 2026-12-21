@@ -178,9 +178,17 @@ def copyTile (rd rs : Mx.VReg) (n k : Nat) : List Mx.Straight × Out × Nat :=
   else (copyPieces .b64 rd rs 0 k (n / 8) ++ copyPieces .b8 rd rs (8 * (n / 8)) (k + n / 8) (n % 8), .none,
     k + n / 8 + n % 8)
 
-/-- `*d := *s` for `n` bytes (`__builtin_memcpy`, C17 7.24.2.1): `?r` and
-`?r`. -/
-def copyCode : Code := fun m os _ k => copyTile (os.reg 0) (os.reg 1) (m.nat 0) k
+/-- A byte store of 0 to `[rd + o]` for each offset `o` of `pad`, in order
+(`Cfg.zeroBytes`: a structure assignment's padding). -/
+def zeroTile (rd : Mx.VReg) (pad : List Nat) : List Mx.Straight :=
+  pad.map fun (o : Nat) => sx (.store .b8 { base := .reg rd, disp := (o : Int) } (.imm 0))
+
+/-- `*d := *s` for `n` bytes (`__builtin_memcpy`, C17 7.24.2.1; a
+structure assignment), then the zero bytes of the padding offsets: `?r`
+and `?r`. -/
+def copyCode : Code := fun m os _ k =>
+  let c := copyTile (os.reg 0) (os.reg 1) (m.nat 0) k
+  (c.1 ++ zeroTile (os.reg 0) (m.nats 1), c.2)
 
 /-! ### Floating point (docs/design/FLOATS.md, section 9)
 

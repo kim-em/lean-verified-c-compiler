@@ -711,7 +711,7 @@ theorem copyPieces_ok {a : Act} {rd rs : VReg} {dv sv : BitVec 64} (w : Bits) :
 theorem copyTile_ok {a : Act} {rd rs : VReg} {dv sv : BitVec 64} (n k : Nat)
     (hk : ∀ i, k ≤ i → tmpReg i ≠ rd ∧ tmpReg i ≠ rs) {m m' : FMem} (hd : a.regs rd = dv) (hs : a.regs rs = sv)
     (hc : Cfg.copyBytes R (fun x => !writable P FL a.heap x) dv sv n m = some m') :
-    ∃ ρ', execs P FL R a m ((Rules.copyTile rd rs n k).1.map (·.val)) = .ok (ρ', m') := by
+    ∃ ρ', execs P FL R a m ((Rules.copyTile rd rs n k).1.map (·.val)) = .ok (ρ', m') ∧ ρ' rd = dv := by
   unfold Rules.copyTile
   split
   · rename_i hn
@@ -719,13 +719,46 @@ theorem copyTile_ok {a : Act} {rd rs : VReg} {dv sv : BitVec 64} (n k : Nat)
     simp only [Cfg.copyBytes, Cfg.copyPieces, Nat.zero_div, Option.bind_eq_bind, Option.bind_some,
       Option.some.injEq] at hc
     subst hc
-    exact ⟨_, by simp only [List.map, execs, exec, readOp, Res.ok_bind, Res.pure_eq]; rfl⟩
+    exact ⟨_, by simp only [List.map, execs, exec, readOp, Res.ok_bind, Res.pure_eq]; rfl,
+      by rw [Regs.setW_other _ _ _ (Ne.symm (hk k (Nat.le_refl _)).1), hd]⟩
   · simp only [Cfg.copyBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at hc
     obtain ⟨m₁, hc₁, hc₂⟩ := hc
     obtain ⟨ρ₁, he₁, hd₁, hs₁⟩ := copyPieces_ok (P := P) (R := R) (a := a) (ρ := a.regs) .b64 (n / 8) 0 k hk hd hs hc₁
-    obtain ⟨ρ', he₂, -, -⟩ := copyPieces_ok (P := P) (R := R) (a := a) .b8 (n % 8) (8 * (n / 8)) (k + n / 8)
+    obtain ⟨ρ', he₂, hd₂, -⟩ := copyPieces_ok (P := P) (R := R) (a := a) .b8 (n % 8) (8 * (n / 8)) (k + n / 8)
       (fun i hi => hk i (by omega)) hd₁ hs₁ hc₂
-    exact ⟨ρ', by rw [List.map_append, execs_append he₁]; exact he₂⟩
+    exact ⟨ρ', by rw [List.map_append, execs_append he₁]; exact he₂, hd₂⟩
+
+/-- **The padding's zero stores** run as the flat zeroing
+(`Cfg.zeroBytes`), each a byte store of 0 to `[rd + o]`, changing no
+register. -/
+theorem zeroTile_ok {a : Act} {rd : VReg} {dv : BitVec 64} :
+    ∀ (pad : List Nat) {m m' : FMem}, a.regs rd = dv →
+      Cfg.zeroBytes R (fun x => !writable P FL a.heap x) dv pad m = some m' →
+      execs P FL R a m ((Rules.zeroTile rd pad).map (·.val)) = .ok (a.regs, m')
+  | [], m, m', _, h => by
+    simp only [Cfg.zeroBytes, Option.some.injEq] at h
+    subst h; rfl
+  | o :: os, m, m', hd, h => by
+    simp only [Cfg.zeroBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨m₁, hm, h⟩ := h
+    have e : exec P FL R a m (.store .b8 { base := .reg rd, disp := o } (.imm 0)) = .ok (a.regs, m₁) := by
+      simp only [exec, readOp, addrOf_disp, hd, Res.ofOption_some, Res.ok_bind]
+      rw [show Mx.bytesOf .b8 (0 : BitVec 64) = [0] from by decide, storeBytes_ok hm]
+      rfl
+    simp only [Rules.zeroTile, List.map_cons, sx, execs, e]
+    exact zeroTile_ok os hd h
+
+/-- **A copy's code with its padding** runs as the flat copy and zeroing
+(`Cfg.copyBytes`, then `Cfg.zeroBytes`). -/
+theorem copyPadTile_ok {a : Act} {rd rs : VReg} {dv sv : BitVec 64} (n k : Nat) (pad : List Nat)
+    (hk : ∀ i, k ≤ i → tmpReg i ≠ rd ∧ tmpReg i ≠ rs) {m m₁ m' : FMem} (hd : a.regs rd = dv) (hs : a.regs rs = sv)
+    (hc : Cfg.copyBytes R (fun x => !writable P FL a.heap x) dv sv n m = some m₁)
+    (hz : Cfg.zeroBytes R (fun x => !writable P FL a.heap x) dv pad m₁ = some m') :
+    ∃ ρ', execs P FL R a m (((Rules.copyTile rd rs n k).1 ++ Rules.zeroTile rd pad).map (·.val)) = .ok (ρ', m') := by
+  obtain ⟨ρ₁, he, hd₁⟩ := copyTile_ok (P := P) (R := R) (a := a) n k hk hd hs hc
+  refine ⟨ρ₁, ?_⟩
+  rw [List.map_append, execs_append he]
+  exact zeroTile_ok (a := { a with regs := ρ₁ }) pad hd₁ hz
 
 /-! ### Instructions -/
 
@@ -1114,11 +1147,11 @@ theorem copy_sound : RuleSound (.copy .reg .reg) none copyCode := by
   obtain ⟨ra, ob, rfl, hra, hrbOK, hreg, hva, hvb⟩ := two_holes hs hh
   obtain ⟨rb, rfl⟩ := hreg rfl
   instr_step hi
-  obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := hi
+  obtain ⟨v, hv, w, hw, m₁, hm, m₂, hz, rfl, rfl⟩ := hi
   have hra' : act.regs ra = v := (low_b64 _).symm.trans (hva v hv)
   have hrb' : act.regs rb = w := (low_b64 _).symm.trans (hvb w hw)
-  obtain ⟨ρ', he⟩ := copyTile_ok (P := P) (R := R) (a := act) n k
-    (fun i hi => ⟨(hra.ne_tmp hi).symm, (hrbOK.ne_tmp hi).symm⟩) hra' hrb' hm
+  obtain ⟨ρ', he⟩ := copyPadTile_ok (P := P) (R := R) (a := act) n k _
+    (fun i hi => ⟨(hra.ne_tmp hi).symm, (hrbOK.ne_tmp hi).symm⟩) hra' hrb' hm hz
   exact ⟨ρ', he, trivial⟩
 
 end Instrs

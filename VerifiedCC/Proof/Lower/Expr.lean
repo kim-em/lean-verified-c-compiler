@@ -399,7 +399,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
       let b ← lvalue X e fl
       match C.objSize X.T X.P.composites l.ty.ty with
       | some n =>
-        emitI (.copy a b n [])
+        emitI (.copy a b n (Compile.aggPad X.T X.P.composites k n))
         pure none
       | none => fail "a structure assignment of unknown size") := by
   rw [rvalueNode]; split

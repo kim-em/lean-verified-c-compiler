@@ -97,7 +97,7 @@ def directOf : Ast.Expr → Option String
   | _ => none
 
 /-- A structure the lowering of an assignment copies (`rvalueNode`): one
-the slice assigns (`Slice.copyOk`, so of no padding byte), of size `sz`. -/
+the slice assigns (`Slice.copyOk`), of size `sz`. -/
 def AggCopy (X : ECtx) (k sz : Nat) : Prop :=
   Frontend.Slice.copyOk X.P.composites k = true ∧ C.objSize X.T X.P.composites (.composite k) = some sz
 
@@ -240,7 +240,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | assignAgg {fl lv rv e cf fe rp rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe rp) rty c' l' →
       lv.ty.ty = .composite k → LowLAt X fl lv n cl a n₁ → LowLAt X fl e n₁ ce b n₂ →
       AggCopy X k sz →
-      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz [])]) none n₂
+      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))]) none n₂
   | compound {fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       LowLAt X fl lv n cl a n₁ → LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →

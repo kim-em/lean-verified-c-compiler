@@ -332,10 +332,12 @@ inductive MetaV where
   | slot (s : SlotId)
   | nat (n : Nat)
   | whole (w : Option Nat)
+  /-- A list of offsets: a copy's padding offsets (`Instr.copy`). -/
+  | nats (l : List Nat)
 
 /-- The kinds of metadata. -/
 inductive MetaK where
-  | sym | slot | nat | whole
+  | sym | slot | nat | whole | nats
   deriving DecidableEq, Repr
 
 def MetaV.kind : MetaV → MetaK
@@ -343,6 +345,7 @@ def MetaV.kind : MetaV → MetaK
   | .slot _ => .slot
   | .nat _ => .nat
   | .whole _ => .whole
+  | .nats _ => .nats
 
 /-- A match: the holes' bindings in pattern order, and the metadata of
 the matched nodes (outermost first). -/
@@ -454,7 +457,7 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .ptrToInt w' s' pp, @IR.Instr.ptrToInt w s _ p => if w = w' ∧ s = s' then pp.matchE p else none
   | .intToPtr w' s' pe, @IR.Instr.intToPtr w s _ e => if w = w' ∧ s = s' then pe.matchE e else none
   | .ptrTruth pp, .ptrTruth _ p => pp.matchE p
-  | .copy pd ps, .copy d s n _ => withMeta [.nat n] (both (pd.matchE d) (ps.matchE s))
+  | .copy pd ps, .copy d s n pad => withMeta [.nat n, .nats pad] (both (pd.matchE d) (ps.matchE s))
   | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
       if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
   | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none
@@ -506,6 +509,12 @@ def Match.nat (m : Match) (i : Nat) : Nat :=
   match m.metas[i]? with
   | some (.nat n) => n
   | _ => 0
+
+/-- The `i`-th metadata field as a list of offsets. -/
+def Match.nats (m : Match) (i : Nat) : List Nat :=
+  match m.metas[i]? with
+  | some (.nats l) => l
+  | _ => []
 
 /-- The `i`-th metadata field as a symbol. -/
 def Match.sym (m : Match) (i : Nat) : SymRef :=
@@ -674,7 +683,8 @@ def Pat.metaKinds : Pat → List MetaK
   | .load _ a => .nat :: a.metaKinds
   | .store _ a b | .init _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrAdd a b => .nat :: .whole :: (a.metaKinds ++ b.metaKinds)
-  | .ptrDiff a b | .copy a b => .nat :: (a.metaKinds ++ b.metaKinds)
+  | .ptrDiff a b => .nat :: (a.metaKinds ++ b.metaKinds)
+  | .copy a b => .nat :: .nats :: (a.metaKinds ++ b.metaKinds)
   | .ptrCmp _ a b => a.metaKinds ++ b.metaKinds
   | .sym => [.sym]
   | .slot => [.slot]

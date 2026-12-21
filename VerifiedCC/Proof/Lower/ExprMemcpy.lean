@@ -50,8 +50,9 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
   have hvr : ValR G ρ (.ptr qd) (some ⟨.ptr, pd⟩) := valR_ptr hd
   refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
   · cases h with
-    | @copy _ _ _ _ _ bd od bs os _ _ _ hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
+    | @copy _ _ _ _ _ bd od bs os _ _ _ _ hpos _ hd' hs' hRd hRs hbd hwr hbs hdisj =>
       subst hN
+      rw [zeroPad_nil]
       rw [hd] at hd'; cases hd'
       rw [hs] at hs'; cases hs'
       -- The `copy` also runs on the same range (a structure assignment
@@ -94,7 +95,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     cases hr with
     | memcpy _ hpos hRd hRs hbd hwr hbs hdisj =>
       subst hN
-      exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
+      exact h ⟨_, _, .copy hpos (by simp) hd hs hRd hRs hbd hwr hbs (hdisj.imp_right (fun h => h.imp_right .inl))
         (hnvm.hit _ _ _) (hnvm.hit _ _ _)⟩
     | memcpyZero _ hz hZd hZs =>
       rw [hN, hz] at h

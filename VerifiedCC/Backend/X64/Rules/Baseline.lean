@@ -294,15 +294,19 @@ def copyRule : Rule where
   side := none
   code := copyCode
   sound := copy_sound
-  code_ne_nil := fun _ _ _ _ _ => copyTile_ne_nil _ _ _ _
+  code_ne_nil := fun _ _ _ _ _ h => copyTile_ne_nil _ _ _ _ (List.append_eq_nil_iff.1 h).1
   refs_ok := refs_none fun m os _ k => by
+    have hz : slotsOf (zeroTile (os.reg 0) (m.nats 1)) = [] ∧ symsOf (zeroTile (os.reg 0) (m.nats 1)) = [] := by
+      simp only [slotsOf, symsOf, zeroTile, List.flatMap_map, sx]
+      exact ⟨List.flatMap_eq_nil_iff.2 fun _ _ => rfl, List.flatMap_eq_nil_iff.2 fun _ _ => rfl⟩
     simp only [copyCode, copyTile]
     split
-    · exact ⟨rfl, rfl⟩
+    · simp only [slotsOf, symsOf, List.flatMap_append] at hz ⊢
+      exact ⟨by rw [hz.1]; rfl, by rw [hz.2]; rfl⟩
     · have h1 := copyPieces_refs .b64 (os.reg 0) (os.reg 1) 0 k (m.nat 0 / 8)
       have h2 := copyPieces_refs .b8 (os.reg 0) (os.reg 1) (8 * (m.nat 0 / 8)) (k + m.nat 0 / 8) (m.nat 0 % 8)
-      simp only [slotsOf, symsOf, List.flatMap_append] at h1 h2 ⊢
-      exact ⟨by rw [h1.1, h2.1]; rfl, by rw [h1.2, h2.2]; rfl⟩
+      simp only [slotsOf, symsOf, List.flatMap_append] at h1 h2 hz ⊢
+      exact ⟨by rw [h1.1, h2.1, hz.1]; rfl, by rw [h1.2, h2.2, hz.2]; rfl⟩
   scratch_ssa := copyCode_ssa
 
 /-! ### Floating point (docs/design/FLOATS.md, section 9) -/
