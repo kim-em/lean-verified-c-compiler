@@ -41,8 +41,10 @@ offset 4); block 1, in `mem2`, a plain `int[2]` of the same bytes.
 - **A structure copy, from or into a volatile structure**: the lowered
   `copy` of a padding-free `struct a` between a volatile and a plain
   block is stuck, either way, and `copy_aggLocs` gives `Wrongs` through
-  its source's or its destination's `RedUB` branch (C's whole read and
-  store of the volatile block step: `red_aLoad`, `red_aStore`).
+  its source's or its destination's `RedUB` branch. C's whole read of
+  the volatile block steps (`red_aLoad`); so does its store into it of
+  the plain block's read, with that read's footprint, in the memory after
+  it (`red_aLoadPlain`, `red_aStore`); both are undefined (`aAcc_ub`).
 - **A positive copy stuck on either operand's hit**: the lowered `copy`
   of 4 bytes from block 1 into block 0, and from block 0 into block 1, is
   stuck, and `copy_vals`'s no-step branch gives `Wrongs`; C's
@@ -50,7 +52,9 @@ offset 4); block 1, in `mem2`, a plain `int[2]` of the same bytes.
 - **A zero-length copy needs no witness**: `memcpy` of 0 bytes is no
   `OrdAccess` at all, its lowered `copy` steps with both pointers at
   block 0's volatile bytes (checking `ZeroArg` and `ZeroDst` only), as
-  does C's `Red.memcpyZero`, and `copy_vals` takes that step.
+  does C's `Red.memcpyZero`; on that step, `copy_vals` gives, of a redex
+  that is not undefined, C's steps with the memory unchanged to a match
+  of temporary 1, the destination pointer.
 - **The witness carried across a block update**: a character read that
   picks an indeterminate byte writes it back; the read's `NoVolHit`,
   kept into the changed memory (`VolKeep.loadV`), lets the write step.
@@ -300,13 +304,15 @@ example (a : Act) (hva : VolAccAt L a ovfR (mem 8 seven vI2)) : RedUB ⟨L, a⟩
 8 bytes, no padding). In `aMem`, block 0 is a `volatile struct a` (all 8
 bytes volatile) and block 1 a plain one. The lowered `copy` of 8 bytes
 between them is stuck on block 0's volatile bytes, in either direction,
-and `copy_aggLocs`'s no-step branch gives `Wrongs`: C's read and store
-of block 0 both step (`red_aLoad`, `red_aStore`, the store shown on
-`aMem`, before the read's commit), and are undefined (`aAcc_ub`), so it
-goes through the
-`RedUB` branch of the source (`t = *(struct a *)&va`, the read hits) or
-of the destination (`*(struct a *)&va = t`, the store hits, after the
-read), each from `VolAccAt`. -/
+and `copy_aggLocs`'s no-step branch gives `Wrongs`. Its two `RedUB`
+branches are the ones these copies reach: C's read of block 0 steps
+(`red_aLoad`), and so does, after C's read of block 1 (`red_aLoadPlain`,
+to `plainRead`), the store of that value, with its footprint, into block
+0 in the memory after the read (`red_aStore`), the store `copy_aggLocs`
+takes C to; both are undefined (`aAcc_ub`). So the source's branch
+(`t = *(struct a *)&va`, the read hits) or the destination's
+(`*(struct a *)&va = t`, the store hits) concludes, each from
+`VolAccAt`. The examples assert `Wrongs` only, not which branch. -/
 
 section
 open SemTestsStructAbi (aComp aTy cs2 laidOut_flat novol_flat)
@@ -346,8 +352,10 @@ theorem a_nopad (o : Nat) : ¬ PadAt La.target (La.comps aa.unit) (.composite 7)
           cases hs; have : (La.target.intLayout .int).size = 4 := rfl; dsimp only; simp only [aComp] at hlt; omega⟩
       cases this
 
-/-- The operand that names the structure, `s` or `*(struct a *)&va`
-alike: only its type matters to the copy. -/
+/-- The operand that names the structure: the local `s`, which names no
+object in this activation (`SemTestsStructAbi.X` has no locals), so the
+accesses are judged by the bytes (`VolTouchAgg`'s unnamed case), as
+`*(struct a *)&va`'s are. -/
 def aLv : Ast.Expr := SemTestsStructAbi.lv aTy
 
 /-- `aLv = aLv`, its two operands at their locations. -/
@@ -383,22 +391,50 @@ theorem red_aLoad : ∃ r m', Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false fal
   ⟨_, _, .loadAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (.mk aMem_resolve0 rfl) (fun _ _ h => by
     simp [WriteClash] at h)⟩
 
-/-- ... **and so does its store into it** (`Red.assignAgg`), of the
-plain structure's bytes. -/
-theorem red_aStore (bs : List AByte) (hbs : bs.length = 8) :
-    ∃ r m', Red ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
-      [.loc (.blk 0 0) [], .val (.agg bs) []]) aMem r m' :=
-  ⟨_, _, .assignAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (by
-      intro i j f g _ hf _ ⟨x, hx, _⟩; rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx)
-    (SemTestsStructAbi.padStore_noPad (laidOut_flat rfl rfl) a_nopad) (.mk aMem_resolve0 rfl rfl hbs) (fun _ _ h => by simp [WriteClash] at h)
-    (fun ⟨_, h, _⟩ => by simp [aggTouches] at h; exact absurd h (by decide))⟩
+theorem aMem_resolve1 : aMem.Resolve (aMem.norm (.blk 1 0)) 8 4 1 0 :=
+  .blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of aMem 1 _ 0 4 rfl (by decide) (Nat.dvd_zero 4))
 
-/-- Both are undefined (`RedUB.volAgg`, as `SemTestsVolCases.agg_vol_ub`),
-as `VolAccAt` makes them. -/
-theorem aAcc_ub (bs : List AByte) :
+/-- The value and footprint of the whole read of the plain structure:
+its bytes, with the read's bits and bytes (`Red.loadAgg`). -/
+def plainRead : RExpr :=
+  .val (.agg (Mem.getBytes paBlk 0 8)) ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0 8)
+
+/-- **C's read of the plain structure steps to `plainRead`** ... -/
+theorem red_aLoadPlain :
+    Red ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 1 0) []]) aMem plainRead
+      (aMem.commit (.blk 1 0) true) :=
+  .loadAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (.mk aMem_resolve1 rfl) (fun _ _ h => by
+    simp [WriteClash] at h)
+
+/-- The read's footprint holds reads only. -/
+theorem plainRead_reads : ∀ x ∈ ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0 8 : Footprint), x.write = false := by
+  intro x hx; simp only [List.nil_append, List.mem_append, aggBits, aggTouches, List.mem_map] at hx
+  rcases hx with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+/-- ... **and so does the store of it into the volatile structure**
+(`Red.assignAgg`), in the memory after the read, with that footprint:
+the store `copy_aggLocs` takes C to. -/
+theorem red_aStore :
+    ∃ r m', Red ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
+      [.loc (.blk 0 0) [], plainRead]) (aMem.commit (.blk 1 0) true) r m' :=
+  ⟨_, _, .assignAgg rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl (by
+      intro i j f g hij hf hg ⟨x, hx, y, hy, _, hw⟩
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg <;> subst hf <;> subst hg <;>
+        simp_all)
+    (SemTestsStructAbi.padStore_noPad (laidOut_flat rfl rfl) a_nopad) (.mk aMem_resolve0 rfl rfl rfl)
+    (fun _ _ ⟨x, hx, hw, _⟩ => by rw [plainRead_reads x (by simpa using hx)] at hw; cases hw)
+    (fun h => by
+      change AggSrcOverlap ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0 8) 0 0 8 at h
+      obtain ⟨_, h, _⟩ := h
+      have := congrArg List.head? h; simp [aggTouches, aggBits, List.range_succ] at this)⟩
+
+/-- Both the read of the volatile structure and that store into it are
+undefined (`RedUB.volAgg`, as `SemTestsVolCases.agg_vol_ub`), as
+`VolAccAt` makes them. -/
+theorem aAcc_ub :
     RedUB ⟨La, aa⟩ (.op (.conv .lvalue aLv false false) aTy [.loc (.blk 0 0) []]) aMem ∧
       RedUB ⟨La, aa⟩ (.op (.assign aLv (.mk (.conv .lvalue aLv false false) aTy .rvalue default)) aTy
-        [.loc (.blk 0 0) [], .val (.agg bs) []]) aMem := by
+        [.loc (.blk 0 0) [], plainRead]) (aMem.commit (.blk 1 0) true) := by
   have hv : VolHit [(0, 8)] 0 8 := by decide
   have hm : (0, 8) ∈ aggCopyRanges La.target (La.comps aa.unit) 7 := by decide
   exact ⟨.volAgg (c := 7) rfl rfl (novol_flat rfl rfl rfl rfl) rfl rfl rfl aMem_resolve0 (fun _ _ _ _ h => by cases h)
@@ -495,15 +531,23 @@ theorem red_memcpyZero_volatile (a : Act) :
 theorem copyLen0 : (BitVec.ofInt 64 0).toNat = 0 := by decide
 
 /-- **`copy_vals` takes the zero-length copy's step**: its forward
-branch, on the lowered `copyZero` above, gives the advance (`AdvAt`)
-by C's `Red.memcpyZero`; `VolAccAt` is passed but asks nothing of the
-redex (`cpR_zero_no_access`). -/
-example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 0 4) (.blk 0 4) 0) mem2) :
-    AdvAt X L a G false (ρpq (.blk 0 4) (.blk 0 4)) (cpR (.blk 0 4) (.blk 0 4) 0) mem2 mem2 0
-      (flatS Lc.Stmt.skip ++ []) (some ⟨.ptr, .temp ⟨1⟩⟩) 3 :=
-  ((copy_vals (X := X) (fl := false) (n := 0) (n₁ := 3) (pd := .temp ⟨1⟩) (ps := .temp ⟨2⟩) (G := G)
+branch, on the lowered `copyZero` above, gives `AdvAt`; of a C redex
+that is not undefined (`¬ Wrongs`, a hypothesis, as in `MatchTests`),
+that is C's steps, with the memory unchanged (`mem2` to `mem2`), to an
+expression matching the copy's lowered result, temporary 1, which holds
+the destination pointer (`.blk 0 4`). `VolAccAt` is passed but asks
+nothing of the redex (`cpR_zero_no_access`). -/
+example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 0 4) (.blk 0 4) 0) mem2)
+    (hdef : ¬ Wrongs L a (cpR (.blk 0 4) (.blk 0 4) 0) mem2) :
+    (ρpq (.blk 0 4) (.blk 0 4)) ⟨.ptr, ⟨1⟩⟩ = .ptr (.blk 0 4) ∧
+      ∃ k', RStarB L a (cpR (.blk 0 4) (.blk 0 4) 0) mem2 k' mem2 ∧
+        MRAt X G (ρpq (.blk 0 4) (.blk 0 4)) mem2 false k' 0 [] (some ⟨.ptr, .temp ⟨1⟩⟩) 3 := by
+  refine ⟨by decide, ?_⟩
+  rcases (copy_vals (X := X) (fl := false) (n := 0) (n₁ := 3) (pd := .temp ⟨1⟩) (ps := .temp ⟨2⟩) (G := G)
     (ρ := ρpq (.blk 0 4) (.blk 0 4)) (by decide) (by decide) (.temp (by decide)) (by omega) (by decide) (by decide)
-    hva).1 _ _ _ (.instr (by rw [copyLen0]; exact lc_copy_zero_volatile)))
+    hva).1 _ _ _ (.instr (by rw [copyLen0]; exact lc_copy_zero_volatile)) with hw | ⟨k', hs, hm⟩
+  · exact absurd hw hdef
+  · exact ⟨k', hs, by simpa [flatS] using hm⟩
 
 /-! ### The witness carried across a block update -/
 

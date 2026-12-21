@@ -2,42 +2,12 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.InitTests
-import VerifiedCC.Bridge.Main
-import VerifiedCC.IR.Cfg.DynOkTests
-import VerifiedCC.IR.Cfg.LtsTests
-import VerifiedCC.IR.Lc.SemTests
-import VerifiedCC.IR.Lc.SemTestsEnvMem
-import VerifiedCC.Proof.Destruct.Names
-import VerifiedCC.Proof.Emit.Gaps
-import VerifiedCC.Proof.Emit.GlobalAlign
-import VerifiedCC.Proof.Emit.RetW
-import VerifiedCC.Proof.Emit.StackClashTests
-import VerifiedCC.Proof.Emit.StackFrontierProofTests
-import VerifiedCC.Proof.Iface.Mx
-import VerifiedCC.Proof.Linearise.Fresh
-import VerifiedCC.Proof.Lower.ClosedAtTests
-import VerifiedCC.Proof.Lower.ExprStepAtTests
-import VerifiedCC.Proof.Lower.Final
-import VerifiedCC.Proof.Lower.MatchTests
-import VerifiedCC.Proof.Lower.SInvAtTests
-import VerifiedCC.Proof.Lower.StmtAtTests
-import VerifiedCC.Proof.Lower.SymsUnique
-import VerifiedCC.Proof.Lower.VolAccessTests
-import VerifiedCC.Proof.Opt.FoldTests
-import VerifiedCC.Proof.Opt.ModelOnlyTests
-import VerifiedCC.Proof.Opt.PlanTests
-import VerifiedCC.Proof.Opt.SimTests
-import VerifiedCC.Proof.Opt.Slots
-import VerifiedCC.Proof.Opt.X64
-import VerifiedCC.Proof.Prune.Sim
-import VerifiedCC.Proof.Select.OkTests
-import VerifiedCC.Proof.Ssa.Form
-import VerifiedCC.Proof.Ssa.Fresh
-import VerifiedCC.Proof.WellTyped.Scoped
+import Main.Theorems
+import Main.Hardening
+import VerifiedCC.Proof.Lower.NoVolSitesFixture
 
 /-!
-# The lowering's proof names its no-volatile-byte invariant only in its own files
+# The main theorems' proofs name the no-volatile-byte invariant only in its own files
 
 The invariant `InvAt.novol` (`IR.NoVolMem`: no block has a volatile
 byte) is to be read only in the modules that define, establish, keep and
@@ -49,53 +19,61 @@ site uses the access-level facts `VolAccAt` and `LocalNoVol`
 invariant's establishment and preservation in those modules, while the
 access sites keep their interfaces.
 
-The check is over the elaborated environment, not the text. Every
-constant of a module under `VerifiedCC` outside `allowMods` (this module
-excepted, whose controls are checked separately) is walked: its type and
-its value (`value?` with `allowOpaque`, so theorems' proofs too), with
-no name filtered out, so the compiler's auxiliary constants (`match_N`,
-`_proof_N`, `_eq_N`, `_unfold`), instances and the constants a `by`
-block elaborates into are walked like any other. It fails if one
-DIRECTLY uses a constant of `forbidden`:
+**Scope.** The modules swept are the import closure (`closure`, from the
+modules' recorded imports) of `roots`: `Main.Theorems` and
+`Main.Hardening`, the modules of the theorems that discharge the main
+statements (`scripts/main-proved.txt`). A module outside that closure
+cannot affect a main theorem's proof, so it is out of scope; one inside
+it is in scope however it is imported. Of the closure, the compiler's
+modules (`VerifiedCC.*`, `Main.*`; the specification imports nothing of
+the compiler, `scripts/spec-imports.sh`) outside `allowMods` are swept:
+every constant of theirs, its type and its value (`value?` with
+`allowOpaque`, so theorems' proofs too), with no name filtered out, so
+the compiler's auxiliary constants (`match_N`, `_proof_N`, `_eq_N`,
+`_unfold`), instances and the constants a `by` block elaborates into are
+walked like any other. Nothing is read but the environment. A constant
+fails if it DIRECTLY uses one of `forbidden`:
 
-* `forbiddenBase`: a `novol` field or projection other than
-  `SettingAt.novol` (the programs' objects' fact, not the memory's):
-  `InvAt.novol`, `DefOKAt.novol`; `novol_init_of`; and the constants of
-  `allowMods` named `NoVolMem…` or `noVolMem_…` (`IR.NoVolMem`,
-  `noVolMem_step`, …). Constant names are compared, never source text.
-* `wrappers`: a constant of `allowMods` whose statement (type), or, for
-  a definition, instance or other non-theorem, whose value, directly
-  uses `forbidden` (to a fixed point). That closes the escapes through
-  the invariant's own modules: a `@[reducible]` wrapper of `InvAt.novol`
-  defined there, `IR.NoVolMem.hit`, and `InvAt.casesOn`/`InvAt.rec`
-  (an anonymous-constructor pattern on `InvAt` elaborates into them,
-  reaching the field without its name). A theorem's proof is not
-  followed for this: only its statement reaches its users. The bridge's
-  outputs (`InvAt.volAcc`, `InvAt.scopeNoVol`, `InvAt.initRestNoVol`,
-  `InvAt.initNoVol`) state `VolAccAt` and `LocalNoVol` facts, so they
-  are not wrappers, and `InvAt` itself (a `Prop` family) is not either.
+* `forbiddenBase`: a structure projection (by Lean's projection
+  information, not by name) named `novol`, but `SettingAt.novol` (the
+  programs' objects' fact, not the memory's): `InvAt.novol`,
+  `DefOKAt.novol`; `novol_init_of`; and the constants of `allowMods`
+  named `NoVolMem…` or `noVolMem_…` (`IR.NoVolMem`, `noVolMem_step`, …).
+* the wrappers: a constant of `allowMods` whose type or value directly
+  uses `forbidden`, to a fixed point, of any kind: definition, instance
+  or theorem (a `Prop`-valued instance is a theorem), its value or proof
+  followed. That closes the escapes through the invariant's own modules:
+  a wrapper of `InvAt.novol` with a type that names no forbidden
+  constant, `IR.NoVolMem.hit`, and `InvAt.casesOn`/`InvAt.rec` (an
+  anonymous-constructor pattern on `InvAt` elaborates into them).
+* but `approved`, the bridge's and the invariant's maintenance
+  theorems, whose proof is not followed (only their type is): the bridge
+  to the access-level facts (`InvAt.volAcc`, `InvAt.scopeNoVol`,
+  `InvAt.initRestNoVol`, `InvAt.initNoVol`), the invariant's
+  preservation (`InvAt.cstep`, `InvAt.star`) and the lowering's
+  correctness from it (`correctAt`). Their types name no forbidden
+  constant, which the controls check.
 
-Use is direct, not transitive: the bridge's outputs legitimately reach
-the invariant through their proofs.
+Use is direct, not transitive: an approved theorem reaches the invariant
+through its proof.
 
-The check sees the modules this module imports. So that a new module
-cannot escape it by not being imported, `covered` reads the import lines
-of every `.lean` file under `VerifiedCC/` and fails unless every module
-that imports `VerifiedCC.IR.Instr.Sem` (where `NoVolMem` is defined),
-directly or not, is in the environment, but the umbrella `VerifiedCC`
-and this module. Modules outside `VerifiedCC/` (`Main/`, `Driver/`,
-`tests/`) are not checked.
-
-Controls, through the same functions: a theorem projecting
-`InvAt.novol`, an instance whose value projects it, a theorem
-destructuring `InvAt` (`obtain`), and the compiler's auxiliary matcher of
-a definition's `match` on `InvAt` (`ctrlMatch.match_1`, which uses
-`InvAt.casesOn`) are refused, each with its
-message; one using `SettingAt.novol`
-is accepted; and the walk reaches the real modules: `InvAt.volAcc`
-(`Rel`) is refused once `Rel` is taken off the allowlist and skipped
-with it, and `step_load_stuck` (`ExprStuck`) is among the constants
-checked.
+Controls, through the same functions:
+* refused, each with its message: a theorem projecting `InvAt.novol`, an
+  instance whose value projects it, a theorem destructuring `InvAt`
+  (`obtain`), the auxiliary matcher of a `match` on `InvAt`; and, with
+  the wrappers declared as an allowlisted module's (`Policy.extra`), a
+  user of a theorem wrapper with a type naming nothing forbidden, a user
+  of a second wrapper whose proof uses only the first, and a user of a
+  `Prop`-valued instance found by synthesis;
+* accepted: a use of `SettingAt.novol`, and of `Unrelated.novol`, a
+  theorem named `novol` that is no projection;
+* the scope: the closure holds the lowering's deep modules
+  (`SimStmtExpr`, `ExprStuck`) and their constants are swept;
+  `NoVolSitesFixture.reintroduced`, a projection of `InvAt.novol` in a
+  module this one imports but the roots do not, is not swept, and is
+  refused once its module is a root;
+* the allowlist: `InvAt.volAcc` (`Rel`) is refused once `Rel` is taken
+  off it, and the approved theorems are wrappers once not approved.
 -/
 
 namespace VerifiedCC.Proof.Lower.NoVolSitesTests
@@ -103,20 +81,53 @@ namespace VerifiedCC.Proof.Lower.NoVolSitesTests
 open Lean Elab Command
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Proof.Lower
 
+/-- The modules of the theorems that discharge the main statements. -/
+def roots : List Name := [`Main.Theorems, `Main.Hardening]
+
 /-- The modules that define, establish, keep and bridge the invariant. -/
 def allowMods : List Name :=
   [`VerifiedCC.IR.Instr.Sem, `VerifiedCC.Proof.Lower.NoVol, `VerifiedCC.Proof.Lower.VolFree,
     `VerifiedCC.Proof.Lower.Rel, `VerifiedCC.Proof.Lower.InvStep, `VerifiedCC.Proof.Lower.SimEnv,
     `VerifiedCC.Proof.Lower.SimRet, `VerifiedCC.Proof.Lower.StmtAt]
 
-/-- This module: its controls are checked one by one, not in the sweep. -/
+/-- The bridge's and the invariant's maintenance theorems: their proofs
+are not followed for wrappers. -/
+def approved : List Name :=
+  [``InvAt.volAcc, ``InvAt.scopeNoVol, ``InvAt.initRestNoVol, ``InvAt.initNoVol, ``InvAt.cstep, ``InvAt.star,
+    ``correctAt]
+
+/-- What is allowed: `allowMods`' constants, and, for the controls only,
+`extra`, constants judged as an allowlisted module's. -/
+structure Policy where
+  allowMods : List Name
+  approved : List Name
+  extra : List Name := []
+
+def policy : Policy := { allowMods, approved }
+
+/-- This module (its own constants have no module index). -/
 def selfMod : Name := `VerifiedCC.Proof.Lower.NoVolSitesTests
 
-def modOf (env : Environment) (n : Name) : Option Name :=
-  (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
+def modOf (env : Environment) (n : Name) : Name :=
+  ((env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!).getD selfMod
 
-/-- A constant of this module (its own constants are not imported). -/
-def modOrSelf (env : Environment) (n : Name) : Name := (modOf env n).getD selfMod
+def Policy.allows (P : Policy) (env : Environment) (n : Name) : Bool :=
+  P.allowMods.contains (modOf env n) || P.extra.contains n
+
+/-- The import closure of `rs`, from the modules' recorded imports. -/
+def closure (env : Environment) (rs : List Name) : NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo := rs
+  while true do
+    match todo with
+    | [] => break
+    | m :: rest =>
+      todo := rest
+      if seen.contains m then continue
+      seen := seen.insert m
+      if let some i := env.getModuleIdx? m then
+        for imp in env.header.moduleData[i.toNat]!.imports do todo := imp.module :: todo
+  return seen
 
 def lastStr : Name → String
   | .str _ s => s
@@ -129,85 +140,52 @@ def usesOf (ci : ConstantInfo) (value : Bool) : Array Name :=
   else ci.type.getUsedConstants
 
 /-- The invariant's own constants (`forbiddenBase` in the module doc). -/
-def forbiddenBase (env : Environment) (allow : List Name) : NameSet := Id.run do
+def forbiddenBase (env : Environment) (P : Policy) : NameSet := Id.run do
   let mut F : NameSet := {}
   for (n, _) in env.constants.toList do
-    let m := modOrSelf env n
-    unless (`VerifiedCC).isPrefixOf m do continue
     let s := lastStr n
-    if (s == "novol" && n != ``SettingAt.novol) || n == ``novol_init_of
-        || (allow.contains m && (s.startsWith "NoVolMem" || s.startsWith "noVolMem_")) then
+    if (s == "novol" && (env.getProjectionFnInfo? n).isSome && n != ``SettingAt.novol) || n == ``novol_init_of
+        || (P.allowMods.contains (modOf env n) && (s.startsWith "NoVolMem" || s.startsWith "noVolMem_")) then
       F := F.insert n
   return F
 
-/-- `forbiddenBase` with the wrappers of `allow`'s modules, to a fixed point. -/
-def forbidden (env : Environment) (allow : List Name) : NameSet := Id.run do
-  let cands := env.constants.toList.filter fun (n, _) => allow.contains (modOrSelf env n)
-  let mut F := forbiddenBase env allow
+/-- `forbiddenBase` with the wrappers of what `P` allows, to a fixed point. -/
+def forbidden (env : Environment) (P : Policy) : NameSet := Id.run do
+  let cands := env.constants.toList.filter fun (n, _) => P.allows env n
+  let mut F := forbiddenBase env P
   let mut changed := true
   while changed do
     changed := false
     for (n, ci) in cands do
       if F.contains n then continue
-      if (usesOf ci !(ci matches .thmInfo _)).any F.contains then
+      if (usesOf ci !(P.approved.contains n)).any F.contains then
         F := F.insert n
         changed := true
   return F
 
-/-- The violation of `n`, if it directly uses `F`. -/
+/-- The violation of `n`, if it directly uses `F`: its forbidden
+dependencies, each once. -/
 def violation (env : Environment) (F : NameSet) (n : Name) : Option String := do
   let ci ← env.find? n
-  let bad := (usesOf ci true).filter F.contains
+  let bad := ((usesOf ci true).filter F.contains).toList.eraseDups
   if bad.isEmpty then none
-  else some s!"{n} ({modOrSelf env n}) directly uses {bad.toList}, the no-volatile-byte invariant, outside its modules"
+  else some s!"{n} ({modOf env n}) directly uses {bad}"
 
-/-- The constants the sweep checks: of `VerifiedCC` modules outside `allow`,
-but this one's. -/
-def swept (env : Environment) (allow : List Name) : Array Name := Id.run do
+/-- The constants of the compiler's modules of the closure of `rs` that
+`P` does not allow. -/
+def swept (env : Environment) (P : Policy) (rs : List Name) : Array Name := Id.run do
+  let C := closure env rs
   let mut out := #[]
   for (n, _) in env.constants.toList do
-    let some m := modOf env n | continue
-    if (`VerifiedCC).isPrefixOf m && !allow.contains m && m != selfMod then out := out.push n
+    let m := modOf env n
+    if C.contains m && ((`VerifiedCC).isPrefixOf m || (`Main).isPrefixOf m) && !P.allows env n then
+      out := out.push n
   return out
 
-/-- The violations among `ns` (no `allow` module's constant is checked). -/
-def violations (env : Environment) (allow : List Name) (ns : Array Name) : Array String :=
-  let F := forbidden env allow
-  ns.filterMap fun n => if allow.contains (modOrSelf env n) then none else violation env F n
-
-/-- The modules under `VerifiedCC/` that import `VerifiedCC.IR.Instr.Sem`,
-directly or not (from the files' `import` lines). -/
-def semImporters : IO (List Name) := do
-  let files ← System.FilePath.walkDir "VerifiedCC"
-  let mut imps : Std.HashMap Name (List Name) := {}
-  for f in files do
-    unless f.extension == some "lean" do continue
-    let mod := (f.withExtension "").components.foldl (fun n c => Name.str n c) .anonymous
-    let src ← IO.FS.readFile f
-    let is := (src.splitOn "\n").filterMap fun l =>
-      if l.startsWith "import " then some ((l.drop 7).trimAscii.takeWhile (!·.isWhitespace)).toName else none
-    imps := imps.insert mod is
-  let target := `VerifiedCC.IR.Instr.Sem
-  let mut yes : NameSet := ({} : NameSet).insert target
-  let mut changed := true
-  while changed do
-    changed := false
-    for (m, is) in imps.toList do
-      if !yes.contains m && is.any yes.contains then
-        yes := yes.insert m
-        changed := true
-  return yes.toList.filter (imps.contains ·)
-
-/-- Fail unless every module importing `Sem` is in the environment, but
-the umbrella and this module. -/
-def covered : CoreM Unit := do
-  let env ← getEnv
-  let have_ := env.header.moduleNames
-  let need ← semImporters
-  if need.length < 100 then throwError "only {need.length} modules import VerifiedCC.IR.Instr.Sem: the walk of VerifiedCC/ is broken"
-  for m in need do
-    unless m == `VerifiedCC || m == selfMod || have_.contains m do
-      throwError "{m} imports VerifiedCC.IR.Instr.Sem but is not imported by {selfMod}, so not checked: import it here"
+/-- The violations among `ns` (no constant `P` allows is checked). -/
+def violations (env : Environment) (P : Policy) (ns : Array Name) : Array String :=
+  let F := forbidden env P
+  ns.filterMap fun n => if P.allows env n then none else violation env F n
 
 /-! ### Controls -/
 
@@ -216,18 +194,18 @@ theorem ctrlProj {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State}
     ∀ m, memOf s = some m → NoVolMem m := h.novol
 
 /-- A `match` on `InvAt`, which the compiler elaborates into the
-auxiliary matcher `ctrlMatch.match_1`, of this module, which uses
-`InvAt.casesOn` (and `ctrlMatch`'s own value names the field's type,
-`NoVolMem`, in the matcher's motive). -/
+auxiliary matcher `ctrlMatch.match_1`, which uses `InvAt.casesOn` (and
+`ctrlMatch`'s own value names the field's type, `NoVolMem`, in the
+matcher's motive). -/
 def ctrlMatch {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) : Nat :=
   match h with
   | ⟨_, _, _, _, _, _, _⟩ => 0
 
-/-- A class holding the invariant, for `ctrlInst`. -/
+/-- A class holding the invariant, for the instance controls. -/
 class HasInv (fl : Bool) (ps : List Ast.Program) [Profiles ps] (s : C.State) : Prop where
   inv : InvAt fl ps s
 
-/-- An instance whose value projects it. -/
+/-- An instance (a definition) whose value projects it. -/
 instance ctrlInst {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} [h : HasInv fl ps s] :
     Nonempty (PLift (InvAt fl ps s ∧ ∀ m, memOf s = some m → NoVolMem m)) := ⟨⟨h.inv, h.inv.novol⟩⟩
 
@@ -241,39 +219,106 @@ theorem ctrlCases {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State
 theorem ctrlSetting {fl : Bool} {ps : List Ast.Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt fl ps us) :
     ObjsNoVol ps := SettingAt.novol h
 
-def expectOne (env : Environment) (allow : List Name) (n : Name) (frag : String) : CoreM Unit := do
-  match violations env allow #[n] with
+/-- A theorem named `novol` that is no projection ... -/
+theorem Unrelated.novol : True := trivial
+
+/-- ... and a use of it. -/
+theorem ctrlUnrelated : True := Unrelated.novol
+
+/-- A wrapper whose type names nothing forbidden (`NoVolMem` unfolded)
+and whose proof projects `InvAt.novol` ... -/
+theorem ctrlWrap1 {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) :
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] := h.novol
+
+/-- ... a second whose proof uses only the first ... -/
+theorem ctrlWrap2 {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) :
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] := ctrlWrap1 h
+
+/-- ... and a user of the second. -/
+theorem ctrlWrapUser {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} (h : InvAt fl ps s) (m : C.Mem)
+    (hm : memOf s = some m) : ∀ b blk, m.blocks b = some blk → blk.volatile = [] := ctrlWrap2 h m hm
+
+/-- A `Prop`-valued class of the unfolded fact ... -/
+class NoVolOf (fl : Bool) (ps : List Ast.Program) [Profiles ps] (s : C.State) : Prop where
+  out : ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = []
+
+/-- ... an instance of it (a theorem) whose proof projects `InvAt.novol` ... -/
+instance ctrlPropInst {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} [h : HasInv fl ps s] :
+    NoVolOf fl ps s := ⟨h.inv.novol⟩
+
+/-- ... and a user that synthesis gives it. -/
+theorem ctrlInstUser {fl : Bool} {ps : List Ast.Program} [Profiles ps] {s : C.State} [HasInv fl ps s] :
+    ∀ m, memOf s = some m → ∀ b blk, m.blocks b = some blk → blk.volatile = [] :=
+  NoVolOf.out (fl := fl) (ps := ps)
+
+/-- The controls' wrappers, judged as an allowlisted module's. -/
+def ctrlPolicy : Policy :=
+  { policy with extra := [``ctrlWrap1, ``ctrlWrap2, ``ctrlPropInst, ``HasInv, ``HasInv.inv, ``HasInv.mk, ``NoVolOf,
+      ``NoVolOf.out, ``NoVolOf.mk] }
+
+def expectOne (env : Environment) (P : Policy) (n : Name) (frag : String) : CoreM Unit := do
+  match violations env P #[n] with
   | #[msg] => unless (msg.splitOn frag).length > 1 do throwError "{n}: the message '{msg}' does not name {frag}"
   | vs => throwError "{n}: expected one violation, got {vs}"
 
 run_cmd liftCoreM do
   let env ← getEnv
-  -- The sweep: no constant outside the allowlist uses the invariant.
-  covered
-  let ns := swept env allowMods
-  unless ns.contains ``step_load_stuck do throwError "the sweep misses step_load_stuck (ExprStuck)"
-  let vs := violations env allowMods ns
-  unless vs.isEmpty do throwError "{vs.size} uses of the no-volatile-byte invariant outside its modules:\n{"\n".intercalate vs.toList}"
-  -- The forbidden set: the invariant's names and wrappers, not the bridge's outputs.
-  let F₀ := forbiddenBase env allowMods
+  -- The sweep: no constant of the closure outside the allowlist uses the invariant.
+  let ns := swept env policy roots
+  let vs := violations env policy ns
+  unless vs.isEmpty do
+    throwError "{vs.size} declarations directly use the no-volatile-byte invariant outside its modules:\n{"\n".intercalate vs.toList}"
+  -- The scope: the closure is the main theorems', the lowering's deep modules in it.
+  let C := closure env roots
+  for m in [`Main.Compose, `VerifiedCC.Proof.Lower.Final, `VerifiedCC.Proof.Lower.SimStmtExpr,
+      `VerifiedCC.Proof.Lower.ExprStuck, `VerifiedCC.Proof.Lower.Rel] do
+    unless C.contains m do throwError "the closure misses {m}"
+  for n in [``expr_dispatch, ``step_load_stuck, `VerifiedCC.Main.compile_refines] do
+    unless ns.contains n do throwError "the sweep misses {n}"
+  if C.contains `VerifiedCC.Proof.Lower.NoVolSitesFixture then throwError "the closure holds the fixture"
+  if ns.contains ``NoVolSitesFixture.reintroduced then throwError "the sweep holds the fixture"
+  match violations env policy (swept env policy (roots ++ [`VerifiedCC.Proof.Lower.NoVolSitesFixture])) with
+  | #[msg] => unless (msg.splitOn "NoVolSitesFixture.reintroduced").length > 1 && (msg.splitOn "InvAt.novol").length > 1 do
+      throwError "the fixture's violation is '{msg}'"
+  | vs => throwError "with the fixture a root: expected one violation, got {vs}"
+  -- Wrappers through proofs and values, and a proof instance found by synthesis.
+  unless env.find? ``ctrlPropInst matches some (.thmInfo _) do throwError "ctrlPropInst is no theorem"
+  let Fc := forbidden env ctrlPolicy
+  for n in [``ctrlWrap1, ``ctrlWrap2, ``ctrlPropInst] do
+    unless Fc.contains n do throwError "{n} is not a wrapper"
+  expectOne env ctrlPolicy ``ctrlWrapUser "ctrlWrap2"
+  expectOne env ctrlPolicy ``ctrlInstUser "ctrlPropInst"
+  -- The forbidden set: the invariant's names and wrappers, not the approved theorems.
+  let F₀ := forbiddenBase env policy
   for n in [``InvAt.novol, ``DefOKAt.novol, ``NoVolMem, ``noVolMem_step, ``novol_init_of] do
     unless F₀.contains n do throwError "{n} is not in forbiddenBase"
-  let F := forbidden env allowMods
-  for n in [``InvAt.novol, ``NoVolMem, ``noVolMem_step, ``novol_init_of, ``NoVolMem.hit, ``InvAt.casesOn,
-      ``InvAt.rec] do
+  for n in [``SettingAt.novol, ``Unrelated.novol] do
+    if F₀.contains n then throwError "{n} is in forbiddenBase"
+  let F := forbidden env policy
+  for n in [``NoVolMem.hit, ``InvAt.casesOn, ``InvAt.rec] do
     unless F.contains n do throwError "{n} is not forbidden"
-  for n in [``SettingAt.novol, ``InvAt, ``InvAt.volAcc, ``InvAt.scopeNoVol, ``InvAt.initRestNoVol,
-      ``InvAt.initNoVol, ``VolAccAt, ``LocalNoVol] do
+  for n in [``SettingAt.novol, ``InvAt, ``VolAccAt, ``LocalNoVol] ++ approved do
     if F.contains n then throwError "{n} is forbidden"
+  for n in approved do
+    unless env.find? n matches some (.thmInfo _) && allowMods.contains (modOf env n) do
+      throwError "{n} is no theorem of the allowlisted modules"
+  let F' := forbidden env { policy with approved := [] }
+  for n in approved do
+    unless F'.contains n do throwError "{n} is approved but its proof uses nothing forbidden"
   -- Controls.
-  expectOne env allowMods ``ctrlProj "InvAt.novol"
-  expectOne env allowMods `VerifiedCC.Proof.Lower.NoVolSitesTests.ctrlMatch.match_1 "InvAt.casesOn"
-  expectOne env allowMods ``ctrlMatch "NoVolMem"
-  expectOne env allowMods ``ctrlInst "InvAt.novol"
-  expectOne env allowMods ``ctrlCases "InvAt.casesOn"
-  unless (violations env allowMods #[``ctrlSetting]).isEmpty do throwError "ctrlSetting is refused"
-  -- The walk reaches the real modules.
-  expectOne env (allowMods.erase `VerifiedCC.Proof.Lower.Rel) ``InvAt.volAcc "InvAt.novol"
-  unless (violations env allowMods #[``InvAt.volAcc]).isEmpty do throwError "InvAt.volAcc (Rel) is checked"
+  expectOne env policy ``ctrlProj "InvAt.novol"
+  expectOne env policy `VerifiedCC.Proof.Lower.NoVolSitesTests.ctrlMatch.match_1 "InvAt.casesOn"
+  expectOne env policy ``ctrlMatch "NoVolMem"
+  expectOne env policy ``ctrlInst "InvAt.novol"
+  -- Each forbidden dependency once (`ctrlInst` names `NoVolMem` in its type and its value).
+  match violations env policy #[``ctrlInst] with
+  | #[msg] => unless (msg.splitOn "VerifiedCC.IR.NoVolMem").length == 2 do throwError "ctrlInst: '{msg}' repeats a dependency"
+  | vs => throwError "ctrlInst: {vs}"
+  expectOne env policy ``ctrlCases "InvAt.casesOn"
+  for n in [``ctrlSetting, ``ctrlUnrelated] do
+    unless (violations env policy #[n]).isEmpty do throwError "{n} is refused"
+  -- The allowlist is applied by module.
+  expectOne env { policy with allowMods := allowMods.erase `VerifiedCC.Proof.Lower.Rel } ``InvAt.volAcc "InvAt.novol"
+  unless (violations env policy #[``InvAt.volAcc]).isEmpty do throwError "InvAt.volAcc (Rel) is checked"
 
 end VerifiedCC.Proof.Lower.NoVolSitesTests

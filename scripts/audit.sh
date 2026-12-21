@@ -14,9 +14,11 @@
 # revisions (scripts/check-pins.sh). The file list is read NUL-delimited
 # and git's exit status checked; the executables' roots are read from
 # lakefile.toml with tomllib (as scripts/exe-imports.sh does). Where the
-# lowering's proof may name its no-volatile-byte invariant is checked
-# over the environment, by the test module
-# VerifiedCC/Proof/Lower/NoVolSitesTests.lean, which the build runs.
+# main theorems' proofs may name the lowering's no-volatile-byte
+# invariant is checked over the environment by the test module
+# VerifiedCC/Proof/Lower/NoVolSitesTests.lean, when it is elaborated: it
+# imports the main theorems' modules, so a change to any module of their
+# import closure rebuilds it (no audit step runs it).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || { echo "audit: cannot enter the repository" >&2; exit 2; }
 lists=$(mktemp -d) && [ -n "$lists" ] && [ -d "$lists" ] || { echo "audit: cannot make a scratch directory" >&2; exit 2; }
