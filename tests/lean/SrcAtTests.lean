@@ -25,7 +25,11 @@ checked C replays are PR 4's):
   the interface `Open.ifaceOf (srcAt …)` (`retained_objs`). Without the
   foreign `x`, the common is A's own definition: it stays a source
   symbol (`retained_own_syms`) and is a unit-owned definition, so no
-  object of the environment in the interface (`retained_own_objs`);
+  object of the environment in the interface (`retained_own_objs`).
+  Resolution precedence: a foreign weak `x` or a foreign common request
+  for `x` overrides nothing, and `x` stays A's own
+  (`weak_not_overridden`, `weak_own_objs`, `common_not_overridden`,
+  `common_own_objs`);
 * **a strong definition in another unit shadows the common, through
   `srcAt`**: unit A has the common `x`, then `int y;` and `int *p = &y;`,
   unit B `int x = 7;`, with no foreign code. `srcAt` starts from `srcJ`:
@@ -48,6 +52,11 @@ checked C replays are PR 4's):
   address as the image's integer bytes, as an `ImageMem` startup memory
   gives it: the load of `p` reconstructs the pointer to `x` from them
   (`Decode.ptrInts`, `IntToPtr`; `loadI_p`, `gI_boots_returns_seven`).
+  For a link `LI` at `mI`'s addresses and a loaded state holding those
+  bytes, `mI` matches the image (`mI_image`), the statements' initial
+  state from it is an `ImageStart` state, and the same run is a run from
+  that state (`image_returns_seven`); with one loaded byte of `p` changed,
+  `mI` matches no such image (`image_bytes_checked`).
   The checked C-replay version is PR 4's;
 * **`(srcAt …).WF`, by the link check `wfCheck`, on the rewritten
   AST**: unit A has the common `x`; unit B declares `x` hidden and uses
@@ -98,16 +107,15 @@ def gpDecl : GlobalVar := { gv "p" .external .declaration with type := ptrTy, al
 /-- Unit A: the common `int x;`, never named, and `extern int *p;`, read through. -/
 def uR : List (Compile.Opts × Ast.Program) := [(o "u1", unitOf #[gx, gpDecl] #[readP])]
 
-/-- Foreign `int x = 7;` and `int *p = &x;`, in one `.data` piece, at
-`0x2000` and `0x2008`. The source side uses this component only to
-resolve the names (`x`, defined here, overrides A's common); the startup
-memory `mR` below is a separate fixture of the source semantics, whose
-blocks have addresses of their own (`x` at `0x1000`, `p` at `0x2000`),
-not this link's. -/
+/-- Foreign `int x = 7;` and `int *p = &x;`, in `.data` pieces at
+`0x1000` and `0x2000`. The source side uses this component to resolve
+the names (`x`, defined here, overrides A's common); the startup
+memories `mR` and `mI` below put `x`'s and `p`'s blocks at the same
+addresses, and the link `LI` places them there (`mI_image`). -/
 def fXP : Link.Component where
   relro := []
   foreign := true
-  pieces := [Link.opaquePiece .data 0x2000 16 [("x", 0), ("p", 8)]]
+  pieces := [Link.opaquePiece .data 0x1000 4 [("x", 0)], Link.opaquePiece .data 0x2000 8 [("p", 0)]]
   defs := [{ name := "x", func := false, size := 4 }, { name := "p", func := false, size := 8 }]
 
 theorem retained_overridden : overriddenCommons uR [fXP] = ["x"] := by decide +kernel
@@ -127,6 +135,38 @@ theorem retained_own_syms : ⟨none, "x"⟩ ∈ (srcAt Target.x86_64_linux uR []
   List.elem_iff.mp (by decide +kernel)
 
 theorem retained_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR []) ["u1"]).objs.any (·.1 == "x") = false := by
+  decide +kernel
+
+/-- Foreign weak `x` (`int x __attribute__((weak)) = 7;`), in a `.data`
+piece at `0x1000`. -/
+def fXW : Link.Component where
+  relro := []
+  foreign := true
+  pieces := [Link.opaquePiece .data 0x1000 4 [("x", 0)]]
+  defs := [{ name := "x", weak := true, func := false, size := 4 }]
+
+/-- A foreign common request for `x` (`.comm x,4,4`), no storage of its own. -/
+def fXC : Link.Component where
+  relro := []
+  foreign := true
+  pieces := []
+  defs := [{ name := "x", func := false, size := 4, form := .common 4 }]
+
+/-- **Resolution precedence, through `srcAt`**: a foreign row named `x`
+overrides A's common only when it is a regular strong definition. A
+foreign weak definition loses to the common (a common is a definition,
+which takes precedence over a weak one), and a foreign common request
+merges with it into one common allocation, which is not a foreign regular
+definition: in both, nothing is overridden, and `x` stays A's own
+definition, no object of the environment in the interface. -/
+theorem weak_not_overridden : overriddenCommons uR [fXW] = [] := by decide +kernel
+
+theorem weak_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR [fXW]) ["u1"]).objs.any (·.1 == "x") = false := by
+  decide +kernel
+
+theorem common_not_overridden : overriddenCommons uR [fXC] = [] := by decide +kernel
+
+theorem common_own_objs : (Open.ifaceOf (srcAt Target.x86_64_linux uR [fXC]) ["u1"]).objs.any (·.1 == "x") = false := by
   decide +kernel
 
 /-! ## A strong definition shadows a common, through `srcAt` -/
@@ -445,10 +485,14 @@ theorem g_boots_returns_seven :
 
 /-! ### The same read, from the loaded address bytes
 
-An `ImageMem` startup memory gives an environment-owned pointer object
-the bytes of the image, as integers: the loader wrote `&x`'s address,
-`0x1000`, into `p` (C17 6.6p9, 6.7.9p11: `&x` is an address constant).
-`mI` is `mR` with `p` holding those eight `.int` bytes. The load of `p`
+`mI` is a fixture of the source memory, not one built from a loaded
+file: it is `mR` with `p` holding `&x`'s address, `0x1000`, as eight
+`.int` bytes, the representation an `ImageMem` startup memory gives an
+environment-owned object, whose bytes are the loaded ones the loader wrote
+(C17 6.6p9: `&x` is an address constant; 6.7.9p4: the initializer of an
+object with static storage duration is a constant expression). The run
+below starts from `C.openInit` with it; `mI_image` below relates it to a
+loaded image. The load of `p`
 (C17 6.3.2.1p2) decodes them as an integer (`Decode.ptrInts`) and finds
 the pointer's provenance by the integer-to-pointer rule (`IntToPtr.one`):
 the only exposed live object containing `0x1000` is `x`'s block 0. The
@@ -533,10 +577,20 @@ theorem SI_boots : C.openInit SR (.wait [] mI, []) := by
   refine ⟨SR_wf, rfl, mI, mI_init, .inl ⟨⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩, rfl⟩⟩ <;>
     (rw [sr_objDefs_nil s hs] at hd; cases hd)
 
-/-- `x`'s block 0 is the one exposed live object containing `0x1000`. -/
-theorem cand_x : C.Mem.Cand mI 4096 0 bxR 4096 := ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+/-- `mI` with the placement constraints `cs` (`mIc []` is `mI`; the
+statements' initial state, `Main.pin`, adds the image's, `pinI`). The run
+below is proved for any `cs` that the grid placement of `mI` satisfies. -/
+def mIc (cs : List C.PlaceCon) : C.Mem := { mI with constraints := cs }
 
-theorem cand_only (b : C.BlockId) (blk : C.Block) (a : Nat) (h : C.Mem.Cand mI 4096 b blk a) : b = 0 := by
+/-- The grid placement of `mI`'s blocks: block `b` at `0x1000 * (b + 1)`. -/
+def gridPl : C.BlockId → Nat := fun b => 4096 * (b + 1)
+
+/-- `x`'s block 0 is the one exposed live object containing `0x1000`. -/
+theorem cand_x (cs : List C.PlaceCon) : C.Mem.Cand (mIc cs) 4096 0 bxR 4096 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+
+theorem cand_only (cs : List C.PlaceCon) (b : C.BlockId) (blk : C.Block) (a : Nat)
+    (h : C.Mem.Cand (mIc cs) 4096 b blk a) : b = 0 := by
   obtain ⟨hb, -, hobj, -, ha, hle, hlt⟩ := h
   rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · rfl
@@ -545,36 +599,44 @@ theorem cand_only (b : C.BlockId) (blk : C.Block) (a : Nat) (h : C.Mem.Cand mI 4
 
 /-- **The load of `p` decodes the image bytes as an integer and gives the
 pointer to `x`'s block** (`Decode.ptrInts`, `IntToPtr.one`). -/
-theorem loadI_p : mI.Load .ptr 8 (.blk 1 0) 1 0 mI.bumpAmb (.ptr (.blk 0 0)) := by
+theorem loadI_p (cs : List C.PlaceCon) :
+    (mIc cs).Load .ptr 8 (.blk 1 0) 1 0 (mIc cs).bumpAmb (.ptr (.blk 0 0)) := by
   have hbs : C.Mem.getBytes bpI 0 C.Chunk.ptr.size = (C.bytesOfInt 8 4096).map .int := by decide
   have hv : (BitVec.ofNat 64 (C.natOfBytes (C.bytesOfInt 8 4096))).toNat = 4096 := by decide
-  have h := C.Mem.Decode.ptrInts (m := mI) (m' := mI) (bs := C.Mem.getBytes bpI 0 C.Chunk.ptr.size) (ints := C.bytesOfInt 8 4096)
-    (by rw [hbs]; decide) (by rw [hbs]; exact VerifiedCC.C.SemTestsAtomics.revealInts mI _)
+  have h := C.Mem.Decode.ptrInts (m := mIc cs) (m' := mIc cs) (bs := C.Mem.getBytes bpI 0 C.Chunk.ptr.size)
+    (ints := C.bytesOfInt 8 4096)
+    (by rw [hbs]; decide) (by rw [hbs]; exact VerifiedCC.C.SemTestsAtomics.revealInts (mIc cs) _)
     (by rw [hbs]; exact VerifiedCC.C.SemTestsAtomics.intBytes_ints _ _)
-    (.one (hv ▸ cand_x) (fun b' blk' a' hc => cand_only b' blk' a' (hv ▸ hc)))
+    (.one (hv ▸ cand_x cs) (fun b' blk' a' hc => cand_only cs b' blk' a' (hv ▸ hc)))
   rw [hv, Nat.sub_self] at h
   exact .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al8 rfl rfl)) rfl h
 
-theorem loadI_x7 : mI.bumpAmb.Load (.int 4 true) 4 (.blk 0 0) 0 0 mI.bumpAmb (.int 7) :=
+theorem loadI_x7 (cs : List C.PlaceCon) :
+    (mIc cs).bumpAmb.Load (.int 4 true) 4 (.blk 0 0) 0 0 (mIc cs).bumpAmb (.int 7) :=
   seven ▸ .mk (.blk rfl rfl rfl (by decide) (VerifiedCC.C.SemTestsAtomics.al4 rfl rfl)) rfl
     (.int (VerifiedCC.C.SemTestsCompoundCall.exposeInts _ (C.bytesOfInt 4 7)) rfl)
 
-theorem mIb_minv : C.MInv mI.bumpAmb :=
-  ⟨mI_init.noOther, fun b blk hb _ => by
-    rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl, mI_init.placed⟩
+/-- The placement constraints the grid placement satisfies. -/
+def GridOK (cs : List C.PlaceCon) : Prop :=
+  ∀ c ∈ cs, decide (C.Mem.locOf gridPl c.p = C.Mem.locOf gridPl c.q) = c.eq
 
-theorem gI_target : C.CallInTarget SR mI 12288 0 readP gBody :=
+theorem mIb_minv (cs : List C.PlaceCon) (hcs : GridOK cs) : C.MInv (mIc cs).bumpAmb :=
+  ⟨mI_init.noOther, fun b blk hb _ => by
+    rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl,
+    ⟨gridPl, (VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl).1,
+      (VerifiedCC.C.SemTestsMainArgv.consistent_grid _ mI_grid rfl).2.1, hcs⟩⟩
+
+theorem gI_target (cs : List C.PlaceCon) : C.CallInTarget SR (mIc cs) 12288 0 readP gBody :=
   ⟨2, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- **`g` returns 7 from the loaded address bytes**: the run of
-`g_returns_seven` from `mI`, whose `p` holds `&x` as the image's integer
-bytes; the load of `p` reconstructs the pointer to `x` from them. -/
-theorem gI_returns_seven :
-    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mI, [])
-      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
-  refine ⟨Proof.CStep.snapOf mI.bumpAmb, mI.bumpAmb.recordRet, ?_⟩
-  refine stepS (s := .wait [] mI) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
-    (C.Step.callIn (bs := []) trivial gI_target (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
+set_option hygiene false in
+/-- The run of `g` from `.wait [] (mIc cs)`, for a concrete `cs` the grid
+placement satisfies (`hcs`), as a tactic: the run's decisions are made on
+the concrete memory. -/
+local macro "gI_run" cs:term:max hcs:term:max : tactic => `(tactic| (
+  refine ⟨Proof.CStep.snapOf (mIc $cs).bumpAmb, (mIc $cs).bumpAmb.recordRet, ?_⟩
+  refine stepS (s := .wait [] (mIc $cs)) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
+    (C.Step.callIn (bs := []) trivial (gI_target $cs) (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
       (C.Mem.not_envMeets_zero _ _)) ?_
   refine stepS (l := none) C.Step.retSome ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
@@ -588,24 +650,142 @@ theorem gI_returns_seven :
     (.globalVar resolve_p)) ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
     (C.PlugRed.of_plug rfl (.kid (i := 0) rfl <| .kid (i := 0) rfl .here))
-    (.load (c := .ptr) (al := 8) rfl rfl (.ofLoad loadI_p (by simp)) (by simp [C.WriteClash]))) ?_
+    (.load (c := .ptr) (al := 8) rfl rfl (.ofLoad (loadI_p $cs) (by simp)) (by simp [C.WriteClash]))) ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
     (C.PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) .deref) ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
     (C.PlugRed.of_plug rfl .here)
-    (.load (c := .int 4 true) (al := 4) rfl rfl (.ofLoad loadI_x7 (by simp))
+    (.load (c := .int 4 true) (al := 4) rfl rfl (.ofLoad (loadI_x7 $cs) (by simp))
       (by unfold C.WriteClash C.Touch.Same; decide))) ?_
   refine stepS (l := none) (C.Step.retV (by simp)) ?_
-  refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf mI.bumpAmb)))
+  refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf (mIc $cs).bumpAmb)))
     (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
-      (Proof.CStep.snapOK_snapOf mIb_minv)) (.refl _)
-  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+      (Proof.CStep.snapOK_snapOf (mIb_minv $cs $hcs))) (.refl _)
+  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl))
+
+/-- **`g` returns 7 from the loaded address bytes**: the run of
+`g_returns_seven` from `mI`, whose `p` holds `&x` as the image's integer
+bytes; the load of `p` reconstructs the pointer to `x` from them. -/
+theorem gI_returns_seven :
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mI, [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
+  gI_run [] (fun _ h => nomatch h)
 
 theorem gI_boots_returns_seven :
     C.openInit SR (.wait [] mI, []) ∧
     ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] mI, [])
       [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
   ⟨SI_boots, gI_returns_seven⟩
+
+/-! ### The image those bytes come from
+
+`LI` is a link (a synthetic one, at the AST level) at `mI`'s addresses:
+`x` at `0x1000` and `p` at `0x2000`, each in a foreign `.data` piece, as
+`fXP` places them, and `g` at `0x3000`. For a loaded state whose bytes
+at those addresses are `x`'s `7` and `&x`'s address `0x1000`
+(`ImageBytes`), `mI` is a startup memory matching the image
+(`mI_image`, `Main.ImageMem`): the environment's blocks `x` and `p` hold
+the loaded bytes as integers. So the statements' initial state from it,
+`.wait [] (Main.pin uR SR LI mI)`, is an `ImageStart` state
+(`image_start`), and the run of `gI_returns_seven` is a run from that
+very state (`image_returns_seven`: `Main.pin` adds the image's placement
+constraints, `Main.pins`, here `cI`, which the grid placement satisfies). The
+control: with the loaded byte at `0x2001` (the second byte of the
+address, `0x10`) changed, `mI` matches no such image (`image_bytes_checked`). -/
+
+/-- The link at `mI`'s addresses. -/
+def LI : Link.Linked where
+  pieces := [Link.opaquePiece .data 0x1000 4 [("x", 0)], Link.opaquePiece .data 0x2000 8 [("p", 0)],
+    Link.opaquePiece .text 0x3000 1 [("g", 0)]]
+  externs := []
+  exported := ["g"]
+  envRet := ""
+  relro := []
+  profile := .exe
+
+theorem addrI_x : Open.addrNat LI "x" = some 4096 := by decide +kernel
+theorem addrI_p : Open.addrNat LI "p" = some 8192 := by decide +kernel
+theorem addrI_g : Open.addrNat LI "g" = some 12288 := by decide +kernel
+
+theorem sr_statics : SR.statics = [⟨none, "x"⟩, ⟨none, "p"⟩, ⟨none, "g"⟩] := by decide +kernel
+
+/-- The loaded state's bytes: `7` at `0x1000` (four bytes) and `0x1000`
+at `0x2000` (eight bytes), little-endian, as `mI`'s blocks hold them. -/
+def ImageBytes (s₀ : MachineState) : Prop :=
+  (∀ i, i < 4 → Target.X64.byte s₀.data.dmem (4096 + i) = some ((C.bytesOfInt 4 7).getD i 0)) ∧
+  (∀ i, i < 8 → Target.X64.byte s₀.data.dmem (8192 + i) = some ((C.bytesOfInt 8 4096).getD i 0))
+
+/-- **`mI` matches the image** whose bytes are `ImageBytes`. -/
+theorem mI_image (s₀ : MachineState) (hb : ImageBytes s₀) : Main.ImageMem uR SR LI s₀ mI := by
+  refine ⟨by rw [sr_statics]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
+  · rw [sr_statics] at hs
+    rcases mI_cases b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · cases hs; cases ha; exact ⟨"x", rfl, addrI_x⟩
+    · cases hs; cases ha; exact ⟨"p", rfl, addrI_p⟩
+    · cases hs; cases ha; exact ⟨"g", rfl, addrI_g⟩
+  · rw [sr_syms] at hs
+    rcases mI_cases b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · cases hs; exact ⟨"x", 4096, _, rfl, addrI_x, hb.1 i hi, rfl⟩
+    · cases hs; exact ⟨"p", 8192, _, rfl, addrI_p, hb.2 i hi, rfl⟩
+    · cases ho
+
+/-- The image's placement constraints, `Main.pins uR SR LI`: each block
+at its linked address. -/
+def cI : List C.PlaceCon :=
+  [⟨.blk 0 0, .addr (BitVec.ofNat 64 4096), true⟩, ⟨.blk 1 0, .addr (BitVec.ofNat 64 8192), true⟩,
+    ⟨.blk 2 0, .addr (BitVec.ofNat 64 12288), true⟩]
+
+theorem pinsI : Main.pins uR SR LI = cI := by
+  show (SR.statics.zipIdx.filterMap _) = _
+  rw [sr_statics]
+  simp [Main.imageLabel, addrI_x, addrI_p, addrI_g, cI]
+
+theorem cI_grid : GridOK cI := by
+  intro c hc
+  simp only [cI, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl <;> decide
+
+/-- The statements' initial memory from `mI` is `mI` with the image's
+placement constraints. -/
+theorem pin_mI : Main.pin uR SR LI mI = mIc cI := by
+  show { mI with constraints := Main.pins uR SR LI ++ mI.constraints } = _
+  rw [pinsI]
+  rfl
+
+/-- **The statements' initial state from `mI`**: an `ImageStart` state. -/
+theorem image_start (s₀ : MachineState) (hb : ImageBytes s₀) :
+    Main.ImageStart uR SR LI s₀ (.wait [] (Main.pin uR SR LI mI), []) := by
+  refine ⟨SR_wf, rfl, mI, mI_init, mI_image s₀ hb, .inl ⟨⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩, rfl⟩⟩ <;>
+    (rw [sr_objDefs_nil s hs] at hd; cases hd)
+
+/-- The run from the pinned memory. -/
+theorem gP_returns_seven :
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] (mIc cI), [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
+  gI_run cI cI_grid
+
+/-- **From the image's bytes, `g` returns 7**: the state the statements
+start from for an image with `ImageBytes` is an `ImageStart` state, and
+from it the environment's call of `g` returns 7, the pointer in `p`
+rebuilt from the loaded integer bytes. -/
+theorem image_returns_seven (s₀ : MachineState) (hb : ImageBytes s₀) :
+    Main.ImageStart uR SR LI s₀ (.wait [] (Main.pin uR SR LI mI), []) ∧
+    ∃ sn m', VerifiedCC.Sem.Star (C.openLTS SR C.EnvSpec.any) (.wait [] (Main.pin uR SR LI mI), [])
+      [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]
+      (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) :=
+  ⟨image_start s₀ hb, pin_mI ▸ gP_returns_seven⟩
+
+/-- **The bytes are checked**: with the loaded byte at `0x2001` other
+than `0x10`, `mI` matches no image of `LI` (`ImageMem`'s byte clause, at
+`p`'s second byte). -/
+theorem image_bytes_checked (s₀ : MachineState) (hb : Target.X64.byte s₀.data.dmem 0x2001 = some 0x20) :
+    ¬ Main.ImageMem uR SR LI s₀ mI := by
+  intro hm
+  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2 1 ⟨none, "p"⟩ bpI (by rw [sr_syms]; rfl) rfl rfl rfl 1 (by decide)
+  cases hl
+  rw [addrI_p] at ha; cases ha
+  rw [hb] at hw; cases hw
+  revert hc; decide
 
 /-! ## `wfCheck` on the rewritten AST -/
 

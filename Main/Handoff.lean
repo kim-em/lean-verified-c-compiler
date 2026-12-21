@@ -248,7 +248,11 @@ with `L`'s image facts. `L'` is a `Main.LinkedFrom compileObj` link of
 `ET_DYN` image (a PIE or a supported shared object), at every bias `β`
 that `Elf.File.BiasOk` admits, `PieTransfer.AtBias` holds of `L` and
 `L'` moved by `β` (`L'.rebase β`) is a `Main.LinkedFrom compileObj` link
-at the bases moved by `β`, with `fc` moved by `β`.  It also returns the
+at the bases moved by `β`, with `fc` moved by `β`. Both `LinkedFrom`
+witnesses are of the default profile `.exe` (`LinkedFrom`'s, `link`'s and
+`linkWith`'s default, the profile of the checker's model `L`), also for a
+supported shared object: neither discharges a `LinkedFrom … .lib`
+premise (docs/TRUST.md, *Shared objects*). It also returns the
 placement (`ours` is `place`'s components of the units) and the foreign
 link. -/
 theorem linkedFrom_of_check {b : ByteArray} {listing : String}

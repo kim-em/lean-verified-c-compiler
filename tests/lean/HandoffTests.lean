@@ -19,10 +19,14 @@ load bias. Here:
   (`Driver.CUnit.unitOfObj`, what `lean-cc --check-image` and the checked
   link place) is `Handoff.unitOf` of its `Object`, the unit the handoff
   theorems are about;
-* `check_consumed`: a passing check of the compiled unit's image gives one
-  link `L'` that is both the `LinkedFrom compileObj` witness and the link
-  `ImageFacts` (its interface fit and well-formedness) is about
-  (`linkedFrom_of_check`);
+* `check_consumed`: for any program `p` that `compileObj` compiles under
+  `CompiledLoadedTests.opts` (unit tag `u`) to an object `o`, a passing
+  check of an image against `o` gives one link `L'` that is both the
+  `LinkedFrom compileObj` witness and the link `ImageFacts` (its
+  interface fit and well-formedness) is about (`linkedFrom_of_check`).
+  The compilation and the passing check are hypotheses: `compileObj` and
+  the check's code read-back do not reduce in the kernel, and no ELF
+  fixture of this unit is checked here;
 * `cc_linkedFromC_at`: the generic `linkedFrom_rebase` with a common
   base: the compiled unit linked with a foreign common request of `c` at
   `0x700000`, moved by `0x200000`, is a `LinkedFrom compileObj` link with
@@ -80,8 +84,10 @@ theorem cc_linkedFrom_at {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object
     cases this
 
 /-- **The checker's handoff, consumed** (coverage of `linkedFrom_of_check`):
-for the compiled unit of `CompiledLoadedTests`, a passing check of an image
-(any file, listing and interface `F` the check accepts) gives one link `L'`
+for any program `p` that `compileObj` compiles under the options `opts` of
+`CompiledLoadedTests` to an object `o` (both hypotheses), a passing check
+of an image against `o` (any file, listing and interface `F` the check
+accepts, also a hypothesis) gives one link `L'`
 that is both the statements' `LinkedFrom compileObj` witness and the link
 the image facts are about: `L'`'s interface fits (`objsFit`, `declsFit`)
 and its well-formedness come from `ImageFacts` of that same `L'`; its
