@@ -70,13 +70,12 @@ recorded so that they need not be derived again:
   with `void` (the `SEHole` forms), which is at every root, because no
   statement expression gives a value (`stmtVal_excluded`, used by
   `stateDesig_step`, so admitting one breaks the build).
-* **24** A global whose type has a volatile part (`hasVolatile`) has a
-  size (`nameSize` some) in every unit that declares it: an untrusted
-  `Admit` conjunct, a completeness limit (it refuses
-  `extern volatile T a[];`). Without it, `VolTouch`'s by-designation
-  ranges of an unsized array cover only `blk.size / sz * sz` bytes, with
-  `sz` the accessing unit's element size, and the block's size is the
-  defining unit's. Recovering it is a follow-up.
+* **24** (superseded by 28, gap 2) A global whose type has a volatile
+  part needs a size in every unit that uses it. No `Admit` conjunct
+  says so: `Linked.WF.objTypes` (`DeclTypeOK`, checked by the driver's
+  link check, `CLinkCheck.problem`) already refuses a used
+  `extern volatile T a[];` (`DriverTests`), and `InvAt.wf` carries `WF`
+  to `VolAccAt`. So there is no completeness limit to record here.
 * **26** The root-volatility lemma needs, at every `.member e c i` of a
   root path, `namedObj X e` of a structure or union type (`NInv.member`):
   without it `(a).x` over `volatile int a[2]` designates a non-volatile
@@ -93,7 +92,20 @@ recorded so that they need not be derived again:
   an optional block `ob` (`RootOf … ob e` iff `varBlock L a r = ob`): a
   `.blk` location or pointer is at `ob` only when `ob = some b`, so at
   `ob = none` only unevaluated operands and pointer-free values are
-  (PROPOSED: pointer-free values stay at every root, as in item 22).
+  (pointer-free values stay at every root, as in item 22: confirmed, 28).
+* **28** The design audit's rulings. Gap 1 (TRUSTED): `VolTouchAgg`'s
+  named in-range branch counts an array of volatile elements
+  (`v = true ∨ (arrayQuals t).volatile = true`, as `Block.VolAggAt`
+  does, C17 6.7.3p7), so an aggregate access through a named lvalue
+  whose object is such an array is `RedUB.volAgg`; `PathTyped` is not
+  extended to aggregate-access lvalues. Gap 2: `InvAt.wf`, the linked
+  source's `WF`, constant along the run, gives `VolAccAt`'s global case
+  the agreement of the block's type with each using unit's declaration
+  and its size (`objTypes`); it makes item 24 redundant. `StatePT`
+  ranges over the expressions of `.op`/`.seqd` nodes (`RPT`) and of
+  suspended frames (`FramePT`), not only `.src` leaves. `rootL (addrObj
+  q) = rootP q` comes from the typing invariant's `ChainP`.
+  `PathTyped` stays root-restricted.
 -/
 
 namespace VerifiedCC.Proof.Lower

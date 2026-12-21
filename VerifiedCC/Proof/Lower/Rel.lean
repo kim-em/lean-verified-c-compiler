@@ -204,6 +204,11 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
   c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
+  /-- The linked source is well formed (`Linked.WF`), a constant of the
+  run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for
+  `VolAccAt`'s global case: the block's declared type agrees with each
+  using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
+  wf : (srcL ps).WF
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false
