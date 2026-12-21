@@ -197,8 +197,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__real__` and `__imag__`, atomic operations (with the calls of the
   generic `libatomic` helpers that the frontend's lowering of one
   generates, `generated`), `sizeof` of a variable
-  length array, arithmetic on pointers to one, a cast of a pointer to
-  its own type (an identity `cast`), and a floating operation in the scope of
+  length array, arithmetic on pointers to one, a cast of a function
+  pointer to its own type (an object pointer's is admitted since #808,
+  `identityPtrCast`), and a floating operation in the scope of
   `#pragma STDC FENV_ACCESS ON` (its `fenvAccess` flag, also a
   parameter's conversion at entry). No `asm` statements, `#pragma`s in a
   function body, or the variable length array statements (`vlaBound`,
@@ -606,6 +607,15 @@ def identityConv (src dst : QualType) : Bool :=
   | some a, some b => a == b
   | _, _ => false
 
+/-- A cast of a pointer of the slice to its own type (`(char *)s` for a
+`char *s`; the frontend's identity `cast`, lean-c-frontend `docs/AST.md`,
+*Conversions*): the value is unchanged (C17 6.5.4p5, 6.3p2;
+`C.Conv.castPtr`, which asks the two types to be compatible,
+`C.tyCompat`). Issue #808. -/
+def identityPtrCast (k : ConvKind) (src dst : QualType) : Bool :=
+  k == .cast && (QualType.slice? src matches some (.ptr _)) && identityConv src dst &&
+    C.tyCompat src.ty dst.ty
+
 /-- A conversion between two integer types of the slice (C17 6.3.1.1,
 6.3.1.3): the integer promotions, the usual arithmetic conversions,
 conversion as if by assignment, argument conversions and casts. Not to
@@ -814,30 +824,22 @@ def ExprNode.fenvAccess : ExprNode → Bool
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
 `void *` included), between object pointer and integer types of the
-slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
-a scalar to `_Bool`. A function designator decays only as a callee
+slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
+pointer of the slice to its own type (`identityPtrCast`, #808), and
+conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
-    if intToIntConv src dst then ok
+    -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
+    if intToIntConv src dst || identityPtrCast k src dst then ok
     else match floats with
     | false =>
-      -- The frontend makes a cast of a pointer to its own type an identity
-      -- `cast` (lean-c-frontend `docs/AST.md`, *Conversions*), which the
-      -- semantics' `Conv.int` does not cover.
-      if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
-      else
-        reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
     | true =>
       if fltConvOk k src dst then ok
-      else if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
       else
         reject "slice.conv" loc
           s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
@@ -2789,8 +2791,7 @@ mutual
 /-- The typed static initialiser the frontend keeps beside the flattened
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
-slice is rejected even when its value flattens to allowed bytes (`int a;
-int *p = (int *)&a;`, an identity cast, is the address of `a`). A
+slice is rejected even when its value flattens to allowed bytes. A
 pointer-to-integer conversion the frontend retains in a static
 initializer, as it does of an address (`unsigned long t = (unsigned
 long)&x;`, which C17 6.6p10 leaves to the implementation and GCC

@@ -221,12 +221,6 @@ ordinary read, against `ordReserved`. -/
 def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
   accReserved FL a stk x || FL.volB x
 
-/-- With no volatile ranges, the ordinary accesses refuse the reserved
-bytes only. -/
-theorem ordReserved_nil {FL : FlatLayout} (h : FL.vols = []) (a : Act) (stk : List Frame) :
-    ordReserved FL a stk = accReserved FL a stk := by
-  funext x; simp [ordReserved, FlatLayout.volB, h]
-
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
 the stack that the environment may use while it has control, at a wait
 state with call stack `stk`, bound `sp` and live allocations `h`.
