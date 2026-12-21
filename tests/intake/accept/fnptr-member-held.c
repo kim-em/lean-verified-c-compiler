@@ -1,15 +1,17 @@
 /* In the slice (original work, Apache-2.0): structures and unions with
-   members holding pointers to functions, none of them selected as a
-   member (read, assigned, called through or addressed through a
-   member-selection node; the `cbh` block reaches its function pointer
-   through a first-member conversion, an object pointer), as main
-   admitted before fn-ptr F3a
-   (zlib's z_stream inside its gz_state, nauty's struct sigaction):
-   objects of them, zero-initialised and with null members, other members
-   read through a pointer, also through a nested structure member
+   members holding pointers to functions, as main admitted them before
+   fn-ptr F3a (zlib's z_stream inside its gz_state, nauty's struct
+   sigaction): objects of them, zero-initialised and with members
+   initialised by the direct conversion of a null pointer constant
+   (`(free_func)0`, `(long)0`, `(void *)0`, `1 - 1`), other members read
+   through a pointer, also through a nested structure member
    (`state->strm.avail_in`), a union of two function pointers declared
-   and its address passed, and a whole structure copied (`*p = *q`). Their accesses
-   and initialisation to a function stay fn-ptr F3b's
+   and its address passed, and a whole structure copied (`*p = *q`).
+   Under F3a (C17 6.7.2.1p15), the `cbh` block stores into, loads and
+   calls through a function pointer member by a first-member conversion,
+   an object pointer, with no member-selection node. Selecting such a
+   member, and storing another value of a type holding a function
+   pointer into a member or its subobject, stay fn-ptr F3b's
    (tests/intake/reject/fnptr-member*.c). */
 typedef void *(*alloc_func)(void *opaque, unsigned items, unsigned size);
 typedef void (*free_func)(void *opaque, void *address);

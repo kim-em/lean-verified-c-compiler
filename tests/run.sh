@@ -4679,6 +4679,19 @@ for t in "fnptr-member-init-auto:slice.init" "fnptr-member-init-nested:slice.ini
     pass "intake: $n.c's $id refusal names fn-ptr F3b"
   else fail "intake: $n.c: expected a $id refusal naming 'until fn-ptr F3b'; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# Their wording (#752 round 33): a store into an element of an array
+# member is one into a subobject of a member; a block-scope static is
+# named by its name, not as a global; a value of type `F (*)[1]` holds a
+# function pointer through pointer and array layers.
+printf 'typedef int (*F)(int);\nstatic int f(int x) { return x; }\nstruct S { F a[1]; };\nint main(void) { struct S s = {{f}}; (void)s; return 0; }\n' > "$out/fm-sub.c"
+printf 'typedef int (*F)(int);\nstatic F table[1];\nstruct T { F (*pt)[1]; };\nint main(void) { static struct T t = { &table }; (void)t; return 0; }\n' > "$out/fm-deep.c"
+for t in "fm-sub:4:or into a subobject of one, other than as the direct conversion of a null pointer constant" \
+         "fm-deep:4:the initialiser of 't' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
+  if ! "$cc" -fsyntax-only "$out/$n.c" 2>"$out/$n.err" && grep -F -- "$out/$n.c:$ln:" "$out/$n.err" | grep -F -- "[slice.init]" | has -F -- "$msg"; then
+    pass "intake: $n.c's slice.init refusal reads: $msg"
+  else fail "intake: $n.c: expected at line $ln: $msg [slice.init]; got: $(head -3 "$out/$n.err")"; fi
+done
 # The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
 # refused at the va_copy itself, line 11, not only at the va_end that
 # pairs it. From the loop's run.
