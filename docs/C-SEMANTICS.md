@@ -5861,8 +5861,11 @@ operand or the intake to refuse it (lean-c-frontend
     compiled unit's `q + 1` is undefined, since the result lies past the
     block's end.
 
-  C17 forbids only accessing the element and forming a pointer one past
-  it. <a id="c17-1037-2"></a>*Less defined than C17 (6.7.2.1p18): blocking*
+  For the hypothetical element, 6.7.2.1p18 forbids only accessing that
+  element and forming a pointer one past that element; `&e->x` and
+  `q + 1` form the address of, and one past, a member of it (6.5.6p7,
+  p8), which 6.7.2.1p18 allows (other rules, such as 6.5.6p8 for
+  `q + 2`, still apply). <a id="c17-1037-2"></a>*Less defined than C17 (6.7.2.1p18): blocking*
   [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061).
   The semantic fix has three parts. The fit rule changes: member
   selection into the element must not ask that the whole `struct E` fit
