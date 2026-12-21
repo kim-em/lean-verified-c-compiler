@@ -109,9 +109,11 @@ Since a skip can be taken with no run at all (plan names no area, or
 `changed AREA` exits 1), the gate honours one only when `tests/run.sh
 --gate --check-env` (the check alone: exit 0 in that environment, 1
 outside it), run in the environment the areas run in, exits 0. On exit
-0 it prints `state=DIGEST`, a digest of the checkout's ignored local
-inputs (the bench cache, .cache/bench, which build-systems and difftest
-use when present), and the gate reuses an earlier run's results only
+0 it prints `state=DIGEST`, a digest of the allowlisted variables as
+inherited, the Lean the checkout selects (`lean --print-prefix` run in
+it, and the lake on PATH by its physical path), and the checkout's
+ignored local inputs (the bench cache, .cache/bench, which build-systems
+and difftest use when present), and the gate reuses an earlier run's results only
 from a run whose check exited 0 with the same state line. `plan` and `changed`
 take --gate-env to say the areas will run so; without it, plan names
 every area and `changed AREA` exits 0. Under the contract, a variable a

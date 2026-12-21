@@ -2151,7 +2151,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "2685c5a8285fa3392dac00d805d37c93e7328cf65e3fec8e03a2a916ae6bfbaf",
+  "digest": "279c6b37e4b99faff95c4e0937b0f7edbcdd9e523542193d36f8b3b16b68d2cc",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2521,7 +2521,15 @@
    "dirs[:] = [x for x in dirs if x not in (\".git\", \".lake\")]",
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused\"",
    "# No default ACL on a directory there (outside .git, .lake and tests/out): it",
-   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" -o -path \"$root_p/tests/out\" \\) -prune -o )"
+   "gate_prune=( \\( -path \"$root_p/.git\" -o -path \"$root_p/.lake\" -o -path \"$root_p/tests/out\" \\) -prune -o )",
+   "# for the check above), and the physical path of the lake on PATH (one",
+   "# selects: `lean --print-prefix` run in it (an Elan proxy's choice, an",
+   "# taken from a toolchain directly); a lean that fails prints no state.",
+   "else printf 'lake absent\\n'; fi",
+   "if command -v lean > /dev/null 2>&1; then",
+   "if lk=$(command -v lake 2> /dev/null); then",
+   "lp=$(cd \"$root\" && lean --print-prefix 2> /dev/null) || exit 1",
+   "printf 'lake %q\\n' \"$lk\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

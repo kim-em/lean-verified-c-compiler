@@ -346,8 +346,20 @@ except OSError:
     # followed; not its build/ and results/ directories, nor the fetcher's
     # .tmp.* and .lock.* at its top), as one digest. A gate reuses an
     # earlier run's results only from a run whose check printed the same
-    # line, before the run and after it.
+    # line, before the run and after it. Also the Lean the checkout
+    # selects: `lean --print-prefix` run in it (an Elan proxy's choice, an
+    # Elan directory override included, even with no elan command on PATH
+    # for the check above), and the physical path of the lake on PATH (one
+    # taken from a toolchain directly); a lean that fails prints no state.
     if ! gate_state=$( {
+          if command -v lean > /dev/null 2>&1; then
+            lp=$(cd "$root" && lean --print-prefix 2> /dev/null) || exit 1
+            printf 'lean-prefix %q\n' "$lp"
+          else printf 'lean-prefix absent\n'; fi
+          if lk=$(command -v lake 2> /dev/null); then
+            lk=$(realpath -e -- "$lk") || exit 1
+            printf 'lake %q\n' "$lk"
+          else printf 'lake absent\n'; fi
           for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do
             seen=0; for kv in "${gate_rec[@]}"; do [ "${kv%%=*}" = "$v" ] && seen=1; done
             [ "$seen" = 1 ] || printf 'env %s unset\n' "$v"
@@ -6523,6 +6535,25 @@ g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
 g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
   --selftest-areas --check-env > /dev/null 2>&1; echo $?)
 g_lang=$(gate_ce "$gate_base" LANG=C)
+# Round 33: the Lean the checkout selects is in the state, with the same
+# PATH and no elan command on it: a lean (an Elan proxy's stand-in) whose
+# --print-prefix changes, and a lake linked to another toolchain's, each
+# change the state; a lean that fails prints none.
+g_sel="$gate_dir/sel"
+if mkdir -p "$g_sel" "$gate_dir/tcA/bin" "$gate_dir/tcB/bin" && printf '#!/bin/sh\n' > "$gate_dir/tcA/bin/lake" && printf '#!/bin/sh\n' > "$gate_dir/tcB/bin/lake" \
+    && printf '#!/bin/sh\nexec cat "%s/selchoice"\n' "$gate_dir" > "$g_sel/lean" && chmod +x "$g_sel/lean" "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
+    && ln -s "$gate_dir/tcA/bin/lake" "$g_sel/lake" && echo "$gate_dir/tcA" > "$gate_dir/selchoice"; then
+  g_sl0=$(gate_ce "$g_sel:$gate_base"); g_sl0b=$(gate_ce "$g_sel:$gate_base")
+  echo "$gate_dir/tcB" > "$gate_dir/selchoice"; g_sl1=$(gate_ce "$g_sel:$gate_base"); echo "$gate_dir/tcA" > "$gate_dir/selchoice"
+  ln -sfn "$gate_dir/tcB/bin/lake" "$g_sel/lake"; g_sl2=$(gate_ce "$g_sel:$gate_base")
+  rm "$gate_dir/selchoice"; g_slf=$(gate_ce "$g_sel:$gate_base")
+  g_sln=$(printf '%s\n' "$g_sl0" "$g_sl1" "$g_sl2" | sort -u | wc -l)
+  if [[ $g_sl0 =~ ^$g_hex$ ]] && [[ $g_sl1 =~ ^$g_hex$ ]] && [[ $g_sl2 =~ ^$g_hex$ ]] && [ "$g_sl0b" = "$g_sl0" ] && [ "$g_sln" = 3 ] \
+      && [ "$g_slf" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ]; then
+    pass "run.sh --gate --check-env: the state holds the Lean the checkout selects (with the same PATH and no elan command, another lean prefix or a lake from another toolchain changes it; a lean that fails prints no state)"
+  else fail "run.sh --gate --check-env: Lean selection: [$g_sl0|$g_sl0b] prefix [$g_sl1] lake [$g_sl2] failing lean [$g_slf]"; fi
+  rm -r "$g_sel" "$gate_dir/tcA" "$gate_dir/tcB"
+else fail "run.sh --gate --check-env: the Lean-selection fixture could not be made"; fi
 mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"; g_c4=$(gate_ce "$gate_base")
 chmod +x "$gate_repo/.cache/bench/c-testsuite/a"; g_mode=$(gate_ce "$gate_base")
 # A record replaced by a link to it: both setup steps made and the link
