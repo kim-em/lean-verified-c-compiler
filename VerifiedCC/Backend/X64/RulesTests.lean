@@ -527,9 +527,18 @@ parameters in slots 0 and 1, `x` loaded into temporary 1. -/
 def fltB : Cfg.Block :=
   { params := [], body := [.op (.load (fs 1) (.slot 0) 4 .plain)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
 
+/-- The declared type of a fixture's slot of `n` bytes: `char`, `int`,
+`long`, or else `char[n]` (`SlotDecl.type`, which only the slots'
+blocks of the IR semantics read). -/
+private def slotTy : Nat → LeanCFrontend.Ast.QualType
+  | 1 => .mk (.int .char) {} none
+  | 4 => .mk (.int .int) {} none
+  | 8 => .mk (.int .long) {} none
+  | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
+
 def fltF : Cfg.Func :=
   { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry

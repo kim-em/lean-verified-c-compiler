@@ -48,6 +48,9 @@ theorem prog (h : AgreeAt L L' u) : L'.prog u = L.prog u := by
 theorem enumInt (h : AgreeAt L L' u) : L'.enumInt u = L.enumInt u :=
   funext fun e => by simp only [Linked.enumInt, h.enums]
 
+theorem declTy (h : AgreeAt L L' u) (t : QualType) : L'.declTy u t = L.declTy u t := by
+  simp only [Linked.declTy, h.target, h.comps, h.enums]
+
 theorem symm (h : AgreeAt L L' u) : AgreeAt L' L u :=
   ⟨h.target.symm, h.units.symm, fun n => (h.resolve n).symm, fun n => (h.strBlock n).symm⟩
 
@@ -446,7 +449,8 @@ theorem allocLocals_agree {a : Act} (hA : AgreeAt L L' a.unit) {m xs a' m' bs} (
     refine ⟨?_, hu⟩
     have e1 := hA.target
     have e2 := hA.comps
-    simp only [← e1, ← e2] at hn hc ih ⊢
+    have e3 := hA.declTy
+    simp only [← e1, ← e2, ← e3] at hn hc ih ⊢
     exact .cons hx hn hc ih
 
 theorem enter_agree {a : Act} (hA : AgreeAt L L' a.unit) {m fs k a' m' k'} (h : Enter L a m fs k a' m' k') :
@@ -468,7 +472,7 @@ theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs}
   | _ =>
     rename_i ih
     have ih := ih hA
-    apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps]) <;> assumption
+    apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps, hA.declTy]) <;> assumption
 
 theorem toAbiRet_agree (hT : L'.target = L.target) {cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) :
     ToAbiRet L' cs es m t v m' a := by

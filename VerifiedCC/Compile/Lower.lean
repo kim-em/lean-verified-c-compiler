@@ -1275,13 +1275,15 @@ def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external�
 volatile (`C.volRanges`, which looks only at the structures and unions
 the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
-object's block (`C.localAlign`). -/
+object's block (`C.localAlign`), of its declared type with the unit's
+tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
@@ -1296,7 +1298,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
   -- which no semantics reads.
   let d := LowerPos.defPos f
-  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b,
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised

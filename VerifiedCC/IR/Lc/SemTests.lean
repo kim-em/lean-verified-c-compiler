@@ -292,11 +292,16 @@ theorem lc_fconv_same_exact (m : Mem) :
 
 /-! ### Instructions -/
 
+/-- `int`, `const int`. -/
+def intQ : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+def cintQ : LeanCFrontend.Ast.QualType := .mk (.int .int) { const := true } none
+
 /-- A live, unrevealed 16-byte object (an `int[4]`), block 0, aligned to
 4. -/
 def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit,
+    ty := ({} : ObjTables).declTy 0 (.mk (.array intQ (.fixed 4)) {} none) }
 
 def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -317,11 +322,15 @@ theorem lc_ptrAdd_scaled :
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
 
-/-- Block 0 of 16 bytes and block 1 of 4 just after it, and temporary 1
+/-- Block 1 of `memAmb`: a live, unrevealed `int`. -/
+def arrInt : Block := { arr with size := 4, ty := ({} : ObjTables).declTy 0 intQ }
+
+/-- Block 0 of 16 bytes and block 1 of 4 (an `int`) just after it, and temporary 1
 holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
+
 def memAmb : Mem :=
-  { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
+  { blocks := fun b => if b = 0 then some arr else if b = 1 then some arrInt else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
@@ -338,10 +347,10 @@ theorem lc_ptrAdd_member_small :
     have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
+    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
     rw [hn] at hq
     cases hq with
-    | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp at h₂
+    | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp [arrInt] at h₂
     | ambDown _ _ h₁ => simp at h₁
 
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
@@ -794,7 +803,8 @@ theorem lc_store_load :
   · decide
 
 /-- A read-only (`const`) `int[4]`, block 0. -/
-def arrRO : Block := { arr with kind := .object false }
+def arrRO : Block :=
+  { arr with kind := .object false, ty := ({} : ObjTables).declTy 0 (.mk (.array cintQ (.fixed 4)) {} none) }
 
 def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -846,7 +856,7 @@ theorem lc_init_not_slot :
 object) is allocated as a read-only object, as the C semantics'
 `localKind` allocates it. -/
 theorem lc_slot_readonly {σ' : Slots} {m' : Mem} {bs : List BlockId}
-    (h : AllocSlots [⟨0, 4, 4, false, [], false⟩] (fun _ => none) memArr [0] σ' m' bs) :
+    (h : AllocSlots [⟨0, 4, 4, false, [], false, cintQ⟩] (({} : ObjTables).declTy 0) (fun _ => none) memArr [0] σ' m' bs) :
     ∃ b blk, bs = [b] ∧ m'.blocks b = some blk ∧ blk.kind = .object false := by
   cases h with
   | cons hd _ h =>
@@ -914,7 +924,7 @@ theorem lc_resolve : syms [u0, u1] = [⟨none, "x"⟩, ⟨some 0, "s"⟩, ⟨som
 theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
     Stmt.check none 0 (.loop (.exit 1)) = false ∧ Stmt.check none 0 (.block (.loop (.exit 1))) = true := by decide
 
-def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false⟩
+def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false, intQ⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
   { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,
@@ -979,10 +989,10 @@ theorem lc_extRet_unchecked (m : Mem) (a : Act) :
 
 /-! ### Pointer-to-integer conversion -/
 
-/-- A live 4-byte object, block 0, aligned to 4, at `addr` if revealed. -/
+/-- A live `int`, block 0, aligned to 4, at `addr` if revealed. -/
 def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
-    born := 0, died := none, volatile := [] }
+    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := ({} : ObjTables).declTy 0 intQ }
 
 def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1055,7 +1065,7 @@ def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], g
 /-- `f`'s function block, shared, revealed at address 100. -/
 def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 
 def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -1911,7 +1921,7 @@ theorem lc_ptrAddDyn_exact_product :
     | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
 
 theorem memAmb_norm : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by
-  simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
+  simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr, arrInt]
 
 /-- Through the pointer ambiguous between one past block 0 and the start
 of block 1, `+ 1` at the stride 2 is 2 bytes into block 1, and commits
@@ -1921,7 +1931,7 @@ theorem lc_ptrAddDyn_commits :
       (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 2))) (memAmb.commitAdd (.amb 0 1 0) 2) ∧
     (memAmb.commitAdd (.amb 0 1 0) 2).ambChoice 0 = some true :=
   ⟨InstrStep.ptrAddDyn (q := .amb 0 1 0) (n := 1) (sz := 2) (by decide) (by decide) (by decide)
-    (by rw [memAmb_norm]; exact .ambUp (blk := { arr with size := 4 }) (by simp [memAmb]) rfl (by decide) (by decide)),
+    (by rw [memAmb_norm]; exact .ambUp (blk := arrInt) (by simp [memAmb]) rfl (by decide) (by decide)),
     by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb]⟩
 
 /-- `(&a[2] - &a[2]) / 0`: no step, by the positive-stride condition alone
@@ -1944,7 +1954,7 @@ theorem lc_ptrDiffDyn_zero_reversed :
 2 at byte 4 of block 1. -/
 abbrev ρAmb2 : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 1 4))
 
-theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨{ arr with size := 4 }, by simp [memAmb], rfl, rfl⟩
+theorem memAmb_live1 : memAmb.isLiveObject 1 := ⟨arrInt, by simp [memAmb], rfl, rfl⟩
 
 /-- The difference of the ambiguous pointer and a pointer into block 1
 resolves it to the start of block 1 (`SameObj.ambSecond`, the memory
@@ -2204,7 +2214,7 @@ theorem cfg_ret_combined (E : EnvSpec) :
       ⟨_, Cfg.SemTests.consistent_spread ((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _)⟩,
     .alloc (.cons rfl ⟨_, Cfg.SemTests.consistent_spread
       (((Cfg.SemTests.spread_empty.allocDyn (by decide) _).allocDyn (by decide) _).alloc (by decide) (by decide)
-        (by decide) _ _)⟩ .nil),
+        (by decide) _ _ _ _ _)⟩ .nil),
     .op rfl rfl (InstrStep.store (q := .blk 1 0) (v := .int 7) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (hal _ _)) rfl rfl rfl) (.of_nil fun _ h => by injection h with h; subst h; rfl)),
     .op rfl rfl (InstrStep.load (q := .blk 1 0) rfl

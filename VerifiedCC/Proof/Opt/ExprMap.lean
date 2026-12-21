@@ -167,14 +167,14 @@ theorem mapArgs_fst (k : (t : Sty) → Expr t → Expr t) (args : List AExpr) :
 
 @[simp] theorem mapEdge_target (k : (t : Sty) → Expr t → Expr t) (e : Edge) : (mapEdge k e).target = e.target := rfl
 
-theorem allocSlots_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ss σ' m' bs} :
-    AllocSlots (mapFunc k f) σ m ss σ' m' bs ↔ AllocSlots f σ m ss σ' m' bs := by
+theorem allocSlots_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m ss σ' m' bs} :
+    AllocSlots (mapFunc k f) u σ m ss σ' m' bs ↔ AllocSlots f u σ m ss σ' m' bs := by
   constructor <;> intro h <;> induction h with
   | nil => exact .nil
   | cons h₁ h₂ _ ih => exact .cons h₁ h₂ ih
 
-theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ps vs σ' m' bs} :
-    BindParams (mapFunc k f) σ m ps vs σ' m' bs ↔ BindParams f σ m ps vs σ' m' bs := by
+theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m ps vs σ' m' bs} :
+    BindParams (mapFunc k f) u σ m ps vs σ' m' bs ↔ BindParams f u σ m ps vs σ' m' bs := by
   constructor <;> intro h <;> induction h with
   | nil => exact .nil
   | cons h₁ h₂ h₃ _ ih => exact .cons h₁ h₂ h₃ ih
@@ -182,6 +182,8 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ps
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
+
+@[simp] theorem mapFunc_tables (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).tables = f.tables := rfl
 @[simp] theorem mapFunc_dyns (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).dyns = f.dyns := rfl
 @[simp] theorem mapFunc_entry (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).entry = f.entry := rfl
 @[simp] theorem mapFunc_name (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).name = f.name := rfl
