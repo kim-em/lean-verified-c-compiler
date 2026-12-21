@@ -544,7 +544,8 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        "misaligned, outside one foreign data piece, not an object, overlapping, or meeting a split common tail " ++
+        "(the foreign suffix of a common allocation); functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -2700,8 +2701,23 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       match addr x.1 with
       | some a => decide (a % x.2 = 0)
       | none => false)
+    -- (f): the interface extents and recorded object ranges that meet a
+    -- split common tail, computed only when the link has one.
+    let meetsTail (lo hi : Nat) : Bool :=
+      !(L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
+    let tailBad : List Label := if L.commonTails.isEmpty then [] else
+      (F.objs.filter fun (l, n, _) =>
+        match addr l with
+        | some a => meetsTail a (a + n)
+        | none => false).map (·.1) ++
+      (F.objAligns.filter fun (l, _) => !(F.objs.any (·.1 == l)) &&
+        match addr l with
+        | some a => !(L.commonTails.all fun (_, thi) => decide (thi ≤ a))
+        | none => true).map (·.1) ++
+      ((L.symbols.map (·.name)).filter fun l => F.declares l &&
+        (Open.objRanges L (· == l)).any fun (lo, hi) => meetsTail lo hi)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
-      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+      (F.objAligns.filter alignBad).map (·.1) ++ tailBad).eraseDups
     [.declsFit objs funs unaddressed])
 
 theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)

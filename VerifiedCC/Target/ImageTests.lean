@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.PieTransfer.Basic
+import VerifiedCC.Target.OpenTests
 
 /-!
 # Tests of the read-back and the model of a linked file
@@ -1355,6 +1356,28 @@ theorem iface_fit_checked : True := by
   run_tac expectEq (ifaceProblems (yL 1 0) yIface) [.objsFit ["y"]]
   run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"] [] []]
   trivial
+
+/-- **A refusal by `Open.declsFit` (f) names its labels** (the split-tail
+fixtures of `OpenTests`, tail `[0x2010, 0x2018)`): `x`, whose recorded
+size of 24 reaches into the tail though its source extent ends at it;
+`y`, whose source extent starts at the tail (and whose recorded size
+of 0 also fails `Open.objsFit`); a size-free `x` before
+the tail's end. The control: `x` ending exactly at the tail start gives
+no problem. -/
+theorem iface_tail_named : True := by
+  run_tac expectEq (ifaceProblems { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+      if d.name == "x" then { d with size := 24 } else d } (OpenTests.declsF [("x", 16, 8)])) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("y", 4, 4)])) [.objsFit ["y"], .declsFit ["y"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) { OpenTests.declsF [] with objAligns := [("x", 4)] }) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) (OpenTests.declsF [("x", 16, 8)])) []
+  -- A zero-size declared `y` at the tail's start: its source extent and
+  -- recorded range are empty, so (f) holds and nothing is named.
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)])) []
+  trivial
+
+/-- The zero-size case agrees with the decision. -/
+theorem iface_tail_zero_size : Open.declsFit (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)]) = true := by
+  decide +kernel
 
 /-! ### Declared foreign functions and the labels our pieces mention
 (`Open.declsFit` (c) and (e); decision 50, C2c) -/
