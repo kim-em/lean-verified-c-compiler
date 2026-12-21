@@ -734,10 +734,13 @@ object pointer, which F3a admits.
 
 **Refused for missing capabilities** (PR #978): a frozen AST document
 that does not declare every capability of the pinned encoding
-(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
-pin, is refused before the round trip and before anything is written
-(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
-the pinned frontend lifts it.
+(`sizeof-erased-vm`, `used-externals`), as one from a frontend before
+those guarantees, is refused before the round trip and before anything
+is written (`Driver/Main.lean`, `tests/driver/frozen-ast.sh`);
+regenerating it with the pinned frontend lifts it. The check bounds the
+encoding, not the producer: a document from another pin that declares
+the capabilities is accepted (docs/LVCC-COMPILE.md, *Frozen units*;
+#1134).
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`

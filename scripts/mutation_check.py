@@ -112,6 +112,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRUSTED_DIRS = ("VerifiedCCSpec/", ".lake/packages/LeanCFrontend/")
 TRUSTED_FILES = frozenset((
     "VerifiedCC/Target/ImageCheck.lean",
+    "VerifiedCC/Target/ImageCommons.lean",
+    "VerifiedCC/Target/CommonEvidence.lean",
     "VerifiedCC/Target/ImageUnits.lean",
     "VerifiedCC/Target/LinkCheck.lean",
     "VerifiedCC/Target/Elf.lean",
@@ -4336,9 +4338,13 @@ MUTATIONS += [
          what="ImageCheck.model: the foreign component is linked before our units (fc :: ours), not in Main.LinkedFrom's order",
          file=IMGCHECK,
          hunks=[("symTypeProblems syms (ours ++ [fc]) ++", "symTypeProblems syms (fc :: ours) ++"),
-                ("  match link (ours ++ [fc]) envRet with", "  match link (fc :: ours) envRet with"),
+                ("  match lk (ours ++ [fc]) envRet with", "  match lk (fc :: ours) envRet with"),
                 ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
-                ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
+                # checkFile_nil and checkFile_nil_facts state the same conjunct: one hunk each, by its theorem
+                ('theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (ours ++ [fc]) envRet = .ok L) ∧',
+                 'theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (fc :: ours) envRet = .ok L) ∧'),
+                ('theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (ours ++ [fc]) envRet = .ok L) ∧',
+                 'theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}\n    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}\n    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :\n    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧\n      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧\n        link (fc :: ours) envRet = .ok L) ∧')],
          test=(IMGTESTS, "model_linkedFrom_order")),
     dict(id="r8-elf-name-offsets",
          what="dynamicErrors: DT_NEEDED, DT_RPATH and DT_RUNPATH offsets need not name strings of the dynamic string table",
@@ -8280,6 +8286,10 @@ EVAL_EXEMPT = {
     ("VerifiedCC/Proof/Emit/QuietVolDepsTests.lean", 120, "run_cmd do"):
         "walks the constants the emission proof and the negative controls reach, and throws if a positive "
         "check fails or a negative control is not refused for its expected reason; adds no declaration",
+    ("VerifiedCC/Proof/Lower/VaDepsTests.lean", 92, "run_cmd do"):
+        "walks the constants the call simulation and the invariant steps reach (up to func_variadicProto) and "
+        "throws if one reaches the refusal of variadic definitions or a negative control is not refused for "
+        "its expected reason; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
@@ -9050,8 +9060,24 @@ MUTATIONS += [
     dict(id="va-callout-layout",
          what="VaCallOut: a variadic argument with no layout (a nullptr_t one) makes the call undefined",
          file=C_STEP,
-         hunks=[("      (∀ gp fo o, vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) →\n        vaLayout L.target gp fo o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)\n          (vs.drop body.params.size)) = none) ∨\n", "      False ∨\n")],
+         hunks=[("      (∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target t = none) ∨\n", "      False ∨\n")],
          test=(VA_TESTS, "call_va_nullptr_out")),
+    dict(id="va-callout-types-only",
+         what="VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type",
+         file=C_STEP,
+         hunks=[("vaClass L.target t = none ∨ chunkOf L.target t = none) ∨", "True) ∨")],
+         test=(VA_TESTS, "call_va_scalars_not_out")),
+    dict(id="va-callout-value-layout",
+         what="VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain",
+         file=C_STEP,
+         hunks=[("(∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target t = none) ∨",
+                 "(∀ gp fo o, vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) → vaLayout L.target gp fo o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) = none) ∨")],
+         test=(VA_TESTS, "call_va_value_mismatch_not_out")),
+    dict(id="va-callout-fixed",
+         what="VaCallOut: a named parameter with no psABI class leaves the call inside the domain",
+         file=C_STEP,
+         hunks=[("      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = none ∨\n", "      False ∨\n")],
+         test=("VerifiedCC/C/SemTestsStructAbi.lean", "call_va_named_agg_out")),
     dict(id="va-field-unwritten",
          what="VaPtrField: a pointer member never written leaves no reading of the va_list",
          file=C_VARARGS,
@@ -14167,8 +14193,8 @@ MUTATIONS += [
     dict(id="atom-vacallout-fixed-nonatomic",
          what="VaCallOut: an atomic named parameter has no layout, so every variadic call to it is outside the domain",
          file=C_STEP,
-         hunks=[('      (∀ gp fo o, vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) →',
-                 '      (∀ gp fo o, vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty)) = some (gp, fo, o) →')],
+         hunks=[('      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = none ∨',
+                 '      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty)) = none ∨')],
          test=(C_TESTS_ATOM, "call_va_atomic_not_out")),
     dict(id="atom-volstore-mem",
          what="AtomicVolStep.store: the step reports the write but keeps the memory before it",

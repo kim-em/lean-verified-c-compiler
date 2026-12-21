@@ -82,6 +82,9 @@ import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
+import VerifiedCC.Target.CommonEvidence
+import VerifiedCC.Target.LinkWithFast
+import VerifiedCC.Target.LinkWithFastTests
 import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
@@ -89,10 +92,13 @@ import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.ImageOpaque
+import VerifiedCC.Target.ImageCommons
 import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
+import VerifiedCC.Target.ImageCommonsTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
 import VerifiedCC.Spike.LinkedSingle
@@ -186,6 +192,7 @@ import VerifiedCC.Proof.Emit.Place
 import VerifiedCC.Proof.Emit.FrameFacts
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsEnvMem
@@ -365,6 +372,7 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
+import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Lower.MatchAtTests
@@ -398,6 +406,8 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 import VerifiedCC.Proof.Lower.Progress
 import VerifiedCC.Proof.Lower.SimCallSig
 import VerifiedCC.Proof.Lower.SimCallFacts
+import VerifiedCC.Proof.Lower.SimCallVa
+import VerifiedCC.Proof.Lower.VaDepsTests
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
@@ -460,6 +470,7 @@ import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.VaEntry
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.CStep.Sub
 import VerifiedCC.Proof.CStep.ConstCover

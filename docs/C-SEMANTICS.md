@@ -7423,7 +7423,11 @@ the case as unreachable, and some forbid more, as said:
   An argument that is the missing value of a function that ran off its
   end (6.9.1p12) keeps the call undefined, whatever its type
   (`call_va_missing_not_out`), and so do named parameters that cannot
-  be placed (`vaCallOut_binds`);
+  be placed (`vaCallOut_binds`). `VaCallOut` names types only
+  (`call_va_scalars_not_out`): a layout failure caused only by a value
+  that does not encode at its type's chunk (`Mem.encode`) is
+  `Step.callUB`, reachable only from ill-typed states, which a
+  well-typed C17 program never reaches (decision 72);
 * a variadic definition that returns a structure or union: the psABI
   returns one of the MEMORY class through a hidden pointer in the first
   register, `%rdi`, which moves every argument along, and the layout
@@ -11391,10 +11395,9 @@ a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
-which the driver's post-link gate runs, and `--check-image` of C units
-alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
-does not run it, as it does not run the rest of the link check:
-`Driver/CheckImage.lean`; issue #91). An enumerated type elsewhere in a
+which the driver's post-link gate runs, and `--check-image` over its
+`--c-unit` sources, with registry `--unit`s or without:
+`Driver/CheckImage.lean`; issues #91, #1177). An enumerated type elsewhere in a
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
 and the intake refuses it in a declaration the unit uses or defines, as
@@ -11448,6 +11451,21 @@ check is to refuse foreign storage before the intake admits commons
 (#960). GCC's own stronger alignment of a common symbol is not
 modelled; C17 guarantees only the type's (6.2.8). Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
+The linked-image check of a link to which a unit of ours contributes a
+common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
+accepts. These are refusals of the check, its completeness limits, not
+departures of these semantics, and no decision-72 row: a link whose
+input-section statements are all sorted (`SORT…` in a script, or
+`--sort-section`; `commonOrderUnknown`), a foreign object defining
+one of our common names built with `-ffunction-sections` (two of its
+rows under one covering statement; `commonOrderUnknown`), a foreign declare-only object
+whose declared source extent runs across an evidence piece's boundary
+(`declsFit`; the image's recorded size does not decide it),
+rows of our names in forms the evidence does not admit (TLS, IFUNC,
+`STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
+section; `commonInputForm`), and a default common of ours that the link
+makes `GLOBAL HIDDEN` (`visibility`), among others; docs/TRUST.md,
+*Links with common symbols of ours*, lists them.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one

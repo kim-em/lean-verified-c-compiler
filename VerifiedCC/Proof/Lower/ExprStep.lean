@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchFull
+import VerifiedCC.Proof.Lower.VolAccess
 
 /-!
 # Step lemmas: a node's own instruction
@@ -45,6 +46,10 @@ theorem CU.agree {k : C.RExpr} {r : Option AExpr} {hi : Nat} (h : CU L a G ρ k 
 /-- An operand that C evaluates to a value of no step is undefined. -/
 theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ ∃ r' m', C.Red ⟨L, a⟩ x m r' m') :
     Wrongs L a x m := ⟨fun x => x, x, m, IsCtx.id, .refl, .inl (.inl ⟨hs, hn⟩)⟩
+
+/-- An undefined redex goes wrong. -/
+theorem Wrongs.of_ub {x : C.RExpr} (h : C.RedUB ⟨L, a⟩ x m) : Wrongs L a x m :=
+  ⟨fun x => x, x, m, IsCtx.id, .refl, .inl (.inr h)⟩
 
 /-! ### Integer conversions -/
 

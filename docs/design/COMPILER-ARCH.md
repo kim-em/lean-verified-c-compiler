@@ -857,7 +857,9 @@ freestanding link's `main` check, `CLinkCheck.mainProblem`, refuses
 first; and a link that seems to have discarded every unit it includes
 is refused, `ImageCheck.allDiscarded`), a link that includes none of the
 recorded units (an archive of lean-cc's units of which it took no
-member), or whose kept units have no code or data. In each such executable link
+member), or whose kept units have no code or data (a kept unit whose
+only definitions are common symbols is not one of these: its commons
+are checked, through the link's evidence, docs/design/COMMON-EVIDENCE.md). In each such executable link
 the driver notes on standard error that the check was not run, or
 refuses the link under `-fvcc-require-image-check`; a `-shared` link
 refuses each of these cases, and static and lazy links, outright (any

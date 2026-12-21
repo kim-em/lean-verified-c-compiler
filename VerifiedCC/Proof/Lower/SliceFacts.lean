@@ -13,9 +13,8 @@ import VerifiedCC.Proof.Lower.VolFree
 `sliceFacts_setting`: units that lower at the flag `fl` (`lowerAt fl`)
 have the facts of the first slice the step lemmas take:
 
-* `DefsOK`: every definition is not variadic (`Slice.checkFunction`,
-  and `Typed.func` through `Typed.funTypeOk`),
-  its parameters' ABI types (as the caller passes them) lower to the
+* `DefsOK`: every definition's
+  parameters' ABI types (as the caller passes them) lower to the
   lowered parameters' types and are no function pointers, its
   parameters are bound as the lowering binds them (`ParamOK`: the slot of
   the name, by the distinct names of `Typed.func`; the type passed of
@@ -199,7 +198,6 @@ unit that lowers at the flag `fl`: each parameter is of a slice type, received a
 it, at that type's alignment, or (at `true`) of a floating type,
 received as it, at its alignment (`Slice.fltAlign`). -/
 structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
-  variadic : d.type.variadic = false
   params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
     Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
     (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
@@ -281,11 +279,11 @@ theorem defSlice {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.ma
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  obtain ⟨hv, hps⟩ := checkFunction_factsAt hb (check_functionAt hc hd (by simp [hb]))
+  have hps := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb]))
   have htf : Typed.func Target.x86_64_linux P d body fl = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
-  refine ⟨hv, fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_noFn htf⟩
+  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf, typedFunc_noFn htf⟩
   · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -313,6 +311,23 @@ theorem defIncomingAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   exact checkFunction_incoming hb (check_functionAt hc hd (by simp [hb]))
+
+/-- At the flag `fl`, the received types of the parameters of a
+definition of a unit that lowers slice as the declared ones and, at
+`true`, are of the declared ones' floating types (`Slice.checkFunction`):
+`Progress.UnitsAt.incoming`. -/
+theorem defIncomingFlAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+    {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
+    (hb : d.body = some body) :
+    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type) := by
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
+  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
+  have hc : (Slice.checkAt fl ps[u]).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
+  intro q hq
+  have := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb])) q hq
+  exact ⟨this.2.1, this.2.2⟩
 
 /-- A definition of a unit that lowers, at either flag, is in the ABI
 relation's domain (`slice.abi`). -/
@@ -402,7 +417,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf
-  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
+  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
