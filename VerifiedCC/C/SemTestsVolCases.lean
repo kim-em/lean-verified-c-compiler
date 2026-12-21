@@ -22,7 +22,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   pointer's size (`volAccessOf`);
 * `qual_void_trip_designation`: `*(const int *)(const void *)(void *)&u.i`
   is `u.i`, and so is a copy from that pointer (`addrObj`);
-  `*(unsigned char *)(void *)&u.i` is its first byte (C17 6.3.2.3p1, p2,
+  `*(unsigned char *)(void *)&u.i` is its first byte, and
+  `*(int *)(void *)(unsigned char *)&u.i` is `u.i` (C17 6.3.2.3p1, p2,
   p7): none touches `u.v`;
 * `vol_fnptr_add_not_ub`: GNU `v += &g` with `g` a function, outside the
   slice (`NodeInSlice`), stays a refusal on a volatile object;
@@ -226,11 +227,17 @@ def qtrip : Ast.Expr := conv (conv (conv addrUi vdPtrTy) cvdPtrTy) cptrIntTy
 /-- `(unsigned char *)(void *)&u.i`. -/
 def ucVoid : Ast.Expr := conv (conv addrUi vdPtrTy) ucPtrTy
 
+/-- `(int *)(void *)(unsigned char *)&u.i`: a round trip through a
+character pointer and `void *`, two pointers of different pointee types,
+neither closing it. -/
+def cvTrip : Ast.Expr := conv (conv (conv addrUi ucPtrTy) vdPtrTy) ptrTy
+
 theorem qual_void_trip_designation :
     ¬ VolTouch XU (some (.mk (.deref qtrip true) cintTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
       ¬ VolTouch XU (some (.mk (.deref ucVoid true) ucharTy .lvalue default)) (SemTestsVolatile.vB 16) 0 1 (fun _ => 255) ∧
+      ¬ VolTouch XU (some (.mk (.deref cvTrip true) intTy .lvalue default)) (SemTestsVolatile.vB 16) 0 4 (fun _ => 255) ∧
       addrObj qtrip = some ui ∧ addrObj ucVoid = some ui := by
-  refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
     · cases h
     · exact absurd h (VolFacts.not_range_volBits (by decide +kernel))
