@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Roman.RomanBody
 import TrackerTheorems.Roman.PrintFacts
-import TrackerTheorems.Roman.Output
+import TrackerTheorems.Roman.Model
 import TrackerTheorems.Roman.Start
 import TrackerTheorems.Logic.WrIn
 import VerifiedCCLogic.Arrays

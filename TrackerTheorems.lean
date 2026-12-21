@@ -226,8 +226,9 @@ import TrackerTheorems.Lcg.Whole
 import TrackerTheorems.Lcg.Theorem
 import TrackerTheorems.Lcg.Machine
 import TrackerTheorems.Roman.Program
+import TrackerTheorems.Roman.Model
+import TrackerTheorems.Roman.Math
 import TrackerTheorems.Roman.Spec
-import TrackerTheorems.Roman.Output
 import TrackerTheorems.Roman.PrintBody
 import TrackerTheorems.Roman.PrintFacts
 import TrackerTheorems.Roman.Print
