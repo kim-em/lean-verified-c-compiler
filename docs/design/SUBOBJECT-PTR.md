@@ -891,10 +891,11 @@ separately. Both routes are in S2b's obligations and corpus list.
   the four routes, the resolved case and a zero-byte probe at the end
   of a block holding only `a` (the probe control), beside the
   inner-dimension mismatch that falls to (b) or (c). The N2 comparison
-  uses `struct { int a[2]; int tail; } t` with `t.tail` initialised
-  instead: for each route, the one-past `(*q) + 2` is formed, the old
-  read of `[2]` returns `tail`, and the new read fails at the subobject
-  bound, isolating 6.5.6p8 from the probe and the block check. Case (b) is for a designation with no such
+  uses `struct { int a[2]; int tail[2]; } t` with `t.tail` initialised
+  instead, so that the run-time route's old probe at `n == 4` (16 bytes)
+  fits the block: for each route, the old probe succeeds (asserted), the
+  one-past `(*q) + 2` is formed, the old read of `[2]` returns
+  `tail[0]`, and the new read fails at the subobject bound, isolating 6.5.6p8 from the probe and the block check. Case (b) is for a designation with no such
   array;
 - (b) otherwise, if `s.bound = some r`: the pointer must lie in `r`
   (`r.lo ≤ off < r.hi`), and the array must fit
@@ -1080,7 +1081,9 @@ unresolved ambiguous base adds 0 to the address but commits the base to
 the upper block by the complex size, so a later `*(q - 1)` through the
 saved ambiguous `q` is a use of the upper block before its start and
 undefined, where a lowering that commits by the displacement would
-accept it. A complex object has the representation of an array of two
+accept it. The fixture also asserts that the result's upper
+interpretation carries the complex-part designation (`part := true`),
+in C and on constructed IR alike. A complex object has the representation of an array of two
 elements of its real type (6.2.5p13), so the bound, which is a byte
 range, is the same for the complex object and for its two parts. The
 designation is first resolved to the complex object, as member
@@ -1112,7 +1115,12 @@ storing `&__imag__ u.z` and loading it back.
 `off + k` must lie within `[lo, hi]` of `bound s`, one past the end
 included (6.5.6p8). The block checks (alive, an object, within the
 block) stay as a separate premise. `s` is kept, and the
-designated element follows the offset.
+designated element follows the offset, except that a nonzero `k` sets
+`origin := none` (section 3.5), in the ambiguous variants too. So for
+`union U { unsigned char c; unsigned f:1; } a[2]`, `*(unsigned char
+*)(((union U *)&a[0].c + 1) - 1)` is a representation byte of `a[0]`
+and conflicts with `a[0].f = 1` (N10), as main classifies it; S3 pins
+this away-and-back case beside the zero-offset control.
 
 An ambiguous pointer `.amb b₁ b₂ i sub`:
 - `ambZero` keeps `sub`;
@@ -1236,7 +1244,14 @@ beside a named function pointer as the whole control):
      `R` is an element of an array, `des'` designates that array in
      elements mode (`path` the array's, `elems := true`); otherwise `des'`
      designates `R` (`path := R.path`, `elems := false`). `bound' =
-     Des.boundOf d R` *(ruling R2.1)*. That is the ancestor's own bound.
+     Des.boundOf des' R` *(ruling R2.1)*, computed over the rebased
+     designation, not the incoming one, so that `PtrSub.Coherent` holds
+     in `des'`'s mode: when `R` is the root view, `des'` is in object
+     mode and the bound is `top`. So for case (b)'s fresh `int[2]` view
+     at offset 0 of an incoming bound `[0, 16)` (extent `[0, 8)`, `top =
+     [0, 16)`), `(int (*)[2])` of its first `int *` gets `[0, 16)`; S2b
+     pins this conversion, where the view's extent and `top` differ.
+     That is the ancestor's own bound.
      It contains `B`'s object, but it is not always wider than the bound
      the pointer had: from a widened view (`s.bound = none`) it restores
      a bound, as N5's round trip does, and it can be narrower than a
@@ -1248,10 +1263,23 @@ beside a named function pointer as the whole control):
      the object it left: `origin := some q`, with `q` the existing
      `d.origin` if set, otherwise `B`'s path. The same holds in the `chr`
      branch above. Every designation a constructor builds anew (member
-     selection, decay, a root, a fresh root) has `origin = none`. Only
-     the conversions keep it, so that it covers exactly the cast chain
-     main's `ptrConvQualOnly` follows: pointer arithmetic by a nonzero
-     offset, a store and `PtrSub.reload` set `origin := none`. Arithmetic
+     selection, decay, a root, a fresh root) has `origin = none`. It
+     covers exactly the cast chain main's `ptrConvQualOnly` follows, by
+     an allowlist: `origin` is kept only by `PtrSub.conv`, by arithmetic
+     by zero, and by the operators that forward an operand's value
+     within the expression (an assignment expression's value, which is
+     its converted right operand, and the selected operand of `?:` and
+     `,`, D2's forms). Every other producer of a pointer value gives
+     `origin = none`: arithmetic by a nonzero offset (section 3.3); the
+     value a store writes (the stored bytes); every decode, so
+     `PtrSub.reload` clears it last, after any case-4 rebase it applies;
+     a function's returned value (`Step.retInternal` and the contract's
+     return); a builtin's result (`__builtin_memcpy`'s returned `d`,
+     `va_arg`); an atomic, CAS or asm result. So
+     `*(unsigned char *)get()` for `union U *get(void) { return (union U
+     *)&u.c; }` is a representation byte of `u`, as main's classifier,
+     which stops at the call, makes it. S3 pins the return and a reload
+     whose rebase would set `origin` beside the saved-ancestor control. Arithmetic
      by zero keeps it, so `((u.i = 1) != 0) + *(unsigned char *)((union U
      *)&u.c + 0)` stays a member read, as main's literal-`+ 0` case makes
      it, and a computed zero offset gets the same verdict (D2's
@@ -2199,7 +2227,10 @@ Then, in this order:
    The bytes of a flexible tail are judged by their own leaves
    (`famElem`, `trailElem`). In this designated query, at a bit that an
    element of an actual flexible array member occupies (a `[]` member of
-   the defining declaration's type, 6.7.2.1p18), a `Leaf.pad` witness
+   the definition's type, 6.7.2.1p18, known only for a block a unit
+   defines, `InitBlock.objUnit`; for an `objEnv` block, `Block.ty` is a
+   startup choice among compatible declarations and is no evidence of
+   the definition, so no filter applies), a `Leaf.pad` witness
    whose path is a proper prefix of the element's path (padding of an
    enclosing structure) is discarded. The element's own descendant
    leaves are all kept, scalars, bit-fields and its own padding, so a
@@ -2217,8 +2248,10 @@ Then, in this order:
    genuine padding of a fixed declaration, byte 10 of `struct G { long
    n; char tag; const char a[1]; } g = {0}`, is defined at level 0 and
    at level 3, and so is the same write to an `objEnv` object declared
-   with `[1]` at level 3 (the foreign definition may also have `[1]`);
-   S4 pins the three controls beside the flexible-member case. A typed aggregate access is judged by the
+   with `[1]` at level 3 (the foreign definition may also have `[1]`),
+   and the same write to an `objEnv` object with compatible `[1]` and
+   `[]` declarations in two units, under both startup choices; S4 pins
+   the controls beside the flexible-member case. A typed aggregate access is judged by the
    anchor's `Sub` test above, not per byte. A one-byte write through
    `(unsigned char *)&u.x` for `union { const int x; int y; } u` is
    therefore undefined (N7), though the touch is `repr`.
