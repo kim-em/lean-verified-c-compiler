@@ -1107,8 +1107,34 @@ theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat
     have hnf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => noVoidArith_nf hn.1 r ps (h ▸ hτ)
     exact ⟨⟨hll, isPtr_of_slice hτ hnf⟩, h1⟩
 
-theorem notBool_of {q : QualType} (h : Slice.notBoolTy q = true) : (!Typed.qIsBool q) = true := by
-  simpa [Slice.notBoolTy, Typed.qIsBool] using h
+/-- A `_Bool` of the slice is one with `volatile` admitted too (`sliceV?`). -/
+theorem sliceV?_of_slice?_bool {q : QualType} (h : Slice.QualType.slice? q = some (.int .bool)) :
+    Slice.QualType.sliceV? q = some (.int .bool) := by
+  obtain ⟨t, qs, a⟩ := q
+  simp only [Slice.QualType.slice?, Slice.QualType.sliceV?] at h ⊢
+  split at h
+  · rename_i hq
+    rw [if_pos (by simp_all [Slice.sliceQuals, Slice.sliceQualsAt])]
+    cases t
+    case int k =>
+      simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h ⊢
+      split at h <;> simp_all
+    case pointer x =>
+      exfalso
+      unfold Slice.CType.slice? at h
+      split at h <;> (try split at h) <;> (try split at h) <;> simp_all
+    all_goals simp [Slice.CType.slice?] at h
+  · cases h
+
+/-- The intake's refusal of `_Bool` (`Slice.notBoolTy`, which reads a
+`volatile _Bool` as `_Bool`) gives the typing facts' at every flag
+`vol`. -/
+theorem notBool_of {q : QualType} {vol : Bool} (h : Slice.notBoolTy q = true) : (!Typed.qIsBool q vol) = true := by
+  simp only [Slice.notBoolTy, bne_iff_ne, ne_eq] at h
+  cases vol
+  · simp only [Typed.qIsBool, Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq]
+    exact fun h' => h (sliceV?_of_slice?_bool h')
+  · simpa [Typed.qIsBool] using h
 
 theorem sliceIsInt {q : QualType} (h : Slice.isIntTy q = true) : ∃ k, Slice.QualType.slice? q = some (.int k) := by
   unfold Slice.isIntTy at h
@@ -2942,7 +2968,7 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a t
             Bool.and_eq_true, Bool.or_eq_true]
           have hnf : ∀ r ps, Slice.QualType.slice? p.ty ≠ some (.ptr (.fn r ps)) := fun r ps hq => by
             simp only [Bool.or_eq_true, not_or] at hfp; rw [hq] at hfp; simp [Slice.Ty.isFnPtr] at hfp
-          exact ⟨⟨hpe, .inl ⟨isPtr_of hpv hpp hnf, .inr (qIsVoidPtr_of hvp)⟩⟩, qIsVoidPtr_of hvp⟩
+          exact ⟨⟨hpe, .inl ⟨isPtr_of hpv hpp hnf, .inr (qIsVoidPtr_of hvp)⟩⟩, qIsVoidPtr_of hvp, .inl (isPtr_of hpv hpp hnf)⟩
       · simp [reject_ne] at hd
     all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
   all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
