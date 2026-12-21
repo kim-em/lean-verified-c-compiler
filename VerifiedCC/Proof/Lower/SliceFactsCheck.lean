@@ -112,7 +112,7 @@ theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejectio
     cases hc : QualType.compObject? v.type with
     | none =>
       rw [hc] at h1
-      cases hf : CType.fnPtrHeld v.type.ty <;> simp [hf, reject_ne] at h1
+      cases hf : CType.fnTyOut v.type.ty <;> simp [hf, reject_ne] at h1
     | some cn => exact ⟨cn.1, cn.2, rfl⟩
   | some tn =>
     left

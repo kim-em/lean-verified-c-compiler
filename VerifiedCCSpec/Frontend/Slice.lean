@@ -72,18 +72,17 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   (a structure or union member of such a type is carried by its enclosing
   aggregate, as any member is), no
   structure or union parameters or results, no enums, floating values
-  or scalar objects (without the flag), no function pointers but those of
-  `Ty.fn` (fn-ptr F3a: prototyped, non-variadic, with integer and pointer
-  signatures, not as parameters or results, nor, for an aggregate holding
-  one, in its objects' definitions and used declarations, its member
-  selections (`p->tag` too), aggregate assignments and pointer
-  arithmetic, until F3b; a member reached through an object pointer is
-  an F3a object load or store: by a first-member conversion, C17
-  6.7.2.1p15 (p16 for a union), held in an `F *` or applied inline to a
-  pointer read from an object or returned by a call (`(*(F *)s)(41)`,
-  `goodPun`), or by a byte offset held in an `F *` (`F *q = (F *)(b +
-  8); *q = inc;`; inline, `*(F *)(b + 8)` is `slice.pun`)), no
-  complex or atomic types, no variable length
+  or scalar objects (without the flag),
+  no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
+  non-variadic, with integer, pointer and function-pointer signatures, as
+  parameters, results and members since fn-ptr F3b-i (a member reached
+  through an object pointer is an F3a object load or store: by a
+  first-member conversion, C17 6.7.2.1p15 (p16 for a union), held in an
+  `F *` or applied inline to a pointer read from an object or returned
+  by a call (`(*(F *)s)(41)`, `goodPun`), or by a byte offset held in an
+  `F *` (`F *q = (F *)(b + 8); *q = inc;`; inline, `*(F *)(b + 8)` is
+  `slice.pun`)), not with a pointer
+  to a structure or union, F3b-ii's), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -176,8 +175,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   function type of the slice (fn-ptr F3a, `checkCallee`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares),
   a variadic one included, whose trailing arguments are of the slice's
-  scalar types after the default argument promotions, not function
-  pointers until fn-ptr F3b (C17 6.5.2.2p7;
+  scalar types after the default argument promotions, function pointers
+  included since fn-ptr F3b-i (C17 6.5.2.2p7;
   `defaultArgPromotion` between integer types is in `checkConv`);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
@@ -329,8 +328,11 @@ is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
-conversions to and from every other pointer type of the slice pass the
-type check (`checkConv`, 6.3.2.3p1). `void` is an
+conversions to and from every pointer to an object type of the slice
+pass the type check (`checkConv`, 6.3.2.3p1; not to or from a pointer to a function, which the slice refuses
+by type, whatever the value: C17 defines a cast of a null pointer alone,
+6.3.2.3p4, 6.5.4, an implicit one violating 6.5.16.1p1, and of any other
+value it is no C17 conversion, J.5.7's extension). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -342,19 +344,19 @@ inductive Ty where
   | void
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
-  (`Ty.void` for a `void` result) and taking `params` (`.nil` for
-  `(void)`), each, as a non-`void` result, a type `Ty.fnSigOk` admits:
-  an integer type, or a pointer, through pointers and arrays of fixed
-  lengths, to an integer type, unqualified `float` or `double` (`Ty.flt`:
-  a pointer value, `double *`; a floating scalar parameter or result is
-  not one) or `void` (`int (*)[3]`), with no structure, union or
-  function at any depth. The slice has no objects,
-  values or lvalues of a function type: `ptr (fn ..)` is a pointer to a
-  function, whose value comes from the decay of a function designator
-  (6.3.2.1p4), a null pointer constant, or a load of such a value; a
-  function designator is only a callee or such a decay's operand
-  (`checkCallee`; `checkConv`'s `.functionDecay` arm and
-  `checkFnDesignator`). -/
+  (`void` for none) and taking `params`, each, as the result, an integer
+  type or a pointer, at any depth through pointers and arrays of fixed
+  lengths (`int (*)[3]`), to an integer type, unqualified `float` or
+  `double` (`Ty.flt`, #869: `double *(*)(double *)`; a floating scalar
+  parameter or result is not one), `void` or a function
+  type of the slice (`Ty.fnSigOk`: no structure or union at any
+  depth, fn-ptr F3b-i). The slice has no objects, values or lvalues of a
+  function type: `ptr (fn ..)` is a pointer to a function (a null one,
+  6.3.2.3p3, one received as a parameter or a result, or one read from an
+  object among its values), and a pointer to a named function is formed
+  by the decay of its designator (6.3.2.1p4) or by `&f` (6.5.3.2p3); a
+  function designator is only a callee, such a decay's operand or the
+  operand of `&` (`checkCallee`, `checkFnDesignator`, `checkNode`). -/
   | fn (ret : Ty) (params : TyList)
   -- Arrays of arrays (aggregates PR C): an array of `n` elements of `t`
   -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
@@ -390,20 +392,33 @@ def Ty.isFnPtr : Ty → Bool
   | .ptr (.fn _ _) => true
   | _ => false
 
-/-- A parameter or result type of a function type of fn-ptr F3a
-(`Ty.fn`): an integer type, or a pointer to one, to `void`, to `float` or
-`double`, or to such a pointer; not a pointer to a function, nor to a structure or union, at any
-depth. Those are fn-ptr F3b's: a pointer to a function as a parameter or
-result, and the structure and union types whose entries of the unit's
-table a call through a converted pointer could confuse (decision-72 case
-2, the planned `slice.fnptr-twin`). A pointer to an array (`Ty.arr`,
-aggregates PR C) is such a type when its elements are (`int (*)[3]`), and
-a pointer to `float` or `double` (`Ty.flt`, #869) is one too: a pointer
-value, not a floating one (`double *`). -/
+mutual
+/-- A parameter or result type of a function type of the slice
+(`Ty.fn`): an integer type, or a pointer to one, to `void`, to a
+function of the slice (fn-ptr F3b-i: `void (*signal(int, void (*)(int)))(int)`)
+or to such a pointer; not a pointer to a structure or union, at any depth.
+Those are fn-ptr F3b-ii's: the structure and union types whose entries of
+the unit's table a call through a converted pointer could confuse
+(decision-72 case 2, the planned `slice.fnptr-twin`). A pointer to an
+array (`Ty.arr`, aggregates PR C) is such a type when its elements are
+(`int (*)[3]`), and a pointer to `float` or `double` (`Ty.flt`, #869) is
+one too: a pointer value, not a floating one (`double *`). It is the recursive check on a type `QualType.slice?`
+has already projected, and on its children: it holds of a bare `.fn`
+with such parts too, which no C parameter or result has (a
+function-typed parameter is adjusted to a pointer, C17 6.7.6.3p8, and a
+result cannot be a function, p1); `QualType.sliceParams?` and `fnRet?`
+apply it only to the projections of the C types. -/
 def Ty.fnSigOk : Ty → Bool
   | .int _ | .void | .flt _ => true
   | .ptr t | .arr t _ => t.fnSigOk
-  | .comp _ | .fn _ _ | .vla _ => false
+  | .fn r ps => r.fnSigOk && TyList.fnSigOk ps
+  | .comp _ | .vla _ => false
+
+/-- `Ty.fnSigOk` of each type of the list. -/
+def TyList.fnSigOk : TyList → Bool
+  | .nil => true
+  | .cons t ts => t.fnSigOk && TyList.fnSigOk ts
+end
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
 `Target.x86_64_linux.intLayout`, never recomputed). A structure or union
@@ -466,7 +481,7 @@ def sliceQuals (q : Quals) : Bool := !q.volatile && q.align == 0 && !q.mayAlias
 
 /-- The result of a function type of the slice (`Ty.fn`), of slice type
 `t?` (`QualType.slice? r`): `void`, unqualified, or a slice type of
-`Ty.fnSigOk`. -/
+`Ty.fnSigOk` (a pointer to a function included, fn-ptr F3b-i). -/
 def fnRet? (r : QualType) (t? : Option Ty) : Option Ty :=
   match r, t? with
   | .mk .void q _, _ => if plainQuals q then some .void else none
@@ -523,11 +538,13 @@ def QualType.slice? : QualType → Option Ty
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 
 /-- The parameters of a function type of the slice (`Ty.fn`): slice
-types of `Ty.fnSigOk`. -/
+types of `Ty.fnSigOk`, unqualified (`plainQuals`: the qualifiers of a
+parameter are no part of its function type's compatibility, C17
+6.7.6.3p15, and the slice keeps them out of the types it compares). -/
 def QualType.sliceParams? : List QualType → Option TyList
   | [] => some .nil
   | q :: qs => match QualType.slice? q, QualType.sliceParams? qs with
-    | some t, some ts => if t.fnSigOk then some (.cons t ts) else none
+    | some t, some ts => if t.fnSigOk && plainQuals q.quals then some (.cons t ts) else none
     | _, _ => none
 
 /-- The type of an element of an array of the slice, or of a pointer's
@@ -822,6 +839,19 @@ def CType.fnPtrHeld : CType → Bool
   | .array (.mk t _ _) _ => CType.fnPtrHeld t
   | _ => false
 
+/-- The type holds a pointer to a function type outside the slice (one
+an unqualified pointer to which has no slice type, `CType.slice?`: a
+variadic or unprototyped one, or one taking or returning a pointer to a
+structure or union, fn-ptr F3b-ii's, or a qualified one, C17 6.7.3p9),
+through pointers and arrays, at any depth; whatever the qualifiers,
+alignment and shape of the objects that hold it, which have their own
+reasons (for the messages). -/
+def CType.fnTyOut : CType → Bool
+  | .pointer (.mk (.function f) q _) => (CType.slice? (.pointer (.mk (.function f) q none))).isNone
+  | .pointer (.mk t _ _) => CType.fnTyOut t
+  | .array (.mk t _ _) _ => CType.fnTyOut t
+  | _ => false
+
 /-- Whether `t` is a pointer to a function type, admitted or not (for
 the messages and `checkMemcpyPtr`). -/
 def CType.isFnPtr : CType → Bool
@@ -851,44 +881,109 @@ def CType.heldFun? : CType → Option FunType
   | .array (.mk t _ _) _ => CType.heldFun? t
   | _ => none
 
-/-- Why a parameter or result type `q` of a function type is outside
-`Ty.fn`'s signatures (`Ty.fnSigOk`), if it is, for the messages: one
-holding a pointer to a function, structure or union is fn-ptr F3b's. -/
-def sigTyWhy (what : String) (q : QualType) : Option String :=
-  match QualType.slice? q with
-  | some t => if t.fnSigOk then none else
-      some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function, structure or union: outside the slice until fn-ptr F3b"
-  | none =>
-    if q.ty matches .void then none
-    else if CType.fnPtrHeld q.ty then
-      some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function: outside the slice until fn-ptr F3b"
-    else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+/-- The reason `w` a function type's signature gives (`fnSigWhy`), with,
+first, that the function type the first pointer to a function `t` holds
+is qualified (C17 6.7.3p9 leaves a qualified function type undefined;
+`CType.heldFunQuals?`), `it` naming the pointer: both reasons when both
+apply, for the messages. -/
+def fnQualWhy (it : String) (t : CType) (w : String) : String :=
+  if CType.heldFunQuals? t |>.all plainQuals then w
+  else s!"{it} points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)" ++
+    (if w == "outside the slice, though its function type is the slice's" then "" else "; and " ++ w)
+
+/-- An array of unknown, variable or zero length, reached through
+pointers and arrays (not into a function type), for `fnSigWhy`'s
+messages: the shape `QualType.elem?` refuses. -/
+def CType.arrShapeOut : CType → Bool
+  | .pointer (.mk t _ _) => CType.arrShapeOut t
+  | .array (.mk t _ _) n => (match n with | .fixed k => k == 0 | _ => true) || CType.arrShapeOut t
+  | _ => false
+
+/-- An array reached through pointers (not into a function type), each
+pointer on the way to it, and the array itself, of the slice's
+qualifiers (`sliceQuals`: not `volatile`, no alignment), for
+`fnSigWhy`'s messages: then the element type is what is refused, not a
+qualifier of a pointer before it (`int (*volatile *)[2]`) or of the
+array (an aligned array typedef). -/
+def CType.arrHeld : CType → Bool
+  | .pointer (.mk (.array ..) q _) => sliceQuals q
+  | .pointer (.mk t q _) => sliceQuals q && CType.arrHeld t
+  | .array .. => true
+  | _ => false
+
+/-- Why the function type `f` is outside `Ty.fn`'s, for the messages
+(fn-ptr F3a): unprototyped (the functions entry's), variadic (fn-ptr's, a
+call through a pointer to a variadic function), or a parameter or result
+outside `Ty.fnSigOk`: one holding a pointer to a structure or union is
+fn-ptr F3b-ii's, one holding a pointer to a function type outside the
+slice is followed into that type's signature (to depth `n`), so the
+message names the leaf reason and its quoted type. Each parameter or
+result outside names its reason, so that independent blockers are all
+named. -/
+def fnSigWhy : Nat → FunType → String
+  -- Past the depth the message follows, the generic reason (which the
+  -- tracker credits to fn-ptr, as every nested signature's leaf reason
+  -- but the functions entry's unprototyped one is).
+  | 0, _ => "its signature nests function types deeper than this message follows, and the function's signature holds a type outside the slice"
+  | n + 1, .mk ret ps variadic prototyped =>
+    -- The reasons `fnRet?` and `QualType.sliceParams?` refuse a part.
+    let why (what : String) (param : Bool) (q : QualType) : Option String :=
+      match QualType.slice? q with
+      | some t => if !t.fnSigOk then
+          some s!"its {what} has type '{QualType.show q}', which holds a pointer to a structure or union: outside the slice until fn-ptr F3b-ii"
+        else if param && !plainQuals q.quals then
+          some s!"its {what} has type '{QualType.show q}', which is qualified: a parameter of a function type of the slice is unqualified"
+        else none
+      | none =>
+        if q.ty matches .void then
+          if param then some s!"its {what} has type '{QualType.show q}', outside the slice"
+          else if plainQuals q.quals then none
+          else some s!"its {what} has type '{QualType.show q}', a qualified 'void', outside the slice"
+        else match CType.fnTyOut q.ty, CType.heldFun? q.ty with
+          | true, some g =>
+            some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy n g)}"
+          | _, _ =>
+            if CType.arrShapeOut q.ty then
+              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)"
+            else if sliceQuals q.quals && CType.arrHeld q.ty then
+              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, whose element type is outside the slice"
+            else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+    let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)
+    let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
+    if !prototyped then "it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ rest
+    else if variadic then "it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)" ++ rest
+    else if ws.isEmpty then "outside the slice, though its function type is the slice's"
+    else String.intercalate "; and " ws
+
+/-- Why the function type the first pointer to a function `t` holds
+(`CType.heldFun?`) is outside `Ty.fn`'s, for the messages: that it is
+qualified (C17 6.7.3p9), and its signature's reason (`fnSigWhy`), with
+`it` naming the pointer (`fnQualWhy`). -/
+def fnHeldWhy (it : String) (t : CType) : String :=
+  match CType.heldFun? t with
+  | some f =>
+    let w := fnSigWhy 64 f
+    fnQualWhy it t (if w.startsWith "it points" then it ++ w.drop 2 else w)
+  | none => "outside the slice"
 
 /-- Why a type holding a pointer to a function is outside the slice
 (fn-ptr F3a): its function type is not one of `Ty.fn`'s, for the reason
-its signature gives: unprototyped (the functions entry's), variadic
-(fn-ptr's, a call through a pointer to a variadic function), or a
-parameter or result outside `Ty.fnSigOk` (`sigTyWhy`), each such one
-named, so that each quoted type's own unblocker is found. -/
+`fnHeldWhy` gives; an array of or a pointer to such a type is said to
+hold one. -/
 def fnPtrTyMsg (what : String) (q : QualType) : String :=
   -- A pointer to a function itself, or a type holding one (an array of
   -- them, a pointer to one).
   let direct := CType.isFnPtr q.ty
   let kind := if direct then "a pointer to a function type" else "which holds a pointer to a function type"
   let it := if direct then "it" else "the pointer it holds"
-  let why := match CType.heldFun? q.ty with
-    | some (.mk ret ps variadic prototyped) =>
-      let sig := (sigTyWhy "result" ret).toList ++
-        ps.zipIdx.filterMap fun (p, i) => sigTyWhy s!"parameter {i + 1}" p
-      let sigS := if sig.isEmpty then "" else "; " ++ String.intercalate "; " sig
-      if !prototyped then s!"{it} points to a function type without a prototype (C17 6.7.6.3p14), outside the slice (unprototyped function types are the functions entry's)" ++ sigS
-      else if variadic then s!"{it} points to a variadic function type, outside the slice (a call through a pointer to a variadic function is fn-ptr's, after F3b)" ++ sigS
-      else if !(CType.heldFunQuals? q.ty |>.all plainQuals) then
-        s!"{it} points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)" ++ sigS
-      else if sig.isEmpty then "outside the slice, though its function type is the slice's"
-      else String.intercalate "; " sig
-    | none => "outside the slice"
-  s!"{what} has type '{QualType.show q}', {kind}: {why}"
+  s!"{what} has type '{QualType.show q}', {kind}: {fnHeldWhy it q.ty}"
+
+/-- For the messages of a type outside the slice that holds a pointer to
+a function, but none outside the slice (`CType.fnTyOut`): that the
+function type is not the reason (a qualifier, an array of unknown length
+is). -/
+def fnOkNote (q : QualType) : String :=
+  if CType.fnPtrHeld q.ty then ", though its function type is the slice's" else ""
 
 /-- An expression whose value may be a function call's result, in the
 elaborated tree: a call, a comma whose right operand is one, or a
@@ -916,14 +1011,15 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
 
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
 rejection: `slice.type`, its message listing the slice's types
-(`scope`), or `slice.vla` for a variably modified type the VLA
-recognisers admit, the holdback until the VLA lift (`QualType.vmHeld`;
-docs/design/VLA.md, section 3.1). -/
+(`scope`) and, for a type holding a pointer to a function of the slice,
+that its function type is not the reason (`fnOkNote`), or `slice.vla`
+for a variably modified type the VLA recognisers admit, the holdback
+until the VLA lift (`QualType.vmHeld`; docs/design/VLA.md, section 3.1). -/
 abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String) : Result :=
   reject (if QualType.vmHeld q then "slice.vla" else "slice.type") loc
     (if QualType.vmHeld q then
       s!"{what} has the variably modified type '{QualType.show q}', outside the slice (variable length arrays and variably modified types)"
-    else s!"{what} has type '{QualType.show q}', outside the slice {scope}")
+    else s!"{what} has type '{QualType.show q}', outside the slice {scope}{fnOkNote q}")
 
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
@@ -931,7 +1027,7 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   match QualType.slice? q with
   | some _ => ok
   | none =>
-    if CType.fnPtrHeld q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
+    if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
         "(only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
@@ -945,20 +1041,23 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   match QualType.object? q, QualType.compObject? q with
   | some _, _ | _, some _ => ok
   | none, none =>
-    if CType.fnPtrHeld q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
+    if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
         "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
     | false => typeReject loc what q
       "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
-/-- Check a parameter or result type of a function: a slice type
-(`checkTy`), and not one holding a pointer to a function (fn-ptr F3b's:
-those values cross the ABI boundary, `Sig.fnParams`, `Sig.fnRet`). -/
+
+/-- A parameter or argument type of a function without a prototype (a
+K&R definition's parameters, an unprototyped call's arguments): a slice
+type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
+function's parameters and results may hold one (`checkFunType`), but
+without a prototype they stay refused. -/
 def checkSigTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
   if CType.fnPtrHeld q.ty then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', which holds a pointer to a function: function-pointer parameters and results are outside the slice until fn-ptr F3b"
+      s!"{what} has type '{QualType.show q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
   else checkTy loc what q floats
 
 /-- Check a function type: slice parameters and a slice or `void` result.
@@ -969,8 +1068,8 @@ prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
 (`checkUnprotoCall`). -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
-  (if isVoidTy f.ret then ok else checkSigTy loc s!"the result of '{name}'" f.ret floats) ++
-  f.params.foldl (fun acc q => acc ++ checkSigTy loc s!"a parameter of '{name}'" q floats) ok
+  (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
+  f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
 slice): for a variadic function type `fty`, the prototype extended by the
@@ -1057,20 +1156,24 @@ slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
 cast (`pointerToPointer`; `checkCondArms` refuses some accesses
 through them):
 between `void *` and a pointer to an object type of the slice, either
-way, and between two pointers to object types of the slice. Not from or
-to a pointer to a function: a conversion between two pointers to
-function types (6.3.2.3p8) is fn-ptr F3b's, and one between a pointer to
-a function and an object pointer or `void *` is refused whatever the
-value (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4, an
+way, between two pointers to object types of the slice, and between two
+pointers to function types of the slice (6.3.2.3p8, fn-ptr F3b-i: a call
+through the result at a type incompatible with the function's is
+undefined, 6.5.2.2p9; `C.CallStep` checks the call against the unit's
+definition or a contract's type, and for a foreign function with neither
+the model may choose a compatible definition, more defined than C17,
+docs/C-SEMANTICS.md c17-46). Not between a pointer to a
+function and an object pointer or `void *`, refused whatever the value
+(C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4, an
 implicit one violating a constraint of assignment, 6.5.16.1p1, of
 equality, 6.5.9p2, or of a conditional's operands, 6.5.15p3; of any
-other value it is no C17
-conversion, J.5.7's extension), except a null
+other value it is no C17 conversion, J.5.7's extension), except a null
 pointer constant's (`nullToPointer`). Its value is the
 operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
 none (`C.Red.convQualImplicit`). -/
 def ptrToPtrConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
+  | some (.ptr (.fn _ _)), some (.ptr (.fn _ _)) => true
   | some (.ptr (.fn _ _)), _ | _, some (.ptr (.fn _ _)) => false
   | some (.ptr _), some (.ptr _) => true
   | _, _ => false
@@ -1290,28 +1393,13 @@ def nullVoidConst : Expr → Bool
   | .mk (.conv .nullToPointer _ _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq
   | _ => false
 
-/-- Whether a comparison's operands are `(void *)0 == p` for a pointer
-to a function `p`, which the frontend gives as the constant compared
-with `p` converted to `void *` (not from a cast), rather than as the
-constant's conversion (C17 6.3.2.3p3, 6.5.9p2). -/
-def nullCmpRev (a b : Expr) : Bool :=
-  nullVoidConst a && match b with
-    | .mk (.conv .pointerToPointer x false _ _) bty _ _ => CType.isFnPtr x.ty.ty && CType.isVoidPtr bty.ty
-    | _ => false
-
-/-- The check `r` of a comparison's right operand `b`, unless the
-comparison is `(void *)0 == p` (`nullCmpRev`), which is refused as such,
-fn-ptr F3b's with the frontend's fix (its conversion of `p` to `void *`
-is not walked). -/
-def checkCmpR (loc : SrcPos) (a b : Expr) (r : Result) : Result :=
-  if nullCmpRev a b then
-    reject "slice.conv" loc "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until fn-ptr F3b"
-  else r
-
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): for
 a pointer to a function, which #808, admitting the identity casts of
-object pointers (`identityPtrCast`), left refused, as fn-ptr F3b, lifting
-the other conversions between function pointer types, does. -/
+object pointers (`identityPtrCast`), left refused, as fn-ptr F3b-i,
+lifting the other conversions between function pointer types, does. A
+cast between pointers to functions differing only in their results'
+qualifiers is one: C17 6.7.6.3p5 gives a function type the unqualified
+version of its declared result. -/
 def identityMsg (src : QualType) : String :=
   if CType.isFnPtr src.ty then
     s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)"
@@ -1328,7 +1416,8 @@ conversions of a scalar to `_Bool`. A function designator's decay (C17
 6.3.2.1p4) is admitted to a pointer to its own function type of the
 slice (`Ty.fn`, fn-ptr F3a), as a callee (`checkCallee`) or as a value.
 `nullSrc` says the operand is the null pointer constant `(void *)0`
-(`nullVoidConst`), for the messages. -/
+(`nullVoidConst`), for a `nullToPointer` conversion to a pointer to a
+function. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
     (nullSrc : Bool := false) : Result :=
   match k with
@@ -1357,23 +1446,26 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
     if ptrToPtrConv src dst then ok else
     match CType.isFnPtr src.ty, CType.isFnPtr dst.ty with
     | true, true =>
+      -- Defined by C17 (6.3.2.3p8), but one of the two function types is
+      -- outside the slice (a variadic or unprototyped one, or one taking or
+      -- returning a pointer to a structure or union, fn-ptr F3b-ii's).
+      let side (what : String) (q : QualType) : Option String :=
+        if CType.fnTyOut q.ty then some s!"the {what} type: {fnHeldWhy "it" q.ty}" else none
+      let ws := (side "source" src).toList ++ (side "target" dst).toList
+      let why := if ws.isEmpty then "" else " (" ++ String.intercalate "; and " ws ++ ")"
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, is outside the slice until fn-ptr F3b"
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, one of them a function type outside the slice{why}, is outside the slice"
     | true, _ | _, true =>
-      -- A frontend before the pin of #887 converts a null pointer constant
+      -- The pinned frontend (since #887) converts a null pointer constant
       -- `(void *)0` compared with a function pointer, or cast to one, by
-      -- `pointerToPointer`, not by `nullToPointer` (C17 6.3.2.3p3): refused
-      -- naming fn-ptr F3b (`(void *)0 == p`, where it converts `p`, is
-      -- `checkCmpR`'s). The pinned frontend gives `nullToPointer`. Any other conversion between a pointer to a
-      -- function and one to an object or `void`, by a cast or implicitly
+      -- `nullToPointer` (C17 6.3.2.3p3), the first arm. Any conversion
+      -- between a pointer to a function and one to an object or `void`, by a cast or implicitly
       -- (a constraint violation then, 6.5.16.1p1, 6.5.9p2, 6.5.15p3), is
       -- no C17 conversion of a non-null value (6.3.2.3p1, p8; a null
       -- pointer converts to a null pointer, p4) but a common extension
       -- (J.5.7); the slice refuses it whatever the value.
-      reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until fn-ptr F3b"
-      else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice"
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
@@ -2130,9 +2222,11 @@ def calleeDirect : Expr → Bool
 /-- The reason a node whose own type is refused (`checkExpr`, which then
 walks no further) has from its operation as well, for the messages:
 arithmetic on a pointer to a function (a GNU extension), a conversion
-from or to one (`checkConv`'s reason: F3b's, J.5.7's or F5's; an identity
-cast of one, `identityMsg`, #808's), and the
-address of a function (`&f`, F3b's). -/
+from or to one (`checkConv`'s reason: J.5.7's or
+F5's; an identity cast of one, `identityMsg`, #808's). (The address of a function, `&f`, is in the slice since fn-ptr
+F3b-i: its own refusal is removed, and `&f` and its designator are
+checked as any other expression, for its type and, say, a designator
+`checkFnDesignator` refuses, `slice.asm-shared`.) -/
 def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrAdd p _ _ _ | .ptrCompoundAssign p _ _ _ | .ptrIncDec _ _ p _ =>
     if CType.isFnPtr p.ty.ty then checkNoVoidArith loc p else ok
@@ -2145,10 +2239,6 @@ def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
         (CType.isFnPtr e.ty.ty || CType.isFnPtr ty.ty) then
       checkConv loc k e.ty ty (nullSrc := nullVoidConst e)
     else ok
-  | .addrOf e =>
-    match e.ty.ty with
-    | .function _ => reject "slice.expr" loc "the address of a function ('&f') is outside the slice until fn-ptr F3b (a function designator decays to its address without '&')"
-    | _ => ok
   | _ => ok
 
 /-- The shape of a structure assignment of the slice (`checkExpr`): `l =
@@ -2293,13 +2383,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a ++ checkCmpR loc a b (checkExpr b)
+      checkFnCmp loc op a ++ checkExpr a ++ checkExpr b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp op k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer, floating and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkCmpR loc a b (checkExpr b (floats := true))
+      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete
@@ -2329,8 +2419,9 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
   | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
-  -- Not of a function (`&f`, fn-ptr F3b's): a function designator decays
-  -- to its address without `&` (C17 6.3.2.1p4).
+  -- Of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
+  -- F3b-i): its operand is no object, so it is checked as a designator,
+  -- as a decay's is, and the result is a pointer to its type.
   -- Not `&*E` for a call `E` (or a comma or conditional that gives a
   -- call's value unconverted, `Expr.callValued`), of any pointer type
   -- (`derefCallCheck`):
@@ -2338,21 +2429,23 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- reaching its closing brace, defined when the value is discarded
   -- (6.9.1p12), has no value to dereference (c17-162, #908).
   | .addrOf e, fl =>
-    (match e.ty.ty with
-     | .function _ => reject "slice.expr" loc "the address of a function ('&f') is outside the slice until fn-ptr F3b (a function designator decays to its address without '&')"
-     | _ => ok) ++
-    derefCallCheck loc e ++ checkExpr e (floats := fl)
+    match e.ty.ty with
+    | .function _ =>
+      derefCallCheck loc e ++
+      (match QualType.slice? ty with
+       | some (.ptr (.fn r ps)) =>
+         if CType.slice? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
+           reject "slice.expr" loc "the address of a function at another type"
+       | _ => reject "slice.type" loc (fnPtrTyMsg "the address of a function" ty)) ++
+      checkFnDesignator loc e fl
+    | _ => derefCallCheck loc e ++ checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
-  -- (`checkComps`). A member holding a pointer to a function (a pointer
-  -- to a function, or an array of or pointer to one, `CType.fnPtrHeld`;
-  -- a structure or union holding one is not) is fn-ptr F3b's: it is not
-  -- read, assigned, called through or addressed. Its structure or union
-  -- is in the slice, its objects copied and initialised to null.
+  -- (`checkComps`). A member of a type outside the slice (a pointer to
+  -- a variadic function type, say) is refused by type where it is used:
+  -- every node using it has a type outside the slice (an lvalue
+  -- conversion, `&`, a decay), refused before its operands are reached.
   | .member e _ _, fl =>
-    (if CType.fnPtrHeld ty.ty then
-      reject "slice.member" loc s!"a member of type '{QualType.show ty}', which holds a pointer to a function, is outside the slice until fn-ptr F3b (read, assigned, called through or addressed)"
-    else ok) ++
     checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
@@ -2434,7 +2527,7 @@ The operands designate objects (C17 7.24.2.1p2): a pointer to a function
 converted to `void *` is no C17 conversion but a cast of a null pointer
 (6.3.2.3p1, p4, p8, 6.5.4; implicitly, as an argument, a constraint
 violation whatever the value, 6.5.2.2p2, 6.5.16.1p1), and stays
-outside the slice after fn-ptr F3b; a copy of a function pointer
+outside the slice after fn-ptr F3b-i; a copy of a function pointer
 object's bytes passes `&fp`, which designates that object. -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
@@ -2495,12 +2588,12 @@ def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) :
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has,
 after the default argument promotions (C17 6.5.2.2p7), a scalar type of
-the slice or, with `floats`, `double` (`checkVaArgTy`), and not a
-structure or union (`C.VarAggs`), nor one holding a pointer to a
-function (`checkSigTy`: fn-ptr F3b's, as for parameters); and the call
-passes, at the types of `callType`, at most `maxCallArgs` arguments of
-class INTEGER and `maxSseArgs` of class SSE (its floating ones, named
-and trailing, with the floats flag). -/
+the slice or, with `floats`, `double` (`checkVaArgTy`), a pointer to a
+function among them (passed as any pointer, fn-ptr F3b-i), and not a
+structure or union (`C.VarAggs`); and the call passes, at the types of
+`callType`, at most `maxCallArgs` arguments of class INTEGER and
+`maxSseArgs` of class SSE (its floating ones, named and trailing, with
+the floats flag). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   if fty.variadic then
     (if intCount (callType fty args).params ≤ maxCallArgs then ok else
@@ -2510,13 +2603,14 @@ def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Exp
       reject "slice.call" loc
         s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then checkSigTy loc s!"a variadic argument of '{name}'" a.ty
+      (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then checkTy loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy loc name a.ty floats) ok
   else ok
 
 /-- The arguments of a call without a prototype, which it passes at
 their own types (`callType`), hold no pointer to a function: those would
-be parameters of the call's type, fn-ptr F3b's (`checkSigTy`). -/
+be parameters of the call's type, which F3b-i admits only with a
+prototype (`checkSigTy`). -/
 def checkUnprotoArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.prototyped then ok else
     args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then
@@ -2574,21 +2668,6 @@ end
 
 /-! ## Statements -/
 
-/-- A null pointer value converted from a null pointer constant (C17
-6.3.2.3p3), as the frontend gives it: a `nullToPointer` conversion of an
-operand of integer type (an integer constant expression of value 0, which
-the frontend alone converts so: `0`, `1 - 1`, `(long)0`, `(F)0`), or of
-`(void *)0` (`nullVoidConst`). Not of another pointer (`(void *)(void
-*)0`, #1121). Its value is a null pointer whatever the integer operand:
-the semantics converts an integer by `nullToPointer` only by `Conv.nullInt`
-(VerifiedCCSpec/C/Value.lean), of 0 to the null pointer, and has no
-conversion of another integer; a static initialiser's bytes are the
-frontend's, whose fold takes every `nullToPointer` to 0 (its
-`StaticInit.ptrEval`). -/
-def nullConstE : Expr → Bool
-  | .mk (.conv .nullToPointer x _ _ _) .. => isIntTy x.ty || nullVoidConst x
-  | _ => false
-
 /-- The subobjects the slice initialises: the whole object, an element
 of an array, or a member of a structure or union, and their subobjects
 in turn (which exist, and are no bit-fields: `checkComps`). -/
@@ -2601,15 +2680,7 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .store path v, fl =>
     (if pathOk path then ok else
       reject "slice.init" v.loc "an initialiser of this subobject is outside the slice") ++
-      checkExpr v (floats := fl) ++
-    -- A member holding a pointer to a function initialised to a value
-    -- other than a null pointer converted from a null pointer constant
-    -- (`nullConstE`): fn-ptr F3b's, as its member accesses are
-    -- (`checkExpr`, `.member`).
-    (if path.any (· matches .member ..) && CType.fnPtrHeld v.ty.ty && !nullConstE v then
-      reject "slice.init" v.loc
-        s!"an initialiser storing a value of type '{QualType.show v.ty}', which holds a pointer to a function, into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), is outside the slice until fn-ptr F3b"
-    else ok)
+      checkExpr v (floats := fl)
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
@@ -3560,24 +3631,6 @@ def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
   | .float32 _, fl | .float64 _, fl => fl
   | .float80 _, _ | .float128 _, _ => false
 
-mutual
-/-- Whether a static initialiser stores into a member of a structure or
-union (`m`: the subobject is one, or is inside one) a value of a type
-holding a pointer to a function (`CType.fnPtrHeld`) other than a null
-pointer converted from a null pointer constant (`nullConstE`): fn-ptr
-F3b's (`checkGlobal`). -/
-def StaticInit.fnMember : Bool → StaticInit → Bool
-  | m, .scalar e => m && CType.fnPtrHeld e.ty.ty && !nullConstE e
-  | m, .array ⟨is⟩ => StaticInit.fnMembers m is
-  | _, .struct ⟨is⟩ => StaticInit.fnMembers true is
-  | _, .union _ i => StaticInit.fnMember true i
-  | _, .zero | _, .string _ => false
-
-def StaticInit.fnMembers : Bool → List StaticInit → Bool
-  | _, [] => false
-  | m, i :: is => StaticInit.fnMember m i || StaticInit.fnMembers m is
-end
-
 def DataItem.refs : DataItem → Result
   | .addr s _ => refer s
   | _ => ok
@@ -3658,12 +3711,6 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
     | some i =>
       let typed := checkStaticInit g.loc i.typed floats
       typed ++
-      -- A member holding a pointer to a function initialised to one
-      -- (`StaticInit.fnMember`): fn-ptr F3b's, as its accesses are.
-      (if StaticInit.fnMember false i.typed then
-        reject "slice.init" g.loc
-          s!"the initialiser of '{g.name}' stores a value of a type holding a pointer to a function, through any number of pointer and array layers, into a member of a structure or union, or into a subobject of one, other than as the direct conversion of a null pointer constant ('0', '(void *)0' or another integer constant expression of value 0), outside the slice until fn-ptr F3b"
-      else ok) ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with
         | some pos => reject "slice.init" pos
@@ -4043,6 +4090,7 @@ member, which would leave its alignment unchecked). -/
 def memberAlign (cs : Array Composite) : CType → Option Nat
   | .array (.mk t _ _) _ => memberAlign cs t
   | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t
+
 
 /-- A member of `d` the slice admits: not `const` (C11 6.7.3p6: storing
 into it through any lvalue would be undefined, which the slice keeps out
@@ -5132,6 +5180,14 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- the pointer operand's own accesses count (fn-ptr F3a's eighteenth
   -- review).
   | .conv .functionDecay (.mk (.deref e _) _ _ _) _ _ _, _ => Expr.facts cs addr track e
+  -- `&*E`, of an object or a function pointer: `&` and `*` cancel (C17
+  -- 6.5.3.2p3), so it reads no object through the pointer; only `E`'s own
+  -- accesses (its subscript arithmetic, say) count (fn-ptr F3b-i; a
+  -- call-valued `E` is refused apart, `derefCallCheck`). The model
+  -- evaluates the `*`, so a converted aggregate `*E` keeps its `pun2`
+  -- fact (#599 C2's conservative `slice.pun-unseq`), as `Expr.facts`
+  -- gives the `*` node.
+  | .addrOf (.mk (.deref e _) dty _ _), _ => { pun2 := pun2 .elem dty e } ++ Expr.facts cs addr track e
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _ _, _ =>
     let fe := Expr.facts cs addr track e

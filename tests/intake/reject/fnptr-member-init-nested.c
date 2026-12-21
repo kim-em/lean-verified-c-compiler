@@ -1,9 +1,10 @@
-/* Outside the slice until fn-ptr F3b (original work, Apache-2.0): a
-   static initialiser storing a pointer to a function into a member of a
-   structure nested in another (Slice.StaticInit.fnMember).
-   expect: slice.init */
-struct ops { int (*f)(int); };
+/* Outside the slice (original work, Apache-2.0): a static initialiser
+   storing a pointer to a variadic function, a function type outside the
+   slice, into a member of a structure nested in another, refused by type
+   at the function-to-pointer decay (F3b-i settled item 21).
+   expect: slice.type */
+int vinc(int x, ...);
+struct ops { int (*f)(int, ...); };
 struct outer { int k; struct ops o; };
-static int inc(int x) { return x + 1; }
-static struct outer x = { 1, { inc } };
+static struct outer x = { 1, { vinc } };
 int main(void) { return x.k - 1; }
