@@ -116,6 +116,26 @@ else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
 
+# vcc-frozen-fixture --system-files (scripts/intake-lean-h.py's): the
+# system files of the record under its manifest, one per line, and a
+# refusal, printing nothing, under another manifest (here with another
+# dialect).
+if "$fx" --system-files "$dir/m.json" "$dir/m.records/k.c.json" > "$out/sysfiles.txt" 2> "$out/sysfiles.err" \
+   && printf 'sys/inner.h\nsys/sh.h\n' | cmp -s - "$out/sysfiles.txt"; then
+  pass "frozen-kernel: --system-files prints the record's system files"
+else
+  fail "frozen-kernel: --system-files does not print sys/inner.h and sys/sh.h: $(head -3 "$out/sysfiles.txt" "$out/sysfiles.err" | tr '\n' ' ')"
+fi
+sed 's/"dialect":"c17"/"dialect":"c99"/' "$dir/m.json" > "$out/other-m.json"
+# The refusal is exit 1 (not a crash or an abort after its message).
+src=0; "$fx" --system-files "$out/other-m.json" "$dir/m.records/k.c.json" > "$out/sysfiles2.txt" 2> "$out/sysfiles2.err" || src=$?
+if ! cmp -s "$dir/m.json" "$out/other-m.json" && [ "$src" = 1 ] \
+   && [ ! -s "$out/sysfiles2.txt" ] && grep -q ': the pinned record names the manifest ' "$out/sysfiles2.err"; then
+  pass "frozen-kernel: --system-files refuses a record under another manifest (exit 1)"
+else
+  fail "frozen-kernel: --system-files does not refuse a record under another manifest with exit 1 (exit $src): $(head -2 "$out/sysfiles2.err" | tr '\n' ' ')"
+fi
+
 control=no
 if cp -R "$dir" "$out/changed" && inventory "$out/changed" "$out/changed0.txt" 2>> "$out/inventory.err" \
    && cmp -s "$out/changed0.txt" "$out/actual.txt" && printf ' ' >> "$out/changed/sys/inner.h" \

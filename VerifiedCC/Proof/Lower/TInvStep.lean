@@ -359,9 +359,9 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
-  | alloca _ _ _ hp =>
+  | alloca _ hb _ hp =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
-    exact (Progress.not_GR_embedder (Progress.plugRet_GR hp he).1).elim
+    exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hp he).1).elim
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩
