@@ -273,11 +273,11 @@ length 0 (GNU C) or of no fixed length (a flexible array member, a
 variable length array): its decay points at no element whose members
 could be designated (C17 6.7.6.2p1, 6.7.2.1p18). -/
 def ptrRoot : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => ptrRoot x
-  | .mk (.conv .cast x _ _) .. => ptrRoot x
-  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) .. => ptrRoot x
+  | .mk (.conv .cast x _ _ _) .. => ptrRoot x
+  | .mk (.conv .lvalue _ _ _ _) .. => true
   | .mk (.addrOf a) .. => !lvRepr a && lvBase a
-  | .mk (.conv .arrayDecay a _ _) .. =>
+  | .mk (.conv .arrayDecay a _ _ _) .. =>
     !lvRepr a && lvBase a && (a.ty.ty matches .array _ (.fixed (_ + 1)))
   | _ => false
 /-- Whether the lvalue `a` is a variable, a compound literal, or a member
@@ -320,8 +320,8 @@ def memberPath : Ast.Expr → Option (CompositeId × List (Option Nat))
 decay of a member array (its element 0), or that decay plus an index. -/
 def addrPath : Ast.Expr → Option (CompositeId × List (Option Nat))
   | .mk (.addrOf a) .. => memberPath a
-  | .mk (.conv .arrayDecay a _ _) .. => (memberPath a).map fun (r, s) => (r, s ++ [none])
-  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) ..) _ _ _) .. =>
+  | .mk (.conv .arrayDecay a _ _ _) .. => (memberPath a).map fun (r, s) => (r, s ++ [none])
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) ..) _ _ _) .. =>
     (memberPath a).map fun (r, s) => (r, s ++ [none])
   | _ => none
 end

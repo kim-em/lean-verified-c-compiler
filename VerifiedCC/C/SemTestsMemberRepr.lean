@@ -119,11 +119,11 @@ def cneTy : QualType := .mk (.composite 0) { const := true } none
 def cneArrTy : QualType := .mk (.array cucharTy (.fixed 256)) {} none
 def expatE : Ast.Expr :=
   let cvoidP := pTy (.mk .void { const := true } none)
-  let enc := rv (.conv .lvalue (ex (.var (.local "enc")) cvoidP) false false) cvoidP
-  let cast := rv (.conv .pointerToPointer enc true false) (pTy cneTy)
+  let enc := rv (.conv .lvalue (ex (.var (.local "enc")) cvoidP) false false []) cvoidP
+  let cast := rv (.conv .pointerToPointer enc true false []) (pTy cneTy)
   let mem := ex (.member (ex (.deref cast false) cneTy) 0 1) cneArrTy
-  let decay := rv (.conv .arrayDecay mem false false) (pTy cucharTy)
-  ex (.deref (rv (.ptrAdd decay (rv (.conv .lvalue (ex (.var (.local "i")) intTy) false false) intTy) 1 false) (pTy cucharTy)) true) cucharTy
+  let decay := rv (.conv .arrayDecay mem false false []) (pTy cucharTy)
+  ex (.deref (rv (.ptrAdd decay (rv (.conv .lvalue (ex (.var (.local "i")) intTy) false false []) intTy) 1 false) (pTy cucharTy)) true) cucharTy
 
 /-- The syntax flags it: the structure is reached through a conversion. -/
 theorem expat_lvRepr : lvRepr expatE = true := by decide +kernel
@@ -140,7 +140,7 @@ def gI : Ast.Expr := ex (.member (ex (.var (.global "g")) uTy) 3 0) intTy
 
 /-- `((union u *)&g.i)->c`. -/
 def backcastC : Ast.Expr :=
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) charTy
 
 theorem backcast_lvRepr : lvRepr backcastC = true := by decide +kernel
@@ -152,9 +152,9 @@ theorem backcast_member_repr : MemberRepr unionObj 0 0 backcastC = false := by d
 designator's footprint, the byte read of `((union u *)&g.i)->c` does not
 clash with it and steps. -/
 theorem backcast_pending_wide_ok :
-    Red X (.op (.conv .lvalue backcastC false false) charTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+    Red X (.op (.conv .lvalue backcastC false false []) charTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj := by
-  have h := Red.load (X := X) (e := backcastC) (cst := false) (fe := false) (ty := charTy)
+  have h := Red.load (X := X) (e := backcastC) (cst := false) (fe := false) (rp := []) (ty := charTy)
     (fp := [⟨true, 0, 0, 4, false, false, false, .plain⟩]) rfl rfl (.ofLoad union_pun_low_byte (by simp)) ?_
   · rw [backcast_member_repr] at h; exact h
   · rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide
@@ -219,7 +219,7 @@ result is an unqualified `char` (C17 6.3.2.1p2, 6.5.16p3). -/
 
 /-- `((union u *)&g.i)->c` at a volatile `char`. -/
 def vbackC : Ast.Expr :=
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) SemTestsCharMember.vcharTy
 
 def vMemU : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven .untyped
@@ -229,7 +229,7 @@ abbrev rV : Bool := MemberRepr vMemU 0 4 vbackC
 theorem vback_lvRepr : lvRepr vbackC = true := by decide +kernel
 theorem vback_repr : MemberRepr vMemU 0 4 vbackC = false := by decide +kernel
 
-theorem vback_load_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue vbackC false false) charTy
+theorem vback_load_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue vbackC false false []) charTy
     [.loc (.blk 0 4) [wI4]]) vMemU ev (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
@@ -297,7 +297,7 @@ theorem expat_last_element : MemberRepr neMem 0 259 expatE = false := by decide 
 `union u`'s `c` is, but no `struct pt` is in `g` (C17 6.5.2.3p4): kept. -/
 def absentC : Ast.Expr :=
   let ptTy' : QualType := .mk (.composite 0) {} none
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy ptTy')
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy ptTy')
   ex (.member (ex (.deref cast false) ptTy') 0 0) charTy
 
 theorem absent_aggregate_lvRepr : lvRepr absentC = true := by decide +kernel
@@ -336,13 +336,13 @@ def vMem : Mem :=
 /-- `((union v *)&h.i)->s`. -/
 def hS : Ast.Expr :=
   let hI := ex (.member (ex (.var (.global "h")) vTy) 1 0) intTy
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf hI) (pTy intTy)) true false) (pTy vTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf hI) (pTy intTy)) true false []) (pTy vTy)
   ex (.member (ex (.deref cast false) vTy) 1 1) sTy
 
 /-- `((union v *)&h.i)->s.a[k]`. -/
 def hSA (k : Int) : Ast.Expr :=
   let mem := ex (.member hS 0 0) ucArr1
-  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  let decay := rv (.conv .arrayDecay mem false false []) (pTy ucharTy)
   ex (.deref (rv (.ptrAdd decay (rv (.intConst k) intTy) 1 false) (pTy ucharTy)) true) ucharTy
 
 /-- `((union v *)&h.i)->s.b`. -/
@@ -361,7 +361,7 @@ theorem next_member_repr : MemberRepr vMem 0 1 hSB = false := by decide +kernel
 index is no step of a member path: kept. -/
 def hSA22 : Ast.Expr :=
   let mem := ex (.member hS 0 0) ucArr1
-  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  let decay := rv (.conv .arrayDecay mem false false []) (pTy ucharTy)
   let up := rv (.ptrAdd decay (rv (.intConst 2) intTy) 1 false) (pTy ucharTy)
   ex (.deref (rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy ucharTy)) false) ucharTy
 
@@ -406,13 +406,13 @@ def pairMem : Mem :=
 /-- `(union w *)&p.<j>.i`. -/
 def pCast (j : Nat) : Ast.Expr :=
   let pj := ex (.member (ex (.var (.global "p")) pairTy) 1 j) wTy
-  rv (.conv .pointerToPointer (rv (.addrOf (ex (.member pj 0 0) intTy)) (pTy intTy)) true false) (pTy wTy)
+  rv (.conv .pointerToPointer (rv (.addrOf (ex (.member pj 0 0) intTy)) (pTy intTy)) true false []) (pTy wTy)
 
 /-- `((union w *)&p.y.i)->a[-4]`: past `p.y.a`'s start (C17 6.5.6p8), at
 `p.x.a[0]`'s byte, offset 0. -/
 def otherInst : Ast.Expr :=
   let mem := ex (.member (ex (.deref (pCast 1) false) wTy) 0 2) ucArr2
-  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  let decay := rv (.conv .arrayDecay mem false false []) (pTy ucharTy)
   ex (.deref (rv (.ptrAdd decay (rv (.intConst 4) intTy) 1 true) (pTy ucharTy)) true) ucharTy
 
 theorem other_instance_lvRepr : lvRepr otherInst = true := by decide +kernel
@@ -447,9 +447,9 @@ index), and the rejection propagates through the outer `->b`, which
 starts no path anew: kept. -/
 def restartB : Ast.Expr :=
   let kI := ex (.member (ex (.var (.global "k")) zTy) 1 0) intTy
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf kI) (pTy intTy)) true false) (pTy zTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf kI) (pTy intTy)) true false []) (pTy zTy)
   let arr := ex (.member (ex (.deref cast false) zTy) 1 1) sArr1
-  let decay := rv (.conv .arrayDecay arr false false) (pTy sTy)
+  let decay := rv (.conv .arrayDecay arr false false []) (pTy sTy)
   let up := rv (.ptrAdd decay (rv (.intConst 2) intTy) 2 false) (pTy sTy)
   let down := rv (.ptrAdd up (rv (.intConst 2) intTy) 2 true) (pTy sTy)
   ex (.member (ex (.deref down false) sTy) 0 1) ucharTy
@@ -476,7 +476,7 @@ def w2Mem : Mem :=
 though `union w`'s member 1 is a `char` at offset 0: kept. -/
 def otherUnion : Ast.Expr :=
   let gI2 := ex (.member (ex (.var (.global "g2")) wTy) 0 0) intTy
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false) (pTy qTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false []) (pTy qTy)
   ex (.member (ex (.deref cast false) qTy) 2 1) charTy
 
 theorem other_union_lvRepr : lvRepr otherUnion = true := by decide +kernel
@@ -500,11 +500,11 @@ def m2Mem : Mem :=
 /-- `((union m2 *)&g3.i)->a[j][k]`. -/
 def a2E (j k : Int) : Ast.Expr :=
   let gI := ex (.member (ex (.var (.global "g3")) m2Ty) 0 0) intTy
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy m2Ty)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy m2Ty)
   let arr := ex (.member (ex (.deref cast false) m2Ty) 0 1) a22
-  let rowP := rv (.ptrAdd (rv (.conv .arrayDecay arr false false) (pTy row2)) (rv (.intConst j) intTy) 2 false) (pTy row2)
+  let rowP := rv (.ptrAdd (rv (.conv .arrayDecay arr false false []) (pTy row2)) (rv (.intConst j) intTy) 2 false) (pTy row2)
   let row := ex (.deref rowP true) row2
-  let elP := rv (.ptrAdd (rv (.conv .arrayDecay row false false) (pTy ucharTy)) (rv (.intConst k) intTy) 1 false) (pTy ucharTy)
+  let elP := rv (.ptrAdd (rv (.conv .arrayDecay row false false []) (pTy ucharTy)) (rv (.intConst k) intTy) 1 false) (pTy ucharTy)
   ex (.deref elP true) ucharTy
 
 /-- `a[0][2]`, past row `a[0]` (C17 6.5.6p8), at `a[1][0]`'s byte: a path
@@ -518,7 +518,7 @@ theorem two_index_in_bounds_repr : MemberRepr m2Mem 0 2 (a2E 1 0) = true := by d
 def arithRoot : Ast.Expr :=
   let up := rv (.ptrAdd (rv (.addrOf SemTestsCharMember.gMemberC) (pTy charTy)) (rv (.intConst 2) intTy) 1 false) (pTy charTy)
   let down := rv (.ptrAdd up (rv (.intConst 2) intTy) 1 true) (pTy charTy)
-  let cast := rv (.conv .pointerToPointer down true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer down true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) charTy
 
 theorem arith_root_lvRepr : lvRepr arithRoot = true := by decide +kernel
@@ -537,9 +537,9 @@ def w3Mem : Mem :=
     4 4 (.object true) .unit none false)
 def fakeRoot : Ast.Expr :=
   let gI2 := ex (.member (ex (.var (.global "g2")) wTy) 0 0) intTy
-  let toFake := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false) (pTy fakeTy)
+  let toFake := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false []) (pTy fakeTy)
   let first := ex (.member (ex (.deref toFake false) fakeTy) 3 0) charTy
-  let toW := rv (.conv .pointerToPointer (rv (.addrOf first) (pTy charTy)) true false) (pTy wTy)
+  let toW := rv (.conv .pointerToPointer (rv (.addrOf first) (pTy charTy)) true false []) (pTy wTy)
   ex (.member (ex (.deref toW false) wTy) 0 1) charTy
 
 theorem fake_root_lvRepr : lvRepr fakeRoot = true := by decide +kernel
@@ -549,7 +549,7 @@ theorem fake_root_repr : MemberRepr w3Mem 0 0 fakeRoot = true := by decide +kern
 *)&g.i)->c` are cleared, as `h.s.a[0]` and `((union u *)&g.i)->c` are. -/
 def hSA0 : Ast.Expr :=
   let mem := ex (.member hS 0 0) ucArr1
-  ex (.deref (rv (.conv .arrayDecay mem false false) (pTy ucharTy)) false) ucharTy
+  ex (.deref (rv (.conv .arrayDecay mem false false []) (pTy ucharTy)) false) ucharTy
 theorem decay_member_repr : MemberRepr vMem 0 0 hSA0 = false := by decide +kernel
 def derefAddrC : Ast.Expr := ex (.deref (rv (.addrOf backcastC) (pTy charTy)) false) charTy
 theorem deref_addr_lvRepr : lvRepr derefAddrC = true := by decide +kernel
@@ -588,7 +588,7 @@ def u5Mem : Mem :=
 
 /-- `((union U5 *)q)->c`. -/
 def toU5c (q : Ast.Expr) : Ast.Expr :=
-  ex (.member (ex (.deref (rv (.conv .pointerToPointer q true false) (pTy u5Ty)) false) u5Ty) 2 1) ucharTy
+  ex (.member (ex (.deref (rv (.conv .pointerToPointer q true false []) (pTy u5Ty)) false) u5Ty) 2 1) ucharTy
 
 /-- `&g5.<j> + 2 - 2`, of type `t *`. -/
 def arithMember (j : Nat) (t : QualType) : Ast.Expr :=
@@ -601,7 +601,7 @@ function designator `f` decayed to a function pointer (C17 6.3.2.1p4). -/
 def callP (t : QualType) : Ast.Expr :=
   let ft : FunType := .mk (pTy t) [] false true
   let fq : QualType := .mk (.function ft) {} none
-  rv (.call (rv (.conv .functionDecay (ex (.var (.global "f")) fq) false false) (pTy fq)) #[] ft false) (pTy t)
+  rv (.call (rv (.conv .functionDecay (ex (.var (.global "f")) fq) false false []) (pTy fq)) #[] ft false) (pTy t)
 
 /-- `((union U5 *)&(&g5.s + 2 - 2)->b)->c`. -/
 def arithAddrRoot : Ast.Expr :=
@@ -614,11 +614,11 @@ def callAddrRoot : Ast.Expr :=
 /-- `((union U5 *)(&g5.a + 2 - 2)->b)->c`. -/
 def arithDecayRoot : Ast.Expr :=
   let b := ex (.member (ex (.deref (arithMember 3 a5Ty) false) a5Ty) 1 0) ucArr1
-  toU5c (rv (.conv .arrayDecay b false false) (pTy ucharTy))
+  toU5c (rv (.conv .arrayDecay b false false []) (pTy ucharTy))
 /-- `((union U5 *)f()->b)->c`, `f` returning a `struct A5 *` into `g5`. -/
 def callDecayRoot : Ast.Expr :=
   let b := ex (.member (ex (.deref (callP a5Ty) false) a5Ty) 1 0) ucArr1
-  toU5c (rv (.conv .arrayDecay b false false) (pTy ucharTy))
+  toU5c (rv (.conv .arrayDecay b false false []) (pTy ucharTy))
 
 theorem arith_addr_root_lvRepr : lvRepr arithAddrRoot = true := by decide +kernel
 theorem arith_addr_root_repr : MemberRepr u5Mem 0 0 arithAddrRoot = true := by decide +kernel
@@ -647,15 +647,15 @@ def u0Mem : Mem :=
   mem1 (blk0 (.declared { target := T, unit := 0, comps := #[s5Comp, a5Comp, u5Comp, u0Comp], enums := #[], type := u0Ty })
     4 4 (.object true) .unit none false)
 def toU0c (q : Ast.Expr) : Ast.Expr :=
-  ex (.member (ex (.deref (rv (.conv .pointerToPointer q true false) (pTy u0Ty)) false) u0Ty) 3 1) ucharTy
+  ex (.member (ex (.deref (rv (.conv .pointerToPointer q true false []) (pTy u0Ty)) false) u0Ty) 3 1) ucharTy
 /-- `*g0.<j>`, the first element of a zero-length array member, of type `t`. -/
 def zeroElem (j : Nat) (arr t : QualType) : Ast.Expr :=
   let gj := ex (.member (ex (.var (.global "g0")) u0Ty) 3 j) arr
-  ex (.deref (rv (.conv .arrayDecay gj false false) (pTy t)) false) t
+  ex (.deref (rv (.conv .arrayDecay gj false false []) (pTy t)) false) t
 def zeroAddrRoot : Ast.Expr :=
   toU0c (rv (.addrOf (ex (.member (zeroElem 2 s5Arr0 s5Ty) 0 0) ucharTy)) (pTy ucharTy))
 def zeroDecayRoot : Ast.Expr :=
-  toU0c (rv (.conv .arrayDecay (ex (.member (zeroElem 3 a5Arr0 a5Ty) 1 0) ucArr1) false false) (pTy ucharTy))
+  toU0c (rv (.conv .arrayDecay (ex (.member (zeroElem 3 a5Arr0 a5Ty) 1 0) ucArr1) false false []) (pTy ucharTy))
 theorem zero_len_addr_root_lvRepr : lvRepr zeroAddrRoot = true := by decide +kernel
 theorem zero_len_addr_root_repr : MemberRepr u0Mem 0 0 zeroAddrRoot = true := by decide +kernel
 theorem zero_len_decay_root_lvRepr : lvRepr zeroDecayRoot = true := by decide +kernel
@@ -667,9 +667,9 @@ over a root base is no root: kept. -/
 def fakeATy : QualType := .mk (.composite 9) {} none
 def fakeDecayRoot : Ast.Expr :=
   let gI5 := ex (.member (ex (.var (.global "g5")) u5Ty) 2 0) intTy
-  let toFake := rv (.conv .pointerToPointer (rv (.addrOf gI5) (pTy intTy)) true false) (pTy fakeATy)
+  let toFake := rv (.conv .pointerToPointer (rv (.addrOf gI5) (pTy intTy)) true false []) (pTy fakeATy)
   let a := ex (.member (ex (.deref toFake false) fakeATy) 9 0) ucArr1
-  toU5c (rv (.conv .arrayDecay a false false) (pTy ucharTy))
+  toU5c (rv (.conv .arrayDecay a false false []) (pTy ucharTy))
 theorem fake_decay_root_lvRepr : lvRepr fakeDecayRoot = true := by decide +kernel
 theorem fake_decay_root_repr : MemberRepr u5Mem 0 0 fakeDecayRoot = true := by decide +kernel
 
@@ -679,10 +679,10 @@ theorem fake_decay_root_repr : MemberRepr u5Mem 0 0 fakeDecayRoot = true := by d
 member, `((union U5 *)&((union U5){0}).s.b)->c`. -/
 def directDecayRoot : Ast.Expr :=
   let gab := ex (.member (ex (.member (ex (.var (.global "g5")) u5Ty) 2 3) a5Ty) 1 0) ucArr1
-  toU5c (rv (.conv .arrayDecay gab false false) (pTy ucharTy))
+  toU5c (rv (.conv .arrayDecay gab false false []) (pTy ucharTy))
 def castChainRoot : Ast.Expr :=
   let gc := ex (.member (ex (.var (.global "g5")) u5Ty) 2 1) ucharTy
-  toU5c (rv (.conv .cast (rv (.addrOf gc) (pTy ucharTy)) true false) (pTy ucharTy))
+  toU5c (rv (.conv .cast (rv (.addrOf gc) (pTy ucharTy)) true false []) (pTy ucharTy))
 def litAddrRoot : Ast.Expr :=
   let lsb := ex (.member (ex (.member (ex (.compoundLit "lit" #[]) u5Ty) 2 2) s5Ty) 0 0) ucharTy
   toU5c (rv (.addrOf lsb) (pTy ucharTy))
@@ -702,9 +702,9 @@ arithmetic and so no root (`lvBase`): kept, a completeness limit, as
 before C1 (`((union z *)&k.i)->i` is cleared). -/
 def elemMemberRoot : Ast.Expr :=
   let arr := ex (.member (ex (.var (.global "k")) zTy) 1 1) sArr1
-  let el := ex (.deref (rv (.ptrAdd (rv (.conv .arrayDecay arr false false) (pTy sTy)) (rv (.intConst 0) intTy) 2 false) (pTy sTy)) true) sTy
+  let el := ex (.deref (rv (.ptrAdd (rv (.conv .arrayDecay arr false false []) (pTy sTy)) (rv (.intConst 0) intTy) 2 false) (pTy sTy)) true) sTy
   let a := ex (.member el 0 0) ucArr1
-  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay a false false) (pTy ucharTy)) true false) (pTy zTy)
+  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay a false false []) (pTy ucharTy)) true false []) (pTy zTy)
   ex (.member (ex (.deref cast false) zTy) 1 0) intTy
 
 theorem elem_member_root_lvRepr : lvRepr elemMemberRoot = true := by decide +kernel
@@ -714,7 +714,7 @@ theorem elem_member_root_repr : MemberRepr zMem 0 0 elemMemberRoot = true := by 
 
 /-- `((union u *)&g.i)->i`. -/
 def backcastI : Ast.Expr :=
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 0) intTy
 
 /-- At offset 1, inside the four-byte `i` but not at its start: kept. -/
@@ -726,7 +726,7 @@ theorem leaf_start_repr : MemberRepr unionObj 0 0 backcastI = false := by decide
 builds: it pins `pathAt`'s check of the access's type at the member's
 start: kept. -/
 def backcastIc : Ast.Expr :=
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI) (pTy intTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 0) charTy
 
 theorem leaf_type_repr : MemberRepr unionObj 0 0 backcastIc = true := by decide +kernel
@@ -743,13 +743,13 @@ form, `fake_root_repr` above, stays flagged. -/
 
 def fTy : QualType := .mk (.composite 5) {} none
 def aTy : QualType := .mk (.composite 6) {} none
-def ldP (t : QualType) : Ast.Expr := rv (.conv .lvalue (ex (.var (.local "p")) (pTy t)) false false) (pTy t)
+def ldP (t : QualType) : Ast.Expr := rv (.conv .lvalue (ex (.var (.local "p")) (pTy t)) false false []) (pTy t)
 
 /-- `struct F { unsigned char b; } *p = (struct F *)&g.i;` then
 `((union u *)&p->b)->c`. -/
 def loadedAddrRoot : Ast.Expr :=
   let pb := ex (.member (ex (.deref (ldP fTy) false) fTy) 5 0) ucharTy
-  let cast := rv (.conv .pointerToPointer (rv (.addrOf pb) (pTy ucharTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf pb) (pTy ucharTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) charTy
 
 theorem loaded_addr_root_lvRepr : lvRepr loadedAddrRoot = true := by decide +kernel
@@ -759,7 +759,7 @@ theorem loaded_addr_root_repr : MemberRepr unionObj 0 0 loadedAddrRoot = false :
 `((union u *)p->b)->c`. -/
 def loadedDecayRoot : Ast.Expr :=
   let pb := ex (.member (ex (.deref (ldP aTy) false) aTy) 6 0) ucArr1
-  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay pb false false) (pTy ucharTy)) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (rv (.conv .arrayDecay pb false false []) (pTy ucharTy)) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) charTy
 
 theorem loaded_decay_root_lvRepr : lvRepr loadedDecayRoot = true := by decide +kernel
@@ -768,7 +768,7 @@ theorem loaded_decay_root_repr : MemberRepr unionObj 0 0 loadedDecayRoot = false
 /-- `unsigned char *p = &((struct F *)&g.i)->b;` then `((union u *)p)->c`:
 the inline `fake_root` value, stored and read back. -/
 def storedFakeRoot : Ast.Expr :=
-  let cast := rv (.conv .pointerToPointer (ldP ucharTy) true false) (pTy uTy)
+  let cast := rv (.conv .pointerToPointer (ldP ucharTy) true false []) (pTy uTy)
   ex (.member (ex (.deref cast false) uTy) 3 1) charTy
 
 theorem stored_fake_root_lvRepr : lvRepr storedFakeRoot = true := by decide +kernel
