@@ -322,22 +322,24 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
-/-- A function of a unit with `ShapeExtra` has no dynamic form of
-milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and `instExtra`
-and `termExtra` refuse the dynamic instructions and a nonempty `first`. -/
+/-- A function of a unit with `ShapeExtra` has no dynamic allocation
+form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+`instExtra` and `termExtra` refuse the allocations and a nonempty
+`first`. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
     | op i =>
       simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact ⟨X64.Select.isDyn_of_scaleOkB hx.1, X64.Select.isAtomic_of_scaleOkB hx.1⟩
+      exact X64.Select.isAtomic_of_scaleOkB hx.1
     | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic form (`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form
+(`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -345,7 +347,7 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
   exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and no
-dynamic form (`Bridge.StaticProg`, milestone 9's interim). -/
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
     (hs : Bridge.StaticProg gs) :
     Bridge.ProgOk gs := by
@@ -365,7 +367,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic form, `ProgOk.static`, its
+sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
 `ShapeExtra`, `staticProg_of_shapeExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
@@ -409,7 +411,8 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st F) :
     (X64.Emit.layout L objs st F).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
-    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
+    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+    (fun u f hf => (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp) u f hf).headerSize) G
 
 /-- The bytes `Bridge.ImageAreaOK` asks the image's area to cover lie in
 the loaded image's footprint, for either profile: the bytes the flat

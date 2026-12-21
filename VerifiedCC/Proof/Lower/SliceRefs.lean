@@ -50,6 +50,10 @@ theorem RC.sub {r : Result} {l l' : List String} (h : RC r l) (hs : ∀ s ∈ l'
 theorem RC.reject {id : String} {loc : SrcPos} {msg : String} (l : List String) : RC (reject id loc msg) l :=
   fun h => nomatch h
 
+theorem RC.rejectApp {id : String} {loc : SrcPos} {msg : String} {a : Result} (l : List String) :
+    RC (Slice.reject id loc msg ++ a) l :=
+  fun h => by rw [VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h; cases h
+
 theorem RC.refer (s : String) : RC (refer s) [s] := by
   intro _ x hx; rw [List.mem_singleton] at hx; subst hx; exact Array.mem_singleton.2 rfl
 
@@ -71,7 +75,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
   | false =>
     unfold checkExpr
     cases hf : Slice.ExprNode.forbidden? n with
-    | some msg => exact RC.reject l
+    | some msg => exact RC.rejectApp l
     | none =>
       simp only
       split
@@ -98,7 +102,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
     split
     · next v => exact absurd rfl (hfc v)
     · cases hf : Slice.ExprNode.forbidden? n with
-      | some msg => exact RC.reject l
+      | some msg => exact RC.rejectApp l
       | none =>
         simp only
         split
@@ -127,7 +131,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
-  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rfl, -⟩ <;>
+  rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
@@ -161,7 +165,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _, _ => RC.nil _
   | .stringLit _, _, _, _, _, _ => RC.nil _
-  | .conv k e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
+  | .conv k e _ _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
     cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
   | .unary _ k e, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.skip (expr_rc e)
@@ -180,7 +184,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
     split
     · split
       · split
-        · rename_i e _ _ _ _ _ _ _
+        · rename_i e _ _ _ _ _ _ _ _
           simpa [C.exprRefs, C.nodeRefs] using RC.app (expr_rc a) (expr_rc e)
         · exact RC.reject _
       · exact RC.reject _
@@ -213,12 +217,12 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .stmtExpr _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .sizeofType .., _, _, _, _, _ | .alignofType .., _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
   | .complexConst .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vlaSizeof .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrAdd .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrDiff .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vlaBoundExpr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrCompoundAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vmPtrIncDec .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vlaSizeof .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrAdd .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrDiff .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vlaBoundExpr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrCompoundAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrIncDec .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
   | .var (.global _ (some _)), _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .complexPart .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .intPtrAddAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
@@ -307,8 +311,9 @@ theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc 
   | _, .goto _ => RC.nil _
   | _, .break => RC.nil _
   | _, .continue => RC.nil _
-  | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
-  | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
+  | _, .vlaExit .. => by unfold checkStmt; exact RC.skipR (RC.skip (RC.reject _))
+  | _, .vlaBound .. | _, .vlaAlloc .. => by unfold checkStmt; exact RC.rejectApp _
+  | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
   | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss fl) (C.stmtListRefs ss)

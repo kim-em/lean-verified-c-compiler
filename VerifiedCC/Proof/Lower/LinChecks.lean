@@ -619,9 +619,9 @@ theorem node_cmp {fl fe : Bool} {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y
   cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {fl cf fe : Bool} {Y : Typed.Ctx} {k e ty}
+theorem node_conv {fl cf fe : Bool} {rp} {Y : Typed.Ctx} {k e ty}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    (h : Typed.node' Y ty (.conv k e cf fe) fl = true) : Typed.expr Y e fl = true := by
+    (h : Typed.node' Y ty (.conv k e cf fe rp) fl = true) : Typed.expr Y e fl = true := by
   rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 /-- The operands' typing facts, from either rule of the node
@@ -1118,6 +1118,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | void => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
+  | vla => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -1142,6 +1143,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | void => exact (slice_ne_voidTy hτ).elim
   | arr => exact (slice_ne_arr hτ).elim
   | flt => exact (slice_ne_flt hτ).elim
+  | vla => exact (slice_ne_vla hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/

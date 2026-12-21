@@ -99,11 +99,11 @@ theorem lBody_params : ∃ p₁ p₂, lBody.params.toList = [p₁, p₂] ∧ Int
 /-- The `unsigned long` variable `x`, an lvalue. -/
 abbrev lvU (x : String) (l : SrcPos) : Expr := .mk (.var (.local x)) tULong .lvalue l
 /-- The rvalue of the `unsigned long` variable `x`. -/
-abbrev rdU (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvU x l₁) false false) tULong .rvalue l₂
+abbrev rdU (x : String) (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvU x l₁) false false []) tULong .rvalue l₂
 /-- The `int` constant `k`, converted to `unsigned long` by the usual
 arithmetic conversions. -/
 abbrev cUA (k : Int) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .usualArith (.mk (.intConst k) tInt .rvalue l₁) false false) tULong .rvalue l₂
+  .mk (.conv .usualArith (.mk (.intConst k) tInt .rvalue l₁) false false []) tULong .rvalue l₂
 
 /-- `b != 0`. -/
 abbrev bNe0 (l : List SrcPos) : Expr :=

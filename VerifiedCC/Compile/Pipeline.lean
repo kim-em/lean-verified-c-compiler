@@ -67,7 +67,7 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   `ShapeExtra.check`, `Proof/Select/Ok.lean`, the premise of
   `Select.correct` beyond `Cfg.Ok`); and the facts the memory bridge
   takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` and the
-  absence of milestone 9's dynamic forms, `Bridge.StaticProg`, which the
+  absence of milestone 9's dynamic allocation forms, `Bridge.StaticProg`, which the
   pipeline has from `ShapeExtra`, gives lane C's `Bridge.ProgOk`,
   `Main.progOk_of_pipeline`; `progExtra` also gives the slot
   alignment `FrameLayout.WF` needs, which `ProgOk` does not ask): every

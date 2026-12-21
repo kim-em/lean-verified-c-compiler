@@ -30,6 +30,13 @@ def SlotSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : 
     Inv gs E FL m₀ ta (.run a (i :: body) term fstk f) s log → FStep gs FL (.run a (i :: body) term fstk f) l t' →
     StepGoal gs E FL m₀ s log l t'
 
+/-- Dynamic allocations (`dynAlloc`, `alloca`): none in the code the
+bridge covers until milestone 9's PR 4b (`ProgOk.static`). -/
+def DynSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : Prop :=
+  ∀ ta a i body term fstk f s log l t', i.isDyn = true →
+    Inv gs E FL m₀ ta (.run a (i :: body) term fstk f) s log → FStep gs FL (.run a (i :: body) term fstk f) l t' →
+    StepGoal gs E FL m₀ s log l t'
+
 /-- Instructions other than calls. -/
 def OpSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : Prop :=
   ∀ ta a i body term fstk f s log l t', isCall i = false →
@@ -49,8 +56,8 @@ def TermSim (gs : List Cfg.Unit) (E : EnvSpec) (FL : FlatLayout) (m₀ : Mem) : 
 
 variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
 
-theorem stepSim_of_cases (hw : WaitSim gs E FL m₀) (hs : SlotSim gs E FL m₀) (ho : OpSim gs E FL m₀)
-    (hc : CallSim gs E FL m₀) (ht : TermSim gs E FL m₀) : StepSim gs E FL m₀ := by
+theorem stepSim_of_cases (hw : WaitSim gs E FL m₀) (hs : SlotSim gs E FL m₀) (hd : DynSim gs E FL m₀)
+    (ho : OpSim gs E FL m₀) (hc : CallSim gs E FL m₀) (ht : TermSim gs E FL m₀) : StepSim gs E FL m₀ := by
   intro ta t s log l t' hI hst
   cases t with
   | wait fstk f sp h => exact hw ta fstk f sp h s log l t' hI hst
@@ -59,6 +66,8 @@ theorem stepSim_of_cases (hw : WaitSim gs E FL m₀) (hs : SlotSim gs E FL m₀)
     | [], hI, hst => exact ht ta a term fstk f s log l t' hI hst
     | .alloc ss :: body, hI, hst => exact hs ta a _ body term fstk f s log l t' ⟨ss, .inl rfl⟩ hI hst
     | .free ss :: body, hI, hst => exact hs ta a _ body term fstk f s log l t' ⟨ss, .inr rfl⟩ hI hst
+    | .dynAlloc .. :: body, hI, hst => exact hd ta a _ body term fstk f s log l t' rfl hI hst
+    | .alloca .. :: body, hI, hst => exact hd ta a _ body term fstk f s log l t' rfl hI hst
     | .op (.call dst g sig args) :: body, hI, hst => exact hc ta a dst g sig args body term fstk f s log l t' hI hst
     | .op i :: body, hI, hst =>
       by_cases hi : isCall i = false
