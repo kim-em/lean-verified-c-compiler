@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Compile.Pipeline
@@ -11,7 +12,7 @@ import VerifiedCC.Proof.Select.Syms
 /-!
 # The layout emission gives the linked image is well formed
 
-`Bridge.FlatLayout.WF` of `Emit.layout L objs st` for the linearised units
+`Bridge.FlatLayout.WF` of `Emit.layout L objs st F` for the linearised units
 `gs`, emitted after selection and register allocation, from the link,
 the loader and emission (`layout_wf_of_gaps`):
 
@@ -29,6 +30,8 @@ the loader and emission (`layout_wf_of_gaps`):
 
 What is not derived yet is gathered in `LayoutGaps`:
 
+* `vols`: every volatile byte lies in a symbol's extent (`FlatLayout.WF.vols`),
+  which the chain derives from the lowering;
 * `globalAlign`, `sym`, `oneSize`, `disjoint`: the symbols' fields of
   `FlatLayout.WF` as they are. They need the link's placement of every
   symbol (ours in our pieces; the environment's from `L.symbols` with
@@ -216,15 +219,20 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
 /-- What `layout_wf_of_gaps` does not derive (see the module
 documentation). -/
 structure LayoutGaps (os : List Opts) (gs : List Cfg.Unit) (objs : List Obj) (L : Link.Linked)
-    (st : Link.Linked.Stack) : Prop where
+    (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   globalAlign : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
-    (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
-  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome
-  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
+    (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0
+  symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st F).symAddr s).isSome
+  sym : ∀ s n a, (s, n) ∈ symsOf gs → (Emit.layout L objs st F).symAddr s = some a → 0 < a ∧
     a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'
   disjoint : ∀ s n s' n' a a', (s, n) ∈ symsOf gs → (s', n') ∈ symsOf gs → s ≠ s' →
-    (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' → ¬ Meets a n a' n'
+    (Emit.layout L objs st F).symAddr s = some a → (Emit.layout L objs st F).symAddr s' = some a' → ¬ Meets a n a' n'
+  /-- Every volatile byte of the layout (`Open.volRangesOf`) lies in the
+  extent of a symbol of the units: the link's volatile objects are the
+  units' objects (`Main.vols_in`, from the lowering). -/
+  vols : ∀ x, (Emit.layout L objs st F).volB x = true →
+    ∃ s n a, (s, n) ∈ symsOf gs ∧ (Emit.layout L objs st F).symAddr s = some a ∧ a ≤ x ∧ x < a + n
 
 theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) ∈ funcsOf gs) :
     ∃ (g : Cfg.Unit) (fi : Nat), gs[u]? = some g ∧ g.funcs[fi]? = some f := by
@@ -242,8 +250,8 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
-    (Emit.layout L objs st).WF gs := by
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st F) :
+    (Emit.layout L objs st F).WF gs := by
   have hguard := hld.boundary.guard
   have horder := hld.link.loaded.order
   have hcan := hld.link.loaded.canonical
@@ -253,7 +261,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (fun u o b ho hb' => Nat.le_of_eq (hbs u o b ho hb').symm)
   refine ⟨⟨by show 16 ≤ st.stackLo; omega, hal.1⟩,
     ⟨horder.2, hal.2, by show st.top ≤ 2 ^ 47; exact hcan.2.1⟩, ?_, G.globalAlign, G.symAddr, G.sym, G.oneSize,
-    G.disjoint, fun x h => absurd h (by rw [FlatLayout.volB_nil rfl]; decide)⟩
+    G.disjoint, G.vols⟩
   intro u f hf
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg

@@ -1511,4 +1511,27 @@ def ownersRecords (owners : Array String) (records : Bool) : IO (Array (String �
     else if let some ns := literal then out := out.push (name, ns)
   return out
 
+/-- The bytes of the map's owner `name` that has unit records
+(`ownersRecords`, which has already refused an owner it cannot tell
+apart): the ELF file of that name, or, for `ARCHIVE(MEMBER)`, the member
+with records of the archive that has it; `none` if there is none (the
+debug-section read-back, `DebugRead`). -/
+def ownerBytes (name : String) : IO (Option ByteArray) := do
+  if (← System.FilePath.pathExists name) && !(← System.FilePath.isDir name) then
+    let b ← IO.FS.readBinFile name
+    if isElf b then return some b
+  if name.endsWith ")" then
+    let parts := name.splitOn "("
+    for i in List.range parts.length do
+      if i == 0 then continue
+      let ar := "(".intercalate (parts.take i)
+      let mem := ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString
+      unless (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) do continue
+      let .ok ms := members (← IO.FS.readBinFile ar) | continue
+      for m in ms do
+        unless m.name == mem do continue
+        if let some (ns, _) ← memberNotes ar m then
+          unless ns.isEmpty do return some (← memberData ar m)
+  return none
+
 end Driver.UnitRecord

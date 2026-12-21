@@ -441,6 +441,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   are stuck instead). `Bridge.ProgOk.static` excludes both, until PR 4a
   narrows it and PR 4b discharges it. -/
   | .ptrAddDyn .. | .ptrDiffDyn .. => none
+  /- Milestone 9's atomic operations (docs/design/ATOMICS.md): refused
+  until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
+  `Bridge.ProgOk.static` excludes them until then. -/
+  | .aload .. | .astore .. | .armw .. | .afence _ => none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

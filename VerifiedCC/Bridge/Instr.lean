@@ -624,7 +624,8 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    {i : Instr} (hd : i.isDyn = false) {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
+    {i : Instr} (hd : i.isDyn = false) (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
@@ -895,6 +896,9 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   -- Milestone 9's dynamic pointer arithmetic: excluded (`hd`, from
   -- `ProgOk.static`) until milestone 9's PR 4a.
   | ptrAddDyn | ptrDiffDyn => simp [Instr.isDyn] at hd
+  -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
+  -- docs/design/ATOMICS.md's PR A2.
+  | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
 
 /-! ### Volatile accesses (volatile part (c)) -/
 
