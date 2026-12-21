@@ -250,7 +250,12 @@ behaves differently from the source, are those GNU folds the driver
 refuses on the source path for agreement with GCC (#980 and #997,
 above), and #1121's. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
-text.
+text. A new one is refused by the driver with a scan of the preprocessed
+unit's tokens until the fix that lifts it is pinned (ledger 173 F),
+unless no scan can refuse it precisely, as for #1121's; such
+a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
+*Frozen units*), whose intake runs no check that needs tokens
+(`Driver/FrozenIntake.lean`), is not covered by it.
 
 #1121: the frontend takes a null pointer that is no null pointer
 constant, `(void *)(void *)0` (C17 6.3.2.3p3), for one, so it types a
@@ -271,11 +276,7 @@ as the frontend elaborates them. No token scan refuses them: recognising
 the pattern precisely needs the typedefs (`(V)(V)0`) and the integer
 constant expressions (`(void *)(void *)(1 - 1)`) a token scan does not
 have, and refusing every conditional in those operands would also refuse
-correct code. The fix in the frontend lifts both. A new one is refused by the driver with a scan of the preprocessed
-unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
-a scan reads source text, so a frozen unit (docs/LVCC-COMPILE.md,
-*Frozen units*), whose intake runs no check that needs tokens
-(`Driver/FrozenIntake.lean`), is not covered by it.
+correct code. The fix in the frontend lifts both.
 
 The earlier miscompiles of #837, #829 and #844 (items 1 to 4, v1, v2,
 v4, v11 and v12) are fixed in the frontend pinned by #887, and #899's

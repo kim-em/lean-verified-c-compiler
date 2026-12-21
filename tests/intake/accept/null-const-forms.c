@@ -4,8 +4,8 @@
    a null pointer converted to `int *` as a pointer, stay admitted next
    to the refusal of `(void *)(void *)0`'s conversion (Slice.checkConv). */
 int a[4];
-int main(int argc, char **argv) {
-  (void)argv;
+int argc = 1;
+int main(void) {
   int *p = 0;
   int *q = (void *)0;
   int *n = (void *)(char *)0;

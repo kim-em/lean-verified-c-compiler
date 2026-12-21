@@ -843,18 +843,19 @@ slice, either way (`ptrToIntConv`, `intToPtrConv`), casts of an object
 pointer of the slice to its own type (`identityPtrCast`, #808), and
 conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. `nullSrc` says the
-operand is the null pointer constant `(void *)0` (`nullVoidConst`). -/
+operand is the null pointer constant `(void *)0` (`nullVoidConst`): a
+`nullToPointer` conversion of any other pointer is refused. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
     (nullSrc : Bool := false) : Result :=
   match k with
   | .lvalue | .toVoid => ok
   | .nullToPointer =>
-    -- The pinned frontend also gives a pointer cast of the null pointer
-    -- constant, `(void *)(void *)0`, which is a null pointer but no null
-    -- pointer constant (C17 6.3.2.3p3), as a `nullToPointer` conversion,
-    -- and types a conditional with it as an arm wrongly (6.5.15p6, #1121).
-    -- Of a pointer, only `(void *)0`'s (`nullSrc`) is the constant's
-    -- conversion; any other is refused.
+    -- The pinned frontend takes `(void *)(void *)0`, a null pointer but
+    -- no null pointer constant (C17 6.3.2.3p3), for one (#1121): it keeps
+    -- the outer cast as an identity `.cast` and converts that to another
+    -- pointer type by `nullToPointer`, and it types a conditional with it
+    -- as an operand wrongly (6.5.15p6). Of a pointer, only `(void *)0`'s
+    -- (`nullSrc`) is the constant's conversion; any other is refused.
     if (src.ty matches .pointer _) && !nullSrc then
       reject "slice.conv" loc
         s!"a conversion from '{QualType.show src}' to '{QualType.show dst}' of a null pointer that is no null pointer constant (C17 6.3.2.3p3: only an integer constant expression of value 0, or one cast to 'void *'), such as '(void *)(void *)0', is outside the slice: the frontend takes it for a null pointer constant, and types a conditional with it as an operand wrongly (6.5.15p6, #1121)"
