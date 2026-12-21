@@ -33,8 +33,11 @@ another module is recorded but not followed.
 * Negative controls (`rejects`, which fails unless the check refuses its
   constant for the expected reason): a theorem that uses `vols_of`
   directly, and one that reaches it only through an `opaque` body, are
-  each refused; a theorem that does not use `Placed.spanAvoid_stack`
-  fails the `need` check.
+  each refused, against `refusal` and against `vols_of` alone; a
+  theorem that uses `global_noVol` but not `vols_of` is refused for
+  `global_noVol` and passes against `vols_of` alone, so each forbidden
+  name is checked on its own; a theorem that does not use
+  `Placed.spanAvoid_stack` fails the `need` check.
 -/
 
 namespace VerifiedCC.Proof.Emit.QuietVolDepsTests
@@ -92,6 +95,9 @@ def refusal : List Name := [``Proof.Iface.global_noVol, ``Proof.Iface.vols_of]
 /-- Uses the refusal directly. -/
 theorem usesRefusal : True := by have := @Proof.Iface.vols_of; trivial
 
+/-- Uses `global_noVol` directly, and not `vols_of`. -/
+theorem usesNoVol : True := by have := @Proof.Iface.global_noVol; trivial
+
 /-- Uses the refusal in an `opaque` body only: its type mentions neither. -/
 opaque hidesRefusal : Nat := let _h := @Proof.Iface.vols_of; 0
 
@@ -110,6 +116,13 @@ run_cmd do
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesRefusal depends on VerifiedCC.Proof.Iface.global_noVol"
   rejects ``viaOpaque refusal []
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.viaOpaque depends on VerifiedCC.Proof.Iface.global_noVol"
+  rejects ``usesRefusal [``Proof.Iface.vols_of] []
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesRefusal depends on VerifiedCC.Proof.Iface.vols_of"
+  rejects ``viaOpaque [``Proof.Iface.vols_of] []
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.viaOpaque depends on VerifiedCC.Proof.Iface.vols_of"
+  rejects ``usesNoVol [``Proof.Iface.vols_of, ``Proof.Iface.global_noVol] []
+    "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNoVol depends on VerifiedCC.Proof.Iface.global_noVol"
+  checkDeps ``usesNoVol [``Proof.Iface.vols_of]
   rejects ``usesNothing [] [``Placed.spanAvoid_stack]
     "VerifiedCC.Proof.Emit.QuietVolDepsTests.usesNothing does not use VerifiedCC.Proof.Emit.Placed.spanAvoid_stack"
 

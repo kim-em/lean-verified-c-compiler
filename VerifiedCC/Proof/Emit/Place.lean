@@ -11,10 +11,9 @@ import VerifiedCC.Proof.Emit.Exec
 Sized `code` placed at indices `[j, j + code.length)` of the image's
 executable (`PlacedAt`), and the weakening of a weakest precondition's
 fault predicate (`WpF.monoF`, `SeqWp.monoF`, and their `A` forms). The
-open process runs placed code in `OpenRun.lean` (`oreach_of_seqWpA`). A
-stack probe that may fault in the guard is one instruction:
-`reach_of_step1` takes it with `F` the guard faults of the memory at
-that step.
+open process runs placed code in `OpenRun.lean` (`oreach_of_seqWpA`),
+and a stack probe that may fault in the guard through `oreach_head` and
+`OReachIn.instrA` (`SimCallIn.lean`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -70,22 +69,6 @@ theorem PlacedAt.append {j : Nat} {a b : List (Kraken.Sized Directive)} (h : Pla
    fun m hm => by
     rw [show j + a.length + m = j + (a.length + m) by omega, h _ (by simp; omega),
       List.getElem?_append_right (by omega)]; simp⟩
-
-/-- **One placed instruction**, from its `Step1` (for a stack probe, with
-`F` the guard faults of the memory at that step). -/
-theorem reach_of_step1 {ctl : List Ctl} {stk : Prop} {F : Fault → Prop} {R : MachineState → Prop}
-    {k : MachineData → Prop} {j : Nat} {i : Instr} {c : Kraken.Sized Directive} {s : MachineState} {n : Nat}
-    (hG : ExeGood I) (hc : I.exe.program[j]? = some c) (hi : c.directive = .instr i) (hk : InstrAt I j i)
-    (hpc : s.pc = I.exe.addrOf j)
-    (hF : (∀ f, F f → GuardFault I s.data.dmem f ∧ StackInstr i) ∨ stk)
-    (h : Step1 I F (I.exe.addrOf j) c k s.data)
-    (hR : ∀ t, t.pc = I.exe.addrOf (j + 1) → k t.data → Reach I ctl stk R n t) :
-    Reach1 I ctl stk R n s := by
-  simp only [Step1] at h
-  rw [addrOf_succ_eq hc] at h
-  refine Reach.instr1 hG hk hpc hF ?_
-  rw [← hi, hpc]
-  exact WpF.mono (fun t ht => hR t ht.1 ht.2) h
 
 /-- A label of the placed code resolves to its address, under unique
 labels in the executable. -/

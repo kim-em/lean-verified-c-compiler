@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Emit.Correct
 /-!
 # Emission proof toolkit: runs of the open process
 
-`Reach` (Exec.lean) runs over `X64.Step`. The open process (`Open.lts`) steps a running state with
+The open process (`Open.lts`) steps a running state with
 `Open.Step.exec`/`guard`/`hwFault`/`unimpl` exactly as `X64.Step` does,
 when the program counter is in our code and not the innermost call in's
 return address. Those steps are labelled by their data accesses
@@ -134,8 +134,7 @@ theorem OReachIn.trans {Q Q' : MachineState → Prop} :
     exact .step h₁ (fun l s' hs => (h₂ l s' hs).trans hk) h₃
 
 /-- The open process's steps at an address of our code that is not the
-innermost call in's return address are its machine steps (as
-`steps_all`), with labels quiet in `R` when every access granted avoids
+innermost call in's return address are its machine steps, with labels quiet in `R` when every access granted avoids
 `R`. -/
 theorem open_steps_allA {F : Fault → Prop} {Q : MachineState → Prop} {s : MachineState}
     (hours : Open.OurCode I s.pc) (hnr : ¬ Open.InnerRet ctl s.pc)
