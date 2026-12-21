@@ -1,0 +1,7 @@
+gcc: gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)
+as: GNU assembler version 2.41-50.amzn2023.0.5
+ld: GNU ld version 2.41-50.amzn2023.0.5
+objdump: GNU objdump version 2.41-50.amzn2023.0.5
+link: ld -static --emit-relocs -z noseparate-code start.o u.o
+sha256 of the image: 8a20b71906abe2092a99d90c3a34eab9d93e33d0bdf385f198420a83e9984ca7
+size of the image: 5384 bytes
