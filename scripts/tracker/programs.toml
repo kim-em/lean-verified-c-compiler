@@ -726,6 +726,16 @@ root = "scripts/tracker/classics"
 srcs = ["powkr.c"]
 link = true
 run = true
+
+[[program]]
+name = "fwdcall"
+title = "Fibonacci digit sums (calls through old-style forward declarations)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fwdcall.c"]
+link = true
+run = true
 witness = "functions"
 
 [[program]]
