@@ -514,8 +514,8 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
 
 /-- The lowered units' interface has no object with a volatile part
 (`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). This is
-where the chain's emptiness facts come from (`Main.volRanges_lower`,
-`Main.vols_in`, `Main.vols_correspond`): volatile part (c), c-2, lifts
+where the chain's emptiness facts come from (`Main.vols_in`,
+`Main.vols_correspond`, through `Main.ifaceOf_vols`): volatile part (c), c-2, lifts
 the refusal and replaces their proofs (issue #998). -/
 theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
     (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by

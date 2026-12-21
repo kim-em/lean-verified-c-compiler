@@ -91,7 +91,7 @@ theorem objPos_exposeFrags {m m' : Mem} {bs} (h : ExposeFrags m bs m') (hp : Obj
   induction h with
   | nil => exact hp
   | fragLive _ h _ ih => exact ih (objPos_ptrToInt h hp)
-  | fragDead _ _ ih => exact ih hp
+  | fragDead _ hd _ ih => exact ih (objPos_revealDead hd hp)
   | other _ _ ih => exact ih hp
 
 /-- Recording a return's mask (`Mem.recordRet`) keeps `ObjPos`. -/
