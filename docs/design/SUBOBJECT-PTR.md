@@ -3953,7 +3953,10 @@ Ledger 188, block G, option a (Kim, 2026-12-21):
 2. Land designation together with the #1067 intake lifts it enables,
    each with a link and an execution invariant.
 3. Narrow pointer arithmetic only with a positive array-object witness
-   (section 3, *Positive witnesses*).
+   (section 3, *Positive witnesses*). Whether the innermost-union
+   endpoint of a flexible member's extent (R2.4) is such a witness is
+   not settled here: it is #1227 (SOP G P2.5), which lists the parts
+   of this design a change would cascade into.
 4. Replace the rule that a conversion back to the designated type
    restores the bound with identity evidence kept through exact round
    trips (section 3.5, *Identity evidence*). Neither that rule nor its
