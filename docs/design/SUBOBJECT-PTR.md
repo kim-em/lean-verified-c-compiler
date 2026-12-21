@@ -492,9 +492,14 @@ makes such a structure, or a union containing one, neither an array
 element nor a structure member. Its extent is then the block's, as for
 any flexible-like array, and no foreign execution of a compatible
 definition is refused. For `extern struct S { int n; int a[1]; } g[2]`
-at level 3, `g[0].a[1]` stays undefined, and so does `g.a + 2` for a
-padded sole-member `extern struct T { _Alignas(8) char a[1]; } g`,
-8 bytes, whose only named member is `a`; S2b pins both controls.
+at level 3 with `g[1].n` initialised to 7, main forms `g[0].a + 1` and
+`g[0].a[1]` reads 7 from the next structure (block-only), and S2b
+refuses the read (N2, 6.5.6p8). For a padded sole-member `extern
+struct T { _Alignas(8) char a[1]; } g`, 8 bytes, whose only named
+member is `a` (6.7.2.1p3: it cannot be a flexible member), main forms
+`g.a + 2` inside the block and S2b refuses it (N1). S2b pins both
+controls with the baseline success and the new refusal, and the second
+with its separate intake refusal (section 8.2).
 At level 3, with `struct F { long n; char tag; char data[1]; }` declared
 for an environment object whose block is 16 bytes, `g.data + 2` is
 formed and `g.data[2]` read; S2b pins this for both startup choices of
@@ -546,7 +551,12 @@ instruction fill in alike:
     direct call to a static K&R definition `f(p) char *p;` with a bounded,
     exact-type `char *`, the decay of a nontrailing `char buf[4]` member,
     asserting the metadata just before and after binding (widened only
-    after), beside the same call to a prototyped definition. The entry
+    after), beside the same call to a prototyped definition. A
+    prototyped call from another unit into an external K&R definition
+    `f(p) char *p;` is pinned the same way (end to end once the
+    unprototyped-definitions work admits external K&R definitions, and
+    in C and on constructed IR until then): the bounded exact-type `char *` is widened
+    by the callee's entry conversion, in C and in the IR binder. The entry
     conversion's own effect is pinned with the exception itself: a
     bounded character pointer, the decayed `s.buf` of a `char buf[4]`
     member, passed unconverted to a K&R `void *p` parameter, whose entry
@@ -924,21 +934,30 @@ separately. Both routes are in S2b's obligations and corpus list.
   evaluated dimension vector (a `none` length that `ext`, or for an
   incomplete view the row size `e`, depends on: the outer length of a
   complete `int[n]` view, or a row's run-time length), there is no
-  `ext` or `e`, and case (b) then checks no fit and the result is `s`
-  unchanged (the incoming bound, and a designation that does not
-  resolve), so the decay narrows nothing it cannot compute; the probe is still `decayExtent`'s. S2b pins a
-  complete `int[2][n]`, a complete `int[n]` and an incomplete
-  `int[][n]` constructed view with no saved `n`, in C and the IR, with
-  the legacy probe succeeding. A missing length the extent does not
-  depend on changes nothing: `int (*a[2])[n]` with `n` missing still
-  fits by its two pointer widths, which S2b pins with room for one
-  pointer (refused) and for two;
+  `ext` or `e`. Case (b) then waives only the extent fit: the position
+  premise `r.lo ≤ off < r.hi` is still checked (N4, 6.5.6p8, 6.3.2.1p3),
+  and the result is `s` unchanged (the incoming bound, and a designation
+  that does not resolve), so the decay narrows nothing it cannot
+  compute; the probe is still `decayExtent`'s. S2b pins a complete
+  `int[2][n]`, a complete `int[n]` and an incomplete `int[][n]`
+  constructed view with no saved `n`, in C and the IR, with the legacy
+  probe succeeding, and an unresolved `int[n]` view with no saved `n` at
+  offset 0 (defined) and at offset 4 (one past, refused by N4) of a
+  bound `[0, 4)` in a 16-byte block. A missing length the extent does
+  not depend on changes nothing: `int (*a[2])[n]` with `n` missing still
+  fits by its two pointer widths and gets the fresh view, with the
+  missing length kept as unknown (`none`) in its snapshot, which S2b
+  pins with room for one pointer (refused) and for two;
 - (c) otherwise (`s.bound = none`: a whole or widened pointer): #885's
   rule, and a pointer at the end of its block is allowed. The result has
   `bound' = none` and, if `s.des = some d`, `des'` a fresh root as in (b)
   with the span `[off, block end)` and `top = none`, otherwise
-  `des' = none`. With an unevaluated run-time dimension, the result is
-  `s` unchanged, as in (b).
+  `des' = none`. The extent test is (b)'s: when the extent cannot be
+  computed, the result is `s` unchanged; when it can (`int (*a[2])[n]`
+  with `n` missing), the fresh root is built, with the missing length
+  `none` in its snapshot. S2b pins case (c) for that shape from a
+  widened, unresolved designation over a block with room for both
+  pointers, asserting the result's metadata.
 
 Both constructors set `chr := false` and `part := false` in every designation they build,
 the variants for an ambiguous base's upper interpretation included. So
@@ -2321,7 +2340,11 @@ designation beside them for the ordinary accesses. S4 pins each added
 refusal through a stored pointer, where 3d's recovery does not see the
 designated member and overlapping plain storage makes 3d accept, so the
 added rule alone refuses it; the direct operand stays as a regression
-control. S4 also pins, for each builtin consumer, that its decision is
+control. The early compound read is pinned too: `*p += flag` with
+`flag` volatile and a saved `int *p` designating the volatile member of
+a union with an overlapping plain alternative is refused by
+`RedUB.earlyVolObj` before `flag`'s read event (6.5.16.2p3, 6.7.3p6),
+beside the late route. S4 also pins, for each builtin consumer, that its decision is
 3d's: `__builtin_memcpy(dst, p, 1)` for a saved `const void *p = (const void *)&u.v`,
 `union { volatile unsigned v; unsigned plain; } u`, and the same with a
 destination cast dropping `volatile`, `__builtin_add_overflow(1, 2, q)`
@@ -2710,13 +2733,13 @@ result, location and `PtrSub`, equal memory updates, `Undef` where C's
 | roots, VLA allocation (S2a) | `root`, `Inst.dynAlloc` | equal; `Block.ty` equal for `MemEq` |
 | member, bit-field designator, complex part (S2a; bounds S2b) | `ptrAdd` with `Narrow` | equal; bit-field and complex part on constructed IR |
 | decay (S2a; cases S2b; commit S2c) | `Narrow`'s decay | metadata and commit equal; probe and structural fit `SilentBad` |
-| plain arithmetic (S2b bound) | `ptrAdd .plain` | equal, the commit by displacement included; initialiser offsets and zero-fill loops over whole addresses keep today's check |
+| plain arithmetic (S2b bound) | `ptrAdd .plain`, `ptrAddDyn` | equal, the commit by displacement included, for the run-time stride too (a constructed `ptrAddDyn` step inside the block that crosses a retained subobject bound is pinned); initialiser offsets and zero-fill loops over whole addresses keep today's check |
 | conversions (S2a) | `ptrConv` with `ConvSub` | equal, alignment policy included; `.addr` operands as today |
 | typed decode, reload, `fnWhole` (S2a) | `load`, `vload`, `aload`, `armw` with the pointee payload | equal, by the shared dispatch; `va_arg`, CAS, `memberVal`, asm with their lowering PRs (section 8.2) |
 | K&R entry conversion (S2a) | the binder, `oldStyle` | equal stored parameter, direct and indirect |
 | environment, contract and asm boundary (S2a) | external call, its result and its memory writes | the contract inputs are erased equally (`envView`, `Val.erase`); values the environment delivers are `PtrSub.whole` on both sides |
 | static typed initialisers, `Ctx.static` (S2b) | none: typed initialisers are not lowered | none; the relocations are unchanged (R5) |
-| access bounds N2, N3 (S2b) | loads, stores, copies, eventful paths | equal decision |
+| access bounds N2, N3 (S2b) | loads, stores, copies, eventful paths | equal decision, and on eventful paths the equal event prefix (`p += 1` through a volatile pointer slot emits the read, then goes `wrong` with no write, on both sides) |
 | newly accepted decays (D6, S2c's acceptance change, the outer-length entry of section 4.3) | `Narrow`'s decay, which already succeeds | the decay's `SilentBad` uses in the lowering proofs are audited, and the successful simulation is proved for these runs |
 | unsequenced checks (S3) | none (no `Touch`) | `SilentBad` for N10, N12; the audit above for D1-D3, D5, D7 |
 | qualifier checks N7, N8 (S4) | loads, stores, copies, atomics, with the selector and origin tag | equal decision for case 1's added refusals; 3d's recovery `SilentBad` |
