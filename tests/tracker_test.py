@@ -679,7 +679,7 @@ check("classify: an object named as a literal ('.str.0', names.symbol) is names"
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
-check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
+check("classify: fn-ptr F3a's refusals (F3b, F5) are fn-ptr",
       ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
           "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
           "the slice until fn-ptr F5") == ["fn-ptr"]
@@ -687,11 +687,10 @@ check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
               "of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place "
               "of a null pointer constant's conversion when the constant is compared with a function pointer or cast "
               "to one, is outside the slice until fn-ptr F3b") == ["fn-ptr"]
-      and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
-              "slice; it also has a member holding a pointer to a function, a second blocker, fn-ptr F3b's")
-      == ["aggregates", "fn-ptr"]
-      and ca_("slice.type", "pointer arithmetic on a pointer to a structure or union with a member holding a pointer "
-              "to a function is outside the slice until fn-ptr F3b") == ["fn-ptr"])
+      and ca_("slice.member", "a member of type 'pointer to a function type', which holds a pointer to a function, "
+              "is outside the slice until fn-ptr F3b (read, assigned, called through or addressed)") == ["fn-ptr"]
+      and ca_("slice.init", "an initialiser storing a pointer to a function, other than a null pointer constant, into "
+              "a member of a structure or union is outside the slice until fn-ptr F3b") == ["fn-ptr"])
 check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "

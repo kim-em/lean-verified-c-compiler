@@ -291,7 +291,7 @@ theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Sli
   simp only [Frontend.Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true'] at h
   have := h.2 m (Array.mem_toList_iff.1 hm)
   simp only [Frontend.Slice.memberOk, Bool.and_eq_true, Bool.not_eq_true'] at this
-  rw [hasVolatile_eq]; exact this.1.1.1.1.1.2
+  rw [hasVolatile_eq]; exact this.1.1.1.1.2
 
 /-- `GoodC` is closed under `heldComps`, and its entries' immediate
 member types have `hasVolatile = false` (the closure covers the

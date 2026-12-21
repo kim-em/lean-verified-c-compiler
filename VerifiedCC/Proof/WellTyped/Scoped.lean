@@ -426,7 +426,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
       have h3 := hcs _ hst
       simp only [Slice.checkInitStep, rej_append, isEmpty_append] at h3
       simp only [scStep]
-      exact scE_of v (locals_of h2 hAB) h3.2
+      exact scE_of v (locals_of h2 hAB) h3.1.2
     | zero _ => rfl
     | string _ _ _ => rfl
   | .block xs ⟨ss⟩, _, _, _, h, hAB, hc => by

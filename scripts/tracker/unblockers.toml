@@ -410,21 +410,12 @@ alone = true
 # against one given as 'pointerToPointer' (historical: since #887's pin
 # the frontend converts it by 'nullToPointer', admitted, and only another
 # frontend's output still meets this message),
-# '&f', and structures or unions whose only reason is a member holding
-# one (Slice.compFnPtrHeld).
+# '&f', and a member access or member initialiser holding one
+# (Slice.checkExpr's .member, checkInitStep, StaticInit.fnMember).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "until fn-ptr F3b"
 unblocker = "fn-ptr"
-
-# A structure or union outside the slice for another reason that also
-# has a member holding a pointer to a function (Slice.compWhy): fn-ptr
-# F3b is a second blocker, after the first match's.
-[[rule]]
-code = ["slice.type", "slice.member"]
-match = "a second blocker, fn-ptr F3b's"
-unblocker = "fn-ptr"
-also = true
 
 # A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
 # signature): an unprototyped one is functions'; a variadic one, and one

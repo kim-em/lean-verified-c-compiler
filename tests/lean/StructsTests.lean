@@ -448,10 +448,7 @@ theorem comp_init :
 #guard ids? "union u { unsigned i : 32; unsigned j; }; void g(union u *); unsigned f(void) { union u v; g(&v); return v.j; }" == some ["slice.init"]
 #guard ids? "union u { double d; struct { long l; } s; }; void g(union u *); double f(void) { union u v; g(&v); return v.d; }" == some ["slice.init"]
 #guard ids? "union d { double x; long l; }; struct o { union d a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some []
--- A union of function pointers covers all of it too, but a structure or
--- union with a member holding a pointer to a function is outside the
--- slice until fn-ptr F3b (#712), so its only refusal is that one.
-#guard ids? "union h { void (*a)(int); void (*b)(int, void *, void *); }; void g(union h *); int f(void) { union h v; g(&v); return 0; }" == some ["slice.type"]
+#guard ids? "union h { void (*a)(int); void (*b)(int, void *, void *); }; void g(union h *); int f(void) { union h v; g(&v); return 0; }" == some []
 #guard ids? "union u { _Bool b; unsigned char c; }; void g(union u *); int f(void) { union u v; g(&v); return v.c; }" == some ["slice.type", "slice.init", "slice.member"]
 #guard ids? "union u { unsigned char c; signed char s; char p; }; void g(union u *); int f(void) { union u v; g(&v); return v.c; }" == some []
 #guard ids? "union u { unsigned char c; signed char s; char p; }; int f(void) { union u v; return v.c; }" == some ["slice.init"]

@@ -318,7 +318,7 @@ theorem stepListRefs_eq : ∀ l : List InitStep, C.stepListRefs l = l.flatMap st
   | .string _ _ _ :: l => by simp [C.stepListRefs, stepRefs, stepListRefs_eq l]
 
 theorem step_rc (loc : SrcPos) {fl : Bool} : ∀ st : InitStep, RC (checkInitStep loc st fl) (stepRefs st)
-  | .store _ e => RC.skip (expr_rc e)
+  | .store _ e => RC.skipR (RC.skip (expr_rc e))
   | .zero _ => RC.nil _
   | .string _ _ _ => RC.nil _
 
@@ -456,7 +456,7 @@ theorem global_rc (g : GlobalVar) {fl : Bool} (hd : (g.status == .declaration) =
     rw [← Array.foldl_toList]
     have hf := RC.foldl DataItem.refs addrRefs dataItem_rc i.flat.toList ok [] (RC.nil _)
     simp only [List.nil_append] at hf
-    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed)))) hf) ?_
+    refine RC.sub (RC.app (RC.skipR (RC.skipR (RC.skipR (RC.skipR (staticInit_rc g.loc i.typed))))) hf) ?_
     intro s hs
     rcases List.mem_append.1 hs with hs | hs
     · exact List.mem_append_right _ hs

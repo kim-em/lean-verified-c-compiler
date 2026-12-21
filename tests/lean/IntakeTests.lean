@@ -3502,6 +3502,50 @@ theorem fnptr_slice_types :
       QualType.slice? (fnPtrQ (fnTy [dblQ])) = none := by
   decide +kernel
 
+/-- A member access whose type holds a pointer to a function (a pointer to
+a function, or an array of or pointer to one, `CType.fnPtrHeld`) is
+fn-ptr F3b's (`checkExpr`, `.member`); one of another type, a structure
+holding such a member included, is not refused for it. -/
+theorem fnptr_member_node :
+    let sQ : QualType := .mk (.composite 0) {} none
+    let s := Expr.mk (.var (.global "s" none)) sQ .lvalue (at_ "t.c")
+    let mem (q : QualType) := Expr.mk (.member s 0 0) q .lvalue (at_ "t.c")
+    (idsOf (checkExpr (mem (fnPtrQ (fnTy [intQ])))).rejections,
+      idsOf (checkExpr (mem (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 2)) {} none))).rejections,
+      idsOf (checkExpr (mem (.mk (.pointer (fnPtrQ (fnTy [intQ]))) {} none))).rejections,
+      idsOf (checkExpr (mem intQ)).rejections,
+      idsOf (checkExpr (mem (.mk (.composite 1) {} none))).rejections) =
+      (["slice.member"], ["slice.member"], ["slice.member"], [], []) := by
+  decide +kernel
+
+/-- An initialisation step storing a pointer to a function into a member
+(a path through a member) is fn-ptr F3b's unless the value is a null
+pointer constant (`nullConstE`); into an element of a table, or a null
+pointer, it is not refused for it (`checkInitStep`). -/
+theorem fnptr_member_init :
+    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
+      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
+    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
+    (idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] f)).rejections,
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1, .member 0 0] f)).rejections,
+      idsOf (checkInitStep (at_ "t.c") (.store #[.element 1] f)).rejections,
+      idsOf (checkInitStep (at_ "t.c") (.store #[.member 0 0] n)).rejections) =
+      (["slice.init"], ["slice.init"], [], []) := by
+  decide +kernel
+
+/-- A static initialiser storing a pointer to a function into a member of
+a structure or union, at any depth (`StaticInit.fnMember`), but not into
+a table's element or as a null pointer constant. -/
+theorem fnptr_member_static :
+    let f := Expr.mk (.conv .functionDecay (.mk (.var (.global "inc" none)) (.mk (.function (fnTy [intQ])) {} none)
+      .lvalue (at_ "t.c")) false false []) (fnPtrQ (fnTy [intQ])) .rvalue (at_ "t.c")
+    let n := ex (.conv .nullToPointer (ex (.intConst 0) intQ) false false []) (fnPtrQ (fnTy [intQ]))
+    (StaticInit.fnMember false (.struct #[.scalar f]), StaticInit.fnMember false (.union 0 (.scalar f)),
+      StaticInit.fnMember false (.array #[.struct #[.array #[.scalar f]]]),
+      StaticInit.fnMember false (.array #[.scalar f]), StaticInit.fnMember false (.struct #[.scalar n])) =
+      (true, true, true, false, false) := by
+  decide +kernel
+
 /-- A `nullToPointer` conversion to a pointer to a function of an operand
 of pointer type is refused unless the operand is `(void *)0` (`nullSrc`):
 the pinned frontend gives `(void *)(void *)0`, a null pointer but no null

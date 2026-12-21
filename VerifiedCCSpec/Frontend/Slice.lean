@@ -2217,8 +2217,16 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
-  -- (`checkComps`).
-  | .member e _ _, fl => checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
+  -- (`checkComps`). A member holding a pointer to a function (a pointer
+  -- to a function, or an array of or pointer to one, `CType.fnPtrHeld`;
+  -- a structure or union holding one is not) is fn-ptr F3b's: it is not
+  -- read, assigned, called through or addressed. Its structure or union
+  -- is in the slice, its objects copied and initialised to null.
+  | .member e _ _, fl =>
+    (if CType.fnPtrHeld ty.ty then
+      reject "slice.member" loc s!"a member of type '{QualType.show ty}', which holds a pointer to a function, is outside the slice until fn-ptr F3b (read, assigned, called through or addressed)"
+    else ok) ++
+    checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -2439,6 +2447,14 @@ end
 
 /-! ## Statements -/
 
+/-- The frontend's null pointer constant converted to a pointer type: a
+`nullToPointer` of an integer constant, or of `(void *)0` (a
+`nullToPointer` of an integer constant to `void *`). -/
+def nullConstE : Expr → Bool
+  | .mk (.conv .nullToPointer (.mk (.intConst _) ..) _ _ _) .. => true
+  | .mk (.conv .nullToPointer (.mk (.conv .nullToPointer (.mk (.intConst _) ..) _ _ _) ..) _ _ _) .. => true
+  | _ => false
+
 /-- The subobjects the slice initialises: the whole object, an element
 of an array, or a member of a structure or union, and their subobjects
 in turn (which exist, and are no bit-fields: `checkComps`). -/
@@ -2451,7 +2467,14 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .store path v, fl =>
     (if pathOk path then ok else
       reject "slice.init" v.loc "an initialiser of this subobject is outside the slice") ++
-      checkExpr v (floats := fl)
+      checkExpr v (floats := fl) ++
+    -- A member holding a pointer to a function initialised to one other
+    -- than a null pointer constant (`nullConstE`): fn-ptr F3b's, as its
+    -- accesses are (`checkExpr`, `.member`).
+    (if path.any (· matches .member ..) && CType.fnPtrHeld v.ty.ty && !nullConstE v then
+      reject "slice.init" v.loc
+        "an initialiser storing a pointer to a function, other than a null pointer constant, into a member of a structure or union is outside the slice until fn-ptr F3b"
+    else ok)
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
@@ -3346,6 +3369,23 @@ def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
   | .float32 _, fl | .float64 _, fl => fl
   | .float80 _, _ | .float128 _, _ => false
 
+mutual
+/-- Whether a static initialiser stores into a member of a structure or
+union (`m`: the subobject is one, or is inside one) a value of a type
+holding a pointer to a function (`CType.fnPtrHeld`) other than a null
+pointer constant (`nullConstE`): fn-ptr F3b's (`checkGlobal`). -/
+def StaticInit.fnMember : Bool → StaticInit → Bool
+  | m, .scalar e => m && CType.fnPtrHeld e.ty.ty && !nullConstE e
+  | m, .array ⟨is⟩ => StaticInit.fnMembers m is
+  | _, .struct ⟨is⟩ => StaticInit.fnMembers true is
+  | _, .union _ i => StaticInit.fnMember true i
+  | _, .zero | _, .string _ => false
+
+def StaticInit.fnMembers : Bool → List StaticInit → Bool
+  | _, [] => false
+  | m, i :: is => StaticInit.fnMember m i || StaticInit.fnMembers m is
+end
+
 def DataItem.refs : DataItem → Result
   | .addr s _ => refer s
   | _ => ok
@@ -3426,6 +3466,12 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
     | some i =>
       let typed := checkStaticInit g.loc i.typed floats
       typed ++
+      -- A member holding a pointer to a function initialised to one
+      -- (`StaticInit.fnMember`): fn-ptr F3b's, as its accesses are.
+      (if StaticInit.fnMember false i.typed then
+        reject "slice.init" g.loc
+          s!"the initialiser of {what} stores a pointer to a function, other than a null pointer constant, into a member of a structure or union, outside the slice until fn-ptr F3b"
+      else ok) ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with
         | some pos => reject "slice.init" pos
@@ -3814,15 +3860,14 @@ the padding-preserving stores of its structure, and the zero runs and
 static initialisers of members have not been checked against `_Bool`'s
 two values, so the slice keeps them out until that step); holding no
 complex or atomic type, also through a pointer, an array or a function
-type (`CType.unmodelled`); holding no pointer to a function (`CType.fnPtrHeld`,
-fn-ptr F3b's); and, unless it is a bit-field, placed at its type's own alignment (no
+type (`CType.unmodelled`); and, unless it is a bit-field, placed at its type's own alignment (no
 `_Alignas` or `aligned` raising it, no `packed` lowering it: the
 frontend's `Member.align`), at an offset that alignment divides, in a
 structure or union whose alignment it divides: never misaligned for its
 type, so that its accesses meet `C.Mem.Load`'s alignment. -/
 def memberOk (cs : Array Composite) (d : Composite) (m : Member) : Bool :=
   !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
-    !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty && !CType.fnPtrHeld m.type.ty &&
+    !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty &&
     (m.bitField.isSome ||
       match memberAlign cs m.type.ty with
       | some a => decide (0 < a) && m.align == a && m.offset % a == 0 && d.align % a == 0
@@ -3923,57 +3968,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function (fn-ptr F3b's), or such a structure or union inside) is outside the slice"
-
-/-- `t` with each pointer to a function it holds, through pointers and
-arrays (`CType.fnPtrHeld`), made a pointer to `void` of the same
-qualifiers: of the same size and alignment, so that `memberOk` of a
-member of the erased type checks its other conditions alone, for the
-messages. -/
-def CType.eraseFn : CType → CType
-  | .pointer (.mk (.function _) q a) => .pointer (.mk .void q a)
-  | .pointer (.mk t q a) => .pointer (.mk (CType.eraseFn t) q a)
-  | .array (.mk t q a) n => .array (.mk (CType.eraseFn t) q a) n
-  | t => t
-
-/-- Whether a structure or union `c`, or one it holds by value at any
-depth, has a member holding a pointer to a function (`CType.fnPtrHeld`,
-fn-ptr F3b's), for the messages. -/
-def compHoldsFnPtr (cs : Array Composite) (c : Nat) : Bool :=
-  !deepAll cs (fun d => d.members.all fun m => !CType.fnPtrHeld m.type.ty) c
-
-/-- Whether `c` and every structure or union it holds by value at any
-depth satisfy `compShallowOk` but for its members' condition on pointers
-to functions (`memberOk` of the members with `CType.eraseFn` types, and
-the conditions on enumerated and unmodelled types of the members' own
-types, which reach into a function's signature), for the messages. -/
-def compOkButFn (cs : Array Composite) (c : Nat) : Bool :=
-  deepAll cs (fun d => compShallowOk cs
-    { d with members := d.members.map fun m => { m with type := match m.type with | .mk t q w => .mk (CType.eraseFn t) q w } } &&
-    -- What the erasure hides: an enumerated or unmodelled type in a
-    -- function's signature.
-    d.members.all fun m => (CType.unmodelled m.type.ty || QualType.hasEnum m.type) == false) c
-
-/-- Whether a member holding a pointer to a function (fn-ptr F3b's) is
-the only reason `c` is outside the slice (`compHoldsFnPtr`, and
-`compOkButFn`), for the messages. -/
-def compFnPtrHeld (cs : Array Composite) (c : Nat) : Bool :=
-  compHoldsFnPtr cs c && compOkButFn cs c
-
-/-- A message about the structure or union `c`, outside the slice
-(`compOk`): `f3b` when a member holding a pointer to a function is the
-only reason (`compFnPtrHeld`), else `other`, followed, when `c` also has
-such a member, by a clause naming that second blocker. -/
-def compWhy (cs : Array Composite) (c : Nat) (f3b other : String) : String :=
-  if compFnPtrHeld cs c then f3b
-  else if compHoldsFnPtr cs c then
-    other ++ "; it also has a member holding a pointer to a function, a second blocker, fn-ptr F3b's"
-  else other
-
-/-- Why the structure or union `c` is outside the slice (`compOk`). -/
-def compOkMsgFor (cs : Array Composite) (c : Nat) : String :=
-  compWhy cs c "a member of a structure or union with a member holding a pointer to a function is outside the slice until fn-ptr F3b"
-    compOkMsg
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
 
 /-- Member `i` of the structure or union `c` (which `.member` accesses):
 in a structure or union of the slice (`compOk`), and at an offset below
@@ -3984,14 +3979,7 @@ def checkMember (cs : Array Composite) (loc : SrcPos) (c i : Nat) : Result :=
     | some mb => if decide (mb.offset < maxMemberOffset) then ok else
         reject "slice.member" loc "a member at an offset of 2^62 bytes or more is outside the slice"
     | none => reject "slice.member" loc "an access to a member the structure or union does not have"
-  else reject "slice.member" loc (compOkMsgFor cs c)
-
-/-- Why an object `what` of type `q`, holding the structure or union `c`,
-is outside the slice (`compOk`). -/
-def compObjMsg (cs : Array Composite) (c : Nat) (what : String) (q : QualType) : String :=
-  compWhy cs c
-    s!"{what} has the type '{QualType.show q}' of a structure or union with a member holding a pointer to a function, outside the slice until fn-ptr F3b"
-    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function (fn-ptr F3b's), or such a structure or union inside)"
+  else reject "slice.member" loc compOkMsg
 
 /-- An object of type `q`, of alignment `align`: if it is a structure or
 union, or an array of them, the structure or union is of the slice
@@ -4009,7 +3997,8 @@ def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : Qual
         if align == a || (isArr && sz * n ≥ 16 && align == max a 16) then ok else
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
-    else reject "slice.type" loc (compObjMsg cs c what q)
+    else reject "slice.type" loc
+      s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- **A call without a prototype** (C17 6.5.2.2p6, for a call whose
@@ -4097,9 +4086,7 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   match e.ty with
   | .mk (.pointer (.mk (.composite c) _ _)) _ _ =>
     if compOk cs c then ok else
-      reject "slice.type" loc (compWhy cs c
-        "pointer arithmetic on a pointer to a structure or union with a member holding a pointer to a function is outside the slice until fn-ptr F3b"
-        "pointer arithmetic on a pointer to a structure or union outside the slice")
+      reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
 /- A conversion to a pointer to a structure or union of a stricter

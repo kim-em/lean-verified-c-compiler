@@ -1438,21 +1438,23 @@ parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
   `slice.pun`, as any such type-changing access. Loads and stores through it alike are ordinary
   F3a object accesses at `C.Chunk.fnPtr`, which the proofs cover
   (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
-  its foreign component). Such an aggregate itself stays refused until
-  F3b: its definitions, its used declarations (`extern struct S s;`,
-  `slice.type`), every member selection, `p->tag` too
-  (`slice.member`), aggregate assignment and pointer arithmetic on a
-  pointer to it (`slice.type`).
+  its foreign component). The aggregate itself is in the slice, as
+  before F3a: its objects, zero-initialised or with null members, its
+  other members' accesses (`p->tag`, `state->strm.avail_in`), its
+  assignment (`*p = *q`) and pointer arithmetic on a pointer to it
+  (tests/intake/accept/fnptr-member-held.c).
 
 Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
 `slice.expr`, each message naming F3b): a function-pointer parameter or
 result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
-variadic argument holding one (`Slice.checkVaArgs`), a structure or
-union member holding one (`Slice.memberOk`: a definition of an object
-of such a type, a `.member` expression naming the member, and assignment
-of the aggregate, whose message is for now the generic layout one of
-`checkAggAssign`, not naming F3b (#782 adds the clause); access through
-an object pointer, above, is F3a's), a
+variadic argument holding one (`Slice.checkVaArgs`), a member access
+whose type holds one (a pointer to a function, or an array of or
+pointer to one, `CType.fnPtrHeld`; not a structure or union holding
+one: `Slice.checkExpr`'s `.member`, `slice.member`: read, assigned,
+called through or addressed), an initialiser storing one, other than a
+null pointer constant, into a member, at any depth (`checkInitStep`,
+`StaticInit.fnMember`, `slice.init`; access through an object pointer,
+above, is F3a's), a
 pointer conversion
 between distinct function pointer types (`Slice.ptrToPtrConv`, C17
 6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
