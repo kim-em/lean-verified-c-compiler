@@ -35,9 +35,11 @@ encoding differs from a GNU common in ways the link can observe:
   `-fcommon`'s `.comm` among them. The host linker still produces the
   executable, but the check refuses it.
 
-`TotalStatement` also never says which storage a data symbol resolves
-to. It names the exported functions, and gives each name the units
-define an object entry of the right kind, strong. Option (a) weakened
+`TotalStatement` also leaves the data binding implicit. It names the
+exported functions, and gives each name the units define an object entry
+of the right kind, strong, in a successful model link, whose winner rule
+and label checks imply a binding; it does not state the exact provider,
+its address or the source extent there. Option (a) weakened
 that to "strong or common", which the proof discharges from
 `d.weak = d.common` without consulting the source.
 
@@ -69,8 +71,8 @@ end of each translation unit, after C17 6.9.2.
   `.comm name, size, align`.
   * "Common" means the frontend's resolved decision, `GlobalVar.common`,
     which applies GCC's flag and attribute rules, `nocommon` included.
-    The placement follows the unit's tentative definitions; an `extern`
-    declaration does not select the form directly, though its attributes
+    The placement follows the unit's tentative definitions; a nondefining
+    `extern` declaration does not select the form directly, though its attributes
     can affect a later tentative definition through GCC's conflict
     handling (`extern int x __attribute__((nocommon)); int x
     __attribute__((common));` under `-fno-common` gives GCC 11.5 a
@@ -229,10 +231,11 @@ header is not one. -/
 def interfaceNames (units : List (Opts × Ast.Program)) : List Label
 
 /-- `L` realises resolution `r` of `n`, meeting need `k`, at address `a`.
-* Under `regular ⟨j, n, k⟩`, `L.providerDef n` is component `j`'s
-  `k`-th definition of `n` (the exact row `expectedResolution` names),
-  and it is the label of `n` in one of component `j`'s pieces of `L`, at
-  `a`. The realiser reads that input definition's size, which the
+* Under `regular ⟨j, n, nth⟩`, `L.providerDef n` is component `j`'s
+  `nth` definition row of `n` (the exact row `expectedResolution`
+  names), and a label directive of `n` in one of component `j`'s pieces
+  of `L` is at `a` (the one such directive, shared by the component's
+  rows of `n`). The realiser reads that input definition's size, which the
   output symbol row does not determine. The need is met there:
   * for `code`, the piece is `.text` and `p.base ≤ a < p.hi`;
   * for `storage sz al w`, `a % al = 0`; the provider's own object, of
@@ -265,8 +268,10 @@ def ObjectsApart (L : Link.Linked) (need : Label → Option Need) (names : List 
 /-- The symbol `n` of `L` has the value `a`: exactly one directive of
 `L`'s pieces labels `n` (the realiser's), and `L.addr n` is `a`. A
 reference to `n` (an operand or data word `n + k`, PC-relative or
-absolute) is computed from that value by the model's layout
-(`Linked.exe`), as today. Whether a reference's encoding fits (a far
+absolute) is evaluated from that value by the model's encoding of the
+laid-out directives (`Linked.exe`, `Linked.dirBytes`,
+`Linked.wordBytes`, `Linked.model`), as today; `SymbolValue` states only
+the address and the label count. Whether a reference's encoding fits (a far
 PC-relative displacement) is the encoder's and the image check's, as
 today, not `Linked.wfErrors`'. -/
 def SymbolValue (L : Link.Linked) (n : Label) (a : Nat) : Prop :=
@@ -323,8 +328,9 @@ Notes on the statement:
   comparison is up to permutation; across units, link order is the
   component index.
 * **The resolution clause.** It holds for every interface name, so a data
-  symbol now has a promised provider, a met need and a value, which
-  nothing promised before.
+  symbol now has an exact provider, the source's need met there, and a
+  symbol value; the old statement promised only a strong definition of
+  the right kind for names our units define.
   * The need is the source's, not the provider's own claim. An
     undersized object of ours (`st_size = 1` for `int counter = 7;`)
     fails `RealizesStorageOrCode`, and so does an undersized foreign
@@ -332,8 +338,11 @@ Notes on the statement:
     fail `ObjectsApart` (a foreign label inside a foreign object's
     larger extent, apart from the source's extents, does not). With the need, this closes the extent part of
     #255 for interface objects (that the source-sized bytes exist at the
-    address); that they hold the C initialiser is the loader premise's,
-    as today.
+    address). The other parts are separate obligations, as today: that
+    memory holds the model's directives is `Link.InitMem`'s (the loader
+    premise); that our emitted bytes encode the C initialiser is compiler
+    correctness; and for a foreign override the source's environment
+    block imports the loaded bytes (`ImageMem`).
   * `expectedResolution` is over the units' contributions and the
     *selected* foreign inputs (section 7). The theorem quantifies over the
     foreign components the link takes, whatever selected them.
@@ -351,7 +360,8 @@ Notes on the statement:
   multiple of the largest alignment. The layout premise is stated over
   the generated common pieces (section 4) and the input pieces together,
   in `linkWith`'s order: pairwise `Apart`, each with `p.hi ≤ 2 ^ 47`. So
-  a common at `2 ^ 47 − 4` of 8 bytes and alignment 4, or two commons at one address,
+  a common at `2 ^ 47 − 4` of 8 bytes and alignment 4, or two common allocations of distinct names at one base (or two base
+  entries for one name),
   fail `Placed`, so they are outside the totality guarantee; called on
   them directly, `linkWith` refuses them too (`tooHigh`, overlap). `Link.linkWith` takes `commons` too.
   `Placed` also asks each object section's base to be a multiple of its
@@ -432,8 +442,10 @@ def srcAt (T : Target) (units : List (Opts × Ast.Program)) (foreign : List Link
   rewrite, and `WF.visDef` refuses it. Those links are outside the
   statements; the image check refuses them (a completeness limit,
   section 6; the checker's gate: #1076). A common hidden only by
-  `-fvisibility=hidden` is not in `C.Linked` (a code-generation option);
-  its output visibility is the ELF visibility check's (section 6). The
+  `-fvisibility=hidden` stays in `C.Linked` and is rewritten as any
+  other, but the option supplies no source visibility attribute for
+  `WF.visDef` to read (it is a code-generation option); its output
+  visibility is the ELF visibility check's (section 6). The
   totality statement needs no such premise.
 * **The startup reading of the intermediate program.** The linked IR
   applies the same rewrites as `srcAt`, and PR 4 proves that lowering
@@ -528,8 +540,13 @@ Tests (`ObjModelsTests`, the fixture repairs and the mutant): #1075.
 * **Resolution** is `Linked.resolution : Label → Option Resolution`, the
   `expectedResolution` of the components' contributions, for every name
   some component defines or refers to.
-  * A regular definition that loses is preempted, and `erase` blanks its
-    label as today.
+  * Erasure is per component and name. A component whose regular row
+    of `n` is the winner (`L.providerDef n`) keeps its one label of `n`,
+    whatever its other rows of `n` (a losing weak `x` beside the winning
+    strong `x` in one component shares that label, section 6); a
+    component all of whose regular rows of `n` lose has its label of `n`
+    blanked, as today (regressions, the weak row on either side of the
+    strong one: #1075).
   * A common request names no label, so nothing is erased for it.
 * **`multiplyDefined`** is unchanged: two strong regular definitions.
   Unequal common requests merge.
@@ -606,11 +623,14 @@ The `linkWith []` transfer from `Link.link` has two premises: no input
 has a common-form definition, and every foreign component has at most
 one label of each name (section 6; `Link.link` accepts two `x` labels in
 a losing component, which erasure removes, and `linkWith` refuses them).
-It preserves what the statements read, not the whole `Linked`: the
+It preserves the listed projections, not the whole `Linked`: the
 resolution, the addresses (`L.addr`), the placed pieces and their
-owners, the exported names, `wfErrors`' verdict and the image layout.
+owners, the exported names, `wfErrors`' verdict and the layout.
 `linkWith` may keep a RELRO range that `Link.link` drops, by the settled
-RELRO filter (settled items 13, 14). Its consumers (PR 2's evidence
+RELRO filter (settled items 13, 14), which changes the image's read-only
+set (`Linked.toImage.readOnly`); so the loader and refinement premises
+are established for the resulting `linkWith` image, not carried over
+from `Link.link`'s. Its consumers (PR 2's evidence
 handoff, PR 3's statements) carry the label premise, which `ForeignFor`
 states. The transfer's proof obligations and the compatibility tests:
 #1075.
@@ -643,7 +663,7 @@ refuses one that fails it. The resolution and
 | Our units' commons of one name with different effective alignments, or a declaration whose effective alignment does not divide the definition's | the source (model restrictions on effective alignment, checked by divisibility; C17 6.7.5p8 governs the alignment specifiers, and lets a declaration omit one the definition has) | over `srcJ` (totality): `WF.commons` over the commons that survive its rewrite, and `alignDef` over every declaration against the definition (a strong definition aligned for both requests admits two differently aligned commons it shadows); over `srcAt` (refinement): after a foreign override both commons are declarations, and the loader checks the winning address against every source declaration's alignment (`declsFit`); as today |
 | Two common definitions of one name in our units with a volatile part | the driver's link check, on the common entries that survive the rewrites (today's slice refuses volatile globals in any case) | `CLinkCheck.commonsOKB`, a completeness limit (#979), as today |
 | An invalid foreign common definition, shadowed or not | the totality premise | `ForeignFor` form validity (new), the same predicate as `badCommon`'s |
-| A foreign provider of the wrong kind, too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader's checks: `objsFit` (declared size against the symbol), `declsFit` (source extent, alignment, kind, disjointness) and the writability checks (`readOnlyObject`, RELRO), and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
+| A foreign provider of the wrong kind, too small, misaligned, or read-only where the units may write | the totality premise; for refinement, the loader premise's `objsFit` (declared size against the symbol) and `declsFit` (source extent, alignment, kind, disjointness), the static link's `readOnlyObject` (a writable source extent in a read-only piece) and the image check's RELRO rules, and, for an evidenced foreign override of one of our commons, the check of the need against the witnessed input extent (section 8) | `ForeignFor.providerFits` (new) |
 | Two foreign providers whose need extents overlap | the totality premise; for refinement, `declsFit`'s disjointness | `ForeignFor.providersApart` (new) |
 | A foreign override that leaves a used hidden declaration of ours with no definition | the refinement premise `(srcAt …).WF`; the image check's `wfCheck` on `srcAt` (section 8) | `WF.visDef`, as today (a completeness limit) |
 | A foreign common whose name is in the compiler's label namespace (`u1.slot`) | the totality premise | `Reserved` (`Correctness.lean`), applied to every foreign definition's name, commons included |
@@ -662,8 +682,8 @@ refuses one that fails it. The resolution and
 * **`providerFits`** and `providersApart` are the premises limited to
   interface names; other names still get every other premise (form validity, `arity`, a
   valid base and the layout for a foreign `.comm scratch,8,8`). For each interface name `n` whose
-  expected resolution is `regular ⟨j, n, k⟩` with `j` foreign, that
-  input definition (component `j`'s `k`-th of `n`) must:
+  expected resolution is `regular ⟨j, n, nth⟩` with `j` foreign, that
+  input definition (component `j`'s `nth` row of `n`) must:
   * be a function exactly when `need units n` is `code`;
   * have a surviving label of `n` in one of its pieces, which meets the
     need as `RealizesStorageOrCode` reads it (kind, interior address for
@@ -673,8 +693,9 @@ refuses one that fails it. The resolution and
     definition, the model's output row takes its size from it, and an
     accepted evidenced link has GNU ld's row agree (section 4); the
     premise is stated on the input so a client can discharge
-    it before linking. A regular input definition of size zero (no
-    `.size`) has no known extent and fits no storage need: GNU ld may
+    it before linking. A regular input definition whose row records a zero
+    extent (no `.size`, or an explicit `.size x, 0`) cannot establish a
+    positive storage need, so it fits none: GNU ld may
     give the output symbol the overridden common's size, which is not
     evidence of the provider's object.
 
@@ -709,8 +730,9 @@ refuses one that fails it. The resolution and
   not on the foreign components alone. This covers `keptLabels`,
   `definedLabels`, `labelsNodup`, `labelsApart` and `envRetLabel`.
   `defLabels` is the exception: every regular input definition, losers
-  included, names a label of its component, and commons name none (the
-  timing against erasure: #1076).
+  included, names a label of its component, and commons name none: `linkWith`
+  checks it before erasure (#1075), and the `ForeignFor` premise states
+  it (#1076).
   * **Same-name rows share one label.** A foreign component has at most
     one label of each name, before erasure, so its several regular rows
     for one name (two weak ones, or a weak then a strong) all describe
@@ -724,8 +746,10 @@ refuses one that fails it. The resolution and
     label and, for an `.exe` link (where `envRet` is used, as the
     current premise has it), from `envRet`.
 * **The C side.** `C.Linked.WF.oneDef` refuses a strong definition plus
-  a common one of a name in our units today (#950; a completeness limit
-  under decision 72, #1038). Under the row of section 10, the strong
+  a common one of a name in our units today (#950). ISO C makes such a
+  program undefined (6.9p5), so this is a gap in implementing the
+  selected GNU rule under decision 72 (#1038), not a place where we are
+  less defined than ISO C. Under the row of section 10, the strong
   definition is the object and the commons are its declarations. Totality
   reads `srcJ` and refinement reads `srcAt` (section 3); both apply
   `dropShadowedCommons`, which rewrites those commons to declarations in
@@ -744,8 +768,7 @@ refuses one that fails it. The resolution and
   and, in every profile, such a name in the dynamic symbol table
   (section 9);
 * a direct reference of ours to a const provider of one of our common
-  names inside a RELRO range (`*x + *y` in the RELRO regression of
-  section 4), refused by the existing `dynamicProblemsWith` rule;
+  names inside a RELRO range (the RELRO regression: #1075), refused by the existing `dynamicProblemsWith` rule;
 * an unsized strong regular definition preempting a common of ours (section 4;
   GNU ld accepts it with an order-dependent inherited size);
 * a retained unit whose common allocation the map lists as discarded
@@ -755,8 +778,9 @@ refuses one that fails it. The resolution and
   differs from the visibility our units give it, because a foreign
   symbol of the name is more restrictive (a losing hidden weak `x`, a
   hidden strong override, or only a hidden undefined reference; the gABI
-  takes the most constraining visibility): GNU ld 2.41 emits `GLOBAL
-  HIDDEN` in each case, and
+  takes the most constraining visibility): in the executable probes GNU
+  ld 2.41 emits `GLOBAL HIDDEN` in each case (a common-bearing `-shared`
+  link is refused anyway, section 9), and
   `visProblems` keeps deriving the expected visibility from our units;
 * a zero-size common (section 4);
 * a foreign component with two labels of one name (same-name rows share
@@ -775,9 +799,12 @@ the subject of an unresolved nonweak reference at that point. The GNU ld
 2.41 probes show, for pending commons and the archive options:
 
 * A pending common pulls a member giving a strong `STT_OBJECT` or
-  `STT_NOTYPE` definition of the name, the latter even in `.text`. The
-  distinction is the symbol type, not the section, so the provider
-  check (section 6) keeps the section-kind validation.
+  `STT_NOTYPE` definition of the name, the latter even in `.text` or as
+  an absolute symbol, and a strong `STT_TLS` one (which GNU ld then
+  rejects as a TLS mismatch). These are probe cases: extraction alone
+  establishes neither the provider's kind nor its storage, so the
+  provider check (section 6) keeps the section-kind validation, and the
+  theorem's selected-input premise carries the rest.
 * It does not pull a member giving only a weak definition, another
   common, an `STT_FUNC` or an `STT_GNU_IFUNC` definition.
 * An undefined weak reference alone pulls nothing.
@@ -874,7 +901,8 @@ The argument has three parts.
 3. **The need is checked against the image, not against the lost
    request.** The source's need for `n` (its declared size and
    alignment, and writability) is checked against what the image itself
-   shows, by the loader: `objsFit` lower-bounds the final symbol's
+   shows, jointly by the loader premise's shape and placement checks and
+   by the writability checks: `objsFit` lower-bounds the final symbol's
    modelled size (the reader's) by the declared size; `declsFit` places the *source extent*
    `[addr, addr + sz)` in a foreign piece and checks alignment (by
    divisibility), kind and separation (it admits read-only data pieces);
@@ -963,8 +991,9 @@ PR 2.
     standalone check included. A default-visible data symbol of a shared
     object can be interposed by the executable, and stating that premise
     is a later PR's.
-* **The assembler's `.comm`.** GNU `as` encodes `.comm n, s, a` as the
-  `SHN_COMMON` symbol of section 2. This is the asm library's printer
+* **The assembler's `.comm`.** GNU `as` encodes a global `.comm n, s, a`
+  (the form this design emits) as the `SHN_COMMON` symbol of section 2;
+  a `.local` common is allocated in the input's `.bss` (section 4). This is the asm library's printer
   plus the assembler, trusted as every other directive is (TRUST.md,
   *Known weakness of the statements*).
 * **The linker's `*(COMMON)` allocation** of our common names is
@@ -985,10 +1014,12 @@ regular:
   `GlobalVar.common` is true (under `-fcommon`, or with the `common`
   attribute, which GCC honours under `-fno-common` too), with no
   initialiser in their units;
-* at most one strong regular definition: an explicit initialiser, or a
-  tentative definition whose resolved `common` is false
-  (zero-initialised, C17 6.9.2p2 and 6.7.9p10), in one of our units or
-  in foreign code.
+* at most one strong regular definition: in one of our units, an
+  explicit initialiser or a tentative definition whose resolved `common`
+  is false (zero-initialised, C17 6.9.2p2 and 6.7.9p10); in foreign
+  code, a regular static object definition meeting the premises of
+  section 6 (a sized assembly object `x: .long 7` with `.size x,4`
+  included).
 
 One common `int x;` with one `int x = 7;` elsewhere is the principal
 mixed case: two external definitions, the tentative one by C17 6.9.2p2
