@@ -233,9 +233,8 @@ root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # unit that includes them: each unit's becomes a definition (C17 6.9.2p2),
 # more than the one external definition C17 6.9p5 allows in the whole
 # program, so every unit is compiled with
-# -fcommon (each compiler is given it): gcc and clang link it; lean-cc
-# rejects the option by design, which the page shows as the `common`
-# unblocker. Not run: without game data it stops at startup.
+# -fcommon (each compiler is given it): gcc, clang and lean-cc (since
+# #960, which retired the `common` unblocker) link it. Not run: without game data it stops at startup.
 srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
         "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
@@ -935,7 +934,6 @@ srcs = ["tentative.c"]
 defs = ["-fcommon"]
 link = true
 run = true
-witness = "common"
 
 [[program]]
 name = "fact128"

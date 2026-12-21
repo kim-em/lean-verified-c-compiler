@@ -121,9 +121,9 @@ declaration: every symbol attribute the frontend keeps other than
 `gnu_inline`). GCC does not always honour them there (it ignores
 `visibility` there, `used` on an object declaration that is no
 definition, and `nocommon` makes no difference under the default
-`-fno-common`, which is the only mode `lean-cc` accepts, unless it
-keeps an explicit `common`, on any declaration of the object, from
-taking effect); they are
+`-fno-common` unless it keeps an explicit `common`, on any declaration
+of the object, from taking effect; under `-fcommon` it keeps a tentative
+definition from being common); they are
 refused all the same, conservatively. The function hints `noinline`,
 `always_inline` and `noreturn` are not refused there: they change no
 linkage and no symbol resolution (whether a local out-of-line copy of an
@@ -134,7 +134,7 @@ def pointerAttrs : List (String × String) :=
   [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
    ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),
    ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
-   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing unless it keeps an explicit 'common' on a declaration of the object from taking effect; it is refused with the other symbol attributes written there"),
+   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under -fno-common changes nothing unless it keeps an explicit 'common' on a declaration of the object from taking effect, and under -fcommon makes the object an ordinary definition; it is refused with the other symbol attributes written there"),
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
    ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so under lean-cc the alias could be left undefined"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),

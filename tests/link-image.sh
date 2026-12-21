@@ -1985,6 +1985,16 @@ if "$cc" -c -fPIE "$src/common-a.c" -o "$cm/a.o" && "$cc" -c -fPIE "$src/common-
   reject "common: a lean-cc common with gcc's .comm of the name" 'LinkError.commonForeign "g"' "$cc" --check-image="$cm/bgcc"
   reject "common: a strong definition with a common one" "the declarations of 'g' do not agree" "$cc" --check-image="$cm/bs"
 else fail "common: cannot build the fixtures"; fi
+# -fcommon: two units' tentative definitions `int g;` are common
+# symbols, which link, run and pass the check.
+if "$cc" -fcommon -c -fPIE "$src/common-tent-a.c" -o "$cm/ta.o" && "$cc" -fcommon -c -fPIE "$src/common-tent-b.c" -o "$cm/tb.o" \
+   && gcc -pie -Wl,-z,now "$cm/ta.o" "$cm/tb.o" -o "$cm/tab"; then
+  [ "$(objsym "$cm/ta.o" g)" == "w O .bss" ] && pass "common: -fcommon makes a tentative definition a weak object in .bss" \
+    || fail "common: -fcommon: ta.o's g is '$(objsym "$cm/ta.o" g)', want 'w O .bss'"
+  if "$cm/tab" && "$cc" --check-image="$cm/tab" > "$cm/tab.chk" 2>&1 && [ ! -s "$cm/tab.chk" ]; then
+    pass "common: -fcommon: two units' tentative definitions of g link, run and pass the check"
+  else fail "common: -fcommon: two tentative definitions: $(head -3 "$cm/tab.chk" 2>/dev/null)"; fi
+else fail "common: -fcommon: cannot build the fixtures"; fi
 
 # --gc-sections (issue #244): a recorded unit the link discarded whole is
 # no unit of the checked link. The check names it by its record on

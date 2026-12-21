@@ -393,6 +393,9 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       -- `cpp_options` come before them: `-pthread -U_REENTRANT` and
       -- `-U_REENTRANT -pthread` both leave it undefined (`pthreadFirst`).
       if a == "-pthread" then go rest f
+      -- `-fcommon` and `-fno-common`, the last given (`parse`).
+      else if a == "-fcommon" then go rest { f with fcommon := true }
+      else if a == "-fno-common" then go rest { f with fcommon := false }
       else if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
         match rest with
         | v :: rest' =>
