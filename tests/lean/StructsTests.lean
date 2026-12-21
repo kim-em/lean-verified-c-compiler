@@ -8,6 +8,7 @@ import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCommon
 import Lean.Elab.Tactic.Basic
 
 /-! Unit tests of the structures and unions slice of the intake (milestone
@@ -622,6 +623,147 @@ theorem link_sizes_agree :
       Driver.CLinkCheck.wfCheck (linked #[comp #[mem 0] 4 4] #[comp #[mem 0, mem 4] 8 4]) = false := by
   decide +kernel
 
+/-- The link check on common symbols (`C.Linked.WF.commons`): it accepts
+two common `int c;`, and refuses common definitions of different
+alignments (the larger first, so `alignDef` alone would pass them) and
+the volatile pair `LFam` (a flexible array member against `data[1]`),
+an overall refusal that the volatile-part guard gives and the range
+comparison would give without it (the guard: `link_commons_vol`; the
+trusted rule: `common_vol_refused`, VerifiedCC/C/SemTestsCommon.lean). -/
+theorem link_commons :
+    Driver.CLinkCheck.wfCheck C.SemTestsCommon.LC2 = true ∧
+      Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc16] #[],
+        C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]]) = false ∧
+      Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
+  decide +kernel
+
+/-- Two units, each with a common `c` of type `t` and the composite
+table `cs`. -/
+def commonsOf (cs : Array Composite) (t : QualType) : C.Linked :=
+  C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with composites := cs }]
+
+/-- `struct N { struct N *next; long v; }`: it refers to itself through
+a pointer, and has no volatile part. -/
+def nComp : Composite :=
+  { tag := some "N", isUnion := false, size := 16, align := 8, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[
+      { name := some "next", type := .mk (.pointer (.mk (.composite 0) {} none)) {} none, offset := 0, align := 8 },
+      { name := some "v", type := .mk (.int .long) {} none, offset := 8, align := 8 }] }
+
+/-- `struct N c[1 << 24];` (256 MiB), common, in two units: no volatile
+part, so the link check compares the two definitions' volatile bytes
+(none) without a range per element, and the walk (`volPartB`) ends
+though `struct N` refers to itself. -/
+theorem link_commons_big :
+    Driver.CLinkCheck.wfCheck
+      (commonsOf #[nComp] (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
+  decide +kernel
+
+/-- `struct F c[2];` (with `data[1]`, a volatile member), common, in two
+units: the link check refuses common definitions with a volatile part,
+though they agree (a limit of the check, #979). -/
+def commonsVol : C.Linked :=
+  commonsOf #[C.SemTestsCommon.fComp false]
+    (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none)
+
+theorem link_commons_vol : Driver.CLinkCheck.wfCheck commonsVol = false := by
+  decide +kernel
+
+-- The refusal names #979.
+#guard (((Driver.CLinkCheck.coreProblem commonsVol).getD "").splitOn "#979").length == 2
+
+/-- A common `volatile int c`, and the same with `_Alignas(16)`. -/
+def gcVol : GlobalVar := { C.SemTestsCommon.gc with type := .mk (.int .int) { volatile := true } none }
+
+def gcVol16 : GlobalVar := { gcVol with align := 16 }
+
+/-- A lone common definition with a volatile part is accepted: it is
+compared with nothing (#979's limit is of two or more). -/
+theorem link_common_vol_alone :
+    Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[]]) = true := by
+  decide +kernel
+
+/-- `struct S { volatile int v; }` (entry 0) and `struct H { _Atomic(struct
+S) a; }` (entry 1). -/
+def atomicComps : Array Composite :=
+  #[{ tag := some "S", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] },
+    { tag := some "H", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := .mk (.atomic (.composite 0) 4 4) {} none, offset := 0, align := 4 }] }]
+
+-- A common `struct H c` in two units: the walk (`volPartB`) does not look
+-- into the atomic member, whose volatile member `C.VolPart` does not see
+-- either, so the refusal is the atomic member's (`enumOK`), not #979's.
+#guard (((Driver.CLinkCheck.problem
+    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+
+-- The link check refuses a common symbol named as one GNU ld assigns, and one
+-- with a weak alternate name in its unit, saying which.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[],
+      C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gcEdata] #[]])).getD "").splitOn "C.ldAssigned").length == 2
+-- So is one GNU ld makes itself (`--eh-frame-hdr`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with symbol := "__GNU_EH_FRAME_HDR" }] #[]])).getD "").splitOn
+    "C.ldAssigned").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsCommon.weakAltUnit, C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]])).getD "").splitOn
+    "weak alternate name").length == 2
+
+-- A common entry that is not a tentative definition is reported as such.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+-- So is one beside another definition, where `oneDef` fails first.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[],
+      C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with common := false, status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+
+/-- `struct S { char tag; char tail[]; }` (size 1) or with `tail[1]`
+(size 2): compatible (C17 6.2.7p1, 6.7.6.2p6) but of different sizes. -/
+def tailComp (flex : Bool) : Composite :=
+  { tag := some "S", isUnion := false, size := if flex then 1 else 2, align := 1, complete := true,
+    hasFlexibleArray := flex, packed := false,
+    members := #[{ name := some "tag", type := .mk (.int .char) {} none, offset := 0, align := 1 },
+      { name := some "tail", type := .mk (.array (.mk (.int .char) {} none) (if flex then .incomplete else .fixed 1)) {} none,
+        offset := 1, align := 1 }] }
+
+-- Common definitions of different sizes are reported as such (`sameSize`
+-- refuses them before the commons check).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp true] },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with type := .mk (.composite 0) {} none, align := 1 }] #[] with
+        composites := #[tailComp false] }])).getD "").splitOn "differ in size").length == 2
+
+-- An alignment mismatch is reported as such, not as #979's limit.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2
+
+-- Different common alignments are reported as such in either order (the
+-- smaller first fails `alignDef` before the commons check).
+#guard [[C.SemTestsCommon.gc, C.SemTestsCommon.gc16], [C.SemTestsCommon.gc16, C.SemTestsCommon.gc]].all fun gs =>
+  (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf (gs.map fun g =>
+    C.SemTestsLinkAttrs.unitOf #[g] #[]))).getD "").splitOn "differ in alignment").length == 2
+
+-- So is a disagreement on `_Thread_local` (a third unit's thread-local
+-- declaration of `c`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[{ C.SemTests.gv "c" .external .declaration with
+    type := gcVol.type, threadLocal := true }] #[]])).getD "").splitOn "_Thread_local").length == 2
+
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/
 def linkedAt (ca cb : Array Composite) (ia ib : Nat) : C.Linked :=
@@ -927,6 +1069,48 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- A write's store follows its own operands' value computations (6.5.16p3;
 -- their side effects are counted from the inner write).
 #guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
+-- Parts of two different variables are not the same object
+-- (`Slice.Expr.baseName?`): an element of a named array, or a member of a
+-- named structure, and another variable.
+#guard ids? "static char buf[32]; static int len; char next(void);
+  void f(void) { buf[len++] = next(); }" == some []
+#guard ids? "static char buf[32]; static int len; int put(int);
+  void f(void) { len = 1; put(buf[--len]); }" == some []
+#guard ids? "struct S { int a; char b[4]; } s; int len; char next(void);
+  void f(void) { s.b[len++] = next(); (&s)->a = (len = 2) + next(); }" == some []
+-- An automatic structure whose address is never taken is not reached
+-- through a pointer.
+#guard ids? "struct S { int a; int b; }; int *pick(void);
+  int f(void) { struct S t = { 0, 0 }; return (t.a = 1) + *pick(); }" == some []
+-- With its address taken, a set() ordering the write before a read
+-- through the pointer is not ignored (C17 6.5.2.2p10, 6.5.13p4).
+#guard ids? "struct S { int a; int b; }; int flag; int set(void);
+  int f(void) { struct S t = { 0, 0 }; int *p = &t.a; return (t.a = 1, set()) + (flag && *p); }" ==
+  some ["slice.call-order"]
+-- Through a loaded pointer, a conversion or a conditional, or within one
+-- variable, they may be.
+#guard ids? "static char *bp; static int len; char next(void);
+  void f(void) { bp[len++] = next(); }" == some ["slice.call-order"]
+#guard ids? "static int x; static int len; int next(void);
+  void f(void) { ((char *)&x)[len++] = (char)next(); }" == some ["slice.pun", "slice.call-order"]
+#guard ids? "static char b1[4], b2[4]; static int len, k; char next(void);
+  void f(void) { (k ? b1 : b2)[len++] = next(); }" == some ["slice.call-order"]
+#guard ids? "static int a[4]; int next(void);
+  void f(void) { a[a[0]++] = next(); }" == some ["slice.call-order"]
+/-- A pointer conversion the intake otherwise takes (here adding a
+qualifier) shows no variable (`Slice.Expr.ptrBase?`), so the access
+through it may meet `len`. -/
+theorem d72_call_order_conv : True := by
+  run_tac expectEq (ids? "int a[4], len; int next(void);
+  int f(void) { return (len = 1) + (((const int *)a)[0] + next()); }") (some ["slice.call-order"])
+  trivial
+-- A decay takes the array's address too, and an array parameter is a
+-- pointer (C17 6.3.2.1p3, 6.7.6.3p7).
+#guard ids? "int flag; int set(void);
+  int f(void) { int a[1] = {0}; int *p = a; return (a[0] = 1, set()) + (flag && *p); }" ==
+  some ["slice.call-order"]
+#guard ids? "int flag, len; int set(void);
+  int f(int a[1]) { return (a[0] = 1, set()) + (flag && len); }" == some ["slice.call-order"]
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
@@ -1173,6 +1357,42 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI (manyWn 65) (callOf one))) = ["slice.call-order"] := by
   decide +kernel
 
+/-- `int buf[4]`. -/
+def bufG : Expr := .mk (.var (.global "buf")) (.mk (.array intTy (.fixed 4)) {} none) .lvalue pos0
+/-- The decay of an array lvalue. -/
+def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false) ptrQ .rvalue pos0
+/-- `q[i]`, for a pointer `q` to `int`. -/
+def elemOf (q i : Expr) : Expr := .mk (.deref (addP i q) false) intTy .lvalue pos0
+
+/-- `a0[1] + ... + a(n-1)[1] + 1`, with arrays `a0`, ...: `n` distinct
+accesses, each by its array. -/
+def manyArr (n : Nat) : Expr :=
+  (manyVars.take n).foldl (fun e v => addI e (rv (elemOf (decayOf
+    (.mk (.var (.global v)) (.mk (.array intTy (.fixed 4)) {} none) .lvalue pos0)) one))) one
+
+/-- The variable an access is part of (`Slice.Expr.baseName?`):
+`buf[x = 1] = h(1)` is not refused, the write and the root's store being
+parts of two different variables; through a loaded pointer (`p[x = 1] =
+h(1)`), through a conversion of the decay (`((int *)buf)[x = 1] = h(1)`)
+and to the same variable (`buf[buf[1] = 1] = h(1)`, `*&x = (x = 1) + h(1)`)
+it is. The cap counts element accesses by their arrays: 63 of them and a
+write pass, 64 and a write are past it. -/
+theorem d72_call_order_base :
+    rejIds (Slice.fullChecks cs [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (elemOf (.mk (.conv .cast (decayOf bufG) false false) ptrQ .rvalue pos0) (asg xG one)) (callOf one))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (elemOf (decayOf bufG) (asg (elemOf (decayOf bufG) one) one)) (callOf one))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs []
+        (asg (.mk (.deref (.mk (.addrOf xG) ptrQ .rvalue pos0) false) intTy .lvalue pos0)
+          (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
+  decide +kernel
+
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source
 -- semantics refuses packed layouts (a decay asks the natural alignment),
@@ -1268,8 +1488,8 @@ theorem agg_assign_placed : True := by
   run_tac expectEq (accepted "struct s { int a; } a[4]; void f(int i, int *p) { a[i + *p] = a[*p ? i : 0]; }") true
   run_tac expectEq (accepted "struct S { unsigned i; }; union U { struct S a, b; }; struct S out[2]; void f(union U *p) { out[p->b.i & 1u] = p->a; }") true
   run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y, 0) + x.a; }") (some ["slice.expr"])
-  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int f(void) { struct S { int m; } x = {0}, y = {1}; flag = 0; return (x = y, set()) + (flag && x.m); }") (some ["slice.expr"])
-  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int get(void) { return flag; } int f(void) { struct S { int m; } x = {0}, y = {0}; flag = 0; return (x.m = 1, set()) + (get() && (y = x, 1)); }") (some ["slice.expr"])
+  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int f(void) { struct S { int m; } x = {0}, y = {1}; flag = 0; return (x = y, set()) + (flag && x.m); }") (some ["slice.call-order", "slice.expr"])
+  run_tac expectEq (ids? "int flag; int set(void) { flag = 1; return 0; } int get(void) { return flag; } int f(void) { struct S { int m; } x = {0}, y = {0}; flag = 0; return (x.m = 1, set()) + (get() && (y = x, 1)); }") (some ["slice.call-order", "slice.expr"])
   run_tac expectEq (ids? "struct S { unsigned char c; }; struct S other = {2}; void f(struct S *p, unsigned *q) { *p = (&other)[(*q = 1) - 1]; }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct S { unsigned char c; }; struct S other = {2}; void f(struct S *p, unsigned *q) { (&other)[(*q = 1) - 1] = *p; }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } x, y; int i; void f(void) { i = (x = y, 1); }") (some ["slice.expr"])
