@@ -97,7 +97,7 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
     piece_foreign, piece_mentions]
 
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
-    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2.1 ∣ β) (h : Open.declsFit L F = true) :
+    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
   have hA := addrNat_rebase hwf hβ
   unfold Open.declsFit at h ⊢
@@ -143,7 +143,7 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   · intro x hx
     have h4x := h4 x hx
     have hd := hal' x hx
-    obtain ⟨l, al, _⟩ := x
+    obtain ⟨l, al⟩ := x
     simp only at h4x hd ⊢
     cases e : Open.addrNat L l with
     | none => simp [e] at h4x

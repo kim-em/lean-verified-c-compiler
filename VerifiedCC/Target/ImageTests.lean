@@ -1453,7 +1453,7 @@ theorem declsFit_names_checked : True := by
   run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1)] }) true
   run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) false
   run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) [.declsFit ["y", "z"] [] []]
-  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4, 1)] }) [.declsFit ["z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4)] }) [.declsFit ["z"] [] []]
   run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] } (addrOfMap (labelMap yzL))) [.declsFit ["y", "z"] [] []]
   run_tac expectEq (ifaceProblems nowhereL helperIface (addrOfMap (labelMap nowhereL))) [.declsFit [] [] ["nowhere"]]
   trivial
@@ -2578,7 +2578,7 @@ def soAlignedAt (al : Nat) : List CompiledUnit :=
 def soAligned : List CompiledUnit := soAlignedAt 8192
 
 def soObjIface : Open.Iface := { extNames := [], objs := [("big", 8, 8192)], objAligns := [], vols := [] }
-def soObjAlignIface : Open.Iface := { extNames := [], objs := [], objAligns := [("big", 8192, 8)], vols := [] }
+def soObjAlignIface : Open.Iface := { extNames := [], objs := [], objAligns := [("big", 8192)], vols := [] }
 
 theorem shared_bias_align : True := by
   run_tac expectEq (soF []).biasAlign 4096
@@ -2594,7 +2594,7 @@ theorem shared_bias_align : True := by
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
         (some { extNames := [], objs := [("big", 8, al)], objAligns := [], vols := [] })).length) want
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
-        (some { extNames := [], objs := [], objAligns := [("big", al, 8)], vols := [] })).length) want
+        (some { extNames := [], objs := [], objAligns := [("big", al)], vols := [] })).length) want
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) [] (some soObjAlignIface)).map toString) []
   run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) soAligned none).map toString)
     ["PIE or shared object: a piece of unit big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"])

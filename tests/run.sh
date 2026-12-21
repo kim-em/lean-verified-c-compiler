@@ -4287,6 +4287,16 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# extern-incomplete-array.c's three refusals (#1107): the decay of `a`
+# (slice.conv) and its type (slice.type) at the use, and the declaration
+# (slice.type).
+e="$out/reject-extern-incomplete-array.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: an array-to-pointer decay .*\[slice\.conv\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: a variable has type .*\[slice\.type\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:7:12: error: the global 'a' has type .*\[slice\.type\]$" < "$e"; then
+  pass "intake: extern-incomplete-array.c refuses the decay, the use and the declaration"
+else fail "intake: extern-incomplete-array.c: expected slice.conv and slice.type at 8:22 and slice.type at 7:12; $(head -3 "$e" 2>/dev/null)"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \

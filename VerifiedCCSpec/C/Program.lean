@@ -420,13 +420,16 @@ theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
     (h : tyCompatIn (fun _ _ => false) (L.enumRel u₁ u₂) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
   Linked.compatBy_none h
 
-/-- A type an object may be declared with: one of the slice (with a
-size, `objSize`, structures and unions of its unit's table `cs`
-included), or an array of unknown length of scalars (C11 6.7.6.2p4, an
-incomplete type, completed by another declaration or by the
-environment's definition). -/
+/-- A type an object may be declared with: one of the slice, with a
+size (`objSize`, structures and unions of its unit's table `cs`
+included). The semantics has no object of incomplete array type (C11
+6.7.6.2p4): a used declaration `int a[];`, declared and not defined,
+is outside it.
+Admitting one needs its environment block's size tied to the image
+(`Main.ImageMem`, with the loader assumption's matching fit), since
+nothing else bounds the block of an object no declaration sizes (#1107). -/
 def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
-  (objSize T cs t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
+  (objSize T cs t).isSome
 
 /-- The declaration `d` of a global object, with its unit, is a
 definition, or its unit uses the symbol (`usedSyms`, as `unitSyms` asks
@@ -561,8 +564,7 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Objects are declared with a type of the slice: a scalar, a
   structure or union, or an array of fixed length of any of these, arrays
   of arrays included (`objSize`; the compiler's intake still refuses
-  arrays of arrays), or (for a declaration) an array of scalars of
-  unknown length;
+  arrays of arrays), so not an array of unknown length (`DeclTypeOK`);
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
@@ -709,10 +711,8 @@ exposure and sharing (which `InitMem` constrains):
 * an object defined by a unit: of its type's size and its alignment,
   holding its initial bytes;
 * an object no unit defines: owned by the environment, of the size of
-  every declaration of it that has one (if each declares an incomplete
-  array, a size the environment chose: a positive multiple of the element
-  size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
-  with an alignment that every declaration's divides (C11 6.7.5p7: if
+  every declaration of it that has one (a used declaration has one,
+  `Linked.WF.objTypes`), with an alignment that every declaration's divides (C11 6.7.5p7: if
   one declaration has an alignment specifier, the definition has an
   equivalent one, so a declaration of `_Alignas(32) int x` in one unit
   and of `int x` in another give a block aligned to 32), holding bytes
@@ -726,10 +726,10 @@ defines, of every declaration's (compatible declarations have the same
 qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
-declarations, a complete one if a unit has one (one `typedSize` sizes,
-so an array of a complete enumerated type is complete, 6.7.2.2p4;
-6.2.7p2: they are compatible; with none, an incomplete array's elements
-are those that fit in the block, `Sub.famElem`); a function's block has none (`untyped`). -/
+declarations of complete type (one `typedSize` sizes, so an array of a
+complete enumerated type is complete, 6.7.2.2p4; a used declaration is
+one, `Linked.WF.objTypes`; 6.2.7p2: they are compatible); a function's
+block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
@@ -742,14 +742,11 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
-      (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
-        0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
       blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
       blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
-        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
-          ∀ d' ∈ L.objDecls s, typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = none)) →
+        (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the

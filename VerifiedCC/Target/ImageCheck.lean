@@ -2039,7 +2039,7 @@ def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option
   (units.flatMap fun u => u.pieces.filterMap fun p =>
     if p.align != 0 && f.biasAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
   (match iface with
-   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
+   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns).filterMap fun (x : Label × Nat) =>
        if x.2 != 0 && f.biasAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
    | none => []) ++
   commonAligns.filterMap fun (n, a) =>
@@ -2547,7 +2547,7 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
         decide (a < p.hi)) &&
       L.symbols.any fun d => d.name == g && d.func
     | none => false) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
@@ -2628,7 +2628,7 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
   ((F.extNames ++ L.externs.map (·.1)).all (funFits addr tl fs)) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
@@ -2682,9 +2682,9 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
       | _, _ => false
     -- (d): an incomplete declaration's alignment.
-    let alignBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.1) &&
+    let alignBad (x : Label × Nat) : Bool := !(decide (0 < x.2) &&
       match addr x.1 with
-      | some a => decide (a % x.2.1 = 0)
+      | some a => decide (a % x.2 = 0)
       | none => false)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
       (F.objAligns.filter alignBad).map (·.1)).eraseDups

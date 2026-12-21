@@ -381,11 +381,12 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
     simp [Mem.norm] at hn
   · intro k hk; simp at hk; subst hk; rfl
 
-/-- An undefined weak array `xs` (declared `int xs[]` with `weak`, and
-not defined): the decay of `xs` is a null
-pointer (not a decay of `*(int (*)[])0`, which designates no array), so
+/-- An undefined weak array `xs` (declared `int xs[4]` with `weak`, and
+not defined; the semantics has no object of incomplete array type,
+`DeclTypeOK`): the decay of `xs` is a null
+pointer (not a decay of `*(int (*)[4])0`, which designates no array), so
 `xs != 0` is false and `int *p = xs;` holds a null pointer. -/
-def arrTy : QualType := .mk (.array intTy .incomplete) {} none
+def arrTy : QualType := .mk (.array intTy (.fixed 4)) {} none
 
 def xsDecl : GlobalVar := { gv "xs" .external .declaration with type := arrTy, attrs := weakA }
 
@@ -404,19 +405,34 @@ theorem weak_array_null (m : Mem) :
         (.val (.ptr (.addr 0)) []) m ∧ truth m (.ptr (.addr 0)) = some false :=
   ⟨by decide, .conv .nullInt, by simp [truth, Mem.norm, Mem.ptrTruth]⟩
 
+/-- The same for `int xs[]` with `weak`, undefined: the decay is null
+(`nullArr` rewrites the decay whatever the bound; an unresolved weak
+symbol leaves the link, so `DeclTypeOK` never sees the declaration). -/
+def arrTyInc : QualType := .mk (.array intTy .incomplete) {} none
+
+def xsDeclInc : GlobalVar := { xsDecl with type := arrTyInc }
+
+def decayXsInc : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.global "xs")) arrTyInc .lvalue default) false false []) ptrTy .rvalue default
+
+theorem weak_array_incomplete_null :
+    isNullConst (mainBodyOf ((LOf [unitOf #[xsDeclInc] #[mainFd { mainRet0 with body := .expr decayXsInc }]]).resolveWith
+      (undefEnv "xs") noInl)) = true := by
+  decide
+
 /-- `*&xs` designates the same array, and decays to a null pointer too. -/
 def derefAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default))
     (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy .rvalue default
 
-/-- `*(volatile int (*)[])&xs`: a pointer conversion keeps the address. -/
+/-- `*(volatile int (*)[4])&xs`: a pointer conversion keeps the address. -/
 def castAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .pointerToPointer
     (.mk (.addrOf (.mk (.var (.global "xs")) arrTy .lvalue default)) (.mk (.pointer arrTy) {} none) .rvalue default)
     false false []) (.mk (.pointer arrTy) {} none) .rvalue default) false) arrTy .lvalue default) false false []) ptrTy
     .rvalue default
 
-/-- `*(int (*)[])&xs`, a cast to the same pointer type, which the
+/-- `*(int (*)[4])&xs`, a cast to the same pointer type, which the
 frontend gives as `.cast`. -/
 def sameCastAddrXs : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref (.mk (.conv .cast
@@ -3464,7 +3480,7 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd _
        have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
          decide
-       exact .inl (key d hd))
+       exact key d hd)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
           objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
         decide
