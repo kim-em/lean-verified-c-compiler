@@ -6151,6 +6151,11 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-call-order-base-member` | Frontend/Slice | Slice.Expr.baseName?: a member step adds a suffix to the variable's key, so a member no longer meets a whole access of the variable (x.m against x = y) | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `m72-call-order-base-p2p` | Frontend/Slice | Slice.Expr.ptrBase?: a pointer-to-pointer conversion keeps the variable | tests/lean/StructsTests `d72_call_order_conv` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-type` | Frontend/Slice | Slice.mayMeet: the types of two accesses are not compared (typeMayAlias ignored) | tests/lean/StructsTests `d72_call_order_type` | not measured |
+| `m72-call-order-type-whole` | Frontend/Slice | Slice.Access.of: every access counts as naming a variable itself, so a part of one (a union member) has the variable's effective type | tests/lean/StructsTests `d72_call_order_type` | not measured |
+| `m72-call-order-type-same` | Frontend/Slice | Slice.typeMayAlias: an access naming a variable meets no access of the same class | tests/lean/StructsTests `d72_call_order_type` | not measured |
+| `m72-call-order-type-char` | Frontend/Slice | Slice.accessClass: unsigned char has a class, so a character access no longer meets a variable of another type | tests/lean/StructsTests `d72_call_order_type` | not measured |
+| `m72-call-order-type-sign` | Frontend/Slice | Slice.accessClass: each integer kind is its own class, so a variable no longer meets an access of its unsigned version | tests/lean/StructsTests `d72_call_order_type` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 

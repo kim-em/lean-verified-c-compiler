@@ -1403,6 +1403,39 @@ theorem d72_call_order_base :
       rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
   decide +kernel
 
+/-- The effective type rule (`Slice.typeMayAlias`, 6.5p6, 6.5p7): an
+access naming a variable itself does not meet an access of a type of
+another class (`Slice.accessClass`: integers but the character types and
+`_Bool` by size, pointers, `float`, `double`), which would be undefined
+if it reached the variable's bytes. Not a part of a variable (a union
+member may be read through another member's type, 6.5.2.3p3), nor a type
+of the same class, nor a character type. -/
+theorem d72_call_order_type : True := by
+  -- admitted: a `long` variable and a `double` access
+  run_tac expectEq (ids? "long x; double *p; double f(void); double g(void) { return (x = 1) + *p + f(); }") (some [])
+  -- admitted: an `int` variable and a `float` access
+  run_tac expectEq (ids? "int x; float *p; float f(void); float g(void) { return (x = 1) + *p + f(); }") (some [])
+  -- admitted: a pointer variable and a `long` access
+  run_tac expectEq (ids? "char *v; long *q; long f(void); long g(void) { return ((v = 0) == 0) + *q + f(); }") (some [])
+  -- admitted: SQLite's `sqlite3VdbeMemNumerify` shape, a local whose address is taken, stored
+  -- after a call, beside a `double` read
+  run_tac expectEq (ids? "void take(long *); int same(double, long); long toi(double); int g(double *r) { long ix; take(&ix); return same(*r, (ix = toi(*r))); }") (some [])
+  -- refused: the same class, signed and unsigned versions of one size
+  run_tac expectEq (ids? "long x; unsigned long *q; long f(void); long g(void) { return (x = 1) + (long)*q + f(); }") (some ["slice.call-order"])
+  -- refused: `long` and `long long`, one class, conservatively
+  run_tac expectEq (ids? "long x; long long *q; long f(void); long g(void) { return (x = 1) + *q + f(); }") (some ["slice.call-order"])
+  -- refused: two pointer types, one class
+  run_tac expectEq (ids? "char *v; int **pp; int f(void); int g(void) { return ((v = 0) == 0) + (*pp == 0) + f(); }") (some ["slice.call-order"])
+  -- refused: a character access, which may access any object
+  run_tac expectEq (ids? "long x; unsigned char *c; long f(void); long g(void) { return (x = 1) + *c + f(); }") (some ["slice.call-order"])
+  -- refused: a part of a variable, a structure's member
+  run_tac expectEq (ids? "struct S { long a; } s; double *p; double f(void); double g(void) { return (s.a = 1) + *p + f(); }") (some ["slice.call-order"])
+  -- refused: a part of a variable, a union's member, which another member's type may read
+  run_tac expectEq (ids? "union U { long l; double d; } u; double *p; double f(void); double g(void) { return (u.l = 1) + *p + f(); }") (some ["slice.union-unseq", "slice.call-order"])
+  -- refused: neither names a variable
+  run_tac expectEq (ids? "long *q; double *p; double f(void); double g(void) { return (*q = 1) + *p + f(); }") (some ["slice.call-order"])
+  trivial
+
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,
 -- *Variable length arrays and `alloca`*, packed members): the source
 -- semantics refuses packed layouts (a decay asks the natural alignment),

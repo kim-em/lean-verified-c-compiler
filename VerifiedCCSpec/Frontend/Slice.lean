@@ -3890,12 +3890,48 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
   | some a, some b => a == b || a == 1 || b == 1
   | _, _ => true
 
+/-- The class of an access of type `t` for the effective type rule
+(6.5p7), coarser than compatibility (6.2.7p1), so that two types of
+different classes are never compatible, nor qualified versions, nor
+signed and unsigned versions, of each other: the integer types (but the
+character types and `_Bool`) by their size, all pointer types, `float`,
+`double`. None for every other type, a character type among them, which
+may access any object (6.5p7). -/
+def accessClass (t : QualType) : Option String :=
+  match t with
+  | .mk (.int k) _ _ =>
+    match k with
+    | .short | .ushort | .int | .uint | .long | .ulong | .llong | .ullong | .int128 | .uint128 =>
+      some ("int" ++ toString (Target.x86_64_linux.intLayout k).size)
+    | _ => none
+  | .mk (.pointer _) _ _ => some "ptr"
+  | .mk (.float .float) _ _ => some "float"
+  | .mk (.float .double) _ _ => some "double"
+  | _ => none
+
+/-- Two accesses, each with whether it names a variable itself (`x`, not
+a part of it) and its class (`accessClass`), may be to the same object
+without an access C17 already makes undefined (6.5p7): unless one names
+a variable and the classes differ. A variable's effective type is its
+declared type (6.5p6), the type of the access naming it, so an access to
+its stored value of a type of another class, none of the types 6.5p7
+allows (a type compatible with it, or a qualified or a signed or
+unsigned version of one, or a character type; a variable that is no
+structure or union has no member a structure or union access could
+reach it through), is undefined. Not for a part of a variable: a union
+member's object may be accessed through the type of another member
+(6.5.2.3p3). -/
+def typeMayAlias : Option (Bool × String) → Option (Bool × String) → Bool
+  | some (x, k), some (y, l) => k == l || !(x || y)
+  | _, _ => true
+
 /-- An access, by the variable it is part of (`Expr.baseName?`, if its
 syntax shows one, with whether it is an automatic object whose address,
 or any part's, the function never takes, by `&` or an array's decay, which
-no pointer reaches) and its size
-(`accessSize`). -/
-abbrev Access := Option (Bool × String) × Option Nat
+no pointer reaches), its size
+(`accessSize`), and whether it names a variable itself with its class
+(`typeMayAlias`). -/
+abbrev Access := Option (Bool × String) × Option Nat × Option (Bool × String)
 
 /-- The access of lvalue `e`; `addr` lists the automatic objects whose
 address the function takes. -/
@@ -3903,7 +3939,8 @@ def Access.of (addr : List String) (e : Expr) : Access :=
   (match Expr.baseName? e with
     | some (true, x) => some (!addr.contains x, x)
     | some (false, x) => some (false, x)
-    | none => none, accessSize e.ty)
+    | none => none, accessSize e.ty,
+    (accessClass e.ty).map fun k => (match e with | .mk (.var _) _ _ _ => true | _ => false, k))
 
 /-- The access names an automatic object no pointer reaches. -/
 def Access.unreached : Access → Bool
@@ -3914,16 +3951,18 @@ def Access.unreached : Access → Bool
 different variables (`Expr.baseName?`: `buf[n]` and `len`, `g.a` and
 `x`, are not), neither is an access through a pointer whose syntax shows
 no variable while the other is part of an automatic object no pointer
-reaches (`Access.unreached`), and their
-sizes may alias (`sizeMayAlias`). Two accesses naming such an object do
+reaches (`Access.unreached`), their
+sizes may alias (`sizeMayAlias`), and so may their types
+(`typeMayAlias`). Two accesses naming such an object do
 meet: a call sequenced after a write to it can reveal the order by its
 own effects (`(n = 1, set()) + (flag && n)`, with `flag` 0 initially and
 `set` doing `flag = 1`). -/
 def mayMeet : Access → Access → Bool
-  | (v, a), (w, b) =>
+  | (v, a, c), (w, b, d) =>
     (match v, w with
       | some x, some y => x == y
-      | _, _ => !Access.unreached (v, a) && !Access.unreached (w, b)) && sizeMayAlias a b
+      | _, _ => !Access.unreached (v, a, c) && !Access.unreached (w, b, d)) && sizeMayAlias a b &&
+      typeMayAlias c d
 
 /-- Accesses with their multiplicities, one entry per distinct access. -/
 abbrev AccSet := List (Access × Nat)
@@ -4075,7 +4114,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .assign a b, root =>
     let fa := Expr.facts cs addr track a
     let fb := Expr.facts cs addr track b
-    let w : Access := if track then Access.of addr a else (none, none)
+    let w : Access := if track then Access.of addr a else (none, none, none)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
       nWrites := if root || !track then 0 else 1,
@@ -4083,7 +4122,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
     let fa := Expr.facts cs addr track a
     let fb := Expr.facts cs addr track b
-    let w : Access := if track then Access.of addr a else (none, none)
+    let w : Access := if track then Access.of addr a else (none, none, none)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
@@ -4092,7 +4131,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       nestedWrites := if root || !track then [] else [⟨w, if track then AccSet.meet w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     let fa := Expr.facts cs addr track a
-    let w : Access := if track then Access.of addr a else (none, none)
+    let w : Access := if track then Access.of addr a else (none, none, none)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,

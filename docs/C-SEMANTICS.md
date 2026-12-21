@@ -13749,8 +13749,21 @@ over-approximation, and refuses more than the programs it is for:
   `Touch.Same` needs the same block, so `buf[len++] = next()`, `buf` an
   array and `len` another variable, stays in), one is through a pointer
   whose syntax shows no variable and the other is part of an automatic
-  object whose address the function never takes, or their
-  sizes cannot alias. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
+  object whose address the function never takes, their
+  sizes cannot alias, or one names a variable itself (`x`, not a part
+  of it) and the other's type is of another class (`Slice.typeMayAlias`,
+  `Slice.accessClass`: the integer types but the character types and
+  `_Bool` by size, all pointer types, `float`, `double`, coarser than
+  compatibility). A variable's effective type is its declared type
+  (6.5p6), and an access of a type of another class is none 6.5p7
+  allows, so if the two touch the same bytes the execution is undefined
+  in C17 whatever their order, and if they do not, they do not conflict
+  here either (`Touch.Same` needs the same bytes): SQLite's
+  `sqlite3RealSameAsInt(pMem->u.r, (ix = sqlite3RealToI64(pMem->u.r)))`,
+  `ix` an `i64` whose address is taken and `pMem->u.r` a `double`, stays
+  in. Not for a part of a variable, since a union member may be read
+  through another member's type (6.5.2.3p3), nor for a character
+  access, which may access any object. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
   ten(x = 4)` (at the root: the exemptions for a write in a call's
   arguments, or before a sequence point with a call after it, against
   the update around it apply to the root's store and read only, so
