@@ -612,7 +612,7 @@ Notes:
   would match any machine state. Today `EnvViolation` makes such a
   response an environment violation, which would excuse everything after
   it. So PR C makes a response whose values do not have the shapes of the
-  callee's parameters or the pending call's result *impossible* rather
+  callee's incoming list (`C.inShapes`) or the pending call's result *impossible* rather
   than a violation, with the same `AbiShape` the ABI conversions use. This
   follows the precedent of a read that disagrees with memory
   (`EnvBadOps`). A value of the right shape that is no value of the type
@@ -642,7 +642,8 @@ Notes:
   machine call has to match it. `AbiMatch` cannot tell from the call's
   argument shapes whether the definition is covered. A covered
   `void f(long)` and an uncovered function taking a `long` and returning
-  a large struct look the same. `Ctx` has no signatures, and keeps none
+  a 16-byte union returned in registers, `union { long x[2]; }`, look the same (a structure result `C.retInMem` puts in memory is
+  covered since Quake Q5 PR C1a-i, its address an argument of its own). `Ctx` has no signatures, and keeps none
   (decision 50:b). So the C semantics emits a distinct event for this
   call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
   is not covered (`DefCovered`: its result and variadicity from its
@@ -662,8 +663,8 @@ Notes:
   gains one constructor, `unread (sse : Bool) (w : Nat)`: "the environment
   passed no readable value of class INTEGER (or SSE) and width `w`". It
   carries the class as well as the width. The shape rule compares the
-  shapes, classes included, with the callee's parameters, so the shapes of
-  the `vs` in a `callIn` *are* the callee's signature. `ArgsAt` classifies
+  shapes, classes included, with the callee's incoming list (`C.inShapes`),
+  so the shapes of the `vs` in a `callIn` determine the callee's incoming ABI layout. `ArgsAt` classifies
   them, `unread` included, and so gets the callee's layout. An `unread`
   argument cannot pretend to be an INTEGER where the callee takes a
   `double` read from `%xmm0`, or push later arguments onto the stack
@@ -701,7 +702,7 @@ Notes:
   which the environment chooses, may) in an `extCall`'s arguments, a
   `retOut`'s result, a volatile access or an `asm` input (a C value,
   `Val`, has no `unread` at all, so none is stored); an `unread`
-  argument fails `OfAbiList`, which decodes every incoming argument
+  argument fails `OfAbiList` (or `InArgs.mem`'s `OfAbi`), which decodes every incoming argument
   before the callee's body starts, whether or not the body reads it
   (the parameter's conversion from its incoming type, a K&R `float`
   from a `double`, then binds it, C17 6.9.1p10), so for a covered call in
@@ -1259,7 +1260,8 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
   the intake's (`Slice.checkVaArgs`, `slice.call`) and `Typed`'s
   (`Typed.callArity`), not `Bounds`', since the emission proof reads it
   through `Typed`; the trailing arguments are the slice's integer and
-  pointer types; variadic definitions are refused with their own message
+  pointer types (since #868, 2026-12-20, also `double`, counted with the
+  named floating ones against the eight SSE ones, `Slice.checkVaArgTy`); variadic definitions are refused with their own message
   (issue #335); and the linked-image check gives a variadic prototype
   its fixed-parameter arity (`ImageCheck.protosOf`, `CUnit.foreignOf`).
 - **Emitter.** Nothing new: PR C already sets `%al` before every call

@@ -615,15 +615,17 @@ itself, `sizeof`, or the constant under an assignment conversion or a
 cast; each of type `size_t`, from 0 to 4096. -/
 theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen? (.mk nd ty c l) = some v) :
     (Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096) ∧
-    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, nd = .sizeofType t n ∧ v = n) ∨
+    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, ∃ e, nd = .sizeofType t n e ∧ v = n) ∨
       ∃ k ity ic il cf fe, nd = .conv k (.mk (.intConst v) ity ic il) cf fe ∧ (k = .assign ∨ k = .cast)) := by
   cases nd with
   | intConst w =>
     obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
     exact ⟨hs, .inl rfl⟩
-  | sizeofType t n =>
-    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
-    exact ⟨hs, .inr (.inl ⟨t, n, rfl, rfl⟩)⟩
+  | sizeofType t n e =>
+    cases e
+    · obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+      exact ⟨hs, .inr (.inl ⟨t, n, false, rfl, rfl⟩)⟩
+    · simp [Slice.memcpyLen?] at h
   | conv k x cf fe =>
     obtain ⟨nd', ity, ic, il⟩ := x
     cases nd' with
