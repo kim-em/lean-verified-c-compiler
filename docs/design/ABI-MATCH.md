@@ -1261,8 +1261,8 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
   (`Typed.callArity`), not `Bounds`', since the emission proof reads it
   through `Typed`; the trailing arguments are the slice's integer and
   pointer types (since #868, 2026-12-20, also `double`, counted with the
-  named floating ones against the eight SSE ones, `Slice.checkVaArgTy`); variadic definitions are refused with their own message
-  (issue #335); and the linked-image check gives a variadic prototype
+  named floating ones against the eight SSE ones, `Slice.checkVaArgTy`); variadic definitions were refused with their own message
+  (issue #335) until varargs-defs PR 1a admitted them (below); and the linked-image check gives a variadic prototype
   its fixed-parameter arity (`ImageCheck.protosOf`, `CUnit.foreignOf`).
 - **Emitter.** Nothing new: PR C already sets `%al` before every call
   (`xor %eax, %eax` while there are no SSE arguments; the floats PRs
@@ -1276,11 +1276,52 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
   - The failures the WIP had at `Iface/Mx.lean` and `Assemble.lean` went
     away with C2c, which removed `extOf`.
 - **Tests.**
-  - The `variadic.c` reject test becomes a definition.
+  - The `variadic.c` reject test becomes a definition (since
+    varargs-defs PR 1a it is refused for its `va_start`, `va_arg` and
+    `va_end`, `slice.expr`).
   - A reject test for more than 6 arguments (`variadic-seven.c`, `slice.call`; since stack arguments, `variadic-many.c`, 23 arguments).
   - Accept fixtures, difftests against GCC, and the `tests/abi` interop
     calling GCC variadic code.
   - Hello world with `printf`.
+
+**Variadic definitions (varargs-defs PR 1a).** The intake admits a
+prototyped variadic definition, typed at its named-parameter type
+(`Slice.namedType`); the varargs builtins stay refused (`slice.expr`).
+A call of one of our variadic definitions is internal: the C semantics
+enters it by `C.CallStep.internalVa`, which lays the trailing arguments
+out in the psABI's register save area R and overflow area O (psABI
+§3.5.7; `C.vaLayout`), and no event crosses the ABI. A call in by the
+environment to a variadic definition stays the no-target violation
+(§4). The chain keeps the layout:
+
+- The block and flat IRs record the named parameters' offsets,
+  `fn.va = some (fvaFixed fn.params)` (`ProgOk.vaFix`); the flat entry
+  `FVaEntry` writes the trailing arguments where `fvaLayout` places them,
+  before `bindParams`.
+- `Mx` does the same over `C.AbiVal` (`Cfg.AVaEntry`, `avaLayout`,
+  `avaSize`; `aVaEntry_abi`, `avaLayout_abi`). The call rule records O's
+  size in the caller's activation (`vaOut`), where `Act.reserved` keeps
+  the environment off R and O; `callVaBad` makes a call of a variadic
+  callee wrong from a caller without a direct call through a variadic
+  prototype (`callsVa`).
+- Emission: R is 176 bytes at a 16-aligned offset of the callee's frame
+  (`Frame.vaEnd`), and the prologue spills `%rdi`..`%r9` and
+  `%xmm0`..`%xmm7` there, the vector registers by `movaps`
+  (`Frame.vaSpill`), after the frame grows and the callee-saved registers
+  are saved. O is the caller's stack arguments, at its stack pointer, in
+  its 128-byte outgoing area (§4's argument window): `callsVa` implies
+  `callsOut` (`Cfg.Func.callsVa_of_call`), and `callArgsOk`'s caps (22
+  INTEGER and 8 SSE arguments) bound O by 16 eightbytes (`va_osz_le`).
+  In the emission proof the source call completes after the callee's
+  prologue, with R's bytes the spilled registers and O's the caller's
+  stack arguments; `vaFixedOk` checks each function's recorded offsets.
+
+Tests: `va_overflow_layout`, `va_entry_example` and
+`va_ovf_env_read_unreserved` (Bridge/FlatTests.lean),
+`callArgsOk_int_caps` (Backend/X64/EmitTests.lean), and
+`tests/intake/accept/va-overflow.c`, compared with GCC: a callee with
+named `int`, `double`, `int` parameters, called with eight more INTEGER
+arguments, four of them in O, and seven more `double`s.
 
 ## 10. Migration order and PR split
 

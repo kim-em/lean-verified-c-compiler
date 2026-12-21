@@ -1323,9 +1323,10 @@ A block-scope `static` array is in the slice with block-scope statics
 
 The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
-units), not variadic
-definitions, `va_list` objects, definitions with a `va_list` parameter,
-or the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`). The design is ABI-MATCH.md 9: a
+units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
+definitions*, below), not `va_list` objects, definitions with a `va_list`
+parameter, or the varargs builtins (`va_start`, `va_arg`, `va_end`,
+`va_copy`). The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
 `Slice.callType fty args`, the fixed parameters followed by the
 trailing arguments' types (the frontend has already promoted them,
@@ -1371,9 +1372,9 @@ register, `%al` counting it.
   `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
   so seven fixed SSE parameters fit both, and the C intake admits them
   since #692's S3b).
-* A variadic definition is refused (`slice.function`, "has a variadic
-  definition"), a distinct message from the calls' refusals (issue
-  #335).
+* A variadic definition is in the slice since varargs-defs PR 1a
+  (*Variadic definitions*, below); one without a prototype is refused
+  (`slice.function`, "is a variadic definition without a prototype").
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
@@ -1384,10 +1385,10 @@ register, `%al` counting it.
 Tests: `tests/intake/accept-libc/printf.c` (`printf`, `fprintf` and
 `snprintf` with the integer types and pointers, up to 22 arguments,
 its output and its library calls compared with gcc's), the Lean tests
-`variadic_call_checked`, `variadic_callType` and
-`variadic_definition_refused` (tests/lean/IntakeTests.lean) and
-`typed_callArity` (IR/Lc/LowerTests), with their mutations, `tests/intake/reject/variadic.c` (a
-definition), `variadic-many.c` (23 arguments), `variadic-sse-nine.c`
+`variadic_call_checked` and `variadic_callType`
+(tests/lean/IntakeTests.lean) and
+`typed_callArity` (IR/Lc/LowerTests), with their mutations,
+`variadic-many.c` (23 arguments), `variadic-sse-nine.c`
 (nine SSE arguments), `variadic-long-double.c` and
 `variadic-struct.c`, `tests/intake/accept-libc/printf-double.c`
 (`double` and promoted `float` trailing arguments: one, two and eight,
@@ -1396,8 +1397,57 @@ and two after integer stack arguments), and the ABI test's varargs calls
 that overwrites them, and `double` trailing arguments read back by
 GCC's `va_arg` with `%al` checked, #868). Outside the compiler slice: calls passing more than 22 INTEGER or
 eight SSE arguments (`unclassified` on the tracker since `bounds` was
-retired, #755), `long double` and aggregate trailing arguments, and variadic definitions
-(`varargs-defs`).
+retired, #755), `long double` and aggregate trailing arguments, and the
+varargs builtins (`varargs-defs`).
+
+### Variadic definitions (varargs-defs PR 1a)
+
+`Slice.checkFunction` admits a prototyped variadic definition, and
+`Slice.checkCovered` asks `C.DefCovered` of its named-parameter type,
+`Slice.namedType`; `Typed.funTypeOk` types the definition at that type
+(`variadic_definition_accepted`, tests/lean/IntakeTests.lean). The C
+semantics enters it by `C.CallStep.internalVa`, which binds the named
+parameters as `C.CallStep.internal` does and lays out the trailing
+arguments in the psABI's register save area R and overflow area O
+(ABI-MATCH.md 9). The builtins stay refused (`slice.expr`), so in PR 1a
+the callee never reads R or O; the layout is what the C semantics,
+every IR and the emitted code agree on, for PR 1b's `va_start`.
+
+* Block and flat IR: the function records its fixed offsets,
+  `fn.va = some (fvaFixed fn.params)` (`ProgOk.vaFix`). The flat entry
+  `FVaEntry`, applied before `bindParams`, writes the trailing arguments
+  by `fvaLayout`: INTEGER ones past the named ones to R's GP slots, then
+  to O at `.ovf 0`, `.ovf 8`, ...; `double` ones to R's FP slots past
+  the named ones (`.reg 48`, `.reg 64`, ... after none). `fvaSize` is
+  O's size.
+* Mx: `Cfg.AVaEntry` (`avaLayout`, `avaSize`) does the same over
+  `C.AbiVal`, and `aVaEntry_abi` and `avaLayout_abi` relate it to the
+  flat entry. A call of a variadic callee takes `AVaEntry` and records
+  `vaOut := avaSize` for the caller; `callVaBad` makes the call wrong when
+  the caller does not call through a variadic prototype (`callsVa`
+  false), since only such a caller has the outgoing area O lives in.
+* Frame and emission: a variadic function's R is 176 bytes at a
+  16-aligned offset of its frame (`Frame.vaEnd`); the prologue spills
+  `%rdi`..`%r9` and `%xmm0`..`%xmm7` there (`Frame.vaSpill`, after the
+  frame grows and the callee-saved registers are saved, before the
+  parameter moves), the vector registers by `movaps`, which needs the
+  alignment. O is at the caller's stack pointer, in its 128-byte
+  outgoing argument area: `Cfg.Func.callsVa` (a direct call through a
+  variadic prototype) implies `callsOut` (`Cfg.Func.callsVa_of_call`),
+  and `callArgsOk`'s caps (22 INTEGER, 8 SSE arguments) keep O within 16
+  eightbytes (`va_osz_le`). Emission checks the recorded offsets
+  (`vaFixedOk`, Backend/X64/Emit.lean, discharged in `total_intake`).
+
+Tests: `variadic_definition_accepted` (IntakeTests), the flat layout's
+`va_overflow_layout`, `va_overflow_bytes`, `va_entry_example` and
+`va_ovf_env_read_unreserved`
+(Bridge/FlatTests.lean), `callArgsOk_int_caps` and `callArgsOk_sse_caps`
+(Backend/X64/EmitTests.lean), `tests/intake/accept/va-overflow.c`
+(named `int`, `double`, `int` parameters and calls passing eight more
+INTEGER arguments, four in O, and seven more `double`s, compared with
+gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
+variadic definitions the intake admits, refused by `slice.expr` for
+their builtins.
 
 ## Function pointers (fn-ptr F3a, F3b-i)
 
