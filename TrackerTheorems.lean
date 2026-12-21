@@ -229,3 +229,7 @@ import TrackerTheorems.Roman.Main
 import TrackerTheorems.Roman.Whole
 import TrackerTheorems.Roman.Theorem
 import TrackerTheorems.Roman.Machine
+import TrackerTheorems.Revcast.Program
+import TrackerTheorems.Revcast.Spec
+import TrackerTheorems.Gcdkr.Program
+import TrackerTheorems.Gcdkr.Spec
