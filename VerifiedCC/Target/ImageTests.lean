@@ -2324,10 +2324,12 @@ theorem image_fast_sort : True := by
     -- The interface's fit uses the map's addresses (#558's first review:
     -- `declsFit` (e) resolves every label our pieces mention).
     expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
-    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels] do
+    -- The recorded ranges of (f) too, by `objRangesNamed`, not `Open.objRanges`, which looks each
+    -- label up by `Linked.addr` (code round 1 of #1076, P3-1).
+    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels, ``objRangesNamed] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
-      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
-        (n, [false, false, false])
+      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit, ``Open.objRanges].map v.getUsedConstants.contains)
+        (n, [false, false, false, false])
     -- Clause (c) is checked in one pass over the pieces (`declsFitFast`,
     -- `funFits`), not by a search of them per name (#558's second review).
     let some v := (← Lean.getConstInfo ``ifaceProblems).value? | Lean.throwError "no value"

@@ -2527,9 +2527,28 @@ model's INTEGER bound (`LinkError.arity`). -/
 def sseProblems (foreign : List ForeignFn) : List Problem :=
   (foreign.filter fun d => maxSse < d.sse).map fun d => .sseArity d.name d.sse
 
+/-- The object symbols of `L` whose label satisfies `keep`, each with its
+extent at the labels' addresses `addr` (and no entry for one with no
+address): one pass over the symbol table, an address lookup each. Its
+extents at `Open.addrNat L` are `Open.objRanges` (`objRangesNamed_addrNat`);
+the mirrors of `declsFit` (f) and its diagnostic read them. -/
+def objRangesNamed (addr : Label → Option Nat) (L : Linked) (keep : Label → Bool) : List (Label × Nat × Nat) :=
+  L.symbols.filterMap fun d => if d.func || !keep d.name then none else (addr d.name).map fun a => (d.name, a, a + d.size)
+
+theorem objRangesNamed_addrNat (L : Linked) (keep : Label → Bool) :
+    (objRangesNamed (Open.addrNat L) L keep).map (·.2) = Open.objRanges L keep := by
+  unfold objRangesNamed Open.objRanges Open.addrNat
+  rw [List.map_filterMap]
+  congr 1
+  funext d
+  split
+  · rfl
+  · cases L.addr d.name <;> rfl
+
 /-- `Open.declsFit` with the labels' addresses `addr` (`Open.addrNat L`,
 or a one-pass map of them, `labelMap`): the same conjuncts, in the same
-order (`declsFitWith_addrNat`). -/
+order, the recorded ranges of (f) by `objRangesNamed`
+(`declsFitWith_addrNat`). -/
 def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
   (F.objs.all fun (l, n, al) => decide (0 < al) &&
     match addr l with
@@ -2558,10 +2577,13 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
       match addr l with
       | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
       | none => false) &&
-    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++ Open.objRanges L F.declares).all
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
       fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
-theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
+theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F := by
+  unfold declsFitWith
+  rw [objRangesNamed_addrNat]
   rfl
 
 /-- The labels of foreign `.text` pieces whose address (`addr`) lies in
@@ -2646,7 +2668,8 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
       match addr l with
       | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
       | none => false) &&
-    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++ Open.objRanges L F.declares).all
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
       fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
@@ -2714,8 +2737,7 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
         match addr l with
         | some a => !(L.commonTails.all fun (_, thi) => decide (thi ≤ a))
         | none => true).map (·.1) ++
-      ((L.symbols.map (·.name)).filter fun l => F.declares l &&
-        (Open.objRanges L (· == l)).any fun (lo, hi) => meetsTail lo hi)
+      ((objRangesNamed addr L F.declares).filter fun (_, lo, hi) => meetsTail lo hi).map (·.1)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
       (F.objAligns.filter alignBad).map (·.1) ++ tailBad).eraseDups
     [.declsFit objs funs unaddressed])
