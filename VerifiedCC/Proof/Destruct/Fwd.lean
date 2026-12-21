@@ -167,11 +167,11 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
         rw [vexec_unit, hV, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
-    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 h7 =>
+    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 =>
       have habi := call_args hpos hrg
       exact ⟨_, _, Step.callInt (findDirect_fwd P (by rw [hs.unit]; exact h1)) h2
         (by rw [habi]; exact h3) (by rw [hs.sp]; exact h4) (by rw [habi]; exact h4') (by rw [habi, hs.sp]; exact h4'')
-        (entry_fwd h5) (by rw [habi]; exact h6) (fun hv => by rw [hfn]; exact h7 hv)⟩
+        (entry_fwd h5) (by rw [habi]; exact h6)⟩
     | callFault h1 h2 h3 h4 =>
       have habi := call_args hpos hrg
       exact ⟨_, _, Step.callFault (findDirect_fwd P (by rw [hs.unit]; exact h1)) h2
@@ -179,6 +179,8 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
     | callBad h1 h3 =>
       have habi := call_args hpos hrg
       exact ⟨_, _, Step.callBad (findDirect_fwd P (by rw [hs.unit]; exact h1)) (by rw [habi]; exact h3)⟩
+    | callVaBad h1 h2 h3 =>
+      exact ⟨_, _, Step.callVaBad (findDirect_fwd P (by rw [hs.unit]; exact h1)) h2 (by rw [hfn]; exact h3)⟩
     | callExt h0 h1 =>
       exact ⟨_, _, Step.callExt h0 (by rw [findDirect_unit, hs.unit, h1]; rfl)⟩
     | callIndInt h0 h1 h2 h3 h4 h4' h4'' h5 h6 =>

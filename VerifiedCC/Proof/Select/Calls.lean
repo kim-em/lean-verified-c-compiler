@@ -492,11 +492,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           rw [← abi_vaSize (opt := O u) hab] at hwin
           rw [← abi_vaEntry (opt := O u) hab, ← hsp] at hent
           rw [← hsp] at hlo
-          have hcv : (selFunc (O u) fn).va.isSome = true → ({ a with regs := ρs } : Act).fn.callsVa = true :=
-            fun hv => by
-              rw [show ({ a with regs := ρs } : Act).fn = a.fn from rfl, hB.act.fn]
-              exact Cfg.Func.callsVa_of_call hlb hib ((hsigs _ _ hfd').va hv)
-          exact ⟨_, _, Step.callInt (hfdir.trans hfd) hfr hfit hlo hwin hent (selEntry fn) hin hcv⟩
+          exact ⟨_, _, Step.callInt (hfdir.trans hfd) hfr hfit hlo hwin hent (selEntry fn) hin⟩
         · rw [← abi_vaSize (opt := O u) hab, ← hsp] at hlt
           exact ⟨_, _, Step.callFault (hfdir.trans hfd) hfr hfit hlt⟩
     · intro l' t' hs
@@ -505,10 +501,16 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       | execWrong h => rw [exec_call_stuck] at h; cases h
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
-      | callInt hfd hfr hfit hlo hwin hent hblk hin _ =>
+      | callInt hfd hfr hfit hlo hwin hent hblk hin =>
         exact hInt _ _ _ _ _ (hfdir.symm.trans hfd) hfr hlo hwin hent _ hblk hin
       | callFault hfd hfr hfit hlt => exact hFault _ _ _ (hfdir.symm.trans hfd) hfr hlt
       | callBad hfd hfit => exact (hBad _ _ (hfdir.symm.trans hfd) hfit).elim
+      | callVaBad hfd hv hcv =>
+        -- selection sets `callsVa` from this call through a variadic prototype
+        obtain ⟨fn, hfd', rfl⟩ := findDef_selFunc (hfdir.symm.trans hfd)
+        have h := Cfg.Func.callsVa_of_call hlb hib ((hsigs _ _ hfd').va hv)
+        rw [show ({ a with regs := ρs } : Act).fn = a.fn from rfl, hB.act.fn] at hcv
+        rw [show (selFunc opt fa.fn).callsVa = fa.fn.callsVa from rfl, h] at hcv; cases hcv
       | @callExt _ _ _ _ _ _ _ _ hint hnone =>
         have := hExt (hfdir.symm.trans hnone) ((symOfRef_unit _ _).mpr hint)
           (hext (findDef_selNone (hfdir.symm.trans hnone))).2

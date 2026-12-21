@@ -168,8 +168,7 @@ theorem back_callInt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
     (h3 : argsFit fn'.params fn'.pflt (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) = true) (h4 : FL.stackLo + fr.size ≤ frameBase a'.sp)
     (h4' : Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) ≤ Bridge.Flat.argWindow)
     (h4'' : Cfg.AVaEntry fr (frameBase a'.sp) fn'.va ((abiArgs a'.regs args').drop fn'.params.length) m m')
-    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) ρ')
-    (h7 : fn'.va.isSome = true → a'.fn.callsVa = true) :
+    (h5 : fn'.block fn'.entry = some b') (h6 : ArgsIn fn'.params (namedArgs fn'.va fn'.params.length (abiArgs a'.regs args')) ρ') :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
       SR S (.run (enter u fn' fr (frameBase a'.sp) 0 ρ' a'.heap) b'.body b'.term
         (.internal { a' with vaOut := Cfg.avaSize fn'.va ((abiArgs a'.regs args').drop fn'.params.length) } ret' is' term' :: stk') m') s1 := by
@@ -183,9 +182,7 @@ theorem back_callInt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
   rw [argsIn_renF, renF_va, renF_plen, habi] at h6
   rw [renF_va, renF_plen, habi] at h4' h4'' ⊢
   rw [hrun.same.sp] at h4 h4''
-  have h7' : fn.va.isSome = true → a.fn.callsVa = true := fun hv => by
-    have := h7 hv; rw [hrun.fn] at this; exact this
-  exact ⟨_, Step.callInt hfd h2 h3 h4 h4' h4'' hbe h6 h7', sr_call hrun hstk rfl rfl hbe ρ' _⟩
+  exact ⟨_, Step.callInt hfd h2 h3 h4 h4' h4'' hbe h6, sr_call hrun hstk rfl rfl hbe ρ' _⟩
 
 theorem back_callFault {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     {u : Nat} {fn' : Func} {fr : Bridge.FrameLayout}
@@ -216,6 +213,20 @@ theorem back_callBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Boo
   obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
   rw [argsFit_renF, renF_va, renF_plen, habi] at h3
   exact ⟨_, Step.callBad hfd h3, .wrong⟩
+
+theorem back_callVaBad {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
+    {u : Nat} {fn' : Func}
+    (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term)
+    (h1 : findDirect (P.map (renU S)) a'.unit f = some (u, fn')) (h2 : fn'.va.isSome = true)
+    (h3 : a'.fn.callsVa = false) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+  obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨args, ret, rfl, rfl, rfl⟩ := Instr.rename_call hi.symm
+  rw [hrun.same.unit] at h1
+  obtain ⟨fn, hfd, rfl⟩ := findDirect_back P h1
+  rw [renF_va] at h2
+  rw [hrun.fn] at h3
+  exact ⟨_, Step.callVaBad hfd h2 h3, .wrong⟩
 
 theorem back_callExt {f : SymRef} {args' : List Arg} {ret' : Option (Bits × Bool × Option VReg)} {is' : List Mx.Instr}
     (hrun : RunRel S a' (.call f args' ret' :: is') term' a code term) (hstk : StkRel S stk' stk)
@@ -423,9 +434,10 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
     | execWrong h => exact back_execWrong P FL hS hrun hstk h
     | vol h => exact back_vol P FL hS hrun hstk h
     | volWrong h => exact back_volWrong P FL hrun hstk h
-    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 h7 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h4' h4'' h5 h6 h7
+    | callInt h1 h2 h3 h4 h4' h4'' h5 h6 => exact back_callInt P FL hrun hstk h1 h2 h3 h4 h4' h4'' h5 h6
     | callFault h1 h2 h3 h4 => exact back_callFault P FL hrun h1 h2 h3 h4
     | callBad h1 h3 => exact back_callBad P FL hrun h1 h3
+    | callVaBad h1 h2 h3 => exact back_callVaBad P FL hrun h1 h2 h3
     | callExt h0 h1 => exact back_callExt P FL hrun hstk h0 h1
     | callIndInt h0 h1 h2 h3 h4 h4' h4'' h5 h6 => exact back_callIndInt P FL hrun hstk h0 h1 h2 h3 h4 h4' h4'' h5 h6
     | callIndFault h0 h1 h2 h3 h4 => exact back_callIndFault P FL hrun h0 h1 h2 h3 h4
