@@ -212,7 +212,7 @@ The three combinations the rules produce:
 
 | `bound` | `des` | Pointer | Made by |
 |---|---|---|---|
-| `none` | `none` | the whole block, nothing designated | an integer or byte round trip, the environment, `malloc`, a static or thread-local initialiser (R5), an array of zero-size elements (section 3.8) |
+| `none` | `none` | the whole block, nothing designated | an integer round trip or one through integer-valued character bytes (section 3.6), the environment, `malloc`, a static or thread-local initialiser (R5), an array of zero-size elements (section 3.8) |
 | `some r` | `some d` | bounded by, and designating, an array or object | the roots, member selection, decay, a conversion back along the designation (section 3.5) |
 | `none` | `some d` | widened, designation kept | a conversion to a character type or `void *` (R1), or to another type that is not along the designation (Q1); a member selection or decay through a whole base, or a widened one whose designation does not resolve, that makes a fresh root (an *unbounded* designation, `top = none`, section 3; ruling Q-K) |
 
@@ -334,7 +334,7 @@ element's path, and one past the end designates no object.
   compatible with `O.type`, and `path₀` is `d.path` translated from
   `d.unit`'s indices into `O.unit`'s, by the step translation of section
   3.2 (`Linked.stepMap`). A declared designation makes the attribute checks exact
-  (section 5). Any other designation (a cast root, untyped storage, an
+  (section 5). Any other designation (a cast root that fails that test, untyped storage, an
   environment object of `unknown` type) keeps the fallbacks. `Des.Decl`
   is how a designation becomes declared; `Block.ty` is also read, as
   today, by the qualifier fallbacks, by 182:a's declared-type test and by
@@ -720,7 +720,7 @@ the dead-fragment representation reads it would first need repaired
 
 The fit checks themselves change in S2b with every other `Mem.Resolve`
 and `Mem.PtrAdd` call. `BFAt`'s resolution of the whole composite,
-`Red.bitFieldAt`'s check and `Red.complexPartLoc`'s probe of the complex
+`RedUB.bitFieldAt`'s refusal and `Red.bfMember`'s check and `Red.complexPartLoc`'s probe of the complex
 object are *fit probes*: they read no byte and form no pointer past the
 object. From S2b each asks that the composite `[off, off + size)` lie
 within the designator's bound, and keeps today's block checks (alive,
@@ -778,14 +778,19 @@ separately. Both routes are in S2b's obligations and corpus list.
   past the end of `r` (`off < r.hi`), and the array must fit
   (`off + ext ≤ r.hi`, where `ext` is the array's own extent: `n * size
   T` for a fixed `T[n]`, the run-time size from the evaluated dimension
-  vector for a variably modified one). That fit premise (N4) is separate
+  vector for a variably modified one; for an incomplete `T[]`, whose row
+  `T` has size `e > 0`, fixed or run-time, there is no extent to fit,
+  and the span holds `k = ⌊(r.hi - off) / e⌋` whole elements, possibly
+  none, in which case the bound is empty, `[off, off]`, and no row can be
+  accessed). That fit premise (N4) is separate
   from the location probe, whose byte count is the table's below and
   can be 0 after #885. The result is a fresh root over one span, `[off,
   hi)` with `hi = off + ext` for a complete type and `hi = r.hi` for an
   incomplete one, so the metadata is the same in either merge order
   with #885, and the IR computes it from the type and the dimension
   operands alone, never from the probe; S2b pins a bounded, unresolved
-  `int[4]` view in both orders: `des' = ⟨off, hi, u, T[k], [],
+  `int[4]` view, and an `int [][2]` view at the start of a 4-byte bound
+  (no whole row: an empty bound), in both orders: `des' = ⟨off, hi, u, T[k], [],
   true, false, some r, false⟩`, `k` the elements of the span, and `bound' =
   [off, off + k * size T)`;
 - (c) otherwise (`s.bound = none`: a whole or widened pointer): #885's
@@ -802,8 +807,9 @@ selection of `x` restores bounding (6.5.6p7, p8): the base is widened,
 but its designation resolves, so Q-K's unbounded fresh root does not
 apply. S2a pins the metadata of a newly selected scalar and a newly
 decayed row, and S2b pins the verdicts beside Q-K's block-level
-fixtures: `&q->x` bounded by `[0, 4)`, `(&q->x)[1]` undefined, and
-`q->a` decayed with `q->a[2]` undefined.
+fixtures, with an initialised `int tail` appended to `struct S` so
+that the block-only rule reads it: `&q->x` bounded by `[0, 4)`,
+`(&q->x)[1]` undefined, and `q->a` decayed with `q->a[2]` undefined.
 
 In every case the decay keeps today's `Mem.Resolve` call for the
 location: a null, `.addr` or dead pointer, a function block, and a
@@ -828,8 +834,9 @@ bounds as `vlaExact` gives them today.
 an ambiguous pointer's decay asks 0 bytes, whether the array is fixed
 or variably modified. It is judged as `ZeroPick` judges a zero-byte
 argument. The pointer is valid both as the end of the lower block and
-as the start of the upper one:
-- when both candidates are valid (`ZeroArg`'s `ambLo` and `ambHi`),
+as the start of the upper one, when its candidates pass:
+- both candidates are tested; when both are valid (`ZeroArg`'s `ambLo`
+  and `ambHi`), as the reachable decays' invariant gives (below),
   nothing is committed (`ZeroPick.both`). A foreign `s.rows` of an empty
   `int rows[][2]` at the end of a live block, with another block starting
   at that address, keeps its lower interpretation, whether the caller
@@ -877,8 +884,12 @@ always the original value `p`, as `Red.arrayDecay` returns it today:
   computed for the upper interpretation (*An ambiguous base*, above).
   That computation is metadata construction only, separate from
   validation, and it is total, as all metadata construction is (below). Where the upper interpretation would
-  fail its own checks, for instance a case (b) fit that the upper block
-  does not have, its metadata is `PtrSub.whole`. When the ambiguity
+  fail its structural fit, case (b)'s premise `off + ext ≤ r.hi` (or
+  `off < r.hi`), its metadata is `PtrSub.whole`. The location probe of
+  the table above never affects the upper metadata, so C and the IR,
+  which erases the probe, build equal raw `.amb` values. S2c pins an
+  upper interpretation whose structural fit succeeds and whose location
+  probe fails. When the ambiguity
   resolves to the lower block, `Mem.norm` gives `PtrSub.whole` there,
   as for any lower resolution. So a recorded-lower pointer that passes a
   fixed-size case (c) decay at the lower block's end returns the raw
@@ -1165,10 +1176,37 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   available, `Decode.ptrIndet` where a committed candidate is dead, and
   for function pointers `fnWhole` and `fnInts` alike. S2a pins this as
   the negative case of its reassembly fixtures.
+- **The reload type.** The type a pointer was stored at is not recorded,
+  and its representation may be read at another pointer type: a
+  `memcpy` of a `struct H *` into a `struct S *` object, or a union of
+  the two pointer types, where `struct S` begins with `struct H h`
+  (6.2.5p28, 6.2.6.1p4, 6.7.2.1p15, 7.24.2.1p2, 6.5.2.3p3). So a typed
+  load of an object pointer `T *` that reassembles a whole pointer with
+  `PtrSub` `s` returns `PtrSub.reload u T s`, with `u` the acting unit:
+  - `s` unchanged when `s.des = none`, or when the designated view
+    already has the type: `B`, the object `d` designates (or, in
+    elements mode, its element type; for a part pointer, the part
+    type), is compatible with `T`, qualifiers aside. A same-type reload,
+    a same-type `memcpy` of all the fragments included, keeps the
+    bound, and a stored part pointer keeps `part` (N12);
+  - otherwise `PtrSub.conv` to `T *` by its cases 1, 3 and 4 (section
+    3.5), the source pointee type being unknown: a character or `void`
+    `T` widens, an ancestor of `B` (the enclosing `struct S`) rebases
+    with the ancestor's bound, and anything else widens with the
+    designation kept.
+
+  So `p->y` after `__builtin_memcpy(&p, &h, sizeof p)` for `struct H *h
+  = &s.h` is bounded by `s` and defined, as is `struct S out = *p`.
+  `Red.vaArgReg` and `Red.vaArgOvf` keep their own rule above, and the
+  IR's load applies the same function with the load's type, which the
+  instruction already has. S2a pins, in C and the IR, the `memcpy` and
+  the union routes to the enclosing structure, and a same-type `memcpy`
+  that keeps the member's bound.
 - A byte-wise copy through character reads exposes the fragments and
   reads integers (`Decode.int`, `ExposeFrags`). Reloading them as a
   pointer goes through `IntToPtr` (`Decode.ptrInts`), so the result has
-  `PtrSub.whole`. This is the byte round trip.
+  `PtrSub.whole`. This is the byte round trip, through integer-valued
+  character bytes; an intrinsic copy of the fragments is not one.
 - **The environment.** A foreign `memcpy`, and every other environment
   write (`EnvOps.write`), writes integer bytes, as today. `OfAbi.ptr` and
   pointer bytes the environment writes decode as `PtrSub.whole`. Foreign
@@ -1183,9 +1221,10 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
   intact, while the contracts' inputs are the erased views below. `ToAbi`
   reads only `Ptr.loc`. Nothing the environment, an asm contract or a
   library contract is given can show a designation:
-  - `Mem.envView`, the memory view given to the environment's
-    operations and to `AsmContract.pre`, maps every stored fragment's
-    pointer to `PtrSub.whole`;
+  - `Mem.envView`, the memory view the environment's contracts and
+    `AsmContract.pre` receive as an input, maps every stored fragment's
+    pointer to `PtrSub.whole`; the operations themselves run on the
+    execution memory;
   - `AsmContract.pre` also receives the operands as `List (Option Val)`
     (`Env.lean`); these are projected the same way (`Val.erase`: a pointer
     value, and every fragment inside an aggregate or mixed byte value, to
@@ -1212,8 +1251,13 @@ or `.amb`. `Conv.ptrToInt` reads only `Ptr.loc`.
 
 `a` (`int a[4]`) decays to `⟨[0, 16), ⟨0, 16, u, int[4], [], true, false,
 some [0, 16), false⟩⟩`. The frontend converts the call's destination to
-`void *` and its source to `const void *` (`Elab/Body.lean`), so both
-are widened to `⟨none, des⟩`.
+`void *` and its source to `const void *` (`Elab/Body.lean`) when they
+are not already of those types, so both are widened to `⟨none, des⟩`
+here; the intrinsic intake also requires a conversion node on each
+operand. An operand already of the parameter type, such as a saved `const void
+*` source, is not converted again: it keeps the metadata it has, which
+is widened when it came from a conversion to `void *`. S2b pins that
+route in C.
 For `__builtin_memcpy(d, a, sizeof a)`, `Red.memcpy` resolves 16 bytes within the whole block, which is defined
 when the library's other preconditions hold (live, disjoint, the
 destination writable). The same holds for `__builtin_memcpy(&s.a, src,
@@ -1703,7 +1747,16 @@ not taken for the source.
 through `Touch.Same`, so the principle applies to each of them alike.
 
 **The producers, as S3's checklist.** S3 goes through every producer of
-touches and records where each can supply a declared path. Where a
+touches and records where each can supply a declared path. A
+designation can be formed in one unit and used in another, so each
+producer, and its failure rule, needs `Linked` (the unit tables and
+`stepMap`) and the acting unit to compute `Des.Decl`. S3 threads them
+explicitly: `VolRMW` and `VolStep` gain the linked program and the
+acting activation's unit beside their `Program` and `Target`, and
+`AsmArgs` receives the linked correspondence beside the local tables.
+The clash premise and the emitted footprint use the same classification.
+S3 pins a volatile read-modify-write and an asm `"+r"` pre-read, each in
+unit B through a designation formed in unit A. Where a
 producer cannot supply one, its touches are tagged as today. Each
 producer has a positive and a negative fixture.
 
@@ -1903,8 +1956,12 @@ refusal it adds over 3c and 3d is in N7 or N8.
 
 Case 1 refuses nothing else: reads of `const` objects, volatile lvalues
 referring to non-volatile objects, every builtin consumer, a zero-length
-copy (c17-7, ruling R3), external library calls, and the bytes outside
-the anchor (case 2) are judged as today.
+copy (c17-7, ruling R3), external library calls, the semantics' own
+accesses (the `paramRead` that `volEntry` synthesizes for a volatile
+parameter at entry, exempt as `EntryRead` today), and the bytes outside
+the anchor (case 2) are judged as today. S4 pins that entry to `void
+f(volatile int x)`, its binding and its synthesized initialisation keep
+today's trace.
 
 `VolTouch`, `VolTouchAgg`, `BFTouch` and the store's `WritableAt` keep
 3d's and 3c's checks, `namedObj` included, and add case 1's test on the
@@ -2311,7 +2368,9 @@ cannot alter any behaviour:
   (`SameObj.ambSame` repeats the ambiguity's indices) gives each operand
   its own metadata parameter, and S2a adds a block-level relational
   control, `&s.a < &s.b` for two scalar members with different
-  designations (6.5.8p5). `pins` keeps its text by taking `Loc` through
+  designations (6.5.8p5), and a constructed comparison of two `.amb`
+  values with the same unresolved identifier and different upper
+  metadata, which must leave the ambiguity choice unchanged. `pins` keeps its text by taking `Loc` through
   `PlaceCon`.
 
 PR S2a then adds `PtrSub`'s fields. The arity no longer changes, so Lean
@@ -2553,7 +2612,14 @@ integer-byte round trip giving `PtrSub.whole`.
        reached, and gets the union of their node kinds. A transition from
        a state with no source redex (a `.wait` state, such as the asm
        return check of `Step`) is mapped to the statement or expression
-       whose step created that state. A boundary with no creating source
+       whose step created that state. A redex the semantics
+       synthesizes (a `paramRead` lvalue conversion from `volEntry`, a
+       compound literal's initialising writes, an asm item's pre-read)
+       is mapped to the sites of the rule that produces it: for
+       `volEntry`, the entry of every definition with a volatile
+       parameter and every call that can reach it. The script's tests
+       include an empty-bodied `static void f(volatile int x) {}` called
+       internally. A boundary with no creating source
        step, the initial `.wait` at startup and a callback from the
        environment into a function, is mapped to the entry of every
        function the environment can call (an external or address-taken
