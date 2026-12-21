@@ -3866,8 +3866,8 @@ MUTATIONS += [
          what="Libc.hostedTopAt: the call in's address is not checked, so the startup may enter an "
               "exported int helper(void) instead of main",
          file="VerifiedCCSpec/C/Libc.lean",
-         hunks=[("  | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V (.callIn fa args ops lo top)",
-                 "  | .callIn fa args ops lo top => hostedTop log V (.callIn fa args ops lo top)")],
+         hunks=[("  | .callIn fa args ops lo top => fa = fm ∧ hostedTop log V₀ V (.callIn fa args ops lo top)",
+                 "  | .callIn fa args ops lo top => hostedTop log V₀ V (.callIn fa args ops lo top)")],
          test=("VerifiedCC/C/SemTestsHostedTopAt.lean", "at_helper_envBad")),
     dict(id="extret-decode-before-ops",
          what="Step.extRet: the result is decoded in the memory before the environment's operations, so a "
