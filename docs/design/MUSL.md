@@ -169,9 +169,10 @@ units see, and `__STDC_HOSTED__` (C17 6.10.8.1) is 0 in that
 translation.
 
 * (a) A lean-c-frontend request: a hosted/freestanding option that sets
-  `__STDC_HOSTED__` (GCC's hosted `-E` also preincludes `stdc-predef.h`,
-  which the frontend already never does, so only gcc reference runs
-  differ there), and an option that stops searching the system
+  `__STDC_HOSTED__` (GCC-driven hosted preprocessing with system search enabled,
+  including the driver's ordinary `-E`, which runs the host's `cpp`,
+  also preincludes `stdc-predef.h`; the frontend's elaboration never
+  does), and an option that stops searching the system
   include directories. The driver maps `-ffreestanding` and `-nostdinc`
   onto them and stops refusing them. `-nostdinc` alone does not isolate
   the search: `CPATH` and `C_INCLUDE_PATH` add directories, so the
@@ -331,8 +332,10 @@ admits (K4).
   and exported. That changes musl's ABI (most of the 339 hidden
   definitions in `libc.a`'s members, interposable in a shared build),
   and it is not musl's own source. The assembly sources' literal
-  `.hidden` directives are unaffected, so (b) still meets the foreign
-  definitions problem above.
+  `.hidden` directives are unaffected: `vfork.s`'s `.hidden
+  __syscall_ret` can still make the checked, now default-visible
+  definition hidden in the final ELF, a final-visibility mismatch on a
+  checked definition (`visibility` in `visProblems`).
 
 **Recommended: (a) with (a1)**, restated as a precise rule in MUSL-1.
 (a1) is the smaller change and touches no trusted premise. Like 3.5
@@ -407,8 +410,9 @@ Four things follow, and the implementing PRs must settle each.
 4. **The checking builtins.** The frontend turns
    `__builtin___memcpy_chk` into a call of `__memcpy_chk`
    (`docs/C-SEMANTICS.md`, *The checking functions*), and musl exports no
-   `__*_chk` function. GCC with glibc's headers emits such calls through
-   `_FORTIFY_SOURCE`. musl 1.2.5's headers do not implement it (no
+   `__*_chk` function. GCC with glibc's headers emits such calls when
+   glibc's fortification is active (`_FORTIFY_SOURCE` with
+   optimisation) and the compiler leaves the check in place. musl 1.2.5's headers do not implement it (no
    header under `include/` mentions it), so they introduce no such call.
    One appears only if a test's source calls the builtin, or names
    `__memcpy_chk` itself. A retained strong reference with no selected
@@ -515,12 +519,16 @@ libc-test's stdio and conversion tests. The options:
   `long double` call sits in the middle arms, real and complex, and
   `__RETCAST_REAL` names `long double` in its result-type machinery, so
   the patch removes the `long double`-only selection and type machinery
-  instead, keeping C17 7.25p4 to p6's dispatch and result types for the
-  `float` and `double` real and complex types. Ordinary `float` and
+  instead, keeping C17 7.25p3 to p6's dispatch and result types for the
+  `float` and `double` real and complex types of the retained families.
+  The type-generic `nexttoward` is excluded with `nexttoward` and
+  `nexttowardf`: even with `float` operands it selects `nexttowardf`,
+  whose second parameter is `long double` (7.12.11.4), so the patch
+  removes it from `tgmath.h` too and its tests are omitted. Ordinary `float` and
   `double` tests of these macros stay in the acceptance set, among them
   `isinf`, an ordered comparison, and real and complex type-generic
   calls, and a mixed integer and `float` call (`pow(2, 0.5f)`, which
-  selects `pow`, 7.25p6), each checking both the function selected and
+  selects `pow`, 7.25p3), each checking both the function selected and
   the type of the result. The
   patch also covers `vfwprintf.c`, which builds an `L` format for its
   internal `fprintf` call even when the argument was a `double`, and
@@ -574,8 +582,10 @@ change) is for Kim. It is marked as such in the implementing PR. The
 substitutes have cases of their own:
 
 * **`lrint` and `llrint`.** On x86-64 the generic files convert
-  `rint`'s result with a C cast. For an out-of-range value, a NaN or an
-  infinity (`llrint(0x1p63)`) the cast is undefined (C17 6.3.1.4p1).
+  `rint`'s result with a C cast. For an out-of-range finite value
+  (`llrint(0x1p63)`) the cast is undefined (C17 6.3.1.4p1); a NaN or an
+  infinity is outside the floating profile's conversions as well, while
+  7.12.9.5 makes the library result unspecified.
   C17 7.12.9.5p2 makes the library call's value unspecified, with a
   possible domain or range error, and libc-test checks `FE_INVALID` for
   those cases in the same executables as the valid ones. So the generic
@@ -596,7 +606,17 @@ substitutes have cases of their own:
   addresses as `uintptr_t`, which the profile orders, instead of
   `d < s`. Without that, `memmove(u.a + 1, u.b, 4)` on two overlapping
   arrays of one union also compares pointers into distinct arrays
-  (6.5.8p5, 7.24.2.2p2). This is Q8. Copying stored pointers is a second problem (K6):
+  (6.5.8p5, 7.24.2.2p2). This is Q8. Copying indeterminate bytes is a further problem:
+  a structure's padding may be copied (C17 6.2.6.1p4 and p6,
+  7.24.2.1p2), but the generic `memcpy`'s GNU path for an unaligned
+  destination loads it in a `uint32_t` and shifts and merges the word,
+  and the model's shifts need a determinate value (`Mem.Decode.indet`),
+  so the defined copy becomes undefined in the source model; the
+  non-overlapping `memmove` path delegates to it. MUSL-6 gives it a
+  disposition under decision 72 (a representation-copy operation that
+  keeps the bytes, a patch that drops the shift-and-merge path, or the
+  limitation recorded) and tests the GNU path with padding in the
+  source (K22). Copying stored pointers is a second problem (K6):
   in the model, the generic loops' byte and word loads decode pointer
   fragments as integers, which loses the provenance that `Red.memcpy`
   keeps (`docs/C-SEMANTICS.md`, *Pointer fragments*). MUSL-6 tests
@@ -747,11 +767,21 @@ Either way, the boundary has three things to settle:
   touches memory no operand names: x86-64 `a_store` follows its store
   with `lock; orl $0,(%rsp)`, a read-modify-write of the machine stack
   word, which a `"memory"` clobber does not cover since that word need
-  not be a C object (`AsmAccess`). A single-threaded `ftrylockfile`
-  reaches it. Under (A2) milestone 9's slice gives it a disposition (a
+  not be a C object (`AsmAccess`). A single-threaded
+  `pthread_spin_lock` and `pthread_spin_unlock` reaches it (the unlock
+  is the `a_store`). Under (A2) milestone 9's slice gives it a disposition (a
   target rule for that private stack access, a recorded replacement
   such as `mfence`, or the runs that reach it classed outside the
-  evidence), with a sequential caller as the test (K21).
+  evidence), with a sequential caller as the test (K21). Separately,
+  `a_cas`, `a_cas_p`, `a_swap`, `a_fetch_add`, `a_and`, `a_or`,
+  `a_and_64` and `a_or_64` read their destination but declare it only
+  as an `"=m"` output, which `asmKill` makes indeterminate before the
+  contract runs (the `"memory"` clobber does not preserve it), so
+  `sem_trywait` on a semaphore initialised to one could not see the
+  one. The slice needs a `"+m"` (or explicit input) patch or a reviewed
+  rule for these read-modify-write operands, tested with both
+  compare-and-swap outcomes on an initialised operand and a fetch or
+  swap that returns the old value (K23).
 
 **Recommended: (A2) if milestone 9's slice covers these sequences when
 the musl build is reached, else (A3).** (A3) keeps compiled by
@@ -986,7 +1016,9 @@ independent fields:
    mapping path depends on the host), it says unknown.
 
 A pass is evidence for `lean-cc` when field 1 holds, field 2 is empty
-and field 3 is determined to be not set. A pass with field 2 or field 3 set is recorded
+and field 3 is determined to be not set, and, under (A2), the image
+theorem's assembly prerequisites hold (section 4); until then a pass is
+a structural image verdict only. A pass with field 2 or field 3 set is recorded
 as foreign-backed or outside the evidence, and both may apply at once.
 Under (A3) every test is foreign-backed through the syscall object:
 even `int main(void) { return 0; }` selects it, since startup's
@@ -1050,11 +1082,11 @@ with gcc is Q7.
 | the register-variable collision in `Driver.VisAttr.asmLabels` (3.2) | K4, in the PR that admits the units (MUSL-5 or milestone 9's slice) |
 | `-ffreestanding`, `-nostdinc` | a lean-c-frontend request (3.1 (a)) |
 | musl's eight `-Werror=` names | lean-c-frontend#473 (D2 (a)), through `--capabilities` |
-| `-frounding-math` | refused by design (it conflicts with the floating profile). musl and the `lean-cc` test objects are built without it, and the tests as in 3.7 |
+| `-frounding-math` | refused by design (it conflicts with the floating profile). the checked musl units and the `lean-cc` test objects are built without it; the gcc-built musl units keep musl's own flags, `-frounding-math` included (`CFLAGS_C99FSE`), and the gcc-built tests keep libc-test's, which pass it too (3.7) |
 | libc-test's bare `-Werror` and `-pedantic-errors` | refused because the frontend cannot honour them (D2 (a) covers only `-Werror=NAME`); the API probes as in 3.7 (Q7) |
 | threads | milestone 10 and #371 for coverage (`docs/design/REAL-CODE.md`, 4.4). Their runtime and TLS premises are for the pinned glibc arrangement. musl's own thread runtime (`__set_thread_area`, thread creation and exit, `__init_tls`) needs contracts and entry work of its own, after milestone 10, and its tests stay outside the evidence until then (K17) |
 | `__thread` in test units (`functional/tls_init`, C17 6.2.4p4) | TLS admission is through the concurrent entry, even for a one-thread run, together with the linked image's TLS placement check (PLAN.md milestone 9; `docs/design/REAL-CODE.md`, 4.4). Until then such tests are built by gcc (Q7) |
-| inline assembly (`syscall_arch.h`, `atomic_arch.h`, `pthread_arch.h`'s `__get_tp`, the two empty barriers; 3.5) | the `asm` unblocker, milestone 9 (3.5 (A2)), with the TRUSTED `asmPlain` change (K14), or the foreign object of 3.5 (A3) |
+| inline assembly (`syscall_arch.h`, `atomic_arch.h`, `pthread_arch.h`'s `__get_tp`, the two empty barriers; 3.5) | the `asm` unblocker, milestone 9 (3.5 (A2)), with the TRUSTED `asmPlain` change (K14), or the foreign object of 3.5 (A3). Under (A2) the image theorem's own prerequisites also apply: the `AsmContract.allowed` extension (#699), without which `toImage` rejects bound units with an `asmMemory` block, and #293's PR 2 with the image theorem's coverage of the assembly traps it admits (`a_crash`'s `hlt`), as PLAN.md routes them. Until they hold, an (A2) image gets a structural verdict only and its tests are not evidence |
 
 ## 5. Pull requests
 
@@ -1103,7 +1135,9 @@ Each is about a day's review or less. None is opened by this document.
      buffer (`read`) and one that reads its buffer and produces output
      (`write`);
    * a cancellation-point call with `pthread_cancel.o` selected, which
-     observes entry to the eight-argument assembly, and a cancellation
+     observes entry to the eight-argument assembly with distinct
+     sentinels in the seventh and eighth arguments, asserting which
+     reach `%r8` and `%r9` at the system call, and a cancellation
      fixture that observes the in-range redirect of the saved PC to
      `__cp_cancel` and the exclusive upper bound at `__cp_end` (K12;
      its run stays outside the evidence);
@@ -1133,8 +1167,10 @@ Each is about a day's review or less. None is opened by this document.
    * the checking-builtin fixture compiled with each role and with none
      (3.3, 3.7);
    * for K4, a unit with only a register variable and hidden
-     visibility, admitted, and the same unit with an assembler-renamed
-     declaration added, refused.
+     visibility, which passes the visibility stage (the assertion is
+     that stage's verdict; the compile succeeds end to end only once
+     the register-variable slice is present), and the same unit with an
+     assembler-renamed declaration added, refused.
 6. **MUSL-6: the profile's checked static link** (3.6 (a), 3.7): musl's
    startup objects, no driver startup or default libraries, GNU ld,
    the no-glibc rule over the map's contributing inputs, by content
@@ -1172,7 +1208,10 @@ Each is about a day's review or less. None is opened by this document.
      startup, a run that follows `AT_PHDR`, and a constructor that
      changes a checked global before `main`, as separate acceptance
      cases (K10, K15, K19): the K10 case asserts, in the source link
-     or the model, which entry form is called (a `main(void)` that
+     or the model, which entry form is called, for `main(void)`, `main(int, char **)`
+     and the suite's empty-list definition `int main() {}` (`api/main.c`,
+     which specifies no parameters but supplies no prototype,
+     6.7.6.3p14) (a `main(void)` that
      returns zero passes on x86-64 even through the stock
      three-argument call), and the `AT_PHDR` case asserts a consequence
      of a selected header (a stack size from `PT_GNU_STACK`); and a test whose `main` comes from a
@@ -1191,7 +1230,11 @@ Each is about a day's review or less. None is opened by this document.
    run itself, and the per-test record (3.7) with inventory O7. It is
    checked against the pinned suite's inventory: every required test
    built, linked with the check and passed, and every other test has its
-   disposition. The milestone record also carries PLAN.md's three zero
+   disposition. The stock recipes mask failures (`.err` ends in
+   `|| true`, and a failed compile prints `BUILDERROR` and ends in a
+   successful `cat`), so results come from each child's status or
+   report, not Make's, with a forced failed compile and a forced failed
+   executable as controls. The milestone record also carries PLAN.md's three zero
    counts (zero fallbacks, zero validator rejections, zero malformed
    certificates), as `docs/design/REAL-CODE.md`'s exit criteria (item 7)
    require.
@@ -1221,8 +1264,11 @@ replacements in musl.
 * (b) Treat substitution as a change that needs PLAN.md's wording
   first. Same tests, after a PLAN.md PR.
 * (c) Neither: exclude the files and their functions. Tests lost:
-  `fabs` and `sqrt` and their `f` forms, and every test using `memcpy`,
-  `memmove` or `memset`, which is most of the suite.
+  every executable, since the mandatory `__init_tls` member's
+  `__copy_tls` refers to `memcpy`, unless startup's copy is replaced;
+  with a replacement, `fabs` and `sqrt` and their `f` forms, and every
+  test using `memcpy`, `memmove` or `memset`, which is most of the
+  suite.
 
 Recommended: (a). The `lrint` family and `fma`/`fmaf` are not
 substituted. They are gcc-built foreign objects (Q7).
@@ -1283,7 +1329,9 @@ two empty barriers. Under every option, a recorded patch also makes the
 system calls syscall-only (the vDSO, K7), so that part of the ruling is
 needed whichever option is chosen.
 * (A2) Wait for milestone 9's inline-assembly slice. Tests lost: none,
-  but the musl build waits for it.
+  but the musl build waits for it, and its runs count as evidence only
+  once the image theorem admits the assembly (#699, and #293's PR 2
+  for the traps, section 4).
 * (A3) A recorded patch that outlines them into one foreign object
   built by the host toolchain (MUSL-4, after RC-8). Tests lost: none, but every test is then
   foreign-backed through the syscall object, which startup itself
@@ -1350,13 +1398,16 @@ with gcc:
   list; field 3 depends on the run. Every test still runs. This
   needs a PLAN.md note naming them, since they are not among the three
   exclusions. Tests lost: none.
-* (b) Omit them and their tests instead. Tests lost: every executable,
+* (b) Omit the additional gcc dispositions and their tests instead;
+  the nonlocal-transfer objects and tests stay under their own
+  exclusion (3.5). Tests lost: every executable,
   since every one links `crt1.o`, whose `_start` calls `_start_c`,
   unless a `lean-cc`-compiled `_start_c` replaces it (it is three lines
   of C, so that is the likely course). With that replacement, the
   `fma`, `ilogb`, `nearbyint` and `lrint` families, the
-  floating-environment tests, the TLS tests and the API probes'
-  diagnostic checks.
+  floating-environment tests, the TLS tests, `functional/ipc_sem`
+  until the variadic-aggregate slice, and the API probes' diagnostic
+  checks.
 
 Recommended: (a).
 
@@ -1405,7 +1456,9 @@ musl and the profile's configuration.
 | K18 | duplicate member names in the stock `libc.a` (`clone.o`, `free.o`, `realloc.o`) | `Makefile` (the archive rule), `Driver/UnitRecord.lean` (`memberRecords`) | MUSL-6 |
 | K19 | startup's writes before `main` (`__init_libc`, init-array callbacks) and the initial source state | `src/env/__libc_start_main.c`, `docs/TRUST.md` (the initial-memory premise) | MUSL-6 |
 | K20 | `__get_tp`'s read of `%fs:0` (the descriptor's self-word, with no memory operand or `"memory"` clobber) in sequential code under (A2), which every `errno` reaches through `__errno_location` | `arch/x86_64/pthread_arch.h`, `src/env/__init_tls.c` (the state startup leaves), `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2): a read rule and the handoff from startup, or a patch that gives the access a memory operand, or runs that reach it classed outside the evidence; a post-startup `errno` access is the test |
-| K21 | `a_store`'s `lock; orl $0,(%rsp)`, an access to the machine stack word that no operand names | `arch/x86_64/atomic_arch.h`, `src/stdio/ftrylockfile.c`, `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2); a sequential caller is the test |
+| K21 | `a_store`'s `lock; orl $0,(%rsp)`, an access to the machine stack word that no operand names | `arch/x86_64/atomic_arch.h`, `src/thread/pthread_spin_unlock.c`, `VerifiedCCSpec/C/Asm.lean` (`AsmAccess`) | milestone 9's slice under (A2); a single-threaded lock and unlock that asserts the `a_store` template (or its replacement) ran is the test |
+| K22 | indeterminate bytes (padding) through the generic `memcpy`'s shift-and-merge path for an unaligned destination | `src/string/memcpy.c`, `src/string/memmove.c`, `docs/C-SEMANTICS.md` | MUSL-6, under decision 72 |
+| K23 | the read-modify-write atomics' destinations, declared `"=m"` only, made indeterminate by `asmKill` | `arch/x86_64/atomic_arch.h`, `src/thread/sem_trywait.c`, `VerifiedCCSpec/C/Asm.lean` | milestone 9's slice under (A2) (a `"+m"` patch or a reviewed rule) |
 
 | | Inventory | Computed from | Fails on |
 |---|---|---|---|
@@ -1416,4 +1469,4 @@ musl and the profile's configuration.
 | O5 | every alias whose target has internal linkage | the `alias` attributes in each selected unit's elaborated declarations, with the target's linkage in that unit, then checked against the reference build's ELF placement (same section and value) | an alias of an internal target missing from Q6's list, or one whose ELF placement disagrees |
 | O6 | the effects of every system call a selected unit or assembly source makes | each concrete caller's system-call number, followed through the selected forwarding path (`sccp` forwards `nr`; `__syscall_cp_asm` takes it in `%rsi`; the socket dispatcher forwards `sys`; socket wrappers form it by `SYS_##nm`), the assembly sources' `syscall` instructions with the number they load, and the runtime-number entry points (`syscall()`, outside the evidence, 3.5), against `arch/x86_64/bits/syscall.h.in` | a call whose recorded effects disagree with an independent, reviewed per-operation effects specification (reads, writes, I/O, machine state, thread or process creation, process replacement, no return, control transfer, each with the arguments it depends on, nested buffers such as `readv`'s `iovec` destinations and argument-dependent modes included; the syscall-number header gives numbers, not effects), with a regression that deletes one required effect from an otherwise populated entry, or a point where the number stays dynamic with no disposition (a checked dispatch or outside the evidence) |
 | O7 | every libc-test compile target and link input, and its disposition | first an unfiltered census of the pinned suite's targets and dependencies (`make -n` of every target from a fresh tree at the pin, before the profile's omissions, with run-time prerequisites such as `dlopen_dso.so` on a test's `.err` target, which no link map shows), then the profile's plan reconciled with it and with explicit omissions, build and run statuses, compared with its build log, both ways, including common objects, compile-only probes and helper executables; then, for each executable, its final link map's resolved inputs and omissions (not the direct undefined names, which miss what a selected member pulls in and include weak references that select nothing), and O2's census walk of each test unit, refused and gcc-assigned ones included; the gcc and `lean-cc` results of the API probes kept apart | a target or input missing from the record, a record entry with no target, or a resolved input or hit with no disposition |
-| O8 | every `va_arg` in a selected unit whose fetched type can differ from the type a supported call passes (the scanners' and printers' pointer conversions, `fcntl`, `ioctl`, `prctl`, `ptrace`, `syscall()`) | each selected unit's `va_arg` sites, with the conversion or request forms that reach each, from the source and the interface's specification (C17 for the formatted I/O, POSIX and Linux for the request-dependent wrappers), the wide bridges' internal calls included (`vfwprintf.c` passes a `uintmax_t` to its generated `%jd`, and `vfwscanf.c` an `off_t *` to `%lln`) | a site with no disposition (a typed patch, a foreign ABI boundary, or outside the evidence), or, under a typed patch, a supported form whose fetches disagree with what it passes in count, order or promoted type, judged by `VaArgOK` and C17 7.16.1.1p2's exceptions (corresponding signed and unsigned types with a representable value, `void *` and character pointers); the request forms of `fcntl`, `ioctl`, `prctl` and `ptrace` come from the POSIX and Linux interfaces, not C17, each followed through the selected path; a control leaves a fetch in an argument-free branch |
+| O8 | every `va_arg` in a selected unit whose fetched type can differ from the type a supported call passes (the scanners' and printers' pointer conversions, `fcntl`, `ioctl`, `prctl`, `ptrace`, `syscall()`) | first every supported form, enumerated independently of the code from the interface's specification, each with its disposition and expected fetch sequence; then each selected unit's `va_arg` sites, with the forms that reach each, from the source and that specification (C17 for the formatted I/O, POSIX and Linux for the request-dependent wrappers), the wide bridges' internal calls included (`vfwprintf.c` passes a `uintmax_t` to its generated `%jd`, and `vfwscanf.c` an `off_t *` to `%lln`) | a site with no disposition (a typed patch, a foreign ABI boundary, or outside the evidence), or, under a typed patch, a supported form whose fetches disagree with what it passes in count, order or promoted type, judged by `VaArgOK` and C17 7.16.1.1p2's exceptions (corresponding signed and unsigned types with a representable value, `void *` and character pointers); the request forms of `fcntl`, `ioctl`, `prctl` and `ptrace` come from the POSIX and Linux interfaces, not C17, each followed through the selected path; controls both delete a required fetch (`F_SETFD` left with none) and add an extra one (a fetch in an argument-free branch) |
