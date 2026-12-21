@@ -592,6 +592,10 @@ code = "slice.pun"
 unblocker = "provenance"
 
 [[rule]]
+code = "slice.pun-unseq"
+unblocker = "provenance"
+
+[[rule]]
 code = "slice.conv"
 type = "\\baligned\\("
 unblocker = "attributes"
