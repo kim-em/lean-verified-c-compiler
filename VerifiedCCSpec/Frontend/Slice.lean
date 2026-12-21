@@ -4792,27 +4792,68 @@ and no kept definition does. -/
 
 mutual
 /-- The block-scope `static` objects of a variably modified type a
-statement declares (`vmStatic`, whose symbol is the lifted global's):
-`VerifiedCC.C.stmtRefs` does not count the marker as a reference, while
-the frontend's checker needs the global the marker names, so that
-`prune` keeps a lifted static that only its marker mentions
-(`static inline int h(int n) { typedef int Row[n]; static Row *p; return
-n; }` in a system header; C17 6.7.6.2p2; docs/design/VLA.md, section
-3.1). -/
+statement declares (`vmStatic`, whose symbol is the lifted global's),
+wherever the marker is: in a nested statement, or in a statement
+expression of an expression or an initialiser, as the frontend's
+`LeanCFrontend.Check.vmStaticsS` finds them. `VerifiedCC.C.stmtRefs` does
+not count the marker as a reference, while the frontend's checker needs
+the global the marker names, so that `prune` keeps a lifted static that
+only its marker mentions (`static inline int h(int n) { typedef int
+Row[n]; static Row *p; return n; }` in a system header, or the same
+declarations in a statement expression of `h`'s return value; C17
+6.7.6.2p2 for the declaration's type and storage duration;
+docs/design/VLA.md, section 3.1). -/
 def stmtVmStatics : Stmt → List String
+  | .expr e | .computedGoto e | .vlaBound _ e | .vlaAlloc _ e _ => exprVmStatics e
+  | .init _ ⟨steps⟩ => initVmStatics steps
+  | .block _ ⟨body⟩ => stmtListVmStatics body
+  | .ite c t e => exprVmStatics c ++ stmtVmStatics t ++ stmtVmStatics e
+  | .while c b | .switch c b | .doWhile b c => exprVmStatics c ++ stmtVmStatics b
+  | .for c st b _ => optVmStatics c ++ optVmStatics st ++ stmtVmStatics b
+  | .case _ _ b | .default b | .label _ b | .vlaExit _ b => stmtVmStatics b
+  | .ret e => optVmStatics e
   | .vmStatic s _ => [s]
-  | .block _ body => stmtArrVmStatics body
-  | .ite _ t e => stmtVmStatics t ++ stmtVmStatics e
-  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b | .case _ _ b | .default b | .label _ b
-  | .vlaExit _ b => stmtVmStatics b
-  | _ => []
-
-def stmtArrVmStatics : Array Stmt → List String
-  | ⟨ss⟩ => stmtListVmStatics ss
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .pragma _ => []
+  | .asm _ ⟨outs⟩ ⟨ins⟩ => exprListVmStatics outs ++ exprListVmStatics ins
 
 def stmtListVmStatics : List Stmt → List String
   | [] => []
   | st :: ss => stmtVmStatics st ++ stmtListVmStatics ss
+
+/-- The `vmStatic` markers of an expression's statement expressions
+(`stmtVmStatics`). -/
+def exprVmStatics : Expr → List String
+  | .mk n _ _ _ => nodeVmStatics n
+
+def nodeVmStatics : ExprNode → List String
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .labelAddr .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => exprVmStatics e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => exprVmStatics a ++ exprVmStatics b
+  | .cond a b c | .atomicCompareExchange a b c _ _ _ _ _ | .vmPtrAdd a b c _ | .vmPtrDiff a b c
+  | .vmPtrCompoundAssign a b c _ => exprVmStatics a ++ exprVmStatics b ++ exprVmStatics c
+  | .call f ⟨args⟩ _ _ => exprVmStatics f ++ exprListVmStatics args
+  | .builtin _ ⟨args⟩ _ _ => exprListVmStatics args
+  | .compoundLit _ ⟨steps⟩ => initVmStatics steps
+  | .stmtExpr _ ⟨body⟩ v => stmtListVmStatics body ++ optVmStatics v
+
+def optVmStatics : Option Expr → List String
+  | none => []
+  | some e => exprVmStatics e
+
+def exprListVmStatics : List Expr → List String
+  | [] => []
+  | e :: es => exprVmStatics e ++ exprListVmStatics es
+
+def initVmStatics : List InitStep → List String
+  | [] => []
+  | .store _ v :: ss => exprVmStatics v ++ initVmStatics ss
+  | _ :: ss => initVmStatics ss
 end
 
 /-- The global symbols a definition refers to, as for the symbols of a
