@@ -2037,7 +2037,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "70c404084ebff9b4d1a5c7fe28e66564144b1bfeb44ea819004d9b1414073ffb",
+  "digest": "9cdea552c47e2fa3afa75508eaf378d6c7d334de5ed63e39596387eb019a8d02",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2365,7 +2365,6 @@
    "# --gate: the merge gate's run. scripts/regate_plan.py skips an area only",
    "# LAKE_ARTIFACT_CACHE and LAKE_CACHE_DIR, and the marker VCC_GATE_ENV=1.",
    "--gate) [ \"$gate\" = 0 ] || { echo \"run.sh: --gate given twice; $usage\" >&2; exit 2; }; gate=1; shift ;;",
-   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_|VCC_RUN_SH_SELFTEST) ;;",
    "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py\"",
    "# fixture is PR 1b's), and float-arrays.c and float-quals.c, whose",
    "sub_harness \"tests/driver/$t.sh\" \"$t\" \"$out/driver-$t.log\" \"$trc\" \"driver-$t\"",
@@ -2391,7 +2390,11 @@
    "# (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked",
    "'!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;",
    "echo \"run.sh --gate --check-env: the local inputs could not be read, or the state not printed\" >&2; exit 1",
-   "if ! gate_state=$( { for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do"
+   "# no sparse checkout; .lake/ is otherwise outside the state.",
+   "# ones, clean (scripts/dep_pins.py, as the run's preflight below: an",
+   "PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR) gate_rec+=\"$kv\"$'\\n' ;;",
+   "for d in \"$root\"/.lake/packages/*/; do",
+   "for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR; do"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2547,7 +2550,8 @@
    "\"$opt_timer\" --asm=\"$out/opt-pie-t.s\" -O1 $f \"$out/opt-pie.c\" > /dev/null 2>\"$out/opt-timer.err\" && \\\n\"$cc\" -O1 $f -S \"$out/opt-pie.c\" -o \"$out/opt-pie-d.s\" && \\\npython3 -I -c 'import sys; d=open(sys.argv[1]).read(); t=open(sys.argv[2]).read(); k=d.rfind(\"\\n\\t.section .note.vcc.unit,\"); assert t and k > 0 and d[:k] == t' \\\n\"$out/opt-pie-d.s\" \"$out/opt-pie-t.s\" && \\\npass \"opt-timer ${f:-(default)}: lean-cc's assembly\" || fail \"opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 \"$out/opt-timer.err\")\""
   ],
   "script:scripts/dep_pins.py": [
-   "pins=$(cd \"$root\" && python3 -I scripts/dep_pins.py 2>&1); r=$?"
+   "pins=$(cd \"$root\" && python3 -I scripts/dep_pins.py 2>&1); r=$?",
+   "(cd \"$root\" && python3 -I scripts/dep_pins.py > /dev/null 2>&1) || gate_extra+=\" deps:not-the-pinned-checkouts\""
   ],
   "script:scripts/pipefail-lint.sh": [
    "lint=$(\"$root/scripts/pipefail-lint.sh\" --repo \"$root\" 2>&1); r=$?",

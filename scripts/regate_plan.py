@@ -41,8 +41,10 @@ MAIN in that order. Without --merge it is git's own merge of the two
 an error. The command prints one line per step, then its evidence:
 
   full=need|skip (...)    R0: a pin differs from BASE at HEAD, MAIN or the
-                          merge: lake-manifest.json's or lean-toolchain's
-                          tree entry, or lakefile.toml's [[require]]
+                          merge: lake-manifest.json's, lean-toolchain's or
+                          lakefile.lean's (the configuration Lake prefers,
+                          which this does not read) tree entry, or
+                          lakefile.toml's [[require]]
                           entries, compared parsed (a lakefile.toml that
                           changed and cannot be parsed counts), or a pin
                           file is a symbolic link at BASE, HEAD, MAIN or
@@ -146,7 +148,10 @@ What counts as a changed input of an entry:
   - when the tree has a symbolic link at any revision: every path, for
     every entry (a link can lead anywhere), and every closure is every
     module. So is every closure when lakefile.toml cannot be read (no
-    TOML reader: Python before 3.11).
+    TOML reader: Python before 3.11), when any revision has a
+    lakefile.lean, and when lakefile.toml names targets Lake builds
+    whatever the imports say (needs, extraDepTargets, moreLinkObjs,
+    moreLinkLibs, plugins, dynlibs).
 
 closure_auto (an area's closure from what its scripts run). Soundness
 rests on string equality, not on reading shell or Python. From
@@ -193,7 +198,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = "tests/area-inputs.toml"
 CHECKS = ("build", "ax", "deps", "mct", "docs")
 RUNSH = "tests/run.sh"
-PIN_FILES = ("lake-manifest.json", "lean-toolchain")
+# lakefile.lean, when present, is the configuration Lake reads (it wins
+# over lakefile.toml), and this cannot read it: a change to it is a pin's
+# (R0), and while any revision has it every module counts (Graph.wide).
+PIN_FILES = ("lake-manifest.json", "lean-toolchain", "lakefile.lean")
 
 # Inherited variables that would make git read another repository, other
 # configuration or other pathspec rules (as scripts/dep_pins.py drops them).
@@ -691,7 +699,10 @@ def target_roots(lf):
     return out  # a root this cannot read is None: its users take every module
 
 
-PREREQ_KEYS = ("needs", "extraDepTargets")
+# Keys naming targets Lake builds whatever the imports say: prerequisites,
+# link inputs (moreLinkObjs, moreLinkLibs) and elaboration inputs
+# (plugins, dynlibs), at the package, library or executable level.
+PREREQ_KEYS = ("needs", "extraDepTargets", "moreLinkObjs", "moreLinkLibs", "plugins", "dynlibs")
 
 
 class Graph:
@@ -712,6 +723,8 @@ class Graph:
             self.lake.append(lf)
             dirs = src_dirs(lf, s)
             tree = repo.tree(r)
+            if "lakefile.lean" in tree:
+                self.wide = True  # the configuration Lake reads, which this cannot
             if any(mode == "120000" for mode, o in tree.values()):
                 self.wide = True  # a link can lead Lean, Lake or a script anywhere
             if lf is None and s is not None:
@@ -2274,6 +2287,17 @@ def selftest_repo(scratch, check):
     m_needs = branch("m-needs", {"lakefile.toml": PLANT_LAKE.replace('root = "Drv.Main"\n', 'root = "Drv.Main"\nneeds = ["+Solo"]\n'),
                                  "tests/x.txt": "1\n"})
     check("plan: a target's `needs` makes every module count", plan(h_solo, m_needs)["areas"] == wide("intake,driver", "intake,driver,lint"))
+    m_mlo = branch("m-mlo", {"lakefile.toml": PLANT_LAKE.replace('root = "Drv.Main"\n', 'root = "Drv.Main"\nmoreLinkObjs = ["+Solo:o"]\n'),
+                             "tests/x.txt": "1\n"})
+    m_plg = branch("m-plg", {"lakefile.toml": PLANT_LAKE.replace('name = "p"\n', 'name = "p"\nplugins = ["+Solo"]\n', 1),
+                             "tests/x.txt": "1\n"})
+    check("plan: a target's moreLinkObjs, and the package's plugins, make every module count",
+          plan(h_solo, m_mlo)["areas"] == plan(h_solo, m_plg)["areas"] == wide("intake,driver", "intake,driver,lint"))
+    c_ll = branch("c-ll", {"lakefile.lean": "import Lake\n"})
+    check("plan: a lakefile.lean throughout (Lake's configuration, unread here) makes every module count",
+          plan(branch("h-ll", {"Solo.lean": "def solo := 2\n"}, c_ll), branch("m-ll", {"tests/x.txt": "1\n"}, c_ll),
+               b=c_ll)["areas"] == "intake,driver"
+          and plan(h_solo, branch("m-ll0", {"tests/x.txt": "1\n"}))["areas"] == wide("none", "intake,driver"))
     # docs, includes, symlinks
     m_doc = branch("m-doc", {"CHANGES.md": "c\n"})
     check("plan: documents on both sides: docs only", steps(plan(h_doc, m_doc)) == ("skip",) * 5 + ("need", "none"))
@@ -2312,7 +2336,8 @@ def selftest_repo(scratch, check):
                  ("a [[require]] rev", {"lakefile.toml": PLANT_LAKE.replace('"aaa" # pin', '"bbb"')}),
                  ("a [[ require ]] header spelt with blanks and a # in a string", {"lakefile.toml": PLANT_LAKE.replace(
                      '[[require]]\nname = "Dep"\nrev = "aaa" # pin', '[[ require ]]\nname = "Dep"\nrev = \'a#b\'')}),
-                 ("a [[require]] added", {"lakefile.toml": PLANT_LAKE + '\n[[require]]\nname = "Two"\n'})]
+                 ("a [[require]] added", {"lakefile.toml": PLANT_LAKE + '\n[[require]]\nname = "Two"\n'}),
+                 ("a lakefile.lean added", {"lakefile.lean": "import Lake\n"})]
     for label, files in pin_cases:
         p = plan(branch("h-pin", files), m_doc)
         check(f"plan: {label} changed on one side: the full gate", steps(p) == ("need",) * 6 + ("intake,driver,lint",))
