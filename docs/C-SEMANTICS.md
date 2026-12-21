@@ -5843,8 +5843,9 @@ operand or the intake to refuse it (lean-c-frontend
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
   A related case is not fixed by #783's design (docs/design/SUBOBJECT-PTR.md,
-  section 2.2). An empty flexible member's hypothetical element lies, at
-  least in part, past its block's end. `Red.member` asks that a structure
+  section 2.2). An empty flexible member's hypothetical element can lie,
+  at least in part, past its block's end; the case below is where the
+  required address or the composite's fit exceeds the actual block. `Red.member` asks that a structure
   fit within the block, and `Mem.PtrAdd` asks that a result stay within
   it. Take a foreign `struct S { int n; struct E { int x, y; } a[]; }`
   object with no elements, in a block that ends where `a` starts. Two
