@@ -313,32 +313,41 @@ theorem frontend_memcpy_ptr_local : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-- A live local of `size` bytes, alignment `align` and declared type
+`ty`, with the volatile bytes `vol`, holding `bytes`. -/
+def locBlk (size align : Nat) (ty : QualType) (vol : List (Nat × Nat) := []) (bytes : Nat → AByte := fun _ => .int 0) :
+    Block :=
+  { size, align, contents := bytes, alive := true, addr := none, exposed := false, born := 0, died := none,
+    kind := .object true, volatile := vol, owner := .unit, ty := SemTests.fixTy ty }
+
+def intPT : QualType := ptrTo intT
+
+/-- The blocks of `int *p` and `int *q`: 8 bytes, 8-aligned. -/
+def ptrBlk : Block := locBlk 8 8 intPT
+
 /-- `s` (block 0), `v` (block 1), `d` (block 2), `p` (block 3) and `q`
-(block 4), `v` and `d` with the masks their declarations give their
-blocks (`AllocLocals`: `volRanges` of the declared type;
-`allocLocals_volatile`). -/
+(block 4), each of its declaration's size and type, `v` and `d` with
+the masks their declarations give their blocks (`AllocLocals`:
+`volRanges` of the declared type; `allocLocals_volatile`). -/
 def memP : Mem :=
   { blocks := fun b =>
-      if b = 0 then some (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes)
-      else if b = 1 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 vintT }
-      else if b = 2 then some { SemTestsMemcpy.obj16 (fun _ => .int 0) with volatile := volRanges T #[] 4 intT }
-      else if b = 3 ∨ b = 4 then some (SemTestsMemcpy.obj16 (fun _ => .int 0))
+      if b = 0 then some (locBlk 4 4 intT)
+      else if b = 1 then some (locBlk 4 4 vintT (volRanges T #[] 4 vintT))
+      else if b = 2 then some (locBlk 4 4 intT (volRanges T #[] 4 intT))
+      else if b = 3 ∨ b = 4 then some ptrBlk
       else none,
     next := 5, clock := 5, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-def intPT : QualType := ptrTo intT
 def pLv (x : String) : Ast.Expr := .mk (.var (.local x)) intPT .lvalue default
 
 /-- The bytes of the pointer `q`, stored whole. -/
 def ptrBytes (q : Ptr) : List AByte := (List.range 8).map fun i => .frag q i
 
-/-- After `p = (int *)&v`. -/
-def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
-  (ptrBytes (.blk 1 0)))
+/-- After `p = (int *)&v`: `p`'s block, its bytes written. -/
+def memPa : Mem := (memP.commit (.blk 3 0) true).update 3 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 1 0)))
 
 /-- After `q = &d` too. -/
-def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 0)) 0
-  (ptrBytes (.blk 2 0)))
+def memPb : Mem := (memPa.commit (.blk 4 0) true).update 4 (Mem.setBytes ptrBlk 0 (ptrBytes (.blk 2 0)))
 
 theorem noConflict_nil2 : NoConflict [[], []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all

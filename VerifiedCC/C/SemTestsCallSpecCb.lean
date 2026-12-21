@@ -66,7 +66,7 @@ exists (a private block as large as the address space), so its parameter
 cannot be allocated: the call in is undefined (`Step.callInUB`). -/
 
 /-- A private block as large as the address space, unplaced. -/
-def bigBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
+def bigBlk : Block := blk0 (fxBytes Mem.addrBound) Mem.addrBound 1 (.object true) .unit none false
 
 /-- No placement exists of a memory holding `bigBlk`. -/
 theorem no_consistent_big {m : Mem} {b : BlockId} (hb : m.blocks b = some bigBlk) (pl : BlockId → Nat) :
@@ -86,7 +86,7 @@ def LK : Linked := { LH with units := [{ unitH with functions := #[kF] }] }
 
 /-- `k`'s block at 64 and `bigBlk`. -/
 def kMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "k") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "k") .unit (some 64) true)
       else if b = 1 then some bigBlk else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
@@ -127,7 +127,7 @@ theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.m
 the call's stack `[0x7000, 0x8000)`: #645 PR C2a. -/
 def kBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
 
 def kBufMem : Mem :=
   { kMem with blocks := fun b => if b = 2 then some kBuf else kMem.blocks b, next := 3 }
@@ -337,21 +337,21 @@ def pAct : Act := Act.start 0 pF pBody
 def qAct : Act := Act.start 0 qF qBody
 
 /-- A shared, writable byte at 96, holding 0. -/
-def dBlk : Block := blk0 1 1 (.object true) .unit (some 96) true
+def dBlk : Block := blk0 fxChar 1 1 (.object true) .unit (some 96) true
 
 /-- `p`'s block at 64 and `q`'s at 80, both shared, and `dBlk`; with the
 mask of `pqLog`'s return (`Mem.retMasks`): `dBlk`'s byte, the one shared
 object byte (`pqMem_mask`). -/
 def pqMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "q") .unit (some 80) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "q") .unit (some 80) true)
       else if b = 2 then some dBlk else none,
     next := 3, clock := 1, retMasks := [fun a => a = 96], vaSlots := fun _ _ => none, vaLive := fun _ _ => false,
     ambRep := id }
 
 theorem pqMem_block {b : BlockId} {blk : Block} (h : pqMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
-      (b = 1 ∧ blk = blk0 1 1 (.function (some 0) "q") .unit (some 80) true) ∨ (b = 2 ∧ blk = dBlk) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "q") .unit (some 80) true) ∨ (b = 2 ∧ blk = dBlk) := by
   by_cases h0 : b = 0
   · subst h0; simp [pqMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1
@@ -1223,24 +1223,25 @@ stack is not the top level's. -/
 /-- The pending external call of `g` that the call in interrupts. -/
 def gPend : Frame := .pending "g" [] [] intTy (.hole []) .ret K0 pAct
 
-/-- A shared eight-byte object at `2 ^ 47 - 8` whose first byte is a
+/-- A shared `void *` object at `2 ^ 47 - 8` whose first byte is a
 fragment of a pointer to block 2. -/
 def epFrag : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0, alive := true,
-    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true }
+    addr := some (Mem.addrBound - 8), exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit,
+    ty := fixTy (fxPtr (.mk .void {} none)) }
 
-/-- A live one-byte object with no address, not shared. -/
+/-- A live `char` object with no address, not shared. -/
 def epObj : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 0, died := none, volatile := [] }
+    exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fxChar }
 
 /-- Shared objects filling `[1, 64)` and `[65, 2 ^ 47 - 8)`. -/
-def epLo : Block := { epObj with size := 63, addr := some 1, exposed := true, shared := true }
-def epHi : Block := { epObj with size := Mem.addrBound - 73, addr := some 65, exposed := true, shared := true }
+def epLo : Block := { epObj with size := 63, ty := fxBytes 63, addr := some 1, exposed := true, shared := true }
+def epHi : Block := { epObj with size := Mem.addrBound - 73, ty := fxBytes (Mem.addrBound - 73), addr := some 65, exposed := true, shared := true }
 
 /-- `p`'s block at 64, `epFrag`, `epObj`, `epLo` and `epHi`. -/
 def epMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some epFrag else if b = 2 then some epObj else if b = 3 then some epLo
       else if b = 4 then some epHi else none,
     next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
@@ -1661,13 +1662,13 @@ def LPG : Linked := { LH with units := [{ unitH with functions := #[pF, gF] }] }
 
 /-- `p` at 64 and `g` at 80, both shared. -/
 def pgMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
-      else if b = 1 then some (blk0 1 1 (.function (some 0) "g") .unit (some 80) true) else none,
+  { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 80) true) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, vaLive := fun _ _ => false, ambRep := id }
 
 theorem pgMem_block {b : BlockId} {blk : Block} (h : pgMem.blocks b = some blk) :
-    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
-      (b = 1 ∧ blk = blk0 1 1 (.function (some 0) "g") .unit (some 80) true) := by
+    (b = 0 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true) ∨
+      (b = 1 ∧ blk = blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 80) true) := by
   by_cases h0 : b = 0
   · subst h0; simp [pgMem] at h; exact .inl ⟨rfl, h.symm⟩
   · by_cases h1 : b = 1

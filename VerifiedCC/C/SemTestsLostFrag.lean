@@ -83,28 +83,29 @@ namespace VerifiedCC.C.SemTestsLostFrag
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsMemcpy
 
-/-- A live object of `n` bytes and alignment `al` holding `bytes`. -/
-def objN (n al : Nat) (bytes : Nat → AByte) : Block :=
+/-- A live object of declared type `ty`, `n` bytes and alignment `al`,
+holding `bytes`. -/
+def objN (ty : DeclTy) (n al : Nat) (bytes : Nat → AByte) : Block :=
   { size := n, align := al, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, volatile := [] }
+    died := none, kind := .object true, volatile := [], owner := .unit, ty }
 
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
-def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
+def pBlk : Block := objN (fixTy (fxPtr (fxQ .int))) 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
 
 /-- `saved`: an `unsigned char` (one zero-valued byte, a fixture simplification:
 the example leaves it uninitialised, but the trace writes it before any
 read). -/
-def savedBlk : Block := objN 1 1 fun _ => .int 0
+def savedBlk : Block := objN (fixTy (fxQ .uchar)) 1 1 fun _ => .int 0
 
 /-- `local`: an `int`, placed at `0x1234`, not yet exposed (four
 zero-valued bytes, a fixture simplification: its value is never read). -/
-def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
+def localBlk0 : Block := { objN fxInt 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
 /-- `local` once the `q[0]` read of `before = q[0]` has exposed it. -/
 def localBlk : Block := { localBlk0 with exposed := true }
 
 /-- `q`: an `unsigned char *` holding the eight fragments of `&p`. -/
-def qBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
+def qBlk : Block := objN (fixTy (fxPtr (fxQ .uchar))) 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
 
 /-- The memory before the `q[0]` read of `before = q[0]`. -/
 def lfMem0 : Mem :=
@@ -473,7 +474,7 @@ of `saved` (`Mem.ReadOK`) gives the copied `0x34` and no other byte
 /-- `saved` after the copy, placed, exposed and shared, as `Mem.Share`
 leaves it when `&saved` is passed out. -/
 def savedShared : Block :=
-  { objN 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
+  { objN (fixTy (fxQ .uchar)) 1 1 (fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0) with
     addr := some 0x1010, exposed := true, shared := true }
 
 /-- `lfDead` with `saved` shared. -/
@@ -599,7 +600,7 @@ theorem own_bytes_dead :
   | _ => first | contradiction | simp_all
 
 /-- `x`, never placed. -/
-def localBlkU : Block := objN 4 4 fun _ => .int 0
+def localBlkU : Block := objN fxInt 4 4 fun _ => .int 0
 
 /-- The memory before `x`'s death, `x` never placed. -/
 def lfMem0U : Mem := lfMem0.update 2 localBlkU
@@ -826,8 +827,13 @@ destination, in place of `saved`. The copy is made while `local` lives
 ends `local`, `p` and `q` (`deadMem`), and the load decodes the dead
 fragment as the byte of `local`'s address. -/
 
-/-- A zero-filled object of `n` bytes and alignment `al`. -/
-def zBlk (n al : Nat) : Block := objN n al fun _ => .int 0
+/-- The declared types of the copy's destinations. -/
+def uintTy : DeclTy := fixTy (fxQ .uint)
+def boolTy : DeclTy := fixTy (fxQ .bool)
+def dblTy : DeclTy := fixTy (.mk (.float .double) {} none)
+
+/-- A zero-filled object of declared type `ty`, `n` bytes and alignment `al`. -/
+def zBlk (ty : DeclTy) (n al : Nat) : Block := objN ty n al fun _ => .int 0
 
 /-- The memory before the copy, with `d` as block 1. -/
 def dstMem (d : Block) : Mem := lfMem.update 1 d
@@ -846,21 +852,21 @@ theorem deadMem_dst (d : Block) (o : Nat) :
     (deadMem d o).blocks 1 = some (Mem.setBytes d 0 (Mem.getBytes pBlk o 1)) := rfl
 
 /-- The copy into a 4-byte `unsigned` (or `float`). -/
-theorem copy_wide : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk 4 4))
-    (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk 4 4) 0) :=
+theorem copy_wide : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk uintTy 4 4))
+    (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk uintTy 4 4) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
 
 /-- The copy of `p`'s byte `o` into a 1-byte `_Bool`. -/
 theorem copy_bool (o : Nat) (ho : o < 8) :
-    Red ctxA (mcR (.blk 1 0) (.blk 0 o) 1 [] [qTouch]) (dstMem (zBlk 1 1))
-      (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk 1 1) o) :=
+    Red ctxA (mcR (.blk 1 0) (.blk 0 o) 1 [] [qTouch]) (dstMem (zBlk boolTy 1 1))
+      (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk boolTy 1 1) o) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by simp [pBlk, objN]; omega) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
 
 /-- The copy into an 8-byte `double`. -/
-theorem copy_dbl : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk 8 8))
-    (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk 8 8) 0) :=
+theorem copy_dbl : Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) (dstMem (zBlk dblTy 8 8))
+    (.val (.ptr (.blk 1 0)) qSettled) (copiedMem (zBlk dblTy 8 8) 0) :=
   .memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
 
@@ -882,16 +888,16 @@ theorem aligned_blk (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m
 
 /-- The memory after the inner block's exit, with `u` holding `p`'s
 fragment 0 and three zero bytes. -/
-def wideDead : Mem := deadMem (zBlk 4 4) 0
+def wideDead : Mem := deadMem (zBlk uintTy 4 4) 0
 
 /-- The bytes of `u`. -/
 def uBytes : List AByte := [.frag (.blk 2 0) 0, .int 0, .int 0, .int 0]
 
-theorem wide_bytes : Mem.getBytes (Mem.setBytes (zBlk 4 4) 0 (Mem.getBytes pBlk 0 1)) 0 4 = uBytes := by
+theorem wide_bytes : Mem.getBytes (Mem.setBytes (zBlk uintTy 4 4) 0 (Mem.getBytes pBlk 0 1)) 0 4 = uBytes := by
   simp [zBlk, objN, pBlk, uBytes, Mem.getBytes, Mem.setBytes, List.range, List.range.loop]
 
 theorem wide_ints : wideDead.intBytes uBytes = some [0x34, 0, 0, 0] := by
-  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk 4 4) 0
+  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk uintTy 4 4) 0
   simp [wideDead, uBytes, Mem.intBytes, Mem.intByte, Mem.norm, Mem.fragAddr, hdb, ha, bytesOfInt]
 
 /-- `u`'s value: `0x34`. -/
@@ -905,8 +911,8 @@ theorem wide_dead :
       ∀ r m', Red ctxA wideR wideDead r m' → m' = wideDead ∧
         ∃ fp, r = .val (.int (intOfBytes false [0x34, 0, 0, 0])) fp := by
   obtain ⟨dblk, hdb, hal, ha⟩ : ∃ blk, wideDead.blocks 2 = some blk ∧ blk.alive = false ∧
-    blk.addr = some 0x1234 := deadMem_local (zBlk 4 4) 0
-  have hblk : wideDead.blocks 1 = some _ := deadMem_dst (zBlk 4 4) 0
+    blk.addr = some 0x1234 := deadMem_local (zBlk uintTy 4 4) 0
+  have hblk : wideDead.blocks 1 = some _ := deadMem_dst (zBlk uintTy 4 4) 0
   have hd : Mem.Decode wideDead (.int 4 false) uBytes wideDead (.int (intOfBytes false [0x34, 0, 0, 0])) :=
     .int (exposeFrags_dead_mk (i := 0) hdb hal ha zeros3) wide_ints
   have hl : Mem.Load wideDead (.int 4 false) 4 (.blk 1 0) 1 0 wideDead (.int (intOfBytes false [0x34, 0, 0, 0])) :=
@@ -951,15 +957,15 @@ def boolR : RExpr := .op (.conv .lvalue flagL false false) boolQT [.loc (.blk 1 
 /-- `_Bool flag = 0; { int local = 0; int *p = &local; unsigned char *q =
 (unsigned char *)&p; __builtin_memcpy(&flag, q + o, 1); } return flag;`,
 after the copy (`copy_bool`) and the inner block's exit. -/
-def boolDead (o : Nat) : Mem := deadMem (zBlk 1 1) o
+def boolDead (o : Nat) : Mem := deadMem (zBlk boolTy 1 1) o
 
 theorem bool_bytes (o : Nat) (ho : o < 8) :
-    Mem.getBytes (Mem.setBytes (zBlk 1 1) 0 (Mem.getBytes pBlk o 1)) 0 1 = [.frag (.blk 2 0) o] := by
+    Mem.getBytes (Mem.setBytes (zBlk boolTy 1 1) 0 (Mem.getBytes pBlk o 1)) 0 1 = [.frag (.blk 2 0) o] := by
   simp [zBlk, objN, pBlk, Mem.getBytes, Mem.setBytes, List.range, List.range.loop, ho]
 
 theorem bool_ints (o : Nat) :
     (boolDead o).intBytes [.frag (.blk 2 0) o] = some [(bytesOfInt 8 0x1234).getD o 0] := by
-  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk 1 1) o
+  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk boolTy 1 1) o
   simp [boolDead, Mem.intBytes, Mem.intByte, Mem.norm, Mem.fragAddr, hdb, ha]
 
 /-- The loads of `flag` in `boolDead o`: each gives the `_Bool` whose
@@ -968,8 +974,8 @@ theorem bool_loads (o : Nat) (ho : o < 8) (r : RExpr) (m' : Mem) (h : Red ctxA b
     m' = boolDead o ∧ ((bytesOfInt 8 0x1234).getD o 0).toNat ≤ 1 ∧
       ∃ fp, r = .val (.int ((bytesOfInt 8 0x1234).getD o 0).toNat) fp := by
   obtain ⟨dblk, hdb, hal, ha⟩ : ∃ blk, (boolDead o).blocks 2 = some blk ∧ blk.alive = false ∧
-    blk.addr = some 0x1234 := deadMem_local (zBlk 1 1) o
-  have hblk : (boolDead o).blocks 1 = some _ := deadMem_dst (zBlk 1 1) o
+    blk.addr = some 0x1234 := deadMem_local (zBlk boolTy 1 1) o
+  have hblk : (boolDead o).blocks 1 = some _ := deadMem_dst (zBlk boolTy 1 1) o
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
@@ -999,8 +1005,8 @@ theorem bool_dead :
     (∃ r, Red ctxA boolR (boolDead 7) r (boolDead 7)) ∧
       ∀ r m', Red ctxA boolR (boolDead 7) r m' → m' = boolDead 7 ∧ ∃ fp, r = .val (.int 0) fp := by
   obtain ⟨dblk, hdb, hal, ha⟩ : ∃ blk, (boolDead 7).blocks 2 = some blk ∧ blk.alive = false ∧
-    blk.addr = some 0x1234 := deadMem_local (zBlk 1 1) 7
-  have hblk : (boolDead 7).blocks 1 = some _ := deadMem_dst (zBlk 1 1) 7
+    blk.addr = some 0x1234 := deadMem_local (zBlk boolTy 1 1) 7
+  have hblk : (boolDead 7).blocks 1 = some _ := deadMem_dst (zBlk boolTy 1 1) 7
   have hd : Mem.Decode (boolDead 7) .bool [.frag (.blk 2 0) 7] (boolDead 7) (.int 0) :=
     .bool (v := 0) (exposeFrags_dead_mk (i := 7) (bs := []) hdb hal ha (by simp))
       (by rw [bool_ints]; decide) (by decide)
@@ -1050,8 +1056,8 @@ theorem float_dead :
     (∃ r, Red ctxA fltR wideDead r wideDead) ∧
       ∀ r m', Red ctxA fltR wideDead r m' → m' = wideDead ∧ ∃ fp, r = .val (fltOfBytes .f32 [0x34, 0, 0, 0]) fp := by
   obtain ⟨dblk, hdb, hal, ha⟩ : ∃ blk, wideDead.blocks 2 = some blk ∧ blk.alive = false ∧
-    blk.addr = some 0x1234 := deadMem_local (zBlk 4 4) 0
-  have hblk : wideDead.blocks 1 = some _ := deadMem_dst (zBlk 4 4) 0
+    blk.addr = some 0x1234 := deadMem_local (zBlk uintTy 4 4) 0
+  have hblk : wideDead.blocks 1 = some _ := deadMem_dst (zBlk uintTy 4 4) 0
   have hd : Mem.Decode wideDead (.flt .f32) uBytes wideDead (fltOfBytes .f32 [0x34, 0, 0, 0]) :=
     .flt (exposeFrags_dead_mk (i := 0) hdb hal ha zeros3) wide_ints
   have hl : Mem.Load wideDead (.flt .f32) 4 (.blk 1 0) 1 0 wideDead (fltOfBytes .f32 [0x34, 0, 0, 0]) :=
@@ -1083,7 +1089,7 @@ theorem float_dead :
 
 /-- The memory after the inner block's exit, with `d` (8 bytes) holding
 `p`'s fragment 0 and seven zero bytes (`copy_dbl`). -/
-def dblDead : Mem := deadMem (zBlk 8 8) 0
+def dblDead : Mem := deadMem (zBlk dblTy 8 8) 0
 
 /-- `double`. -/
 def dblQT : QualType := .mk (.float .double) {} none
@@ -1097,11 +1103,11 @@ def dblR : RExpr := .op (.conv .lvalue dL false false) dblQT [.loc (.blk 1 0) []
 /-- The bytes of `d`. -/
 def dBytes : List AByte := .frag (.blk 2 0) 0 :: List.replicate 7 (.int 0)
 
-theorem dbl_bytes : Mem.getBytes (Mem.setBytes (zBlk 8 8) 0 (Mem.getBytes pBlk 0 1)) 0 8 = dBytes := by
+theorem dbl_bytes : Mem.getBytes (Mem.setBytes (zBlk dblTy 8 8) 0 (Mem.getBytes pBlk 0 1)) 0 8 = dBytes := by
   simp [zBlk, objN, pBlk, dBytes, Mem.getBytes, Mem.setBytes, List.range, List.range.loop, List.replicate]
 
 theorem dbl_ints : dblDead.intBytes dBytes = some (0x34 :: List.replicate 7 0) := by
-  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk 8 8) 0
+  obtain ⟨dblk, hdb, -, ha⟩ := deadMem_local (zBlk dblTy 8 8) 0
   simp [dblDead, dBytes, Mem.intBytes, Mem.intByte, Mem.norm, Mem.fragAddr, hdb, ha, bytesOfInt, List.replicate]
 
 /-- **A `double` load once `local` is dead** gives the bit pattern of
@@ -1112,8 +1118,8 @@ theorem double_dead :
       ∀ r m', Red ctxA dblR dblDead r m' → m' = dblDead ∧
         ∃ fp, r = .val (fltOfBytes .f64 (0x34 :: List.replicate 7 0)) fp := by
   obtain ⟨dblk, hdb, hal, ha⟩ : ∃ blk, dblDead.blocks 2 = some blk ∧ blk.alive = false ∧
-    blk.addr = some 0x1234 := deadMem_local (zBlk 8 8) 0
-  have hblk : dblDead.blocks 1 = some _ := deadMem_dst (zBlk 8 8) 0
+    blk.addr = some 0x1234 := deadMem_local (zBlk dblTy 8 8) 0
+  have hblk : dblDead.blocks 1 = some _ := deadMem_dst (zBlk dblTy 8 8) 0
   have hints : ∀ x ∈ (List.replicate 7 (.int 0) : List AByte), ∃ v, x = .int v :=
     fun _ hx => ⟨0, List.eq_of_mem_replicate hx⟩
   have hd : Mem.Decode dblDead (.flt .f64) dBytes dblDead (fltOfBytes .f64 (0x34 :: List.replicate 7 0)) :=

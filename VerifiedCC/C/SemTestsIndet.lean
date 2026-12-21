@@ -22,18 +22,30 @@ leaves it no step, and only through the byte the redex reads.
 namespace VerifiedCC.C.SemTestsIndet
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTests (T intTy ctxA blk0 mem1 plusNode)
+open VerifiedCC.C.SemTests (T intTy ctxA blk0 mem1 plusNode fixTy fxQ fxInt fxChar fxBytes)
 open VerifiedCC.C.SemTestsFloatFrontend (parse)
 
 def ucTy : QualType := .mk (.int .uchar) {} none
 def scTy : QualType := .mk (.int .schar) {} none
 
 /-- A never-written object of 4 bytes, not `register`-like (block 0). -/
-def uBlk : Block := blk0 4 4 (.object true) .unit none false .undef
+def uBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false .undef
 def uMem : Mem := mem1 uBlk
 /-- The same object, `register`-like. -/
 def rBlk : Block := { uBlk with regLike := true }
 def rMem : Mem := mem1 rBlk
+/-- `unsigned char c`, `register`-like, never written (block 0). -/
+def cBlk : Block := { blk0 (fixTy ucTy) 1 1 (.object true) .unit none false .undef with regLike := true }
+def cMem : Mem := mem1 cBlk
+/-- `struct S { unsigned char a, c; } s`, `register`-like, never written
+(block 0): `s.c` at offset 1. -/
+def sComp : Composite :=
+  { tag := some "S", isUnion := false, size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "a", type := ucTy, offset := 0, align := 1 }, { name := some "c", type := ucTy, offset := 1, align := 1 }] }
+def sBlk : Block :=
+  { blk0 (.declared { target := .x86_64_linux, unit := 0, comps := #[sComp], enums := #[], type := .mk (.composite 0) {} none })
+      2 1 (.object true) .unit none false .undef with regLike := true }
+def sMem : Mem := mem1 sBlk
 /-- `uMem` once byte 0 is picked as `x`. -/
 def pickMem (x : BitVec 8) : Mem := uMem.update 0 (Mem.setBytes uBlk 0 [.int x])
 
@@ -44,6 +56,11 @@ theorem uLoad (s : Bool) : uMem.Load (.int 1 s) 1 (.blk 0 0) 0 0 uMem .undef :=
 theorem rLoad (s : Bool) : rMem.Load (.int 1 s) 1 (.blk 0 0) 0 0 rMem .undef :=
   .mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)
+
+/-- `c`'s byte reads as `.undef` (as `regLike_read`, below). -/
+theorem cRead : cMem.LoadV (.int 1 false) 1 (.blk 0 0) 0 0 cMem .undef :=
+  .char (.regLike (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl)
 
 /-! ### The read picks, and the pick is kept -/
 
@@ -149,7 +166,7 @@ theorem regLike_read_only {s : Bool} {m' : Mem} {v : Val}
 
 /-- An object whose bytes are a fragment of a pointer to no live object
 (block 5 does not exist). -/
-def fBlk : Block := blk0 4 4 (.object true) .unit none false (.frag (.blk 5 0) 0)
+def fBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false (.frag (.blk 5 0) 0)
 def fMem : Mem := mem1 fBlk
 
 theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
@@ -542,14 +559,14 @@ theorem preIncR_steps : ∃ fp m', Red ctxA preIncR uMem (.val (.int 0) fp) m' �
 (`Red.load`, `LoadChar.regLike`), changing nothing, so the value can be
 copied or discarded (`c17-2`): `unsigned char y = x;` reaches its store. -/
 theorem regLike_load_steps :
-    Red ctxA ldR rMem (.val .undef [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩])
-      rMem :=
-  .load (c := .int 1 false) (al := 1) rfl rfl (regLike_read false) (by simp [WriteClash])
+    Red ctxA ldR cMem (.val .undef [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩])
+      cMem :=
+  .load (c := .int 1 false) (al := 1) rfl rfl (cRead) (by simp [WriteClash])
 
-/-- `ldR` steps as a `register`-like read in `rMem` placed anywhere. -/
-theorem ldR_steps_regLike (o : Option Nat) : ∃ r' m', Red ctxA ldR (mem1 { rBlk with addr := o }) r' m' :=
+/-- `ldR` steps as a `register`-like read in `cMem` placed anywhere. -/
+theorem ldR_steps_regLike (o : Option Nat) : ∃ r' m', Red ctxA ldR (mem1 { cBlk with addr := o }) r' m' :=
   ⟨_, _, .load (c := .int 1 false) (al := 1) rfl rfl
-    (.char (.regLike (.mk (.blk rfl rfl rfl (by simp [rBlk, uBlk, blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+    (.char (.regLike (.mk (.blk rfl rfl rfl (by simp [cBlk, blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl))
     (by simp [WriteClash])⟩
 
@@ -558,7 +575,7 @@ steps in every placement, and its byte is no pick (`Mem.PickAt` asks
 for an object that is not `register`-like), so neither `RedUB.placed`
 nor `RedUB.picked` applies, and `Step.exprUBSome` has no `RedUB` to
 take. -/
-theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR rMem := by
+theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR cMem := by
   intro h
   cases h with
   | placed hm _ hn => obtain ⟨o, rfl⟩ := revealMore_one hm; exact hn (ldR_steps_regLike o)
@@ -568,15 +585,15 @@ theorem regLike_ldR_not_ub : ¬ RedUB ctxA ldR rMem := by
     cases ht; cases hr
     cases hp with
     | mk hb _ hr _ =>
-      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [rBlk] at hr
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [cBlk] at hr
   | volCplxLoad _ hc => cases hc
   | nullptrAccess hn => cases hn.2
   | volAgg ha _ _ hc => simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
   | volObj ha _ _ _ _ hb ht _ =>
     simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
-    simp only [rMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
+    simp only [cMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
     simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
-    simp [VolHit, rBlk, uBlk, blk0] at ht
+    simp [VolHit, cBlk, blk0] at ht
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
 /-- The footprint of `ldR`'s read. -/
@@ -601,15 +618,15 @@ theorem ldR_noConflict : ¬ ExprConflict ldR := by
 `c17-2` refines it): the read steps to `.undef`, the discarded value ends
 the statement, and the memory is unchanged. -/
 theorem regLike_discard_steps (E : EnvSpec) (log : List Event) (k : Cont) :
-    Step SemTests.L2 E log (.expr ldR .discard k SemTests.actA [] rMem) none (.expr (.val .undef ldFp) .discard k SemTests.actA [] rMem) ∧
-    Step SemTests.L2 E log (.expr (.val .undef ldFp) .discard k SemTests.actA [] rMem) none (.stmt .null k SemTests.actA [] rMem) :=
+    Step SemTests.L2 E log (.expr ldR .discard k SemTests.actA [] cMem) none (.expr (.val .undef ldFp) .discard k SemTests.actA [] cMem) ∧
+    Step SemTests.L2 E log (.expr (.val .undef ldFp) .discard k SemTests.actA [] cMem) none (.stmt .null k SemTests.actA [] cMem) :=
   ⟨.exprStep ldR_noConflict (.of_plug (by rfl) .here) regLike_load_steps, .discardV⟩
 
 /-- `c` (block 0, `register`-like, never written) and `d` (block 1, a
 written byte 7, as on a second pass through its declaration). -/
-def dBlk : Block := blk0 1 1 (.object true) .unit none false (.int 7)
+def dBlk : Block := blk0 (fixTy ucTy) 1 1 (.object true) .unit none false (.int 7)
 def rdMem : Mem :=
-  { blocks := fun b => if b = 0 then some rBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some cBlk else if b = 1 then some dBlk else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`unsigned char d = c;` copies the `.undef` it read** (`c17-2`): the
@@ -631,20 +648,20 @@ theorem regLike_init_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 
 /-- **A character member of a `register`-like aggregate reads as
 `.undef`** (`c17-146`, less defined than C17, kept out by `slice.init`):
-the case is the block's, so `s.c` (offset 1 of `rMem`'s block) is no
+the case is the block's, so `s.c` (offset 1 of `sMem`'s block, `sBlk`) is no
 pick, though 6.3.2.1p2 names the member, which cannot be declared
 `register`. Pinned until a whole-object versus member read distinction
 lifts it. -/
 theorem regLike_member_read_only {s : Bool} {m' : Mem} {v : Val}
-    (h : rMem.LoadV (.int 1 s) 1 (.blk 0 1) 0 1 m' v) : v = .undef := by
-  have hld : ∀ {m' v'}, rMem.Load (.int 1 s) 1 (.blk 0 1) 0 1 m' v' → v' = .undef := by
+    (h : sMem.LoadV (.int 1 s) 1 (.blk 0 1) 0 1 m' v) : v = .undef := by
+  have hld : ∀ {m' v'}, sMem.Load (.int 1 s) 1 (.blk 0 1) 0 1 m' v' → v' = .undef := by
     intro m' v' hl
     cases hl with
     | mk hr hb hd =>
       cases hr
-      simp only [rMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp only [sMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
       cases hd with
-      | int _ hi => simp [Mem.getBytes, rBlk, uBlk, blk0, Mem.intBytes, Mem.intByte, Chunk.size] at hi
+      | int _ hi => simp [Mem.getBytes, sBlk, blk0, Mem.intBytes, Mem.intByte, Chunk.size] at hi
       | indet => simp [Chunk.isByte, Chunk.size]
   cases h with
   | other hc _ => exact absurd rfl (hc s)
@@ -652,7 +669,7 @@ theorem regLike_member_read_only {s : Bool} {m' : Mem} {v : Val}
     cases h with
     | load hl hv => exact absurd (hld hl) hv
     | regLike | undef => rfl
-    | pick _ hb hr _ => simp only [rMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [rBlk] at hr
+    | pick _ hb hr _ => simp only [sMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk] at hr
 
 /-- ... and the frontend leaves such a structure `register`-like:
 `struct S { unsigned char c; } s; return s.c + 1;`. -/
@@ -694,7 +711,7 @@ theorem bits_no_load (m : Mem) :
 unsigned char c; (void)&c; return c;`): the pick writes the byte back
 into a read-only block, no store, so it is not refused as a write
 (C17 6.7.3p6 forbids a modification, and the read makes none). -/
-def kBlk : Block := blk0 1 1 (.object false) .unit none false .undef
+def kBlk : Block := blk0 (fixTy (fxQ .uchar { const := true })) 1 1 (.object false) .unit none false .undef
 def kMem : Mem := mem1 kBlk
 
 theorem const_pick (x : BitVec 8) :
@@ -704,7 +721,7 @@ theorem const_pick (x : BitVec 8) :
     (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
 
 /-- Two bytes: byte 0 written (7), byte 1 never written. -/
-def wBlk : Block := { blk0 2 2 (.object true) .unit none false .undef with
+def wBlk : Block := { blk0 (fxBytes 2) 2 2 (.object true) .unit none false .undef with
   contents := fun i => if i = 0 then .int 7 else .undef }
 def wMem : Mem := mem1 wBlk
 

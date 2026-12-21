@@ -63,6 +63,13 @@ namespace VerifiedCC.C.SemTestsSnap
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
+/-- The declared type `t` of a fixture's object (x86-64, unit 0, no
+tables), `unsigned char`, and `t[n]`. -/
+def declTy (t : LeanCFrontend.Ast.QualType) : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := t }
+def ucQ : LeanCFrontend.Ast.QualType := .mk (.int .uchar) {} none
+def arrQ (t : LeanCFrontend.Ast.QualType) (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array t (.fixed n)) {} none
+
 /-! ## `Mem.SnapOK` byte by byte -/
 
 /-- A shared object at 16: `1`, an indeterminate byte, the first
@@ -70,13 +77,13 @@ fragment of a pointer to block 1, `4`. -/
 def sBlk : Block :=
   { size := 4, align := 4, contents := fun i => [.int 1, .undef, .frag (.blk 1 0) 0, .int 4].getD i .undef,
     alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true,
-    kind := .object true, owner := .unit }
+    kind := .object true, owner := .unit, ty := declTy (arrQ ucQ 4) }
 
 /-- An object with no address: a fragment of a pointer to it has no
 integer value. -/
 def hBlk : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
 
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1, retMasks := [],
@@ -154,22 +161,22 @@ theorem not_snapOK_last : ¬ mS.SnapOK (snapWith snapA 19 (some 5)) := fun h => 
 block 2, which is at `0x1230`. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 2 0) 0, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 /-- The pointee, placed but not shared. -/
 def tBlk : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := some 0x1230, exposed := false,
-    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit, ty := declTy (.mk (.int .long) {} none) }
 
 /-- A live allocation of the environment, shared, at 32, holding `5`. -/
 def eBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 5, alive := true, addr := some 32, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .envHeap }
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .envHeap, ty := .unknown }
 
 /-- An object that was shared, now dead, at 48. -/
 def dBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 6, alive := false, addr := some 48, exposed := true,
-    born := 0, died := some 1, volatile := [], shared := true, kind := .object true, owner := .unit }
+    born := 0, died := some 1, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
@@ -243,7 +250,7 @@ theorem snapOK_elsewhere_any : mD.SnapOK snapD' := by
 k = 9;` defined in a foreign component, outside the units), at 64. -/
 def kBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 9, alive := true, addr := some 64, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env }
+    born := 0, died := none, volatile := [], shared := true, kind := .object false, owner := .env, ty := .unknown }
 
 def mK : Mem :=
   { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1, retMasks := [],
@@ -284,7 +291,7 @@ theorem not_snapOK_const_changed : ¬ mK.SnapOK fun y => if y = 64 then some 8 e
 def pBlk : Block :=
   { size := 4, align := 4, contents := fun i => [.int 7, .int 0, .int 0, .int 0].getD i .undef,
     alive := true, addr := some 16, exposed := false, born := 0, died := none, volatile := [], shared := false,
-    kind := .object true, owner := .unit }
+    kind := .object true, owner := .unit, ty := declTy (.mk (.int .int) {} none) }
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [],
@@ -448,15 +455,15 @@ return; }`, as a synthetic return state: `g` (block 0, at 16) shared,
 
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 3, alive := true, addr := some 16, exposed := true,
-    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def xLBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 32, exposed := true,
-    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def pfBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 48,
-    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit, ty := declTy ucQ }
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,

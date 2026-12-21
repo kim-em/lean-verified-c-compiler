@@ -1157,8 +1157,8 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   · obtain ⟨hk0, hl, -⟩ := id hent
     subst hk0; subst hl
     obtain ⟨n, hr⟩ := entry_reach hP hI hPF hRa hMA hsh hb hent
-    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
   · obtain ⟨n, hr⟩ := cont_reach hP hRa hMA hsh hcont
-    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet hP.quietVol h) (fun t l t' => hSh t l t') key hr hi
 
 end VerifiedCC.Proof.Emit

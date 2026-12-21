@@ -2666,6 +2666,7 @@ environment's block is sized by `scalarSize` of the element,
 of it its unit uses fails the link check, also where another unit defines
 the object (`int m[2][3]`, a compatible type, 6.7.6.2p6). Arrays of variable length are
 the VLA slice's.
+<a id="c17-168"></a>*Less defined than C17 (6.2.7p2, 6.7.2.2p4): kept out by* `slice.type` (an enumerated type is no type of the slice, `CType.slice?`, so a used declaration of one is refused; an unused one is never accessed by the units). `InitBlock.objEnv` sizes an environment object's block only from `objSize` of its declarations (and `scalarSize` of an incomplete array's scalar element), which gives no size for an enumerated type, so an object no unit defines declared only as `extern enum E a[4];` may have a block of any positive size, 4 bytes say, and an access to `a[3]` would be undefined; fix: size it by `typedSize` ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987)).
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests); the
@@ -9260,8 +9261,9 @@ included. `Lc` and `Cfg` check their top-level responses the same way
 milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
-environment. `Mem.envView`, which erases only `extDefs` and still shows
-every private block, is not this projection. `AsmContract.pre` keeps
+environment. `Mem.envView`, which erases `extDefs` and each block's declared type
+and effective-type tags and still shows every private block, is not
+this projection. `AsmContract.pre` keeps
 `Mem.envView`, and `AsmContract.allowed` sees no memory, as before
 (*Inline assembly*). The view:
 
@@ -12368,7 +12370,9 @@ numbers here are C17's (unchanged from C11).
 Constructs with small rules of their own. The intake refuses several of
 them (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`,
 `slice.range`, `slice.goto-back`), which are for the semantics, not yet
-for the compiler. It admits `restrict` (ignored, below) and `_Noreturn`
+for the compiler; an entry says when the intake takes its construct
+(such as the identity casts of object pointers, since #808; function
+pointers' stay refused). It admits `restrict` (ignored, below) and `_Noreturn`
 functions (`Slice.checkNoreturn` keeps out `main` and names sharing a
 symbol). A `_Noreturn` prototype in one unit, used or not, makes a
 return from the function another unit defines undefined
@@ -12399,8 +12403,9 @@ marked *(choice)*.
   compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
-  `cast` conversion, not `pointerToPointer`) is the value itself
-  (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
+  `cast` conversion, not `pointerToPointer`; the intake admits it for an
+  object pointer of the slice since #808, `Slice.identityPtrCast`) is
+  the value itself (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
   type (`cast_ptr_identity_atomic`, `cast_ptr_identity`: `tyCompat`
   relates these types to themselves since 6.2.7p1 is followed, *Type
   compatibility*). So is GNU's cast
@@ -12935,6 +12940,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
+| [Environment objects of enumerated type](#c17-168) (an object no unit defines, declared only with an enumerated type: its block's size is unconstrained) | 6.2.7p2, 6.7.2.2p4 | `slice.type` (`CType.slice?` has no enumerated type); fix [#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, since #869 `T` a floating type too (`(double *)buf`), and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism) and [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925) (choice-oracle alignment), the fix, the compiler's instance (`σ_gcc`) |

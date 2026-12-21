@@ -709,7 +709,14 @@ PR owning the update.
   distinct). A `DynDecl` has an identifier and `writable` (false for a
   `vlaConst` array); its alignment is 16 (V10) and it has no volatile
   bytes (V5). A dynamic slot never appears in a `scope`'s list or a
-  `goto` path.
+  `goto` path. Its block has no declared type for now (`IR.allocDyn`
+  passes `untyped`, exact for `alloca`, whose C block is `untyped`).
+  C's `vlaAllocV` gives a VLA's block its type with its bounds' values
+  (`vlaTy`, docs/design/C17-PROFILE.md section 4.5), so the VLA
+  lowering PR adds the instantiated type to `DynDecl` and snapshots
+  the bounds, so that the IR block's `ty` equals C's (coordinator ruling
+  Q-3b-dyn (a), c17-profile PR 3b; `allocDyn_vla` is equal but for the
+  declared type until then).
 * `Stmt.dynAlloc (s : SlotId) (n : Expr .size)`: a new instance of `s`
   of `vlaBytes n` bytes at 16, indeterminate, with the placement
   condition as `vlaAllocV`'s (`Mem.Consistent`), undefined without one,

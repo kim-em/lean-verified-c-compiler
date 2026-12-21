@@ -44,10 +44,18 @@ def rv (t : QualType) : Ast.Expr := .mk (.intConst 0) t .rvalue default
 /-- The little-endian bytes of the `int` `v`. -/
 def intBytes (v : Nat) : Nat → AByte := fun i => if i < 4 then .int ((BitVec.ofNat 32 v).extractLsb' (8 * i) 8) else .undef
 
+/-- The declared type of a four-byte object of kind `k`: `int`, `const int`
+for a read-only one. -/
+def intOf : BlockKind → DeclTy
+  | .object w => SemTests.fixTy (SemTests.fxQ .int { const := !w })
+  | _ => .untyped
+
+/-- A four-byte object at `addr`, of declared type `ty` (by default the
+`int` of its kind). -/
 def blkAt (addr : Nat) (contents : Nat → AByte) (shared : Bool := false) (alive : Bool := true)
-    (kind : BlockKind := .object true) : Block :=
+    (kind : BlockKind := .object true) (ty : DeclTy := intOf kind) : Block :=
   { size := 4, align := 4, contents, alive, addr := some addr, exposed := shared, born := 0,
-    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [] }
+    died := if alive then none else some 0, shared, kind, owner := .unit, volatile := [], ty }
 
 /-- `x` (block 0), `y` (block 1), `g` (block 2, shared). `x` may be dead
 or read-only for the undefined cases. -/
@@ -874,7 +882,7 @@ the environment may (`Mem.AsmOps.alloc`, `Mem.EnvOps.alloc`), and then
 access the new object, which is the environment's and shared. -/
 theorem asm_memory_alloc_ok :
     ∃ m', Mem.AsmOps (fun _ => False) true [] Mem.empty [.alloc 0x1000 4, .write 0x1000 1] m' := by
-  have hc : Mem.Consistent (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 (fun _ => 0x1000) := by
+  have hc : Mem.Consistent (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 (fun _ => 0x1000) := by
     refine ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_,
       fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb
@@ -883,7 +891,7 @@ theorem asm_memory_alloc_ok :
       · simp [h] at hb
     · simp only [Mem.alloc, Mem.update, Mem.empty] at hb hb'
       by_cases h : b = 0 <;> by_cases h' : b' = 0 <;> simp_all
-  have hbd : Mem.Bounded (Mem.empty.alloc 4 1 [] (.object true) .envHeap).1 (fun _ => 0x1000) := by
+  have hbd : Mem.Bounded (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 (fun _ => 0x1000) := by
     intro b blk hb
     simp only [Mem.alloc, Mem.update, Mem.empty] at hb
     by_cases h : b = 0
@@ -1408,6 +1416,14 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
   | outMem h => exact absurd h (by decide)
   | inVal _ h => cases h
 
+/-- A block of the environment's view (`Mem.envView`) is a block of the
+memory, its declared type and effective-type tags erased. -/
+theorem envView_blocks {m : Mem} {b : BlockId} {blk : Block} (h : m.envView.blocks b = some blk) :
+    ∃ blk₀, m.blocks b = some blk₀ ∧ blk = { blk₀ with ty := .unknown, eff := fun _ => none } := by
+  simp only [Mem.envView, Option.map_eq_some_iff] at h
+  obtain ⟨blk₀, h, rfl⟩ := h
+  exact ⟨blk₀, h, rfl⟩
+
 /-- **A precondition met by some placement**: `z` is not placed yet,
 and the executions that place it at `0x1008` may start the block
 (`asmS0` with `Mem.RevealMore`), in the memory with that placement. -/
@@ -1416,7 +1432,8 @@ theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
         (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 })) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
-    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008 }, by simp [Mem.envView, Mem.update], rfl⟩
+    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008, ty := .unknown, eff := fun _ => none },
+      by simp [Mem.envView, Mem.update], rfl⟩
 
 /-- `x` holds the first byte of a pointer to `y` (block 1, private and
 not exposed). -/
@@ -1472,7 +1489,9 @@ theorem asm_unplaced_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | asmS0PlaceUB _ hn => exact hn pmem_reveal
-  | asmS0UB _ _ hpl hn => exact hn ⟨_, share_none h0, fun blk hb _ => hpl 0 blk hb⟩
+  | asmS0UB _ _ hpl hn =>
+    exact hn ⟨_, share_none h0, fun blk hb _ => by
+      obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact hpl 0 blk₀ hb₀⟩
 
 /-- A memory whose one block, `z`, is dead and died with no address
 (allocated at clock 0, freed at clock 1). -/
@@ -1525,7 +1544,7 @@ theorem asm_entry_places_dead (log : List Event) (k : Cont) (a : Act) (s' : Stat
     rw [h0] at hsh; cases hsh
     obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
     have h1 := hpl 0 blk hb
-    have h2 := hpre blk (by simpa [Mem.envView] using hb)
+    have h2 : blk.addr = none := hpre { blk with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hb])
     simp [h2] at h1
 
 /-- Killing dead bytes keeps every block, and whether it is alive. -/
@@ -1580,7 +1599,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
     obtain rfl := hrs1 hrs
     exact hn ⟨_, _, _, _, _, _, _, _, _, .inVal rfl rfl (.int rfl) .nil,
       (nc_reads (by simp [asmFootprints, asmItems, immInfo, mkInfo, RExpr.touched])), share_none h0,
-      fun blk hb _ => allPlaced_kill [] hpl 0 blk hb⟩
+      fun blk hb _ => by obtain ⟨blk₀, hb₀, rfl⟩ := envView_blocks hb; exact allPlaced_kill [] hpl 0 blk₀ hb₀⟩
 
 /-- A block whose contract asks that `z` have no address. -/
 def unplacedSpec : EnvSpec :=
@@ -1607,7 +1626,9 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       obtain ⟨blk, hb, -⟩ := revealMore_alive hrm (b := 0) rfl
       obtain ⟨blk', hk, -⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk
-      rw [hpre _ hk] at this; cases this
+      have hz : blk'.addr = none :=
+        hpre { blk' with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
+      rw [hz] at this; cases this
     | outW h => exact absurd h (by decide)
     | outRW h => exact absurd h (by decide)
     | outMem h => exact absurd h (by decide)
@@ -1667,9 +1688,11 @@ theorem asm_trap_forbidden (log : List Event) (ins : List (Option AbiVal)) (hist
   refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h
   rename_i h; exact h
 
-/-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
+/-- `h` (block 0, at 64), four bytes holding an `int` the environment
+allocated, shared: no declared type (`.unknown`, as the environment
+allocation rule gives it). -/
 def hmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap } else none,
+  { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap, ty := .unknown } else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **An output freed during the block**: a `"memory"` block whose
@@ -1766,7 +1789,7 @@ theorem share_mem {info : AsmInfo} {roots : List Val} {m m' : Mem} (h : asmMemor
 both are private. -/
 
 def kmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) with
+  { blocks := fun b => if b = 0 then some { blkAt 16 (fun i => if i < 8 then .frag (.blk 1 0) i else .undef) (ty := SemTests.fixTy (SemTests.fxPtr SemTests.intTy)) with
         size := 8, align := 8 }
       else if b = 1 then some (blkAt 32 (intBytes 5)) else none,
     next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
@@ -1921,7 +1944,7 @@ def pTy : QualType := .mk (.composite 0) {} none
 
 /-- `s` (block 0, at 16), a `struct P`. -/
 def smem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8 }
+  { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8, ty := LP.declTy 0 pTy }
       else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -2050,10 +2073,10 @@ theorem vconf_read_conflicts : vconfC.asmConflict [SemTestsVolRMW.rd] :=
 (`Step.volRMW` asks for no conflict with an earlier operand). -/
 theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
-        (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
       none (.emit [SemTestsVolRMW.rdEv] .wrong) ∧
     ∀ evs e' stk' m', ¬ Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
-        (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none (.emit evs (.expr e' vconfC k a stk' m')) := by
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2)) none (.emit evs (.expr e' vconfC k a stk' m')) := by
   obtain ⟨m', hv⟩ := SemTestsVolRMW.vol_postinc_events
   refine ⟨Step.asmVolRMWConflictUB (L := SemTestsVolatile.L)
     (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr])
