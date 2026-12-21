@@ -902,8 +902,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) _ p _ hpi
         (by rw [inXs_get, hpi]; simp only [Option.map_some, hy, Option.getD_some])
     refine ⟨by rw [hr] at hle; omega, bs, by rw [← hr]; exact hbs, hρ, hl⟩
-  refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
-    fun q hq => ?_, fun j p hj => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩
+  refine ⟨⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
+    fun q hq => ?_, fun j p hj => ?_, fun j p hj => ?_, fun v hv hnp => ?_, ?_⟩, hva⟩
   · obtain ⟨i, hpi, hsi⟩ := mem_paramSrcs.mp hq
     replace hpi : fn.params[i]? = some q.1 := hpi
     replace hsi : (argSrcs fn.pflt)[i]? = some (some q.2) := hsi

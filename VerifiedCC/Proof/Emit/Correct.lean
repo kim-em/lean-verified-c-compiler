@@ -409,8 +409,8 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
 /-- The activation is of a function of its unit, with emission's frame,
 at a 16-byte aligned base, in the stack; the overflow area of the
 variadic call it may be suspended at (`Mx.Act.vaOut`) lies in its
-outgoing area (`Mx.Step.callInt`: its caller keeps the area,
-`Mx.Func.callsVa`). -/
+outgoing area (a caller without `Mx.Func.callsVa` goes wrong at such a
+call, `Mx.Step.callVaBad`). -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
     a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a
@@ -700,6 +700,11 @@ structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) :
   /-- The running activation is suspended at no variadic call
   (`Mx.Act.vaOut`: a call sets it, the return resets it). -/
   va0 : a.vaOut = 0
+
+/-- Setting `vaOut` to what it is changes nothing. -/
+theorem _root_.VerifiedCC.Backend.X64.Mx.Act.with_vaOut_self {a : Mx.Act} (h : a.vaOut = 0) :
+    { a with vaOut := 0 } = a := by
+  cases a; simp_all
 
 /-- `HeapOK` sees the activation's frame and allocations only. -/
 theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)

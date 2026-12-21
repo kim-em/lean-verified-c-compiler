@@ -732,7 +732,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     (hstk : ∀ j x, ((intArgs args).drop Backend.X64.argRegs.length)[j]? = some x →
       StackParam (pushed d RA).dmem (a.sp + 8 * j) x.w (Val.zext x.w (a.regs x.reg)))
     (hstkT : ∀ j x, ((intArgs args).drop Backend.X64.argRegs.length)[j]? = some x → a.sp + 8 * j + 8 ≤ E.I.base.top)
-    (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) :
+    (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) (hva : fn.va = none) :
     ∃ ρ, Mx.ArgsIn fn.params (Mx.abiArgs a.regs args) ρ ∧
       Match E (.run ⟨pushed d RA, T⟩ ctl h)
         (.run (Mx.enter u fn fr (Bridge.Flat.frameBase a.sp) 0 ρ a.heap) b'.body b'.term
@@ -758,7 +758,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
   have ha'fn : a'.fn = fn := by rw [← ha']; rfl
   have hok' : FrameOK E a' := by
     refine ⟨⟨un, by rw [← ha']; exact hu, by rw [ha'fn]; exact hfn⟩, by rw [← ha', ha'fn.symm.trans (by rw [← ha'])]; exact hfr', ?_, ?_⟩
-    · rw [ha'b]; rw [← hB]; exact Nat.mul_mod_left _ _
+    · exact ⟨by rw [ha'b]; rw [← hB]; exact Nat.mul_mod_left _ _, by rw [← ha']; exact Nat.zero_le _⟩
     · refine ⟨?_, ?_, ?_, hin.2.2.2⟩
       · rw [ha'sp]; rw [hB] at hfit; omega
       · rw [ha'b]; rw [← ha']; simp only [Mx.enter]; rw [hB] at hfit; omega
@@ -791,8 +791,10 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     · next q hq => rw [low_zext]; exact argSrc_low hlow hxlow h2 hq
     · rw [h2]; simp only [Option.map_some, Option.getD_some]; rw [low_zext]
   have hab := sp_le_ra hok
-  have hHO : HeapOK E a' (.internal a ret is t :: stk) h :=
-    hhp.push (by rw [← ha']; rfl) (by rw [ha'b]; omega) (by rw [ha'sp]; simp only [sp']; rw [hB] at hfit; omega)
+  have hHO : HeapOK E a' (.internal a ret is t :: stk) h := by
+    have := hhp.push (c := a') (n := 0) (ret := ret) (is := is) (t := t) (by rw [← ha']; rfl) (by rw [ha'b]; omega)
+      (by rw [ha'sp]; simp only [sp']; rw [hB] at hfit; omega) (by rw [← ha']; rfl)
+    rwa [Mx.Act.with_vaOut_self hhp.va0] at this
   subst ha'
   refine ⟨hHO, by rw [pushed_df]; exact hdf, ?_, fn.entry, b', 0, hb', (List.drop_zero).symm, rfl,
     Nat.zero_le _, .inr (.inl ?_)⟩
@@ -830,7 +832,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     have hia := intArgs_getElem? hx hxf
     rw [hci] at hia
     exact ⟨i, x, hpi, hx, hxw, argSrcs_of_stack hbi hci, hia⟩
-  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hva⟩
   · show T = E.addr (E.pl.entry u (fidx E _))
     rw [hT]; simp [fidx, Mx.enter, hu]
   · show ((pushed d RA).regs.get64 .rsp).toNat + 8 = _
@@ -1501,7 +1503,8 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
     (hhp : HeapOK E a stk h) (hst : CallState E h a stk ctl m args t.data)
-    (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true)
+    (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) →
+      Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true)
     (hco : f.internal = false → Mx.findDirect E.P a.unit f = none → callsOut a.fn = true) :
     Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f)))).toBitVec =
@@ -1572,12 +1575,22 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     rw [hL] at hlab
     rw [Kraken.Labels.label!_of_label? hlab]
     have hfr := hC.frame u un fn hu hfn
+    cases hva : fn.va with
+    | some va => exact sorry
+    | none =>
+    rw [hva, namedArgs_none] at hargs
     by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
       obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
-        hRA hu hfn hfr hfits hb' hargs hst.low hst.xlow (hst.stackParams (by omega) _) hst.stackTop rfl
-      exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callInt hfd hfr hargs hfits hb' hρ), hm⟩
-    · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callFault hfd hfr hargs (by omega)), ?_⟩
+        hRA hu hfn hfr hfits hb' hargs hst.low hst.xlow (hst.stackParams (by omega) _) hst.stackTop rfl hva
+      have hstep := Mx.Step.callInt (P := E.P) (FL := E.FL) (O := E.O) (ret := ret) (is := is) (t := term) (stk := stk) (m := m) (m' := m)
+        hfd hfr (by rw [hva, namedArgs_none]; exact hargs) hfits
+        (by rw [hva]; exact Nat.zero_le _) (by rw [hva]; exact .plain) hb' (by rw [hva, namedArgs_none]; exact hρ)
+      rw [hva, show Cfg.avaSize none ((Mx.abiArgs a.regs args).drop fn.params.length) = 0 from rfl,
+        Mx.Act.with_vaOut_self hhp.va0] at hstep
+      exact .inl ⟨_, plus_one (L := E.src) hstep, hm⟩
+    · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callFault hfd hfr
+        (by rw [hva, namedArgs_none]; exact hargs) (.inl (by omega))), ?_⟩
       show PFault E _ ctl
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
@@ -1873,12 +1886,13 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   have hcs : CallSite a l k ret is term := ⟨b, hb, (drop_succ_of hcode).symm, hterm, .inl ⟨f, args, hk⟩⟩
   have hcall : CallIn E a.unit (.call f args ret) := ⟨un, a.fn, l, b, k, hu, hfm, hb, hk⟩
   by_cases hbad : ∃ u fn, Mx.findDirect E.P a.unit f = some (u, fn) ∧
-      Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = false
+      Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = false
   · obtain ⟨u, fn, hfd, hfit⟩ := hbad
     exact simAt_wrong_step (Mx.Step.callBad hfd hfit)
   have hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) →
-      Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true :=
-    fun u fn hfd => by cases h' : Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) <;> simp_all
+      Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true :=
+    fun u fn hfd => by
+      cases h' : Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) <;> simp_all
   obtain ⟨hlenX, -, -⟩ := callIn_args hP hcall
   have hco6 : Backend.X64.argRegs.length < (intArgs args).length → callsOut a.fn = true := by
     intro h6
@@ -1968,7 +1982,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     (hhp : HeapOK E a stk h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
     (hco : callsOut a.fn = true)
     (hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
-        Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true) ∨
+        Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true) ∨
       (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
         Mx.declFits E.P sym.name args ret = true)) :
     Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
@@ -2002,12 +2016,22 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     obtain ⟨un, hu, hfn, hT⟩ := hC.indirect _ _ _ _ hsym hfd
     rw [hT]
     have hfr := hC.frame u un fn hu hfn
+    cases hva : fn.va with
+    | some va => exact sorry
+    | none =>
+    rw [hva, namedArgs_none] at hargs
     by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
       obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
-        hRA hu hfn hfr hfits hb' hargs hst.low hst.xlow (hst.stackParams (by omega) _) hst.stackTop rfl
-      exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callIndInt hsym hfd hfr hargs hfits hb' hρ), hm⟩
-    · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callIndFault hsym hfd hfr hargs (by omega)), ?_⟩
+        hRA hu hfn hfr hfits hb' hargs hst.low hst.xlow (hst.stackParams (by omega) _) hst.stackTop rfl hva
+      have hstep := Mx.Step.callIndInt (P := E.P) (FL := E.FL) (O := E.O) (ret := ret) (is := is) (t := term) (stk := stk) (m := m) (m' := m)
+        hsym hfd hfr (by rw [hva, namedArgs_none]; exact hargs) hfits
+        (by rw [hva]; exact Nat.zero_le _) (by rw [hva]; exact .plain) hb' (by rw [hva, namedArgs_none]; exact hρ)
+      rw [hva, show Cfg.avaSize none ((Mx.abiArgs a.regs args).drop fn.params.length) = 0 from rfl,
+        Mx.Act.with_vaOut_self hhp.va0] at hstep
+      exact .inl ⟨_, plus_one (L := E.src) hstep, hm⟩
+    · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callIndFault hsym hfd hfr
+        (by rw [hva, namedArgs_none]; exact hargs) (.inl (by omega))), ?_⟩
       show PFault E _ ctl
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
@@ -2057,7 +2081,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
   have hcall : CallIn E a.unit (.callInd g args ret) := ⟨un, a.fn, l, b, k, hu, hfm, hb, hk⟩
   -- the source's cases
   by_cases hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
-        Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true) ∨
+        Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args)) = true) ∨
       (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
         Mx.declFits E.P sym.name args ret = true)
   case neg =>
@@ -2069,7 +2093,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
         · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inr ⟨sym, hsym, hfd, hun, hfits⟩)))
         · exact absurd (.inr ⟨sym, hsym, hfd, hun, hfits⟩) hsrc
       · exact simAt_wrong_step (Mx.Step.callIndWrong (.inr (.inl ⟨sym, hsym, hfd, hun⟩)))
-    · cases hfit : Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args)
+    · cases hfit : Mx.argsFit fn.params fn.pflt (namedArgs fn.va fn.params.length (Mx.abiArgs a.regs args))
       · exact simAt_wrong_step (Mx.Step.callIndBad hsym hfd hfit)
       · exact absurd (.inl ⟨sym, u, fn, hsym, hfd, hfit⟩) hsrc
   obtain ⟨hlenX, -, -⟩ := callIndIn_args hP hcall
