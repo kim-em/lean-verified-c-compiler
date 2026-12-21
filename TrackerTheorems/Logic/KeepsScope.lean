@@ -21,14 +21,14 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C
 
-/-- **`X` is `T` with one more block, at `T.next`**, private (neither
-shared with the environment nor its address exposed), the clock one
-further on. -/
+/-- **`X` is `T` with one more block, at `T.next`**, live and private
+(neither shared with the environment nor its address exposed), the
+clock one further on. -/
 structure OneMore (T X : Mem) : Prop where
   next : X.next = T.next + 1
   clock : X.clock = T.clock + 1
   old : ∀ b, b < T.next → X.blocks b = T.blocks b
-  new : ∃ blk, X.blocks T.next = some blk ∧ blk.shared = false ∧ blk.exposed = false
+  new : ∃ blk, X.blocks T.next = some blk ∧ blk.shared = false ∧ blk.exposed = false ∧ blk.alive = true
   rest : { X with blocks := T.blocks, next := T.next, clock := T.clock, extDefs := T.extDefs } = T
   ext : X.extDefs = T.extDefs
 
@@ -39,7 +39,7 @@ theorem OneMore.constraints {T X : Mem} (h : OneMore T X) : X.constraints = T.co
 theorem Keeps.scope {T X m₂ : Mem} (hX : OneMore T X) (h : Keeps X m₂) : Keeps T (m₂.freeAll [T.next]) := by
   have hnl := h.next_le; rw [hX.next] at hnl
   have hcl := h.clock_le; rw [hX.clock] at hcl
-  obtain ⟨blk₀, hb₀, hsh₀, hex₀⟩ := hX.new
+  obtain ⟨blk₀, hb₀, hsh₀, hex₀, -⟩ := hX.new
   obtain ⟨blk, hblk⟩ : ∃ blk, m₂.blocks T.next = some blk := ⟨blk₀, by rw [h.old _ (by rw [hX.next]; bomega), hb₀]⟩
   have hfa : m₂.freeAll [T.next] = m₂.free T.next blk := by simp [Mem.freeAll, hblk]
   have hsh : blk.shared = false ∧ blk.exposed = false := by
@@ -103,8 +103,9 @@ theorem setNew {T X : Mem} (h : OneMore T X) (off : Nat) (bs : List AByte) :
   clock := by rw [setMem_clock]; exact h.clock
   old b hb := by rw [setMem_blocks_ne (by bomega)]; exact h.old b hb
   new := by
-    obtain ⟨blk, hb, hs, he⟩ := h.new
-    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using he⟩
+    obtain ⟨blk, hb, hs, he, ha⟩ := h.new
+    exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using he,
+      by simpa [Mem.setBytes] using ha⟩
   rest := by rw [setMem_eq]; exact h.rest
   ext := by rw [setMem_extDefs]; exact h.ext
 
@@ -124,8 +125,8 @@ theorem setOld {T X : Mem} (h : OneMore T X) {b : BlockId} (hb : b < T.next) (of
       | some blk => simp [hx, hT, Mem.update]
     · rw [setMem_blocks_ne e, setMem_blocks_ne e]; exact h.old b' hb'
   new := by
-    obtain ⟨blk, hbk, hs, he⟩ := h.new
-    exact ⟨blk, by rw [setMem_next, setMem_blocks_ne (by bomega)]; exact hbk, hs, he⟩
+    obtain ⟨blk, hbk, hs, he, ha⟩ := h.new
+    exact ⟨blk, by rw [setMem_next, setMem_blocks_ne (by bomega)]; exact hbk, hs, he, ha⟩
   rest := by
     have e := h.rest
     rw [setMem_eq (m := T), setMem_eq (m := X)]
