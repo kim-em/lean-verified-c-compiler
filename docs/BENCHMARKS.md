@@ -33,6 +33,19 @@ Protocol changes:
   release, glibc, binutils and the system `gcc` are as before, so the
   machine's other pins stand. Every sample result was re-measured, and
   clang's were measured for the first time.
+- **2026-12-21, no version change** (the benchmark-coverage rulings: the
+  measurement rules are unchanged): nineteen library workloads (suite
+  `Libraries`, see *Libraries*), outside the targets' suite like the
+  classics; the nightly `pinned` job measures `lean-cc -O1` with the
+  baselines it is compared with (see *Nightly runs*); and the
+  matched-set test of the committed results (`tests/bench-smoke.sh`) is
+  relaxed: the committed files must be one matched set among themselves,
+  over one workload set that is a subset of `bench/run.py`'s, rather
+  than over exactly its current table, so that a workload added later
+  does not invalidate the documented sample (*Sample results*), which
+  predates the library workloads. The tracker compares a workload's
+  files on the repository inputs that workload reads (its own sources,
+  arguments and headers), not on every repository input.
 
 The scripts are:
 
@@ -116,7 +129,8 @@ for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
 `bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
 `lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
 there: its run rules require at least 10 s (*CoreMark and its run
-rules*).
+rules*). The library workloads (*Libraries*) run for about 0.4 s each at
+`gcc -O1`.
 
 | Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
@@ -166,8 +180,8 @@ Notes on the selection:
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
 - **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
-  tracker's small programs (docs/TRACKER.md), and the only workloads
-  `lean-cc` compiles today. Recursive integer arithmetic, with a little output (`putchar`):
+  tracker's small programs (docs/TRACKER.md), and the first workloads
+  `lean-cc` compiled. Recursive integer arithmetic, with a little output (`putchar`):
   they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
@@ -177,6 +191,46 @@ Notes on the selection:
   `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
   verified for them; their two sources are fingerprinted in
   `protocol.inputs`, like the other repository inputs.
+
+### Libraries
+
+Nineteen workloads (suite `Libraries`) time the tracker's library rows
+(docs/TRACKER.md, *Packages*) that `lean-cc` compiles, each named after
+its row and built from that row's library sources (pinned in
+`tests/MANIFEST`, `kind: bench`) and a driver of ours,
+`bench/libs/<workload>.c` (Apache-2.0, written from the libraries'
+headers and published test vectors; `bench/libs/bench_lib.h` is what the
+drivers share). Like the classics they are **not in the targets' suite**
+(`targets=False`): the PLAN's suite is CoreMark, Embench-IoT, the
+Benchmarks Game, SQLite and Lua.
+
+Each driver first checks its library against published known answers
+(the digests of the empty message and of "abc" and a byte-at-a-time
+update for the hashes, FIPS-197 and NIST SP 800-38A examples for AES,
+Eric Young's vectors for Blowfish, the common RC4 examples, RFC 4648's
+for Base64, and so on; each driver's header lists its own) and exits 1
+if one differs. It then runs the library `BENCH_PASSES` times (a define,
+the workload's size) over one 64 KiB buffer filled from a linear
+congruential generator, each pass's result (a digest, a ciphertext block,
+a checksum) folded into the buffer the next pass reads, so that no pass
+can be skipped or hoisted, and prints the verdict, the pass count, the
+final value and a hash of the buffer. The output check is that whole
+output (`LIB_OUTPUT` in `bench/run.py`) and its sha256 (*Expected values*).
+The passes give about 0.4 s at `gcc -O1` (measured with `gcc14-gcc -O1`
+on a shared host with the pinned machine's CPU model; the nightly runs
+measure them on the pinned machine).
+
+| Workload | Library (record) | Sources | `BENCH_PASSES` |
+|---|---|---|---|
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | Brad Conte's crypto-algorithms (`[b-con-crypto]`) | `md5.c`, `sha1.c`, `sha256.c`, `md2.c` | 3000, 1700, 1400, 60 |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | the same | `arcfour.c`, `base64.c`, `rot-13.c` | 2000, 650, 2000 |
+| `bcon-aes`, `bcon-blowfish` | the same | `aes.c`, `blowfish.c` | 320, 850 |
+| `wjcrypt-aes`, `wjcrypt-aes-modes` | WjCryptLib (`[wjcryptlib]`) | `WjCryptLib_Aes.c`; that and `WjCryptLib_AesCbc.c`, `WjCryptLib_AesCtr.c`, `WjCryptLib_AesOfb.c` | 1800, 600 |
+| `wjcrypt-md5`, `wjcrypt-rc4`, `wjcrypt-sha256`, `wjcrypt-sha512` | the same | `WjCryptLib_Md5.c`, `WjCryptLib_Rc4.c`, `WjCryptLib_Sha256.c`, `WjCryptLib_Sha512.c` | 4000, 2000, 1500, 2500 |
+| `tiny-aes` | tiny-AES-c (`[tiny-aes]`), its default configuration (AES-128; ECB, CBC, CTR) | `aes.c` | 150 |
+| `amosnier-sha256` | sha-2 (`[sha-2]`) | `sha-256.c` | 1500 |
+| `branchless-utf8` | branchless-utf8 (`[branchless-utf8]`), header only | (the driver only) | 3000 |
+| `zlib-adler32` | zlib 1.3.1 (`[zlib]`), `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1` | `adler32.c` | 21000 |
 
 ### Expected values
 
@@ -195,6 +249,11 @@ check their own results, and speedtest1 and the Lua scripts are checked for
 internal consistency (`--verify`; an assertion). A wrong output fails the
 workload, and a failed workload cannot drop out of a comparison silently
 (see *Ratios*).
+
+The library workloads' values (*Libraries*) were recorded with GCC 14
+(`gcc14-gcc`) at `-O0` on 2026-12-21, after their drivers' known-answer
+checks passed, and reproduced at `-O1` and by `lean-cc -O1`; the hashes
+also agree across libraries (both MD5s; the three SHA-256s; both AESs).
 
 ## Running
 
@@ -738,7 +797,8 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   `.github/workflows/nightly.yml` uses it;
 - that workflow has no `push` or `pull_request` trigger (only `schedule`
   and `workflow_dispatch`), the job runs only for `main` of this
-  repository, and its token is read-only;
+  repository, and its token is read-only (`contents: read`, and
+  `actions: read` to download the `lean-cc` artefact);
 - the repository requires approval for workflows from every outside
   contributor;
 - the runner runs as a separate unprivileged local user (`runner`) with
@@ -751,10 +811,47 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   inbound rules, no public address); it reaches GitHub through a NAT
   gateway, and is administered only through Systems Manager.
 
-The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline (`gcc14-gcc`) in target
-mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
-an artifact. A result that breaks the *Quiet host* rule gets no verdict
-from `compare.py --targets`; the job still records it.
+The `pinned` job measures `lean-cc -O1` with the baselines it is
+compared with, in one run, so that the files are one matched set (the
+same `tests/MANIFEST` and repository inputs). Its steps are
+`bench/pinned.py`'s, each runnable on its own:
+
+1. `pinned-pick` (a hosted job, `actions: read`) picks the commit:
+   the newest CI run (`ci.yml`) of a push to `main` that still has its
+   `lean-cc` artefact, whose commit is on `main` (`bench/pinned.py
+   pick`). `ci.yml` uploads that artefact after its build: the binary,
+   the commit it was built from and its sha256 (`bench/pinned.py stamp`;
+   kept 7 days). Lake links `lean-cc` against the Lean release's bundled
+   glibc (it needs glibc 2.25 or later), so the hosted build runs on the
+   pinned machine; nothing is built or installed there. It also picks
+   the set: the **index set** (`gcc -O1`, `clang -O1`, the `gcc -Os`
+   sizes and `lean-cc -O1`: what the tracker's index compares) every
+   night, and the **full set** (also `-O0`, `-O2` and `-O3` of both
+   baselines, which the program pages compare) on Sundays (UTC) or when
+   a manual dispatch sets `full`.
+2. `pinned` checks out that commit, downloads the artefact, and before
+   measuring anything checks that the artefact's commit is the checkout's
+   and its binary's sha256 the stamped one (`verify`); then
+   `bench/fetch.sh`; then waits up to 20 minutes for every load average to
+   be at most 1 (`wait-idle`, the *Quiet host* rule's start limit). A run
+   that starts without a quiet host is still measured: its results files
+   record the load averages, so `compare.py --targets` gives no verdict
+   and the tracker marks its numbers as not protocol-grade.
+3. `measure` runs `bench/run.sh` for each configuration of the set in
+   target mode pinned to CPU 8 (a `lean-cc` refusal is a recorded
+   failure of that workload; a configuration without a results file
+   fails the job), and writes `pinned.json` (the set, the commit, the
+   workflow run, the artefact's CI run and the binary's sha256). Each
+   results file also records its commit and workflow run (`source`).
+   The files are uploaded as the artefact `bench-pinned-<run id>`.
+
+The tracker reads the newest successful `pinned` run's files, and the
+newest full set's if that run measured only the index set
+(`scripts/tracker/fetch_pinned.py`), after the committed sample set, and
+shows where and when each file it compares was measured
+(docs/TRACKER.md). Measured on a shared host with the pinned machine's
+CPU model, the index set takes about 18 minutes of the machine (about
+3.5 before the library workloads and `lean-cc`), the full set about 45.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
@@ -795,6 +892,10 @@ most 0.90 and ended with every one at most 1.10:
 - `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
   of the targets' suite and the compile-time experiment (recorded as
   failures), and builds, runs and checks the two classics.
+
+The sample set predates the library workloads (*Libraries*), so its
+files have none of them; newer measurements are the nightly `pinned`
+runs' artefacts (*Nightly runs*), which the tracker shows.
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
   `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
   `--targets`, which fails, as it must while `lean-cc` refuses the
@@ -842,8 +943,8 @@ version from that of the default target.
 ## TODO
 
 - **The pinned-machine nightly gate** (PLAN.md, *CI*): the `pinned` job
-  (see *Nightly runs*). Once `lean-cc` compiles the workloads, add its
-  target-mode run and `compare.py --targets` against the baseline.
+  (see *Nightly runs*) measures `lean-cc -O1`; once `lean-cc` compiles the
+  targets' suite, add `compare.py --targets` against the baseline.
 - **Per-pass compile time on `sqlite3.c`**, once `sqlite3.c` is inside
   the slices `lean-cc` compiles (collection from `--time-report` is in
   place and tested on a fixture source).

@@ -12,11 +12,18 @@ name: Nightly
 # The pinned machine is a self-hosted runner (label `bench-pinned`) on a
 # host that must not run untrusted code. So this workflow has no
 # `push` or `pull_request` trigger, the pinned job runs only for `main`
-# of this repository, and it has read-only permissions.
+# of this repository, and it has read-only permissions. The lean-cc it
+# measures is ci.yml's build of a main commit (an artefact), not built
+# there, and is checked to be the commit the job checks out.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      full:
+        description: "pinned: measure the full set (all levels) instead of the index set"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -405,11 +412,44 @@ jobs:
           path: tests/out/nightly
           if-no-files-found: ignore
 
-  # Protocol-grade gcc baselines on the pinned machine (docs/BENCHMARKS.md).
+  # The benchmark protocol's nightly measurement on the pinned machine
+  # (docs/BENCHMARKS.md, *Nightly runs*). pinned-pick, on a hosted
+  # runner, picks the newest main commit whose CI run left its lean-cc
+  # artefact (bench/pinned.py pick), and tonight's set: the index set
+  # (gcc -O1, clang -O1, gcc -Os sizes, lean-cc -O1) every night, the
+  # full set (also -O0, -O2 and -O3) on Sundays (UTC) or when a dispatch
+  # asks for it. The tracker reads the uploaded results
+  # (scripts/tracker/fetch_pinned.py).
+  pinned-pick:
+    if: github.repository == 'kim-em/lean-verified-c-compiler' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      run_id: ${{ steps.pick.outputs.run_id }}
+      set: ${{ steps.pick.outputs.set }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FULL: ${{ inputs.full && 'yes' || 'auto' }}
+        run: python3 -I bench/pinned.py pick --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_NAME" --full "$FULL" >> "$GITHUB_OUTPUT"
+
   pinned:
+    needs: pinned-pick
     if: github.repository == 'kim-em/lean-verified-c-compiler' && github.ref == 'refs/heads/main'
     runs-on: [bench-pinned]
     timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: read  # the lean-cc artefact of another workflow's run
     concurrency:
       group: bench-pinned
       cancel-in-progress: false
@@ -417,19 +457,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.pinned-pick.outputs.sha }}
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-cc
+          run-id: ${{ needs.pinned-pick.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/lean-cc
+      # Before anything is measured: the artefact's lean-cc is of the
+      # commit checked out, and its sha256 is the one CI stamped.
+      - name: Check the lean-cc artefact
+        run: python3 -I bench/pinned.py verify "$RUNNER_TEMP/lean-cc"
       - name: Benchmark inputs
         env:
           GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
         run: BENCH_CACHE="$HOME/bench-cache" bench/fetch.sh
+      # The protocol's quiet host: up to 20 minutes for every load
+      # average to fall to at most 1. A run that starts without it is still
+      # measured; its results record the load, and the tracker marks it as
+      # not protocol-grade.
+      - name: Wait for a quiet host
+        run: python3 -I bench/pinned.py wait-idle --max-wait 1200 --poll 30
       # The baseline GCC is GCC 14, gcc14-gcc (protocol 5); the machine's
       # plain gcc is its system GCC 11.5, which is not a baseline.
-      - name: gcc -O1 baseline (target mode, pinned CPU)
-        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc14-gcc -O1 --out "$RUNNER_TEMP/bench-gcc-O1.json"
-      - name: gcc -Os sizes
-        run: BENCH_CACHE="$HOME/bench-cache" bench/run.sh --cc gcc14-gcc -Os --size-only --out "$RUNNER_TEMP/bench-gcc-Os-size.json"
+      - name: Measure (target mode, pinned CPU)
+        env:
+          SET: ${{ needs.pinned-pick.outputs.set }}
+          LEAN_CC_RUN: ${{ needs.pinned-pick.outputs.run_id }}
+        run: >-
+          BENCH_CACHE="$HOME/bench-cache" python3 -I bench/pinned.py measure --set "$SET"
+          --lean-cc "$RUNNER_TEMP/lean-cc/lean-cc" --lean-cc-run "$LEAN_CC_RUN" --out "$RUNNER_TEMP/bench"
       - uses: actions/upload-artifact@v4
         with:
           name: bench-pinned-${{ github.run_id }}
-          path: ${{ runner.temp }}/bench-*.json
+          path: ${{ runner.temp }}/bench/*.json
+          if-no-files-found: error

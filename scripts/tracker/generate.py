@@ -431,6 +431,25 @@ def repo_inputs():
     return _REPO_INPUTS
 
 
+def workload_repo_inputs(workload):
+    """The repository inputs (REPO_INPUTS) that WORKLOAD's build and run
+    read, as far as bench/run.py's table says: its repository sources and
+    arguments, the REPO_INPUTS in a repository include directory of it, and
+    the headers among them in the directory of one of its repository
+    sources (which that source can include as "..."). Every REPO_INPUT for a name the table does not have,
+    so that an unknown workload is never compared on fewer fingerprints."""
+    ws = [w for w in bench_run().WORKLOADS if w["name"] == workload]
+    if not ws:
+        return repo_inputs()
+    w = bench_run().target_mode(ws[0])
+    repo = lambda xs: [x[1] for x in xs if isinstance(x, (list, tuple)) and x[0] == "repo"]
+    used = repo(w["srcs"]) + repo(w.get("args", []))
+    incs = set(repo(w.get("incs", [])))
+    srcdirs = {os.path.dirname(x) for x in repo(w["srcs"])}
+    return sorted(set(used) | {x for x in repo_inputs() if os.path.dirname(x) in incs
+                               or (x.endswith(".h") and os.path.dirname(x) in srcdirs)})
+
+
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
@@ -455,7 +474,8 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if not isinstance(ia, dict) or not isinstance(ib, dict) \
             or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
         return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
-    missing = [k for k in repo_inputs() for x in (ia, ib) if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
+    missing = [k for k in workload_repo_inputs(workload) for x in (ia, ib)
+               if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
     if missing:
         return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
     if not all(re.fullmatch(r"[0-9a-f]{64}", str(x.get("manifest_sha256"))) for x in (ia, ib)):
@@ -516,6 +536,32 @@ def provenance(b):
     return (f"protocol {p.get('version')}, {p.get('mode')} mode"
             + (", sizes only" if p.get("size_only") else "")
             + f", {h.get('cpu_model')}, {h.get('os')}, {b.get('date')}")
+
+
+def grade_problem(b):
+    """Why results file B is not protocol-grade as to the quiet host (its
+    recorded load averages, bench/run.py idle_problem), or None."""
+    h = b.get("host")
+    return bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
+
+
+def origin_html(b, repo):
+    """Where results file B comes from (bench/run.py's `source`: the
+    measured checkout's commit and the workflow run, docs/TRACKER.md,
+    *Benchmark results*), when, and whether its host was quiet."""
+    src = b.get("source") if isinstance(b.get("source"), dict) else {}
+    c, run = src.get("commit"), src.get("run")
+    at = (a_href(f"{repo}/commit/{c}", f"<code>{esc(c[:12])}</code>") if isinstance(c, str) and SHA.fullmatch(c)
+          else "a commit not recorded")
+    if src.get("clean") is False:
+        at += " (with local changes)"
+    where = (", " + a_href(run, "its workflow run") if isinstance(run, str)
+             and re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+", run)
+             else "")
+    g = grade_problem(b)
+    return (f"measured {esc(b.get('date'))} at {at}{where}; "
+            + ("its host quiet (protocol-grade as to the idle rule)" if g is None
+               else f"<strong>not protocol-grade</strong>: {esc(g)}"))
 
 
 # --- Analysis ------------------------------------------------------------
@@ -1106,6 +1152,11 @@ def host_measured_html(p, results, ctx):
         drv = ", ".join(source_html(d, ctx) for d in b.get("driver") or [])
         out.append(f"<li>The library has no <code>main</code>; the timed program is our driver {drv}, "
                    f"which, in one run, calls {esc(b['driver_calls'])}.</li>")
+    else:
+        # A benchmark row's driver is bench/run.py's (HARNESS_CALLS).
+        for c in sorted({HARNESS_CALLS[x["repo"]] for x in srcs
+                         if isinstance(x, dict) and x.get("repo") in HARNESS_CALLS}):
+            out.append(f"<li>{c}</li>")
     out.append(records_html(srcs + b.get("gen_inputs", []), ctx))
     incs = [source_html(i, ctx, tree=True) for i in b.get("incs", [])]
     if incs:
@@ -1210,6 +1261,82 @@ HARNESS_CALLS = {
     "body, unless a results file's CFLAGS define it), <code>benchmark</code> and <code>verify_benchmark</code> "
     "once each.",
 }
+
+# What each library workload's driver (bench/libs/, bench/run.py's
+# LIBRARIES) calls: its known-answer checks, then what one of its
+# BENCH_PASSES passes over the 64 KiB buffer calls.
+LIB_CALLS = {
+    "bcon-md5": ("the MD5 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                 "<code>md5_update</code> calls and in one", "<code>md5_init</code>, one <code>md5_update</code> of the "
+                 "buffer and <code>md5_final</code>"),
+    "bcon-sha1": ("the SHA-1 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                  "<code>sha1_update</code> calls and in one", "<code>sha1_init</code>, one <code>sha1_update</code> of the "
+                  "buffer and <code>sha1_final</code>"),
+    "bcon-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                    "one-byte <code>sha256_update</code> calls and in one", "<code>sha256_init</code>, one "
+                    "<code>sha256_update</code> of the buffer and <code>sha256_final</code>"),
+    "bcon-md2": ("the MD2 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                 "<code>md2_update</code> calls and in one", "<code>md2_init</code>, one <code>md2_update</code> of the "
+                 "buffer and <code>md2_final</code>"),
+    "bcon-arcfour": ("three published RC4 examples (keys \"Key\", \"Wiki\" and \"Secret\") through "
+                     "<code>arcfour_key_setup</code> and <code>arcfour_generate_stream</code>",
+                     "<code>arcfour_key_setup</code> with a 128-bit key from the buffer and one "
+                     "<code>arcfour_generate_stream</code> of 65 536 bytes"),
+    "bcon-base64": ("RFC 4648's six examples (the prefixes of \"foobar\"), each through <code>base64_encode</code> and "
+                    "<code>base64_decode</code>", "one <code>base64_encode</code> of the buffer and one "
+                    "<code>base64_decode</code> of the encoding, compared with the buffer"),
+    "bcon-rot13": ("<code>rot13</code> of \"Hello, World!\", twice", "one <code>rot13</code> of a 65 536-character "
+                   "string"),
+    "bcon-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>aes_key_setup</code>, "
+                 "<code>aes_encrypt</code> and <code>aes_decrypt</code>", "<code>aes_key_setup</code> of a 128-bit key "
+                 "from the buffer and one <code>aes_encrypt_cbc</code> of the buffer"),
+    "bcon-blowfish": ("three of Eric Young's Blowfish vectors through <code>blowfish_key_setup</code>, "
+                      "<code>blowfish_encrypt</code> and <code>blowfish_decrypt</code>",
+                      "<code>blowfish_key_setup</code> of a 128-bit key from the buffer and 8192 "
+                      "<code>blowfish_encrypt</code> calls (CBC mode, the chaining the driver's)"),
+    "wjcrypt-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>AesInitialise</code>, "
+                    "<code>AesEncrypt</code> and <code>AesDecrypt</code>", "<code>AesInitialise</code> with a 128-bit "
+                    "key from the buffer and 4096 <code>AesEncryptInPlace</code> calls (CBC mode, the chaining the "
+                    "driver's)"),
+    "wjcrypt-aes-modes": ("NIST SP 800-38A's AES-128 CBC and OFB examples' first block (<code>AesCbcEncrypt</code>, "
+                          "<code>AesCbcDecrypt</code>, <code>AesOfbXor</code>) and AES-CTR's agreement between one "
+                          "64-byte and four 16-byte <code>AesCtrXor</code> calls", "<code>AesInitialise</code> with a "
+                          "128-bit key from the buffer, then one <code>AesCbcEncrypt</code>, one <code>AesOfbXor</code> "
+                          "and one <code>AesCtrXor</code> of 65 536 bytes, each of the previous one's output"),
+    "wjcrypt-md5": ("the MD5 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                    "<code>Md5Update</code> calls agreeing with <code>Md5Calculate</code>", "<code>Md5Initialise</code>, "
+                    "one <code>Md5Update</code> of the buffer and <code>Md5Finalise</code>"),
+    "wjcrypt-rc4": ("three published RC4 examples (keys \"Key\", \"Wiki\" and \"Secret\") through "
+                    "<code>Rc4XorWithKey</code>", "<code>Rc4Initialise</code> with a 128-bit key from the buffer and "
+                    "one <code>Rc4Xor</code> of the buffer"),
+    "wjcrypt-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                       "one-byte <code>Sha256Update</code> calls agreeing with <code>Sha256Calculate</code>",
+                       "<code>Sha256Initialise</code>, one <code>Sha256Update</code> of the buffer and "
+                       "<code>Sha256Finalise</code>"),
+    "wjcrypt-sha512": ("the SHA-512 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                       "one-byte <code>Sha512Update</code> calls agreeing with <code>Sha512Calculate</code>",
+                       "<code>Sha512Initialise</code>, one <code>Sha512Update</code> of the buffer and "
+                       "<code>Sha512Finalise</code>"),
+    "tiny-aes": ("FIPS-197 appendix C.1 through <code>AES_ECB_encrypt</code> and <code>AES_ECB_decrypt</code>, and NIST "
+                 "SP 800-38A's AES-128 CBC and CTR examples' first block", "<code>AES_init_ctx_iv</code> with a key "
+                 "from the buffer, one <code>AES_CBC_encrypt_buffer</code> and, after <code>AES_ctx_set_iv</code>, one "
+                 "<code>AES_CTR_xcrypt_buffer</code> of 65 536 bytes"),
+    "amosnier-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' written in "
+                        "1000 one-byte <code>sha_256_write</code> calls agreeing with <code>calc_sha_256</code>",
+                        "one <code>calc_sha_256</code> of the buffer"),
+    "branchless-utf8": ("<code>utf8_decode</code> of one character of each length and of an overlong encoding and a "
+                        "surrogate half", "<code>utf8_decode</code> of every character of a valid UTF-8 text of "
+                        "nearly 65 536 bytes"),
+    "zlib-adler32": ("<code>adler32</code> of \"Wikipedia\" and of nothing, and <code>adler32_combine</code> of the "
+                     "buffer's halves' checksums against <code>adler32</code> of the whole",
+                     "one <code>adler32</code> of the buffer, continuing the running checksum"),
+}
+HARNESS_CALLS.update({
+    f"bench/libs/{name}.c": f"<code>main</code> is our driver <code>bench/libs/{esc(name)}.c</code>, which, in one run, "
+    f"checks {checks} (exiting 1 if a result differs), then, <code>BENCH_PASSES</code> times (a define of the build), "
+    "calls "
+    f"{each}, folding the pass's result into the buffer the next pass reads."
+    for name, (checks, each) in LIB_CALLS.items()})
 
 
 def file_mode(f):
@@ -1436,7 +1563,8 @@ def bench_measured_html(p, bench, results, ctx):
                       f"recorded median{stat_note} of {runs} after "
                       f"{warm}{chk}, {esc(mode_label)}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
-                      f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>).</li>")
+                      f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>, "
+                      f"{origin_html(f, ctx['repo'])}).</li>")
         ul.append("</ul>")
         out.append("".join(x for x in ul if x))
     return "\n".join(out)
@@ -1512,7 +1640,8 @@ def runtimes_html(results, repo, ctx):
                "the timed "
                "runs after the warm-up. The repository's own inputs are the Embench harness "
                + source_html({"repo": "bench/embench"}, ctx, tree=True) + ", the Lua scripts "
-               + source_html({"repo": "bench/lua"}, ctx, tree=True) + " and the classics in "
+               + source_html({"repo": "bench/lua"}, ctx, tree=True) + ", the library drivers "
+               + source_html({"repo": "bench/libs"}, ctx, tree=True) + " and the classics in "
                + source_html({"repo": "scripts/tracker/classics"}, ctx, tree=True) + ".</p>")
     return "\n".join(out)
 
@@ -1555,6 +1684,32 @@ def program_groups(progs, per_prog, ubs):
               ("Refused, ordered by observed blockers", sorted(refused, key=when)),
               ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
     return [(label, g) for label, g in groups if g]
+
+
+BENCH_FILES_ID = "runtime-files"
+
+
+def index_bench_files_html(progs, bench, repo):
+    """The index's account of the results files its runtime columns read:
+    for lean-cc -O1 and each baseline, each file one of PROGS's ratios
+    comes from, with where and when it was measured and whether it is
+    protocol-grade (a ratio from a file that is not is marked †)."""
+    items = []
+    for key in [("lean-cc", "-O1")] + [b for b, _ in INDEX_PAIRS]:
+        seen = []
+        for p in progs:
+            w = bench_workload(p)
+            f = bench_file(bench, key, "runtime", w) if w else None
+            if f is not None and not any(f is x for x in seen):
+                seen.append(f)
+        for f in seen:
+            items.append(f"<li>{esc(key[0])} {esc(key[1])}: <code>{esc(f.get('_file'))}</code>, "
+                         f"{origin_html(f, repo)}.</li>")
+    if not items:
+        return ""
+    return (f'<p id="{BENCH_FILES_ID}">The runtime columns compare the latest results file of each configuration '
+            "(the nightly pinned run's, where the tracker could read one, else the committed sample set's); a ratio "
+            "from a file that is not protocol-grade is marked †:</p><ul class=\"small\">" + "".join(items) + "</ul>")
 
 
 def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
@@ -1612,6 +1767,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
                    "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
+    if perf:
+        out.append(index_bench_files_html(compiles[0] if compiles else [], bench, repo))
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
@@ -1654,7 +1811,15 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
             w = bench_workload(p)
             for base, timed in INDEX_PAIRS:
                 r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
+                mark = ""
+                if r is not None:
+                    bad = [g for k in (("lean-cc", "-O1"), base) for g in [grade_problem(bench_file(
+                        bench, k, "runtime" if timed else "size", w))] if g]
+                    if bad:
+                        mark = (f'<sup title="not protocol-grade: {esc("; ".join(bad))}">'
+                                f'<a href="#{BENCH_FILES_ID}">†</a></sup>')
+                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}'
+                             f'{mark}</td>')
         cells.append('<td class="spacer-col"></td>')
         out.append("<tr>" + "".join(cells) + "</tr>")
     out.append("</tbody></table></div>")
@@ -2221,7 +2386,8 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                     if b is not None:
                         state = "" if measured(b, wl) else " (recorded as failed)"
                         prov.append(f"<li>{esc(wl)}, {esc(kind)}, {esc(key[0])} {esc(key[1])}: "
-                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}</li>")
+                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}, "
+                                    f"{origin_html(b, repo)}</li>")
         if prov:
             out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
         out.append(bench_measured_html(p, bench, results, ctx))

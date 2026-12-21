@@ -121,8 +121,8 @@ Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the collection has no clang measurements, and the page says that clang was
-unavailable during collection; the benchmark ratios against clang come from the `--bench` files,
-`bench/results` on the published site, not from the collector),
+unavailable during collection; the benchmark ratios against clang come from the `--bench` files
+(*Benchmark results*), not from the collector),
 `--levels`, `--only a,b`.
 
 A unit is *refused* when lean-cc exits with status 1, the last line of
@@ -328,7 +328,10 @@ not name. Such a file is not read at all
 repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
 is compared only if both files record both as SHA-256 digests (64 hex
 digits; a placeholder such as `unknown` is no fingerprint), with a
-fingerprint of every input `bench/run.py` lists (else "inputs not
+fingerprint of every repository input the workload reads (its repository
+sources and arguments, the inputs in its repository include directories
+and the headers beside its repository sources; every input
+`bench/run.py` lists for a workload it does not have; else "inputs not
 recorded"),
 with the same manifest and the same repository inputs (the page names
 those that differ). So any change
@@ -338,13 +341,33 @@ measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why (including which side has no
 measurement, or whose latest attempt failed). A pair that does
 not match shows no ratio, and each program page lists the files it read
-(by file name), with their mode and host. A target-mode median is a
+(by file name), with their mode and host, and with where they come from
+(*Benchmark results*). A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's
-conditions (`docs/BENCHMARKS.md`; the page does not check them); a median
+conditions (`docs/BENCHMARKS.md`; the page checks only the idle rule's
+recorded load averages, *Benchmark results*); a median
 from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
 until then the index says so and the program pages show the baselines.
+
+### Benchmark results
+
+The `--bench` files are, in this order, the committed sample set
+(`bench/results/*.json`, docs/BENCHMARKS.md, *Sample results*), then the
+newest nightly `pinned` run's results (and before them the newest full
+set's, if that run measured only the index set: docs/BENCHMARKS.md,
+*Nightly runs*), which `scripts/tracker/fetch_pinned.py` downloads; a
+workload is read from the last file given that has it, so the nightly
+files take the place of the sample set's where they measured it. If no
+nightly results can be read (none yet, or the API unreachable), the
+workflow warns and the page shows the sample set. Each results file
+records its commit and workflow run (`source`, bench/run.py), and the
+page shows them beside every file it compares, with the file's date: the
+index lists the files its runtime columns read, so a stale nightly run
+is visible. A file whose recorded load averages break the protocol's
+idle rule (docs/BENCHMARKS.md, *Quiet host*) is said to be not
+protocol-grade there, and on the index each ratio it gives is marked †.
 
 ## What the runtimes measure
 
@@ -355,7 +378,7 @@ and both column headings link to the index's section *What the runtimes
 measure*, which says in a few sentences what each column times and links
 `collect.py`, the programs file, `bench/run.py`, `docs/BENCHMARKS.md` and
 the repository's own benchmark inputs (`bench/embench/`, `bench/lua/`,
-the classics), at the revision the results were collected at (the
+`bench/libs/`, the classics), at the revision the results were collected at (the
 results' `commit`), where the collection checked them (see below).
 
 On a program page, *What the host runtimes measure* (for a row that runs)
@@ -547,44 +570,52 @@ banner image and the licence texts of *Look*) and `results.json`.
 Small third-party programs and libraries under permissive licences,
 recognisable code that lean-cc's current slice can be measured on. Each
 record is pinned to a git commit or a release tag, fetched by checksum,
-never vendored, and has its licence and evidence in `tests/MANIFEST`. The
-rows with a driver of ours (`scripts/tracker/packages/crypto/`,
-`scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
-libraries' headers, nothing copied) are linked and run. Each driver
-checks the library against the published test vectors of its algorithm
-(or, for ROT-13, an expectation computed independently), exits 1 on a
-mismatch, and prints its results with `putchar` alone, so
-that the driver is inside lean-cc's intake and does not hide the
-library's own result. The drivers assume ASCII character constants and
+never vendored, and has its licence and evidence in `tests/MANIFEST`.
+
+The nineteen library rows that lean-cc compiles are benchmark rows
+(`bench` in `programs.toml`): each is the build of the library workload
+of its name (docs/BENCHMARKS.md, *Libraries*), the library's sources and
+a driver of ours, `bench/libs/<row>.c` (Apache-2.0, written from the
+libraries' headers and the published test vectors, nothing copied). The
+row is linked and run like any other, its output compared with gcc's,
+and its runtime is measured under the benchmark protocol, so the index's
+runtime columns show it. Each driver checks the library against the
+published test vectors of its algorithm (or, for ROT-13 and
+branchless-utf8's errors, expectations computed independently), exits 1
+on a mismatch, then runs the library over a 64 KiB buffer (the workload's
+`BENCH_PASSES` times). The drivers assume ASCII character constants and
 the repository's x86-64 target (docs/PROFILE.md):
 
 | Rows | Record | Licence | Driver checks |
 |---|---|---|---|
 | `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
-| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
-| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
-| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's three common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 of "Hello, World!", twice |
+| `bcon-aes`, `bcon-blowfish` | `[b-con-crypto]` | public domain | FIPS 197 appendix C (128-, 192- and 256-bit keys), encrypted and decrypted; three of Eric Young's Blowfish vectors, encrypted and decrypted |
+| `wjcrypt-aes`, `wjcrypt-aes-modes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, encrypted and decrypted; NIST SP 800-38A's AES-128 CBC and OFB examples' first block, and CTR in pieces against whole and inverted |
+| `wjcrypt-md5`, `wjcrypt-rc4`, `wjcrypt-sha256`, `wjcrypt-sha512` | `[wjcryptlib]` | Unlicense | the empty message and "abc", and 1000 bytes fed one at a time against the one-call digest; RC4's three common examples |
+| `tiny-aes` | `[tiny-aes]` | Unlicense | FIPS 197 C.1 (ECB, and decrypted), NIST SP 800-38A's AES-128 CBC and CTR examples' first block |
+| `amosnier-sha256` | `[sha-2]` | Unlicense OR 0BSD | the empty message and "abc", and 1000 bytes written one at a time against the one-call digest |
+| `branchless-utf8` | `[branchless-utf8]` (header only) | Unlicense | one character of each length decoded, an overlong encoding and a surrogate half refused |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia" and of nothing, and the buffer's halves combined against the whole |
 
 The other rows are compiled only (they have no driver, so they are not
 linked or run): a backlog of real code, each row that lean-cc does not
-take yet shown on the index with what blocks it. Some of them compile
-already (WjCryptLib's MD5, RC4, SHA-256 and SHA-512, `branchless-utf8`
-and amosnier's SHA-256, say): being compiled only is the row's
-configuration, not a refusal. They are the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
-(the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
-(SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
-`[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
-and `[branchless-utf8]` (header-only, each through a one-line unit of ours
-that includes the header) and `[sha-2]`. When an unblocker lands, re-survey
-the backlog: give each row that now compiles a driver (with its
-algorithm's test vectors), so that it is linked and run too. The
-candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
+take yet shown on the index with what blocks it. They are DES from
+`[b-con-crypto]`, SHA-1 from `[wjcryptlib]`, `[siphash]` (SipHash and
+HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`), `[monocypher]`,
+`[tiny-regex]`, `[heatshrink]` and `[jsmn]` (header-only, through a
+one-line unit of ours that includes the header). When an unblocker
+lands, re-survey the backlog: give each row that now compiles a driver
+in `bench/libs/` (with its algorithm's test vectors) and a library
+workload, so that it is linked, run and timed too. The candidates
+surveyed and left out: Sebastiano Vigna's xoshiro generators
 (prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
 whose files in the survey that lean-cc took were functions without a
 program.
 
-These records are fetched only by the tracker workflow and local collect
-runs, as the packages' are.
+The library rows' records are `kind: bench` (the benchmark inputs, which
+the nightly pinned job fetches); the others are fetched only by the
+tracker workflow and local collect runs, as the packages' are.
 
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, when it reaches that row

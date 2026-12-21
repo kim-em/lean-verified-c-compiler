@@ -1265,7 +1265,7 @@ def method_paths(br, programs_file):
     the collector, its configuration, the protocol's runner, document,
     expected values and workload inputs, and the index's directories."""
     out = ["scripts/tracker/collect.py", "bench/run.py", "docs/BENCHMARKS.md", "bench/expected.tsv",
-           "bench/embench", "bench/lua", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
+           "bench/embench", "bench/lua", "bench/libs", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
     out += [programs_file] if programs_file else []
     for w in br.WORKLOADS + [br.target_mode(w) for w in br.WORKLOADS]:
         out += [rel for root, rel in list(w.get("srcs", [])) + list(w.get("incs", [])) if root == "repo"]

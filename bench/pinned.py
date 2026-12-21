@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""bench/pinned.py: the steps of the pinned machine's nightly benchmark job
+(.github/workflows/nightly.yml, `pinned-pick` and `pinned`;
+docs/BENCHMARKS.md, *Nightly runs*), each runnable on its own:
+
+  stamp DIR        (ci.yml, after the build) write DIR/commit (this
+                   checkout's HEAD) and DIR/lean-cc.sha256 beside the
+                   lean-cc binary DIR/lean-cc, the artefact the pinned job
+                   measures.
+  pick             (hosted) choose the main commit to measure: the newest
+                   CI run of a push to main whose lean-cc artefact is still
+                   there, and whether tonight is the index set or the full
+                   set; prints sha=, run_id= and set= lines for
+                   $GITHUB_OUTPUT.
+  verify DIR       (pinned) check the downloaded artefact against this
+                   checkout: its commit is HEAD, its binary's sha256 is
+                   the stamped one; makes the binary executable.
+  wait-idle        (pinned) wait, up to --max-wait seconds, for every load
+                   average to be at most the protocol's start limit; a run
+                   that starts without it is still measured, and its
+                   results file records the load (bench/run.py), so the
+                   tracker marks it as not protocol-grade.
+  measure          (pinned) run bench/run.sh for the set's configurations,
+                   one results file each, named as bench/results/ names
+                   them, and pinned.json, the run's provenance.
+
+The GitHub API is read with the token in $GITHUB_TOKEN (read-only); `pick`
+needs actions: read.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "bench"))
+import run as bench_run  # noqa: E402
+
+API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+SHA = re.compile(r"[0-9a-f]{40}")
+ARTIFACT = "lean-cc"
+CI_WORKFLOW = "ci.yml"
+
+# The compilers of the pinned machine (docs/BENCHMARKS.md, *The pinned
+# machine*; compare.py pins their banners).
+GCC = "gcc14-gcc"
+CLANG = "clang-20"
+
+# The configurations measured: (results file name, compiler, flags). The
+# index set is what the tracker's index compares (lean-cc -O1 against gcc
+# -O1 and clang -O1) and the -Os sizes; the full set adds the other
+# levels, which the program pages compare.
+INDEX = ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
+FULL = ([f"gcc-O{n}" for n in "0123"] + [f"clang-O{n}" for n in "0123"] + ["gcc-Os-size", "lean-cc-O1"])
+# The full set runs on Sundays (UTC) and when a dispatch asks for it.
+FULL_WEEKDAY = 6  # datetime.weekday(): Monday 0 ... Sunday 6
+
+
+def config(name, lean_cc):
+    """(compiler, flags) of results file NAME."""
+    m = re.fullmatch(r"(gcc|clang|lean-cc)-O([0-3s])(-size)?", name)
+    if not m:
+        raise SystemExit(f"pinned: unknown configuration {name!r}")
+    comp, lvl, size = m.groups()
+    cc = {"gcc": GCC, "clang": CLANG, "lean-cc": lean_cc}[comp]
+    flags = (["--no-default-config"] if comp == "clang" else []) + [f"-O{lvl}"]
+    return cc, flags + (["--size-only"] if size else [])
+
+
+def api_get(path, token=None):
+    """The JSON of GitHub API PATH (a path under API, or a full URL)."""
+    url = path if path.startswith("https://") else API + path
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                               "X-GitHub-Api-Version": "2022-11-28"})
+    token = token if token is not None else os.environ.get("GITHUB_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def choose_set(event, full, now):
+    """"full" or "index": FULL ("yes", "no" or "auto") decides, and under
+    "auto" a scheduled run on FULL_WEEKDAY is the full set."""
+    if full == "yes":
+        return "full"
+    if full == "no":
+        return "index"
+    return "full" if event == "schedule" and now.weekday() == FULL_WEEKDAY else "index"
+
+
+def pick(repo, get, max_runs=50):
+    """(head_sha, run_id) of the newest completed CI run of a push to main
+    of REPO that still has its lean-cc artefact and whose commit is on
+    main; GET(path) reads the API."""
+    q = urllib.parse.urlencode({"branch": "main", "event": "push", "status": "completed",
+                                "per_page": str(max_runs)})
+    runs = get(f"/repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
+    for r in sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True):
+        sha, rid = r.get("head_sha"), r.get("id")
+        if (r.get("head_branch") != "main" or r.get("event") != "push" or not isinstance(sha, str)
+                or not SHA.fullmatch(sha) or not isinstance(rid, int)
+                or (r.get("repository") or {}).get("full_name", repo) != repo):
+            continue
+        arts = get(f"/repos/{repo}/actions/runs/{rid}/artifacts?per_page=100").get("artifacts") or []
+        if not any(a.get("name") == ARTIFACT and not a.get("expired") for a in arts):
+            continue
+        cmp = get(f"/repos/{repo}/compare/{sha}...main")
+        if cmp.get("status") not in ("ahead", "identical"):
+            continue  # not (or no longer) on main
+        return sha, rid
+    raise SystemExit(f"pinned: no CI run of a push to main among the newest {max_runs} has its lean-cc artefact")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def git_head(root=REPO):
+    p = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}"],
+                       capture_output=True, text=True)
+    head = p.stdout.strip()
+    if p.returncode != 0 or not SHA.fullmatch(head):
+        raise SystemExit(f"pinned: {root} is not a git checkout with a commit")
+    return head
+
+
+def stamp(d, root=REPO):
+    exe = os.path.join(d, "lean-cc")
+    if not os.path.isfile(exe):
+        raise SystemExit(f"pinned: no lean-cc in {d}")
+    with open(os.path.join(d, "commit"), "w", encoding="utf-8") as f:
+        f.write(git_head(root) + "\n")
+    with open(os.path.join(d, "lean-cc.sha256"), "w", encoding="utf-8") as f:
+        f.write(sha256_file(exe) + "\n")
+
+
+def verify(d, root=REPO):
+    """Checks the artefact in D against the checkout at ROOT; returns the
+    binary's path."""
+    exe = os.path.join(d, "lean-cc")
+    try:
+        with open(os.path.join(d, "commit"), encoding="utf-8") as f:
+            commit = f.read().strip()
+        with open(os.path.join(d, "lean-cc.sha256"), encoding="utf-8") as f:
+            want = f.read().strip()
+    except OSError as e:
+        raise SystemExit(f"pinned: the artefact in {d} is incomplete: {e}")
+    head = git_head(root)
+    if commit != head:
+        raise SystemExit(f"pinned: the artefact's lean-cc is of commit {commit!r}, this checkout is {head}")
+    if not os.path.isfile(exe) or os.path.islink(exe):
+        raise SystemExit(f"pinned: no regular file lean-cc in {d}")
+    got = sha256_file(exe)
+    if got != want:
+        raise SystemExit(f"pinned: lean-cc's sha256 is {got}, the artefact stamped {want!r}")
+    os.chmod(exe, os.stat(exe).st_mode | stat.S_IXUSR)
+    return exe
+
+
+def idle(loads):
+    return all(x <= bench_run.IDLE_START_MAX for x in loads)
+
+
+def wait_idle(max_wait, poll, loadavg=os.getloadavg, sleep=time.sleep, clock=time.monotonic, log=print):
+    """Waits until every load average is at most the protocol's start
+    limit, or MAX_WAIT seconds; True if it was reached."""
+    t0 = clock()
+    while True:
+        loads = list(loadavg())
+        if idle(loads):
+            log(f"pinned: idle after {clock() - t0:.0f} s (load averages {loads})")
+            return True
+        if clock() - t0 >= max_wait:
+            log(f"pinned: not idle after {max_wait} s (load averages {loads}); measuring anyway, "
+                "and the results record the load (not protocol-grade)")
+            return False
+        sleep(poll)
+
+
+def measure(names, lean_cc, out, extra, run_sh=None, log=print):
+    """Runs bench/run.sh for each configuration NAMES, results in OUT;
+    returns the names without a results file."""
+    run_sh = run_sh or os.path.join(REPO, "bench", "run.sh")
+    os.makedirs(out, exist_ok=True)
+    missing = []
+    for name in names:
+        cc, flags = config(name, lean_cc)
+        dest = os.path.join(out, name + ".json")
+        cmd = ["bash", run_sh, "--cc", cc, *flags, "--out", dest, *extra]
+        log("pinned: " + " ".join(cmd))
+        sys.stdout.flush()
+        rc = subprocess.run(cmd).returncode
+        # A workload that fails (lean-cc refusing it) is recorded in the
+        # file and exits 1; only a missing file is a failed configuration.
+        if not os.path.isfile(dest):
+            log(f"pinned: {name}: no results file (exit {rc})")
+            missing.append(name)
+    return missing
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="bench/pinned.py", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("stamp")
+    s.add_argument("dir")
+    p = sub.add_parser("pick")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--event", default="schedule")
+    p.add_argument("--full", choices=["auto", "yes", "no"], default="auto")
+    v = sub.add_parser("verify")
+    v.add_argument("dir")
+    w = sub.add_parser("wait-idle")
+    w.add_argument("--max-wait", type=float, default=1200)
+    w.add_argument("--poll", type=float, default=30)
+    m = sub.add_parser("measure")
+    m.add_argument("--set", choices=["index", "full"], required=True)
+    m.add_argument("--lean-cc", required=True)
+    m.add_argument("--out", required=True)
+    m.add_argument("--commit", help="the measured commit (default: this checkout's HEAD)")
+    m.add_argument("--lean-cc-run", help="the CI run whose artefact lean-cc is")
+    m.add_argument("--configs", help="testing: comma-separated configurations instead of the set's")
+    a, extra = ap.parse_known_args(argv)
+    if extra and a.cmd != "measure":
+        ap.error("unrecognized arguments: " + " ".join(extra))
+    if a.cmd == "stamp":
+        stamp(a.dir)
+    elif a.cmd == "pick":
+        sha, rid = pick(a.repo, api_get)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        print(f"sha={sha}\nrun_id={rid}\nset={choose_set(a.event, a.full, now)}")
+    elif a.cmd == "verify":
+        print(f"pinned: lean-cc {verify(a.dir)} is of this checkout's commit {git_head()}")
+    elif a.cmd == "wait-idle":
+        wait_idle(a.max_wait, a.poll)
+    elif a.cmd == "measure":
+        # Extra arguments (e.g. --workloads, --cpu, --reps) go to every
+        # run.sh: for testing; the nightly job passes none.
+        names = a.configs.split(",") if a.configs else (FULL if a.set == "full" else INDEX)
+        start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        missing = measure(names, a.lean_cc, a.out, extra)
+        env = os.environ
+        run = (f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+               if env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_RUN_ID") else None)
+        prov = dict(schema="lvcc-bench-pinned/1", set=a.set, configs=names, missing=missing,
+                    commit=a.commit or git_head(), run=run, lean_cc_run=a.lean_cc_run,
+                    lean_cc_sha256=sha256_file(a.lean_cc) if os.path.isfile(a.lean_cc) else None,
+                    start=start, end=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        with open(os.path.join(a.out, "pinned.json"), "w", encoding="utf-8") as f:
+            json.dump(prov, f, indent=1)
+            f.write("\n")
+        if missing:
+            print(f"pinned: no results for {', '.join(missing)}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

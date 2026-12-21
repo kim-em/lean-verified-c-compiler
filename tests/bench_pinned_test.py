@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""tests/bench_pinned_test.py SCRATCH: the nightly pinned job's steps
+(bench/pinned.py), the library workloads' table (bench/run.py LIBRARIES)
+and the results files' source (bench/run.py source_info), without the
+pinned machine or the network. Run by tests/bench-smoke.sh, which turns
+each "PASS: ..." or "FAIL: ..." line into one result."""
+import datetime
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bench"))
+import pinned  # noqa: E402
+import run  # noqa: E402
+
+SCRATCH = sys.argv[1]
+
+
+def check(name, ok):
+    print(("PASS: " if ok else "FAIL: ") + name, flush=True)
+
+
+def raises(f):
+    try:
+        f()
+    except SystemExit:
+        return True
+    return False
+
+
+# --- The set: the index set nightly, the full set on Sundays or on request.
+sun = datetime.datetime(2026, 12, 20, 3, 17, tzinfo=datetime.timezone.utc)
+mon = sun + datetime.timedelta(days=1)
+check("pinned: the index set on a weekday, the full set on a scheduled Sunday, and as a dispatch asks",
+      pinned.choose_set("schedule", "auto", mon) == "index" and pinned.choose_set("schedule", "auto", sun) == "full"
+      and pinned.choose_set("workflow_dispatch", "auto", sun) == "index"
+      and pinned.choose_set("workflow_dispatch", "yes", mon) == "full"
+      and pinned.choose_set("schedule", "no", sun) == "index")
+check("pinned: the index set is what the index compares and the -Os sizes; the full set adds every level",
+      pinned.INDEX == ["gcc-O1", "clang-O1", "gcc-Os-size", "lean-cc-O1"]
+      and set(pinned.INDEX) < set(pinned.FULL) and len(pinned.FULL) == 10
+      and pinned.config("clang-O2", "LC") == ("clang-20", ["--no-default-config", "-O2"])
+      and pinned.config("gcc-Os-size", "LC") == ("gcc14-gcc", ["-Os", "--size-only"])
+      and pinned.config("lean-cc-O1", "/x/lean-cc") == ("/x/lean-cc", ["-O1"])
+      and raises(lambda: pinned.config("tcc-O1", "LC")))
+
+# --- pick: the newest CI run of a push to main with its artefact, on main.
+A, B, C, D = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
+REPO = "o/r"
+
+
+def fake_api(runs, arts, cmp):
+    calls = []
+
+    def get(path):
+        calls.append(path)
+        if "/actions/workflows/ci.yml/runs?" in path:
+            return {"workflow_runs": runs}
+        m = re.search(r"/actions/runs/(\d+)/artifacts", path)
+        if m:
+            return {"artifacts": arts.get(int(m.group(1)), [])}
+        m = re.search(r"/compare/([0-9a-f]{40})\.\.\.main$", path)
+        if m:
+            return {"status": cmp.get(m.group(1), "diverged")}
+        raise AssertionError(path)
+    return get, calls
+
+
+def run_(i, sha, at, **kw):
+    return dict(dict(id=i, head_sha=sha, head_branch="main", event="push", created_at=at,
+                     repository={"full_name": REPO}), **kw)
+
+
+art = [{"name": "lean-cc", "expired": False}]
+runs = [run_(1, A, "2026-12-20T01:00:00Z"), run_(2, B, "2026-12-20T02:00:00Z"),
+        run_(3, C, "2026-12-20T03:00:00Z", head_branch="other"), run_(4, D, "2026-12-20T04:00:00Z", event="workflow_dispatch"),
+        run_(5, D, "2026-12-20T05:00:00Z")]
+get, calls = fake_api(runs, {1: art, 2: [{"name": "lean-cc", "expired": True}], 3: art, 4: art, 5: art},
+                      {A: "ahead", D: "diverged"})
+check("pinned pick: the newest run of a push to main whose lean-cc artefact is there and whose commit is on main "
+      "(not another branch, not a dispatch, not an expired artefact, not a commit off main)",
+      pinned.pick(REPO, get) == (A, 1)
+      and any("branch=main" in c and "event=push" in c and "status=completed" in c for c in calls))
+get, _ = fake_api([run_(1, A, "x")], {1: [{"name": "other"}]}, {A: "identical"})
+check("pinned pick: no run with the artefact is an error", raises(lambda: pinned.pick(REPO, get)))
+get, _ = fake_api([run_(1, "A" * 40, "x"), run_("2", B, "y")], {1: art, 2: art}, {B: "identical"})
+check("pinned pick: a malformed commit or run id is skipped", raises(lambda: pinned.pick(REPO, get)))
+
+# --- stamp and verify: the artefact is the checkout's commit and its binary.
+repo = os.path.join(SCRATCH, "pin-repo")
+os.makedirs(repo)
+env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+subprocess.run(["git", "init", "-q", repo], check=True)
+with open(os.path.join(repo, "f"), "w") as f:
+    f.write("1\n")
+subprocess.run(["git", "-C", repo, "add", "f"], check=True)
+subprocess.run(["git", "-C", repo, "commit", "-qm", "1"], check=True, env=env)
+art_dir = os.path.join(SCRATCH, "pin-art")
+os.makedirs(art_dir)
+exe = os.path.join(art_dir, "lean-cc")
+with open(exe, "w") as f:
+    f.write("#!/bin/sh\necho lean-cc 0.1.0\n")
+pinned.stamp(art_dir, repo)
+os.chmod(exe, 0o644)  # as an artefact download leaves it
+head = pinned.git_head(repo)
+check("pinned stamp: the commit and the binary's sha256",
+      open(os.path.join(art_dir, "commit")).read().strip() == head
+      and open(os.path.join(art_dir, "lean-cc.sha256")).read().strip() == pinned.sha256_file(exe))
+check("pinned verify: the artefact of the checkout's commit passes and its binary is made executable",
+      pinned.verify(art_dir, repo) == exe and os.stat(exe).st_mode & stat.S_IXUSR)
+subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "2"], check=True, env=env)
+check("pinned verify: an artefact of another commit is refused before anything is measured",
+      raises(lambda: pinned.verify(art_dir, repo)))
+pinned.stamp(art_dir, repo)
+with open(exe, "a") as f:
+    f.write("# changed\n")
+check("pinned verify: a binary whose sha256 is not the stamped one is refused", raises(lambda: pinned.verify(art_dir, repo)))
+os.remove(os.path.join(art_dir, "commit"))
+check("pinned verify: an artefact without its commit is refused", raises(lambda: pinned.verify(art_dir, repo)))
+
+
+# --- wait-idle: up to the bound, then measuring anyway.
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+loads = iter([[3.0, 2.0, 1.5], [1.2, 1.0, 1.0], [0.9, 1.0, 1.0]])
+c, log = Clock(), []
+check("pinned wait-idle: returns once every load average is at most 1",
+      pinned.wait_idle(600, 30, loadavg=lambda: next(loads), sleep=c.sleep, clock=c, log=log.append) is True
+      and c.t == 60 and "idle after 60 s" in log[-1])
+c, log = Clock(), []
+check("pinned wait-idle: at the bound it measures anyway and says the run is not protocol-grade",
+      pinned.wait_idle(90, 30, loadavg=lambda: [1.5, 1.5, 1.5], sleep=c.sleep, clock=c, log=log.append) is False
+      and c.t == 90 and "not protocol-grade" in log[-1])
+
+# --- measure: one results file per configuration; a missing one fails.
+stub = os.path.join(SCRATCH, "stub-run.sh")
+with open(stub, "w") as f:
+    f.write('out=; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\n'
+            'case $out in *clang-O1.json) exit 2;; *lean-cc-O1.json) echo "{}" > "$out"; exit 1;; esac\n'
+            'echo "{}" > "$out"\n')
+mout = os.path.join(SCRATCH, "pin-out")
+log = []
+missing = pinned.measure(pinned.INDEX, "/x/lean-cc", mout, ["--workloads", "fib"], run_sh=stub, log=log.append)
+check("pinned measure: each configuration's run.sh with its flags; lean-cc's recorded failures are not a missing "
+      "file, a configuration without a results file is",
+      missing == ["clang-O1"] and sorted(os.listdir(mout)) == ["gcc-O1.json", "gcc-Os-size.json", "lean-cc-O1.json"]
+      and any("--cc /x/lean-cc -O1 --out" in l and l.endswith("--workloads fib") for l in log)
+      and any("--cc clang-20 --no-default-config -O1" in l for l in log))
+prov_out = os.path.join(SCRATCH, "pin-out2")
+saved = pinned.measure
+pinned.measure = lambda names, lc, out, extra, **k: (os.makedirs(out, exist_ok=True), [])[1]
+try:
+    rc = pinned.main(["measure", "--set", "full", "--lean-cc", exe, "--out", prov_out, "--commit", A,
+                      "--lean-cc-run", "7"])
+finally:
+    pinned.measure = saved
+prov = json.load(open(os.path.join(prov_out, "pinned.json")))
+check("pinned measure: pinned.json names the set, its configurations, the commit, the artefact's run and the binary",
+      rc == 0 and prov["set"] == "full" and prov["configs"] == pinned.FULL and prov["commit"] == A
+      and prov["lean_cc_run"] == "7" and prov["lean_cc_sha256"] == pinned.sha256_file(exe) and prov["missing"] == [])
+
+# --- The library workloads: each a driver of ours, fingerprinted, with an
+# expected value, outside the targets, from a bench record.
+libs = [w for w in run.WORKLOADS if w["suite"] == "Libraries"]
+exp = run.load_expected()
+manifest = open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()
+check("library workloads: nineteen, each named after its row, outside the targets, its driver bench/libs/<name>.c "
+      "last among its sources and a repository input, with an expected value, from a record of kind bench",
+      len(libs) == 19 == len(run.LIBRARIES)
+      and all(w["targets"] is False and not run.in_targets(w["name"])
+              and w["srcs"][-1] == ("repo", f"bench/libs/{w['name']}.c")
+              and f"bench/libs/{w['name']}.c" in run.REPO_INPUTS
+              and os.path.isfile(os.path.join(ROOT, "bench", "libs", w["name"] + ".c"))
+              and w["name"] in exp and re.fullmatch(r"[0-9a-f]{64}", exp[w["name"]])
+              and any(d.startswith("-DBENCH_PASSES=") for d in w["defs"])
+              and re.search(rf"(?ms)^\[{re.escape(w['record'])}\]\nkind: bench$", manifest)
+              for w in libs)
+      and "bench/libs/bench_lib.h" in run.REPO_INPUTS
+      and sorted(os.listdir(os.path.join(ROOT, "bench", "libs")))
+      == sorted([w["name"] + ".c" for w in libs] + ["bench_lib.h"]))
+out_ok = "kat: ok (3 checks)\npasses 3000 result 00ff buffer 0123abcd\n"
+check("library workloads: the output check takes the drivers' whole output and nothing else",
+      re.search(run.LIB_OUTPUT, out_ok) is not None
+      and not re.search(run.LIB_OUTPUT, "kat md5: FAILED\n" + out_ok)
+      and not re.search(run.LIB_OUTPUT, out_ok + "extra\n")
+      and not re.search(run.LIB_OUTPUT, out_ok.replace("buffer 0123abcd", "buffer 0123")))
+
+# --- source_info: the checkout's commit and the workflow run.
+saved_repo, saved_env = run.REPO, dict(os.environ)
+try:
+    run.REPO = repo
+    os.environ.update(GITHUB_ACTIONS="true", GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY=REPO,
+                      GITHUB_RUN_ID="42")
+    si = run.source_info()
+    with open(os.path.join(repo, "f"), "w") as f:
+        f.write("2\n")
+    os.environ.pop("GITHUB_ACTIONS")
+    si2 = run.source_info()
+    run.REPO = os.path.join(SCRATCH, "not-a-checkout")  # (git looks no higher than SCRATCH)
+    os.makedirs(run.REPO)
+    os.environ["GIT_CEILING_DIRECTORIES"] = SCRATCH
+    si3 = run.source_info()
+finally:
+    run.REPO = saved_repo
+    os.environ.clear()
+    os.environ.update(saved_env)
+check("run.py source: the commit, whether the tracked files were clean, and the workflow run under GitHub Actions",
+      si == dict(commit=pinned.git_head(repo), clean=True, run="https://github.com/o/r/actions/runs/42")
+      and si2 == dict(commit=pinned.git_head(repo), clean=False, run=None)
+      and si3 == dict(commit=None, clean=None, run=None))

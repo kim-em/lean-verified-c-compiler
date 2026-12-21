@@ -2165,6 +2165,25 @@ try:
           f"files' values, and no other workload a runtime ratio (wrong or missing: {bad_}; with ratios: "
           f"{sorted(with_ratio_)})",
           bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
+    # The index says which files its runtime columns read, and marks † a
+    # ratio from a file whose host was not quiet (docs/TRACKER.md,
+    # *Benchmark results*).
+    os.makedirs(os.path.join(work, "busy"), exist_ok=True)
+    with open(os.path.join(work, "busy", "lean-cc-O1.json"), "w") as f:
+        json.dump(dict(l1_, host=dict(l1_["host"], loadavg_start=[3.0, 2.0, 1.0])), f)
+    dg_ = {}
+    for tag_, lf_ in (("ok", leanfiles), ("busy", [os.path.join(work, "busy", "lean-cc-O1.json")])):
+        with contextlib.redirect_stdout(io.StringIO()):
+            gen.main(["--results", rpath, "--out", os.path.join(work, "site-" + tag_), "--bench"]
+                     + benchfiles + clangfiles + lf_)
+        dg_[tag_] = open(os.path.join(work, "site-" + tag_, "index.html"), encoding="utf-8").read()
+    dmark_ = '<a href="#runtime-files">†</a></sup>'
+    check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) each "
+          "ratio from a file that is not protocol-grade, not one from quiet hosts",
+          all('<p id="runtime-files">' in t_ and "lean-cc -O1: <code>lean-cc-O1.json</code>" in t_
+              for t_ in dg_.values())
+          and dmark_ not in dg_["ok"] and dg_["busy"].count(dmark_) == 2
+          and "not protocol-grade</strong>: " in dg_["busy"] and "not protocol-grade</strong>" not in dg_["ok"])
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
@@ -2573,7 +2592,9 @@ try:
 
     def rt_build_(name_, gen_srcs_=()):
         # collect.py's description, as after a generation step that wrote GEN_SRCS_.
-        p_ = collect.Program(toml_rows_[name_], br, rt_cache_)
+        # A benchmark row's sources are bench/run.py's, under its cache
+        # (collect.py points both at one $BENCH_CACHE).
+        p_ = collect.Program(toml_rows_[name_], br, br.CACHE if toml_rows_[name_].get("bench") else rt_cache_)
         if gen_srcs_:
             p_.gendir = "/w/gen"
             p_.srcs += [os.path.join(p_.gendir, s_) for s_ in gen_srcs_]
@@ -2723,9 +2744,9 @@ try:
           and rt_blob_("scripts/tracker/packages/sqlite3-shell.sql") in rt_pages_["sqlite3-shell"])
     check("generate: a library run through a driver links the driver and the library's upstream file at its "
           "record's commit, and says what the driver calls",
-          rt_blob_("scripts/tracker/packages/crypto/sha256-driver.c") in sha_sec_
+          rt_blob_("bench/libs/bcon-sha256.c") in sha_sec_
           and f"https://github.com/B-Con/crypto-algorithms/blob/{rt_rev_['b-con-crypto']}/sha256.c" in sha_sec_
-          and html.escape(toml_rows_["bcon-sha256"]["driver_calls"]) in sha_sec_
+          and gen.HARNESS_CALLS["bench/libs/bcon-sha256.c"] in sha_sec_
           and rt_blob_("scripts/tracker/packages/linux/driver.c") in lnx_sec_
           and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
@@ -2846,7 +2867,7 @@ try:
             continue
         if row_.get("repo_srcs") and not row_.get("driver_calls"):
             rt_nodrv_.append(n_)
-        b_ = collect.Program(row_, br, rt_cache_).describe()
+        b_ = collect.Program(row_, br, br.CACHE if row_.get("bench") else rt_cache_).describe()
         for s_ in b_["sources"] + b_["gen_inputs"]:
             if "record" in s_ and gen.record_link(rt_man_, s_["record"], s_["path"]) is None:
                 rt_unres_.append(f"{n_}: {s_['record']}/{s_['path']}")
@@ -3162,11 +3183,11 @@ try:
           rt_fp_["repo"] == {"scripts/tracker/classics/fib.c": br.sha256_file(os.path.join(ROOT, "scripts/tracker/classics/fib.c")),
                              "no/such/input.lua": None} and rt_fp_["manifest_sha256"] == br.input_fingerprints()["manifest_sha256"])
     check("collect: a row run through a driver without driver_calls is a configuration error",
-          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["bcon-sha256"], driver_calls=v_), br, rt_cache_),
+          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["linux-lib"], driver_calls=v_), br, rt_cache_),
                      SystemExit) for v_ in ("", " ", True))
-          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["bcon-sha256"].items() if k_ != "driver_calls"},
+          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["linux-lib"].items() if k_ != "driver_calls"},
                                              br, rt_cache_), SystemExit)
-          and not raises(lambda: collect.Program(toml_rows_["bcon-sha256"], br, rt_cache_), SystemExit))
+          and not raises(lambda: collect.Program(toml_rows_["linux-lib"], br, rt_cache_), SystemExit))
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
@@ -5312,9 +5333,11 @@ try:
                                                 if k != "bench/lua/tables.lua"})
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=one_)))
     bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=one_))], "size": []}
-    check("pair_problem: both files missing the same repository input's fingerprint compare nothing",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)")
+    check("pair_problem: both files missing the same fingerprint of a repository input the workload reads compare "
+          "nothing, and do not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"], ldflags=[])) == ("lean-cc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang version 18.1.8",
@@ -6089,15 +6112,17 @@ check("tracker.yml: workflow permissions are contents: read only",
                if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job (contents and deployments read, pages and id-token write) and the "
-      "stale-prs job (contents and pull-requests read) have permissions of their own; the others have the "
-      "workflow's contents: read, all their newer check needs",
+check("tracker.yml: only the deploy job (contents and deployments read, pages and id-token write), the "
+      "stale-prs job (contents and pull-requests read) and the build job (contents and actions read, for the "
+      "nightly pinned results) have permissions of their own; the others have the workflow's contents: read, "
+      "all their newer check needs",
       all(k in job_text and not re.search(r"""(?m)^ +["']?permissions["']?[ \t]*:""", job_text[k])
-          for k in ("current", "build", "ready"))
+          for k in ("current", "ready"))
+      and perms_.get("build") == [("contents", "read"), ("actions", "read")]
       and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
                                    ("id-token", "write")]
       and perms_.get("stale-prs") == [("contents", "read"), ("pull-requests", "read")]
-      and wf.count("deployments: read") == 1 and wf.count("pull-requests:") == 1 and "actions: read" not in wf)
+      and wf.count("deployments: read") == 1 and wf.count("pull-requests:") == 1 and wf.count("actions: read") == 1)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
@@ -6179,43 +6204,42 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
-# programs*): each record a tool record with its licence and evidence,
-# used by a row and named in the docs; the rows with a driver are linked
-# and run, the others compiled only.
+# programs*): each record with its licence and evidence, used by a row (or
+# by a library workload a row is the build of) and named in the docs; the
+# library rows that lean-cc compiles are the builds of the library
+# workloads (bench/run.py LIBRARIES), linked and run; the others are
+# compiled only, from tool records.
 REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
                 "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+LIB_RECORDS = {"b-con-crypto", "wjcryptlib", "tiny-aes", "branchless-utf8", "sha-2", "zlib"}
 with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
     mtext_ = f.read()
 prow0_ = {p_["name"]: p_ for p_ in progs_}
-real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+libw_ = {w_["name"]: w_ for w_ in br.WORKLOADS if w_["suite"] == "Libraries"}
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] in libw_]
 with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
     rdoc_ = f.read()
-check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
-      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+check("real programs: each record has a licence and its evidence, is used by a row or a library workload, is named "
+      "in the docs, and is a bench record if and only if a library workload uses it",
+      all(manifest_.get(r_, {}).get("kind") == ("bench" if r_ in LIB_RECORDS else "tool")
+          and manifest_[r_].get("licence")
           and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
-          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
-# The nine rows that compile, link and run, each pinned to its record and
-# its driver; every other real row is compiled only.
-RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
-            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
-            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
-            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
-            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
-            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
-            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
-            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
-check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
-      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
-          and prow0_[n_].get("run") is True
-          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
-          for n_, (r_, d_) in RUN_ROWS.items())
-      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
-      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
-check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
-      len(real_rows_) >= 29
-      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
-                                                                   for x_ in p_.get("repo_srcs", []))
-              for p_ in real_rows_))
+          and (any(p_.get("record") == r_ for p_ in progs_) or any(w_["record"] == r_ for w_ in libw_.values()))
+          and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS)
+      and {w_["record"] for w_ in libw_.values()} == LIB_RECORDS)
+check("real programs: the nineteen library rows are each the build of the library workload of its name (its "
+      "record's sources and the driver bench/libs/<name>.c), linked and run; every other real row is compiled only",
+      len(libw_) == 19
+      and all(n_ in prow0_ and prow0_[n_].get("bench") == [n_] and prow0_[n_].get("run") is True
+              and not {"record", "root", "srcs", "repo_srcs", "driver_calls"} & set(prow0_[n_])
+              and libw_[n_]["targets"] is False
+              and libw_[n_]["srcs"][-1] == ("repo", f"bench/libs/{n_}.c")
+              and all(s_[0] == "cache" and s_[1].startswith(libw_[n_]["record"] + "/") for s_ in libw_[n_]["srcs"][:-1])
+              and os.path.isfile(os.path.join(ROOT, "bench", "libs", f"{n_}.c"))
+              for n_ in libw_)
+      and all(not p_.get("link") and not p_.get("run") and not p_.get("bench")
+              for p_ in real_rows_ if p_["name"] not in libw_)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in libw_]) == 10)
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}
@@ -6523,10 +6547,11 @@ WF_PARSE_ = ("import sys; sys.path.insert(0, sys.argv[1]); import generate as g\
              "sys.exit(g.main(sys.argv[2:]))\n")
 WF_STUB_ = (f'stubgen() {{ python3 -I -c {shlex.quote(WF_PARSE_)} {shlex.quote(os.path.join(ROOT, "scripts", "tracker"))} '
             '"$@" >/dev/null 2>&1 || return 2; '
-            'res= out= cw=; while [ $# -gt 0 ]; do case $1 in --) break;; '
-            '--results) res=$2; shift;; --out) out=$2; shift;; --check-witnesses) cw=1;; esac; shift; done; '
+            'res= out= cw= pin=; while [ $# -gt 0 ]; do case $1 in --) break;; '
+            '--results) res=$2; shift;; --out) out=$2; shift;; --check-witnesses) cw=1;; '
+            '"$RUNNER_TEMP/pinned/9/lean-cc-O1.json") pin=1;; esac; shift; done; '
             '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] '
-            '&& [ "$cw" = 1 ] || return 2; '
+            '&& [ "$cw" = 1 ] && [ "$pin" = 1 ] || return 2; '
             'mkdir -p "$out"; return "$STUB_RC"; }\n')
 
 
@@ -6540,6 +6565,9 @@ def wf_step_(script, rc):
         os.makedirs(os.path.join(rt, "tracker"))
         with open(os.path.join(rt, "tracker", "results.json"), "w") as f:
             f.write("{}")
+        # The fetch step's list of the nightly pinned results files.
+        with open(os.path.join(rt, "pinned-files"), "w") as f:
+            f.write(os.path.join(rt, "pinned", "9", "lean-cc-O1.json") + "\n")
         # -e, as GitHub Actions runs a Linux step (bash -e {0}).
         r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
                            env=dict(os.environ, RUNNER_TEMP=rt, STUB_RC=rc), timeout=60)
@@ -6561,6 +6589,9 @@ check("tracker.yml: the generation step, run with a stub generator checking its 
       and wf_benches_ != wf_run_ and wf_step_(wf_stub_(wf_benches_), "0")[0] == 2
       and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
       and wf_step_(wf_stub_(wf_wrong_), "0")[0] == 2)
+wf_nopin_ = wf_run_.replace(' "${pinned[@]}"', "")
+check("tracker.yml: the generation step passes the fetched nightly pinned results files (without them, the stub "
+      "fails)", wf_nopin_ != wf_run_ and wf_step_(wf_stub_(wf_nopin_), "0")[0] == 2)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
@@ -6750,5 +6781,132 @@ check("tracker.yml: no job needs stale-prs, which cannot fail the run",
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
 shutil.rmtree(sp_fix_dir_, ignore_errors=True)
+
+# --- The nightly pinned results (scripts/tracker/fetch_pinned.py;
+# docs/TRACKER.md, *Benchmark results*): the newest run's, after the newest
+# full set's, from fake API responses.
+import zipfile  # noqa: E402
+fp_work_ = tempfile.mkdtemp(prefix="vcc-tracker-pinned-")
+sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
+import fetch_pinned as fp  # noqa: E402
+
+
+def fp_zip_(files_):
+    b_ = io.BytesIO()
+    with zipfile.ZipFile(b_, "w") as z_:
+        for n_, d_ in files_.items():
+            z_.writestr(n_, d_)
+    return b_.getvalue()
+
+
+def fp_api_(runs_, jobs_, arts_, blobs_):
+    def get_(path_, raw=False):
+        if "/actions/workflows/nightly.yml/runs?" in path_:
+            return {"workflow_runs": runs_}
+        m_ = re.search(r"/actions/runs/(\d+)/jobs", path_)
+        if m_:
+            return {"jobs": jobs_.get(int(m_.group(1)), [])}
+        m_ = re.search(r"/actions/runs/(\d+)/artifacts", path_)
+        if m_:
+            return {"artifacts": arts_.get(int(m_.group(1)), [])}
+        m_ = re.search(r"/actions/artifacts/(\d+)/zip$", path_)
+        if m_ and raw:
+            return blobs_[int(m_.group(1))]
+        raise AssertionError(path_)
+    return get_
+
+
+def fp_run_(i_, at_, **kw_):
+    return dict(dict(id=i_, head_branch="main", created_at=at_), **kw_)
+
+
+fp_ok_ = [{"name": "pinned", "conclusion": "success"}]
+fp_art_ = lambda i_, a_, **kw_: [dict(dict(name=f"bench-pinned-{i_}", id=a_, expired=False), **kw_)]
+fp_files_ = lambda set_, tag_: {"pinned.json": json.dumps({"set": set_}), "gcc-O1.json": tag_, "lean-cc-O1.json": tag_}
+fp_runs_ = [fp_run_(10, "2026-12-14"), fp_run_(11, "2026-12-15"), fp_run_(12, "2026-12-16"),
+            fp_run_(13, "2026-12-17"), fp_run_(14, "2026-12-18"), fp_run_(15, "2026-12-19", head_branch="x")]
+fp_get_ = fp_api_(fp_runs_,
+                  {10: fp_ok_, 11: fp_ok_, 12: fp_ok_, 13: [{"name": "pinned", "conclusion": "failure"}], 14: fp_ok_,
+                   15: fp_ok_},
+                  {10: fp_art_(10, 100), 11: fp_art_(11, 110), 12: fp_art_(12, 120, expired=True), 13: fp_art_(13, 130),
+                   14: fp_art_(14, 140), 15: fp_art_(15, 150)},
+                  {100: fp_zip_(fp_files_("full", "old full")), 110: fp_zip_(fp_files_("full", "full")),
+                   130: fp_zip_(fp_files_("index", "failed job")), 140: fp_zip_(fp_files_("index", "newest")),
+                   150: fp_zip_(fp_files_("index", "other branch"))})
+fp_out_ = os.path.join(fp_work_, "pinned-fetch")
+fp_log_ = []
+fp_paths_ = fp.fetch("o/r", fp_out_, get=fp_get_, log=fp_log_.append)
+check("fetch_pinned: the newest run on main whose pinned job succeeded (not a failed job, an expired artefact or "
+      "another branch), after the newest full set, the full set's files first",
+      [os.path.relpath(x_, fp_out_) for x_ in fp_paths_]
+      == ["11/gcc-O1.json", "11/lean-cc-O1.json", "14/gcc-O1.json", "14/lean-cc-O1.json"]
+      and open(os.path.join(fp_out_, "14", "gcc-O1.json")).read() == "newest"
+      and os.path.isfile(os.path.join(fp_out_, "11", "pinned.json")))
+fp_out2_ = os.path.join(fp_work_, "pinned-fetch2")
+fp_paths2_ = fp.fetch("o/r", fp_out2_, get=fp_api_([fp_run_(11, "a")], {11: fp_ok_}, {11: fp_art_(11, 110)},
+                                                    {110: fp_zip_(fp_files_("full", "full"))}), log=fp_log_.append)
+fp_paths3_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch3"), get=fp_api_([], {}, {}, {}), log=fp_log_.append)
+check("fetch_pinned: a newest run of the full set is read alone; no run is nothing, and said so",
+      [os.path.relpath(x_, fp_out2_) for x_ in fp_paths2_] == ["11/gcc-O1.json", "11/lean-cc-O1.json"]
+      and fp_paths3_ == [] and "committed set only" in fp_log_[-1])
+check("fetch_pinned: an artefact with any other member, or without pinned.json, is refused",
+      all(raises(lambda f_=f_: fp.unpack(fp_zip_(f_)), ValueError)
+          for f_ in ({"pinned.json": "{}", "../x.json": "x"}, {"pinned.json": "{}", "d/gcc-O1.json": "x"},
+                     {"pinned.json": "{}", "notes.txt": "x"}, {"gcc-O1.json": "x"}))
+      and set(fp.unpack(fp_zip_({"pinned.json": "{}", "gcc-Os-size.json": "x"}))) == {"pinned.json", "gcc-Os-size.json"})
+fp_paths4_ = fp.fetch("o/r", os.path.join(fp_work_, "pinned-fetch4"),
+                      get=fp_api_([fp_run_(11, "a"), fp_run_(12, "b")], {11: fp_ok_, 12: fp_ok_},
+                                  {11: fp_art_(11, 110), 12: fp_art_(12, 120)},
+                                  {110: fp_zip_(fp_files_("full", "full")), 120: fp_zip_({"evil.sh": "x"})}),
+                      log=fp_log_.append)
+check("fetch_pinned: a malformed artefact is skipped, not read", [os.path.basename(os.path.dirname(x_)) for x_ in fp_paths4_]
+      == ["11", "11"] and any("run 12: skipped" in l_ for l_ in fp_log_))
+with open(os.path.join(ROOT, ".github", "workflows", "tracker.yml"), encoding="utf-8") as f:
+    tw_ = f.read()
+check("tracker.yml: the build job reads the nightly pinned results (actions: read) and gives them to generate.py after "
+      "the committed set",
+      "      actions: read  # the nightly pinned runs' results (scripts/tracker/fetch_pinned.py)\n" in tw_
+      and 'fetch_pinned.py --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/pinned" > "$RUNNER_TEMP/pinned-files"' in tw_
+      and '--bench bench/results/*.json "${pinned[@]}" --out' in tw_)
+
+# Where each results file comes from, and whether it is protocol-grade.
+og_b_ = {"date": "2026-12-21T03:30:00Z", "host": {"loadavg_start": [0.5] * 3, "loadavg_end": [1.0] * 3},
+         "source": {"commit": "a" * 40, "clean": True, "run": "https://github.com/o/r/actions/runs/9"}}
+og_ = gen.origin_html(og_b_, "https://github.com/o/r")
+og_busy_ = gen.origin_html(dict(og_b_, host={"loadavg_start": [1.2] * 3, "loadavg_end": [1.0] * 3}), "R")
+og_none_ = gen.origin_html({"date": "d"}, "R")
+og_evil_ = gen.origin_html(dict(og_b_, source={"commit": "x", "run": "javascript:alert(1)"}), "R")
+check("generate: a results file's origin is its date, its commit and workflow run (linked), and whether its host "
+      "was quiet; an unrecorded source or host says so, and a run that is not a GitHub run URL is not linked",
+      "2026-12-21T03:30:00Z" in og_ and 'href="https://github.com/o/r/commit/' + "a" * 40 + '"' in og_
+      and 'href="https://github.com/o/r/actions/runs/9"' in og_ and "protocol-grade as to the idle rule" in og_
+      and "not protocol-grade" in og_busy_ and "1.20 at the start" in og_busy_
+      and "a commit not recorded" in og_none_ and "not protocol-grade" in og_none_ and "host not recorded" in og_none_
+      and "javascript" not in og_evil_ and "a commit not recorded" in og_evil_)
+check("generate: a workload is compared on the repository inputs it reads (its sources, arguments and headers)",
+      gen.workload_repo_inputs("fib") == ["scripts/tracker/classics/fib.c"]
+      and gen.workload_repo_inputs("bcon-aes") == ["bench/libs/bcon-aes.c", "bench/libs/bench_lib.h"]
+      and gen.workload_repo_inputs("embench-md5sum") == ["bench/embench/harness.c", "bench/embench/support.h"]
+      and gen.workload_repo_inputs("lua-tables") == ["bench/lua/tables.lua"]
+      and gen.workload_repo_inputs("no-such-workload") == list(br.REPO_INPUTS))
+# The index: the files its runtime columns read, and † on a ratio from a
+# file that is not protocol-grade.
+og_res_ = json.load(open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")))
+og_dir_ = os.path.join(fp_work_, "og-bench")
+os.makedirs(og_dir_, exist_ok=True)
+for n_ in ("gcc-O1", "clang-O1"):
+    shutil.copy(os.path.join(ROOT, "bench", "results", n_ + ".json"), os.path.join(og_dir_, n_ + ".json"))
+og_busy_res_ = dict(og_res_, host=dict(og_res_["host"], loadavg_start=[3.0, 2.0, 1.0]),
+                    source={"commit": "b" * 40, "clean": True, "run": None})
+with open(os.path.join(og_dir_, "lean-cc-O1.json"), "w") as f:
+    json.dump(og_busy_res_, f)
+og_bench_ = gen.load_bench([os.path.join(og_dir_, n_ + ".json") for n_ in ("gcc-O1", "clang-O1", "lean-cc-O1")])
+og_fib_ = {"name": "fib", "bench": ["fib"]}
+og_files_ = gen.index_bench_files_html([og_fib_], og_bench_, "https://github.com/o/r")
+check("generate: the index lists each file its runtime columns read, with its origin",
+      og_files_.count("<li>") == 3 and 'id="runtime-files"' in og_files_ and "not protocol-grade" in og_files_
+      and "/commit/" + "b" * 40 in og_files_)
+shutil.rmtree(fp_work_, ignore_errors=True)
+
 print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

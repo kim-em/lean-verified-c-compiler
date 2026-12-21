@@ -282,14 +282,14 @@ select: 84416b321e061e716c917c0f733079c050781588d0381d7dfb6cc9aefd7b0f37 expat-2
 select: c1518244dd5ea397e345d00e12cc45d42f43453ed208218559c981c97a0583e2 expat-2.6.4/lib/xmlparse.c
 
 [zlib]
-kind: tool
+kind: bench
 upstream: https://zlib.net
 revision: release 1.3.1 (zlib-1.3.1.tar.gz, from the v1.3.1 release of github.com/madler/zlib)
 licence: Zlib
 licence-evidence: zlib-1.3.1/LICENSE (the zlib licence, "(C) 1995-2022 Jean-loup Gailly and Mark Adler") and the same notice at the top of zlib.h, read by hand; checksums below
 redistributed: nothing; fetched at test time by "bench/fetch.sh zlib" (the nightly job, and tests/run.sh when the cache is present)
 used-by: tests/build-systems/run.sh (the pinned CMake project of milestone 5, docs/TESTING.md, *Build systems*)
-note: kind tool, not bench: it is test input. The harness copies the unpacked tree (CMake renames zconf.h in the source tree, so each build gets its own copy) and runs CMake there, with gcc (the control, with its ctest) and with CC=lean-cc. PLAN.md's real-program zlib test (make test) will use this record too.
+note: kind bench: the input of the library workload zlib-adler32 (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*), and test input. The harness copies the unpacked tree (CMake renames zconf.h in the source tree, so each build gets its own copy) and runs CMake there, with gcc (the control, with its ctest) and with CC=lean-cc. PLAN.md's real-program zlib test (make test) will use this record too.
 note: zlib.net publishes the sha256 of the tarball; it matches.
 note: Waits for the language slices: at milestone 4 every source is outside the slice (const-qualified pointers, do and for statements, structs).
 fetch: 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
@@ -434,14 +434,14 @@ file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
 tree: 9a3cd8b7256cd11bc8c8b50dc2e988ee536ba938445532dc98e6c256cb1dd4b6
 
 [b-con-crypto]
-kind: tool
+kind: bench
 upstream: https://github.com/B-Con/crypto-algorithms
 revision: git cfbde48414baacf51fc7c74f275190881f037d32 (master, 2015-04-27)
 licence: LicenseRef-public-domain
 licence-evidence: README.md at the revision: "This code is released into the public domain free of any restrictions. The author requests acknowledgement if the code is used, but does not require it."; each source file's header names its author (Brad Conte) and has a disclaimer, no licence; read by hand
 redistributed: nothing; fetched by "bench/fetch.sh b-con-crypto" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml programs "bcon-md5", "bcon-sha1", "bcon-sha256", "bcon-md2", "bcon-arcfour", "bcon-base64", "bcon-rot13" (each one algorithm's .c with a driver of ours) and "bcon-aes", "bcon-blowfish", "bcon-des" (compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: Brad Conte's basic implementations of standard algorithms (his credit, as the README requests, is in each program row's title). The *_test.c files are not used: they pass BYTE * where const char * is expected, a constraint violation (C17 6.5.2.2p2) that GCC only warns about.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 525d7b38eb549e52b21f6fc5e21362b912d66912aa458a5e4819f9427fc8f477 b-con-crypto-cfbde48414baacf51fc7c74f275190881f037d32.tar.gz https://github.com/B-Con/crypto-algorithms/archive/cfbde48414baacf51fc7c74f275190881f037d32.tar.gz
@@ -469,14 +469,14 @@ select: a19af365968d4b5f4f99958b05ab50c8127e11b05e1d804a356be5a39dd1a29f crypto-
 select: f5c76b3d45b2083d48040270cc2f94c07dada6caabf6d6836f958e3b134ead9f crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/des.h
 
 [wjcryptlib]
-kind: tool
+kind: bench
 upstream: https://github.com/WaterJuice/WjCryptLib
 revision: git ea5d1887671b69a0d2c8673b0cdb74572acb94ec (main, 2026-12-15)
 licence: Unlicense
 licence-evidence: UNLICENSE at the revision (the Unlicense text), and each lib/ file's header ("This is free and unencumbered software released into the public domain"; WjCryptLib_Aes.c: modified from LibTomCrypt "retaining Public Domain license"); read by hand
 redistributed: nothing; fetched by "bench/fetch.sh wjcryptlib" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml programs "wjcrypt-aes" (lib/WjCryptLib_Aes.c with a driver of ours) and "wjcrypt-aes-modes", "wjcrypt-md5", "wjcrypt-rc4", "wjcrypt-sha1", "wjcrypt-sha256", "wjcrypt-sha512" (compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 1c8e874d0bf339e7a3386fd6831654ef0da4dcd2d42453865d81575a260e6b51 wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz https://github.com/WaterJuice/WjCryptLib/archive/ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
 unpack: wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
@@ -544,14 +544,14 @@ select: a5781770269d2516e52ba4863f790c10a16da4089a1e81823aee19ff1e9026b0 Monocyp
 select: f1f838cdd483bdebe0df0ff5c5ed60535e496f769c6a2f933ac4c0b114207123 Monocypher-4.0.3/src/monocypher.c
 
 [tiny-aes]
-kind: tool
+kind: bench
 upstream: https://github.com/kokke/tiny-AES-c
 revision: git 23856752fbd139da0b8ca6e471a13d5bcc99a08d (master, 2024-10-04)
 licence: Unlicense
 licence-evidence: unlicense.txt at the revision (the Unlicense text); read by hand
 redistributed: nothing; fetched by "bench/fetch.sh tiny-aes" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "tiny-aes" (aes.c, compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: b91c219c4ff2dd4f24750130c27045e264b52d763d3b5b2cd24230334176f820 tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz https://github.com/kokke/tiny-AES-c/archive/23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
 unpack: tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
@@ -605,14 +605,14 @@ select: 4675b94a50d2afe811c52785463c854f1156056632cce17cc7133939eac8ed55 jsmn-25
 select: c04533e9181e1e33baceb0f55ac449b05145bb936e8c68cc77dfe0d8277514fb jsmn-25647e692c7906b96ffd2b05ca54c097948e879c/jsmn.h
 
 [branchless-utf8]
-kind: tool
+kind: bench
 upstream: https://github.com/skeeto/branchless-utf8
 revision: git e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1 (master, 2022-08-30)
 licence: Unlicense
 licence-evidence: UNLICENSE at the revision (the Unlicense text); read by hand
 redistributed: nothing; fetched by "bench/fetch.sh branchless-utf8" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "branchless-utf8" (utf8.h, through a one-line unit of ours that includes it; compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 05bada80ba66f34667b466205f976e87f1458c204e63e3b6c98d077649a5f2e6 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz https://github.com/skeeto/branchless-utf8/archive/e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
 unpack: branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
@@ -620,14 +620,14 @@ select: 7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c branchl
 select: 41fe757626fd43b7f70ea6286bb6acf7f1cf942759e9ecef2868e448740d5b34 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1/utf8.h
 
 [sha-2]
-kind: tool
+kind: bench
 upstream: https://github.com/amosnier/sha-2
 revision: git 565f65009bdd98267361b17d50cddd7c9beb3e6c (master, 2024-10-21)
 licence: Unlicense OR 0BSD, except comments and pseudocode reproduced from Wikipedia's SHA-2 article (sha-256.c says so; Wikipedia text is CC BY-SA)
 licence-evidence: LICENSE.md at the revision ("Except as otherwise noted (below and/or in individual files), this project is licensed under the Unlicense or the Zero Clause BSD license, at your option", with both texts); sha-256.c's header ("Comments from pseudo-code at https://en.wikipedia.org/wiki/SHA-2 are reproduced here. When useful for clarification, portions of the pseudo-code are reproduced here too."); read by hand. Fetched and compiled, never redistributed.
 redistributed: nothing; fetched by "bench/fetch.sh sha-2" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "amosnier-sha256" (sha-256.c, compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: ea938fb64a04891ffd4a46b4c75ddd82d6ea3a22d85eac1cd9f2baf794d09f53 sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz https://github.com/amosnier/sha-2/archive/565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz
 unpack: sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz

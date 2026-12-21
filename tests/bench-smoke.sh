@@ -89,8 +89,9 @@ done
 #     compile-time experiment, an "nbody" program with its "reference
 #     output", and a fake CoreMark printing CoreMark-style output;
 #     $FAKE_COREMARK selects a fault in the performance run (seeds 0,0,0x66)
-#     or the validation run (seeds 0x3415,0x3415,0x66). [embench-iot] and
-#     [lua] are empty, so those workloads fail on missing sources.
+#     or the validation run (seeds 0x3415,0x3415,0x66). [embench-iot],
+#     [lua] and the library workloads' records are empty, so those
+#     workloads fail on missing sources.
 mkdir -p "$t/src/pkg" "$t/cache/demo"
 printf 'int demo(void) { return 1; }\n' > "$t/src/pkg/a.c"
 printf '#define DEMO 1\n' > "$t/src/pkg/b.h"
@@ -167,6 +168,7 @@ EOF
       echo "fetch: $(sha "$c/coremark/$f") $f https://example.invalid/$f"
     done
     printf '\n[embench-iot]\nkind: bench\n\n[lua]\nkind: bench\n'
+    for f in b-con-crypto wjcryptlib tiny-aes sha-2 branchless-utf8 zlib; do printf '\n[%s]\nkind: bench\n' "$f"; done
   } > "$1"
 }
 gen_manifest "$t/MANIFEST"
@@ -1085,6 +1087,12 @@ d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192,
                  kernel="6.12.120-145.219.amzn2023.x86_64", libc="glibc 2.34",
                  loadavg_start=[0.1]*3, loadavg_end=[0.2]*3)
 canon = run.canonical_target()
+# The library workloads, which the checked-in sample predates: stand-ins
+# with their canonical build and arguments (outside the targets, so they
+# change no target).
+for n in canon:
+    if n not in d["workloads"]:
+        d["workloads"][n] = dict(json.loads(json.dumps(d["workloads"]["fib"])), build_id=canon[n]["build_id"])
 for n, w in d["workloads"].items():
     w["args"] = canon[n]["args"]
     if "runtime" in w: w["runtime"]["rel_spread"] = 0.01
@@ -1173,8 +1181,17 @@ no_verdict hugeload new "three finite numbers" "an out-of-range integer load ave
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O1.json" --targets > "$t/cpub.txt"; rc=$?
 if [ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/cpub.txt"; then
   pass "compare.py --targets: the checked-in gcc -O1 baseline, unmodified, is protocol-grade"
-elif [ $rc -eq 2 ] && ! grep '^  - ' "$t/cpub.txt" | has -v "input fingerprints"; then
-  pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints"
+elif [ $rc -eq 2 ] && py -c 'import os, re, sys
+sys.path.insert(0, os.path.join(sys.argv[2], "bench"))
+import run
+# The sample predates the library workloads (docs/BENCHMARKS.md, Sample
+# results): their absence, and stale fingerprints, are the only problems.
+lib = {w["name"] for w in run.WORKLOADS if w["suite"] == "Libraries"}
+def ok(l):
+    m = re.search(r"workloads missing: (.*\S)\s*$", l)
+    return "input fingerprints" in l or (m is not None and {x.strip() for x in m.group(1).split(",")} <= lib)
+sys.exit(0 if all(ok(l) for l in open(sys.argv[1]) if l.startswith("  - ")) else 1)' "$t/cpub.txt" "$root"; then
+  pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints and the library workloads it predates"
 else fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"; fi
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
 no_verdict endload2 new "host not idle (load average up to 2.10 at the end" "an end load above 2"
@@ -1193,15 +1210,32 @@ py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
 # checkout's: a later tests/MANIFEST edit leaves the set matched; compare.py
 # --targets reports stale fingerprints) and the pinned machine's identity,
 # each gcc file built by the pinned GCC 14 and each clang file by the
-# pinned Clang 20 with --no-default-config, and every workload measured
-# (none recorded as failed) in every gcc and clang file.
+# pinned Clang 20 with --no-default-config, and every workload of the
+# set measured (none recorded as failed) in every gcc and clang file. The
+# set is the files' own (gcc-O1.json's workloads), a subset of
+# bench/run.py's table: workloads added after the sample was measured
+# (the library workloads) are not in it (docs/BENCHMARKS.md, the change
+# of 2026-12-21).
 py -c 'import glob, json, os, re, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
 import compare, run
 fps = None
 canon = [w["name"] for w in run.WORKLOADS]
-g1host = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))["host"]
-bad, names = [], set()
+g1 = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
+g1host = g1["host"]
+sample = sorted(g1["workloads"])
+bad = [] if set(sample) <= set(canon) and {"fib", "hanoi"} <= set(sample) else ["gcc-O1: workloads off the table"]
+# The repository inputs the sample fingerprints: REPO_INPUTS but those only
+# workloads outside the sample read (their repository sources and
+# arguments, and the headers beside those sources).
+def reads(w):
+    rs = [x[1] for x in list(w["srcs"]) + list(w.get("args", [])) if not isinstance(x, str) and x[0] == "repo"]
+    dirs = {os.path.dirname(x[1]) for x in w["srcs"] if x[0] == "repo"}
+    return set(rs) | {x for x in run.REPO_INPUTS if x.endswith(".h") and os.path.dirname(x) in dirs}
+others = set().union(*[reads(w) for w in run.WORKLOADS if w["name"] not in sample])
+mine = set().union(*[reads(w) for w in run.WORKLOADS if w["name"] in sample])
+want_inputs = sorted(x for x in run.REPO_INPUTS if x not in others - mine)
+names = set()
 for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     n = os.path.basename(p)[:-5]
     names.add(n)
@@ -1210,7 +1244,7 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     sha = lambda x: re.fullmatch(r"[0-9a-f]{64}", str(x)) is not None
     ok_fp = isinstance(pr.get("inputs"), dict) and isinstance(pr["inputs"].get("repo"), dict) \
         and sha(pr["inputs"].get("manifest_sha256")) \
-        and sorted(pr["inputs"]["repo"]) == sorted(run.REPO_INPUTS) and all(map(sha, pr["inputs"]["repo"].values()))
+        and sorted(pr["inputs"]["repo"]) == want_inputs and all(map(sha, pr["inputs"]["repo"].values()))
     if h.get("online_cpus") != compare.PINNED_ONLINE_CPUS or run.idle_problem(h):
         bad.append(n + ": not the pinned CPU count, or not idle")
     if not ok_fp:
@@ -1226,11 +1260,11 @@ for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
     if meas:
         bad.append(n + ": workloads without their measurements: " + ", ".join(meas))
     if n.startswith("lean-cc-") and (d["cc_argv"] != ["lean-cc"] or sorted(d["workloads"]) != ["fib", "hanoi"]
-                                     or sorted(d.get("failures") or {}) != sorted([c for c in canon if c not in ("fib", "hanoi")] + ["compile-time"])):
+                                     or sorted(d.get("failures") or {}) != sorted([c for c in sample if c not in ("fib", "hanoi")] + ["compile-time"])):
         bad.append(n + ": lean-cc does not measure exactly the classics, the rest recorded as failed")
     if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
         bad.append(n + ": protocol version or inputs")
-    if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sorted(canon)):
+    if not n.startswith("lean-cc-") and (d.get("failures") or sorted(d["workloads"]) != sample):
         bad.append(n + ": a workload failed or is missing")
     if (h["machine_id"], h["os"], h["libc_release"], h["kernel"]) != (compare.PINNED_MACHINE_ID, compare.PINNED_OS,
                                                                        compare.PINNED_LIBC_RELEASE, compare.PINNED_KERNEL):
@@ -2527,6 +2561,21 @@ mrc=0; "$root/bench/micro/measure.sh" fib fib > /dev/null 2> "$mm/dup.err" || mr
 [ $mrc -eq 2 ] && grep -q "a program is named twice" "$mm/dup.err" && pass "micro measure: a program named twice is refused" || fail "micro measure: duplicate (rc=$mrc)"
 mrc=0; (cd "$root" && CDPATH=. bench/micro/measure.sh --help > /dev/null 2>&1) || mrc=$?
 [ $mrc -eq 0 ] && pass "micro measure: the wrapper runs with CDPATH set" || fail "micro measure: CDPATH (rc=$mrc)"
+
+# --- bench/pinned.py (the nightly pinned job's steps), the library
+#     workloads' table and the results files' source: each line of
+#     tests/bench_pinned_test.py's output is one result.
+mkdir -p "$t/pinned"
+pt_rc=0; pt_out=$(py "$root/tests/bench_pinned_test.py" "$t/pinned" 2>&1) || pt_rc=$?
+pt_n=0
+while IFS= read -r l; do
+  case $l in
+    "PASS: "*) pass "${l#PASS: }"; pt_n=$((pt_n+1)) ;;
+    "FAIL: "*) fail "${l#FAIL: }"; pt_n=$((pt_n+1)) ;;
+  esac
+done <<< "$pt_out"
+[ "$pt_rc" -eq 0 ] && [ "$pt_n" -eq 17 ] && pass "tests/bench_pinned_test.py ran all 17 checks" \
+  || fail "tests/bench_pinned_test.py (rc=$pt_rc, $pt_n checks): $(printf '%s\n' "$pt_out" | tail -n 3)"
 
 echo "bench: $passes passed, $fails failed"
 echo "bench: $(wc -c < "$results" | tr -d ' ') results"

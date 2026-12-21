@@ -159,6 +159,9 @@ jobs:
   build:
     needs: current
     if: needs.current.outputs.publish == 'true'
+    permissions:
+      contents: read
+      actions: read  # the nightly pinned runs' results (scripts/tracker/fetch_pinned.py)
     # One build per revision: a newer run of the same revision cancels an
     # older one, and no run can cancel another revision's build. Which
     # revision publishes is settled by the `newer` checks, not by
@@ -246,7 +249,17 @@ jobs:
       - name: Collect
         run: python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --gcc gcc-11 --clang auto --out "$RUNNER_TEMP/tracker/results.json"
 
-      # Runtimes and sizes: the benchmark protocol's results files on main.
+      # Runtimes and sizes: the benchmark protocol's results files on main
+      # (the committed sample set), then the newest nightly pinned run's
+      # (scripts/tracker/fetch_pinned.py; and the newest full set's, if that
+      # run measured only the index set), which the page reads in their
+      # place where they have a workload. If none can be read, the page
+      # shows the committed set and says so.
+      - name: Fetch the nightly pinned results
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tracker/fetch_pinned.py --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/pinned" > "$RUNNER_TEMP/pinned-files"
+
       # An unblocker that blocks at least one program but is the only
       # blocker of none, and an only-blocker demo off target, are flagged
       # on the page and get a warning annotation here, never a failure: a
@@ -254,7 +267,8 @@ jobs:
       - name: Generate the pages
         run: |
           rc=0
-          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site" --check-witnesses || rc=$?
+          mapfile -t pinned < "$RUNNER_TEMP/pinned-files"
+          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json "${pinned[@]}" --out "$RUNNER_TEMP/site" --check-witnesses || rc=$?
           if [ "$rc" = 3 ]; then
             echo "::warning::some unblockers that block programs are the only blocker of none, or some only-blocker demos are off target (flagged on the page)"
           elif [ "$rc" != 0 ]; then

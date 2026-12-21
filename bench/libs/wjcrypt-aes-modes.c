@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Lean FRO, LLC.
+ *
+ * bench/libs/wjcrypt-aes-modes.c: the driver of the library workload
+ * wjcrypt-aes-modes (docs/BENCHMARKS.md, Libraries;
+ * bench/libs/bench_lib.h). Known answers: NIST SP 800-38A's AES-128 CBC
+ * (F.2.1) and OFB (F.4.1) examples' first block, each decrypted back
+ * (AesCbcDecrypt; OFB is its own inverse), and AES-CTR's output for one
+ * call over 64 bytes agreeing with four 16-byte calls and inverting itself.
+ * Then BENCH_PASSES times, with a 128-bit key taken from the buffer: the
+ * whole buffer encrypted with AesCbcEncrypt, that ciphertext with AesOfbXor,
+ * and that with AesCtrXor, the last block folded into the buffer.
+ */
+#include "bench_lib.h"
+#include "WjCryptLib_AesCbc.h"
+#include "WjCryptLib_AesCtr.h"
+#include "WjCryptLib_AesOfb.h"
+
+static uint8_t a[BENCH_BUF], b[BENCH_BUF];
+
+int main(void)
+{
+  AesContext aes;
+  AesCbcContext cbc;
+  AesOfbContext ofb;
+  AesCtrContext ctr;
+  uint8_t key[16], iv[16], pt[64], out[64], back[64], piece[64];
+  unsigned long pass;
+  int i;
+  bench_unhex("2b7e151628aed2a6abf7158809cf4f3c", key, 16);
+  bench_unhex("000102030405060708090a0b0c0d0e0f", iv, 16);
+  bench_unhex("6bc1bee22e409f96e93d7e117393172a", pt, 16);
+  AesInitialise(&aes, key, AES_KEY_SIZE_128);
+  AesCbcInitialise(&cbc, &aes, iv);
+  bench_require("cbc encrypt", AesCbcEncrypt(&cbc, pt, out, 16) == 0);
+  bench_check("cbc", out, "7649abac8119b246cee98e9b12e9197d", 16);
+  AesCbcInitialise(&cbc, &aes, iv);
+  bench_require("cbc decrypt", AesCbcDecrypt(&cbc, out, back, 16) == 0 && memcmp(back, pt, 16) == 0);
+  AesOfbInitialise(&ofb, &aes, iv);
+  AesOfbXor(&ofb, pt, out, 16);
+  bench_check("ofb", out, "3b3fd92eb72dad20333449f8e83cfb4a", 16);
+  AesOfbInitialise(&ofb, &aes, iv);
+  AesOfbXor(&ofb, out, back, 16);
+  bench_require("ofb inverse", memcmp(back, pt, 16) == 0);
+  for (i = 0; i < 64; i++)
+    pt[i] = (uint8_t)i;
+  AesCtrInitialise(&ctr, &aes, iv);
+  AesCtrXor(&ctr, pt, out, 64);
+  AesCtrInitialise(&ctr, &aes, iv);
+  for (i = 0; i < 64; i += 16)
+    AesCtrXor(&ctr, pt + i, piece + i, 16);
+  bench_require("ctr pieces", memcmp(out, piece, 64) == 0);
+  AesCtrInitialise(&ctr, &aes, iv);
+  AesCtrXor(&ctr, out, back, 64);
+  bench_require("ctr inverse", memcmp(back, pt, 64) == 0);
+  if (bench_kat_verdict())
+    return 1;
+  bench_fill();
+  memset(iv, 0, sizeof iv);
+  for (pass = 0; pass < BENCH_PASSES; pass++) {
+    AesInitialise(&aes, bench_buf, AES_KEY_SIZE_128);
+    AesCbcInitialise(&cbc, &aes, iv);
+    AesCbcEncrypt(&cbc, bench_buf, a, BENCH_BUF);
+    AesOfbInitialise(&ofb, &aes, iv);
+    AesOfbXor(&ofb, a, b, BENCH_BUF);
+    AesCtrInitialise(&ctr, &aes, iv);
+    AesCtrXor(&ctr, b, a, BENCH_BUF);
+    memcpy(iv, a + BENCH_BUF - 16, 16);
+    bench_chain(pass, iv, 16);
+  }
+  bench_result(iv, 16);
+  return 0;
+}
