@@ -809,11 +809,11 @@ theorem loadV_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockI
       | amb hb' ha => rw [hb] at hb'; cases hb'; exact ha
     exact ⟨_, .inr ⟨s, y, rfl, hres, .mk hb hal hr hu⟩, loadV_picked hl hb hu⟩
 
-/-- The memory a load is fixed in keeps every block's declared type, so
+/-- The memory a load is fixed in keeps every block's declared type and size, so
 the representation flag of the access (`MemberRepr`). -/
 theorem fixed_ty {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
     (hfix : RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂)
-    (b' : BlockId) : (m.blocks b').map Block.ty = (m₂.blocks b').map Block.ty := by
+    (b' : BlockId) : (m.blocks b').map Frontend.MemberReprFacts.tyz = (m₂.blocks b').map Frontend.MemberReprFacts.tyz := by
   rcases hfix with hmore | ⟨_, _, _, _, hpick⟩
   · exact Frontend.MemberReprFacts.revealMore_ty hmore b'
   · exact Frontend.MemberReprFacts.pickAt_ty hpick b'

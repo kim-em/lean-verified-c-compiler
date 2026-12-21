@@ -10,10 +10,10 @@ import VerifiedCC.C.SemTestsCharMember
 A member access whose structure or union is reached through a converted
 pointer is flagged by the syntax (`lvRepr`, `memberBaseCast`). The access
 rules record `MemberRepr m b off e` instead, which clears the flag of a
-member path (`memberPath`) where the block's declared type has the
-path's aggregate, and the path leads within bounds to a scalar of the
-access's type at the offset (`aggAt`), or where the block has no declared
-type (docs/C-SEMANTICS.md, *Byte accesses through a member*, `c17-171`).
+member path (`memberPath`) where the block's declared type is the path's
+first composite, the block has its size, and the path leads to a scalar
+of the access's type at the offset (`pathAt`), or where the block has no
+declared type (docs/C-SEMANTICS.md, *Byte accesses through a member*, `c17-171`).
 These tests check the flag against particular block layouts:
 
 * the expat shape, `((const struct ne *)enc)->type[i]` for a declared
@@ -31,9 +31,20 @@ These tests check the flag against particular block layouts:
   (`element_past_array_repr`; `h.s.a[0]` and `h.s.b` are cleared,
   `element_in_array_member_repr`, `next_member_repr`), and for an index
   after an index, `*(((union v *)&h.i)->s.a + 2 - 2)` (`nested_index_repr`);
+* kept where the path's first composite is a member of the declared
+  object, whose instance the offset does not determine: in a declared
+  `struct pair { union w x, y; } p`, `((union w *)&p.y.i)->a[-4]` at
+  `p.x.a[0]`'s byte (`other_instance_repr`) and `((union w *)&p.x.i +
+  1)->c` at `p.y.c`'s (`one_past_root_repr`); where a path restarts after
+  a rejected step, `(((union z *)&k.i)->arr + 2 - 2)->b`
+  (`restart_after_index_repr`); where the path's composite is another
+  union of the same layout, `((union q *)&g2.i)->d` (`other_union_repr`);
+  and where the block is larger than its declared type
+  (`oversized_block_repr`);
 * a raw dereference keeps `lvRepr`'s flag (`raw_deref_repr`);
-* in `malloc`ed storage, with no declared type, the flag is cleared
-  (`untyped_member_repr`).
+* in `malloc`ed storage, with no declared type, and in storage whose
+  declared type is not available, the flag is cleared
+  (`untyped_member_repr`, `unknown_member_repr`).
 -/
 
 namespace VerifiedCC.C.SemTestsMemberRepr
@@ -137,6 +148,7 @@ def onePastC : Ast.Expr :=
     (rv (.intConst 1) intTy) 1 false) (pTy charTy)) true) charTy
 
 theorem scalar_one_past_lvRepr : lvRepr onePastC = true := by decide +kernel
+theorem scalar_one_past_path : memberPath onePastC = none := by decide +kernel
 theorem scalar_one_past_repr : MemberRepr unionObj 0 1 onePastC = true := by decide +kernel
 
 /-- `union v { int i; struct s { unsigned char a[1], b; } s; }`. -/
@@ -193,5 +205,115 @@ def hSA22 : Ast.Expr :=
 
 theorem nested_index_lvRepr : lvRepr hSA22 = true := by decide +kernel
 theorem nested_index_repr : MemberRepr vMem 0 0 hSA22 = true := by decide +kernel
+
+/-- Storage whose declared type is not available. -/
+def unknownMem : Mem := mem1 (blk0 .unknown 4 16 (.object true) .unit none false)
+
+theorem unknown_member_repr : MemberRepr unknownMem 0 0 backcastC = false := by decide +kernel
+
+/-- A block of 8 bytes declared as the 4-byte `union u`: the member access
+fits at offsets 0 to 4, so the offset does not determine the instance. -/
+def bigMem : Mem := mem1 (blk0 SemTestsStructs.uDecl 8 4 (.object true) .unit none false)
+
+theorem oversized_block_repr : MemberRepr bigMem 0 0 backcastC = true := by decide +kernel
+
+/-! ### A path's composite inside the declared object -/
+
+/-- `union w { int i; char c; unsigned char a[2]; }` and
+`struct pair { union w x, y; }`. -/
+def ucArr2 : QualType := .mk (.array ucharTy (.fixed 2)) {} none
+def wComp : Composite :=
+  { tag := some "w", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "c", type := charTy, offset := 0, align := 1 },
+      { name := some "a", type := ucArr2, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def wTy : QualType := .mk (.composite 0) {} none
+def pairComp : Composite :=
+  { tag := some "pair", isUnion := false,
+    members := #[{ name := some "x", type := wTy, offset := 0, align := 4 },
+      { name := some "y", type := wTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def pairTy : QualType := .mk (.composite 1) {} none
+
+/-- A declared `struct pair p`. -/
+def pairMem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[wComp, pairComp], enums := #[], type := pairTy })
+    8 4 (.object true) .unit none false)
+
+/-- `(union w *)&p.<j>.i`. -/
+def pCast (j : Nat) : Ast.Expr :=
+  let pj := ex (.member (ex (.var (.global "p")) pairTy) 1 j) wTy
+  rv (.conv .pointerToPointer (rv (.addrOf (ex (.member pj 0 0) intTy)) (pTy intTy)) true false) (pTy wTy)
+
+/-- `((union w *)&p.y.i)->a[-4]`: past `p.y.a`'s start (C17 6.5.6p8), at
+`p.x.a[0]`'s byte, offset 0. -/
+def otherInst : Ast.Expr :=
+  let mem := ex (.member (ex (.deref (pCast 1) false) wTy) 0 2) ucArr2
+  let decay := rv (.conv .arrayDecay mem false false) (pTy ucharTy)
+  ex (.deref (rv (.ptrAdd decay (rv (.intConst 4) intTy) 1 true) (pTy ucharTy)) true) ucharTy
+
+theorem other_instance_lvRepr : lvRepr otherInst = true := by decide +kernel
+theorem other_instance_repr : MemberRepr pairMem 0 0 otherInst = true := by decide +kernel
+
+/-- `((union w *)&p.x.i + 1)->c`: one past `p.x` (C17 6.5.6p8), at
+`p.y.c`'s byte, offset 4. -/
+def onePastRoot : Ast.Expr :=
+  let q := rv (.ptrAdd (pCast 0) (rv (.intConst 1) intTy) 4 false) (pTy wTy)
+  ex (.member (ex (.deref q false) wTy) 0 1) charTy
+
+theorem one_past_root_lvRepr : lvRepr onePastRoot = true := by decide +kernel
+theorem one_past_root_repr : MemberRepr pairMem 0 4 onePastRoot = true := by decide +kernel
+
+/-- `union z { int i; struct s arr[1]; }`, `struct s` as above. -/
+def sArr1 : QualType := .mk (.array sTy (.fixed 1)) {} none
+def zComp : Composite :=
+  { tag := some "z", isUnion := true,
+    members := #[{ name := some "i", type := intTy, offset := 0, align := 4 },
+      { name := some "arr", type := sArr1, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def zTy : QualType := .mk (.composite 1) {} none
+
+/-- A declared `union z k`. -/
+def zMem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[sComp, zComp], enums := #[], type := zTy })
+    4 4 (.object true) .unit none false)
+
+/-- `(((union z *)&k.i)->arr + 2 - 2)->b`: `arr + 2` is past one past
+`arr` (C17 6.5.6p8); the outer `->b` starts a path at `struct s`, which
+is not `k`'s declared type: kept. -/
+def restartB : Ast.Expr :=
+  let kI := ex (.member (ex (.var (.global "k")) zTy) 1 0) intTy
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf kI) (pTy intTy)) true false) (pTy zTy)
+  let arr := ex (.member (ex (.deref cast false) zTy) 1 1) sArr1
+  let decay := rv (.conv .arrayDecay arr false false) (pTy sTy)
+  let up := rv (.ptrAdd decay (rv (.intConst 2) intTy) 2 false) (pTy sTy)
+  let down := rv (.ptrAdd up (rv (.intConst 2) intTy) 2 true) (pTy sTy)
+  ex (.member (ex (.deref down false) sTy) 0 1) ucharTy
+
+theorem restart_after_index_lvRepr : lvRepr restartB = true := by decide +kernel
+theorem restart_after_index_repr : MemberRepr zMem 0 1 restartB = true := by decide +kernel
+
+/-- `union q { int j; char d; }`, laid out as `union w`'s first two
+members, and a declared `union w g2`. -/
+def qComp : Composite :=
+  { tag := some "q", isUnion := true,
+    members := #[{ name := some "j", type := intTy, offset := 0, align := 4 },
+      { name := some "d", type := charTy, offset := 0, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+def qTy : QualType := .mk (.composite 2) {} none
+def w2Mem : Mem :=
+  mem1 (blk0 (.declared { target := T, unit := 0, comps := #[wComp, pairComp, qComp], enums := #[], type := wTy })
+    4 4 (.object true) .unit none false)
+
+/-- `((union q *)&g2.i)->d`: no `union q` is there (C17 6.5.2.3p4),
+though `union w`'s member 1 is a `char` at offset 0: kept. -/
+def otherUnion : Ast.Expr :=
+  let gI2 := ex (.member (ex (.var (.global "g2")) wTy) 0 0) intTy
+  let cast := rv (.conv .pointerToPointer (rv (.addrOf gI2) (pTy intTy)) true false) (pTy qTy)
+  ex (.member (ex (.deref cast false) qTy) 2 1) charTy
+
+theorem other_union_lvRepr : lvRepr otherUnion = true := by decide +kernel
+theorem other_union_repr : MemberRepr w2Mem 0 0 otherUnion = true := by decide +kernel
 
 end VerifiedCC.C.SemTestsMemberRepr

@@ -4944,22 +4944,30 @@ of a member path flagged only because of such a conversion (`C.memberPath`:
 the composite the first member access selects from, then each member and
 each element of a member array, an index counting only once and only on
 a member array's decay) in two cases. Where the block's declared type
-(`Block.ty`) has a subobject of that composite type from which the path,
-member by member (no bit-field) and within each array's bounds, ends at
-the accessed offset at a scalar of the access's type (`C.aggAt`, `C.pathAt`),
-the access is taken to designate that declared scalar (6.5.2.3p4,
-6.7.2.1p15, p16): `((const struct normal_encoding *)enc)->type[i]` for a
+(`Block.ty`) is that composite and the block has its size, the member
+access (`Red.member`, which fits the composite in the block) is of the
+whole declared object; where, from there, the path, member by member (no
+bit-field) and each element within its member's bytes, ends at the
+accessed offset at a scalar of the access's type (`C.pathAt`), the access
+is taken to designate that declared scalar (6.5.2.3p4, 6.7.2.1p15, p16): `((const struct normal_encoding *)enc)->type[i]` for a
 declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
 `union u g`. A path the declared layout does not hold keeps the flag: no
-such aggregate there (`((struct fake *)&g.i)->c`), an element past its
-member array (`((union v *)&h.i)->s.a[1]` at `h.s.b`'s byte), an index
-after an index (`*(p->s.a + 2 - 2)`). In storage with no declared type
+such aggregate there (`((struct fake *)&g.i)->c`, or another union of
+the same layout), an element past its member array (`((union v
+*)&h.i)->s.a[1]` at `h.s.b`'s byte), an index after an index
+(`*(p->s.a + 2 - 2)`, also when a later member access starts a path
+anew). So does a path whose composite is only a member or element of the
+declared object, since the offset does not tell its instances apart
+(`((union w *)&p.y.i)->a[-4]` at `p.x.a[0]`'s byte, `((union w *)&p.x.i
++ 1)->c` at `p.y.c`'s, in a declared `struct pair { union w x, y; } p`):
+an interim completeness limit, as before C1, which subobject provenance
+lifts. In storage with no declared type
 (`malloc`ed, `Block.ty = .untyped`) or none available (`.unknown`) the
 flag of a member path is cleared too, without consulting C17's
 effective-type rules (6.5p6). A raw dereference
 (`*(unsigned char *)&g.i`) keeps `lvRepr`'s flag. `MemberRepr` is never
 `true` where `lvRepr` is `false` (`Frontend.MemberReprFacts`), so this only
-removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and a store to an overlapping wider object, where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does), or where the declared type nests more than `C.aggAtFuel` levels deep before the path's aggregate is found (the search then gives up in the defined direction); and, for a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers).
+removes conflicts (tests: `C/SemTestsMemberRepr.lean`). <a id="c17-171"></a>*More defined than C17 (6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6): forbids* treating as undefined an unsequenced pair of a byte-sized (`Touch.Same`'s one-byte clause) access through a member path reached through a converted pointer and a store to an overlapping wider object, where the path's block has no declared type or none available (C17's effective type, 6.5p6, may make the bytes another object's, a member array may be indexed past its bound, as `c17-98` already allows for a declared object, or the aggregate may not be there, as `c17-35` does); for a declared object, where the pointer the path starts from, at the object's start, was formed by arithmetic that left a member array within the object (the formation `c17-98` already defines); and, for a declared object, where the composite is matched by its index in the block's unit's table (`ObjType.comps`), a composite of another unit with that index whose path the layout holds (an aggregate designation `c17-35` covers).
 This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
@@ -12941,7 +12949,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
-| [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6 | treating as undefined an unsequenced byte-sized access through a member path reached through a converted pointer and a store to an overlapping wider object, in storage with no declared type (or none available), past `C.aggAtFuel` levels of nesting, or for a same-index composite of another unit (`C.MemberRepr`) |
+| [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6 | treating as undefined an unsequenced byte-sized access through a member path reached through a converted pointer and a store to an overlapping wider object, in storage with no declared type (or none available), from a pointer formed by arithmetic past a member array (`c17-98`), or for a same-index composite of another unit (`C.MemberRepr`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |

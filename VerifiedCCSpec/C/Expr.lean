@@ -264,7 +264,7 @@ element (`p->c`: `p`'s composite, `[some c]`; `((struct S *)q)->b[i]`:
 the decay of a member array, once: not on the address of a scalar
 member (`*(&g.s.a + 1)`, one past `a`, C17 6.5.6p8) nor after another
 index (`*(g.s.a + 2 - 2)`). Syntax only; `MemberRepr` checks the path
-against the block's declared layout (`aggAt`). -/
+against the block's declared layout (`pathAt`). -/
 def memberPath : Ast.Expr → Option (CompositeId × List (Option Nat))
   | .mk (.member a c i) .. =>
     match memberPath a with
@@ -286,8 +286,8 @@ end
 member path `s` (`memberPath`) leads from offset 0 to byte offset `off`
 and ends at a scalar of type `a`: each member step selects that member,
 no bit-field, whose bytes hold `off` (C17 6.7.2.1p6, p15, p16), and
-each element step an element of that array within its bounds (6.5.2.1p2,
-6.5.6p8). -/
+each element step an element of that array (6.5.2.1p2; the member's
+bytes already bound it, 6.5.6p8). -/
 def pathAt (T : Target) (cs : Array Composite) : CType → Nat → List (Option Nat) → CType → Bool
   | t, off, [], a => off == 0 && t == a
   | .composite c, off, some i :: s, a =>
@@ -302,60 +302,32 @@ def pathAt (T : Target) (cs : Array Composite) : CType → Nat → List (Option 
           pathAt T cs mb.type.ty (off - mb.offset) s a
       | none => false
     | none => false
-  | .array (.mk el _ _) (.fixed n), off, none :: s, a =>
+  | .array (.mk el _ _) (.fixed _), off, none :: s, a =>
     match objSize T cs el with
-    | some sz => sz != 0 && off / sz < n && pathAt T cs el (off % sz) s a
+    | some sz => sz != 0 && pathAt T cs el (off % sz) s a
     | none => false
   | _, _, _, _ => false
-
-/-- Whether an object of type `t` with the composite table `cs` has a
-subobject of composite type `c` (itself, an element or a member, no
-bit-field, at any depth) from which the member path `s` leads to byte
-offset `off` and a scalar of type `a` (`pathAt`): the path's aggregate
-is there and the access designates the scalar it names (C17 6.5.2.3p4).
-After `fuel` levels of nesting the search gives up with `true`, the
-answer that makes `MemberRepr` false (more defined, docs/C-SEMANTICS.md,
-`c17-171`). -/
-def aggAt (T : Target) (cs : Array Composite) (c : CompositeId) (s : List (Option Nat)) (a : CType) :
-    Nat → CType → Nat → Bool
-  | 0, _, _ => true
-  | fuel + 1, t, off =>
-    (t == .composite c && pathAt T cs t off s a) ||
-      match t with
-      | .array (.mk el _ _) (.fixed n) =>
-        match objSize T cs el with
-        | some sz => sz != 0 && off / sz < n && aggAt T cs c s a fuel el (off % sz)
-        | none => false
-      | .composite c' =>
-        match cs[c']? with
-        | some d => d.members.toList.any fun mb =>
-            mb.bitField.isNone && mb.offset ≤ off &&
-              (match objSize T cs mb.type.ty with
-               | some sz => off < mb.offset + sz
-               | none => false) &&
-              aggAt T cs c s a fuel mb.type.ty (off - mb.offset)
-        | none => false
-      | _ => false
-
-/-- The nesting `aggAt` searches before it gives up (`true`). -/
-def aggAtFuel : Nat := 64
 
 /-- The representation flag (`Touch.repr`) of a scalar access through
 the lvalue `e` at offset `off` of block `b` in `m` (decision 52, ledger
 182 (a)): `lvRepr e`, except for a member path (`memberPath`), which
 `lvRepr` flags when its first structure or union is reached through a
 converted pointer (`memberBaseCast`). The flag is cleared where the
-block's declared type (`Block.ty`) has a subobject of that composite
-type from which the path, member by member and within each array's
-bounds, ends at `off` at a scalar of the access's type (`aggAt`:
-`((const struct normal_encoding *)enc)->type[i]` for a declared `struct
-normal_encoding`, `((union u *)&g.i)->c` for a declared `union u g`; not
-`((struct fake *)&g.i)->c`, with no `struct fake` there). It is also
-cleared in storage with no declared type or none available (`untyped`,
-`unknown`), where the model does not consult C17's effective-type rules
-(6.5p6). Both are more defined than `lvRepr` (docs/C-SEMANTICS.md,
-`c17-171`). Any other lvalue keeps `lvRepr`'s answer. Never `true`
-where `lvRepr e` is `false` (`Frontend.MemberReprFacts`). -/
+block's declared type (`Block.ty`) is the path's first composite and
+the block has its size, so that the composite, which the member access
+fits in the block (`Red.member`), is the whole declared object, and the
+path, member by member, ends at `off` at a scalar of the access's type
+(`pathAt`: `((const struct normal_encoding *)enc)->type[i]` for a
+declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
+`union u g`; not `((struct fake *)&g.i)->c`, with no `struct fake`
+there, nor a member of a `union u` that is itself a member or element
+of the declared object, whose instance the offset does not determine).
+It is also cleared in storage with no declared type or none available
+(`untyped`, `unknown`), where the model does not consult C17's
+effective-type rules (6.5p6). Both are more defined than `lvRepr`
+(docs/C-SEMANTICS.md, `c17-171`). Any other lvalue keeps `lvRepr`'s
+answer. Never `true` where `lvRepr e` is `false`
+(`Frontend.MemberReprFacts`). -/
 def MemberRepr (m : Mem) (b : BlockId) (off : Nat) (e : Ast.Expr) : Bool :=
   lvRepr e && !(match memberPath e with
     | none => false
@@ -363,7 +335,9 @@ def MemberRepr (m : Mem) (b : BlockId) (off : Nat) (e : Ast.Expr) : Bool :=
       match m.blocks b with
       | some blk =>
         match blk.ty with
-        | .declared O => aggAt O.target O.comps c s e.ty.ty aggAtFuel O.type.ty off
+        | .declared O =>
+          O.type.ty == .composite c && objSize O.target O.comps O.type.ty == some blk.size &&
+            pathAt O.target O.comps O.type.ty off s e.ty.ty
         | .untyped | .unknown => true
       | none => true)
 
