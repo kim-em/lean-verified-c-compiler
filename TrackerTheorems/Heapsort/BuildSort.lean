@@ -48,14 +48,6 @@ namespace TrackerTheorems.Heapsort
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
-/-! ### Records that fit -/
-
-theorem Fits.siftL {a : Arr} (h : Fits a) (i : Nat) {n : Nat} (hn : n ≤ 5000) : Fits (siftL a i n) :=
-  siftL_within (P := fun r => r.1 < 2 ^ 32 ∧ r.2 < 2 ^ 32) i hn h
-
-theorem Fits.swapA {a : Arr} (h : Fits a) {i j : Nat} (hi : i < 5000) (hj : j < 5000) : Fits (swapA a i j) :=
-  swapA_within (P := fun r => r.1 < 2 ^ 32 ∧ r.2 < 2 ^ 32) hi hj h
-
 /-! ### Decrements of `i` and `n` -/
 
 section

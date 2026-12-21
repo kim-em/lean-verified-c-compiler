@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Heapsort.SiftFrame
 import TrackerTheorems.Logic.Internal
 import TrackerTheorems.Heapsort.Heap
+import TrackerTheorems.Heapsort.SiftCall
 
 /-!
 # `sift` sifts the record at `i` down
@@ -42,15 +43,6 @@ theorem siftL_stop' {a : Arr} {i n : Nat} (h : 2 * i + 1 < n) (hk : (a (child a 
 theorem siftL_step {a : Arr} {i n : Nat} (h : 2 * i + 1 < n) (hk : ¬ (a (child a i n)).1 ≤ (a i).1) :
     siftL a i n = siftL (swapA a i (child a i n)) (child a i n) n := by
   rw [siftL]; simp [h, hk]
-
-theorem Fits.swapA {a : Arr} (h : Fits a) {i j : Nat} (hi : i < 5000) (hj : j < 5000) : Fits (swapA a i j) := by
-  intro k hk
-  simp only [TrackerTheorems.Heapsort.swapA]
-  split
-  · exact h j hj
-  · split
-    · exact h i hi
-    · exact h k hk
 
 /-! ### The loop body's statements -/
 
@@ -263,19 +255,12 @@ end
 section
 variable {L : Linked} {u : Nat}
 
-theorem siftArgs_fit (hT : L.target = Target.x86_64_linux) {i n : Nat} (hn : n ≤ 5000) (hi : i < n) :
-    ArgsFit L.target siftBody.params.toList [.int i, .int n] := by
-  obtain ⟨p₁, p₂, he, h₁, h₂⟩ := siftBody_params
-  rw [he, hT]
-  exact .int h₁ (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega)
-    (.int h₂ (by simp only [VerifiedCC.Logic.Fits, ↓reduceIte]; omega) .nil)
-
 /-- **`sift`'s entry**: the head of its loop, the parameters `i` and `n`
 holding the arguments, the heap holding `a` (`HeapHolds.heapSet_eq`). -/
 theorem siftEntry_frame (hT : L.target = Target.x86_64_linux) {m : Mem} {bh : BlockId} {a : Arr} (hok : MemOK m)
     (hH : HeapHolds bh m a) {i n : Nat} (hn : n ≤ 5000) (hi : i < n) :
     SFrame m bh a i n (siftEntry L u m i n) (siftEntry L u m i n) := by
-  have hf := siftArgs_fit hT hn hi
+  have hf := siftArgs_fit hT hi hn
   have hok' : MemOK (siftEntry L u m i n) := MemOK.pushArgs hf hok
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := siftBody_params
   have hf' : ArgsFit L.target [p₁, p₂] [.int i, .int n] := he ▸ hf
