@@ -2415,7 +2415,7 @@ sys.exit(mc.exit_status(mc.main, ["-j", "2"] + (["--keep"] if mode == "keep" els
           mc.lib_roots(libt) == [(".", [["Main"]]), ("tests/lean", [["DriverTests"], ["A", "B"]]),
                                  ("src", [["Lib"]])])
     rlibs = mc.lib_roots(ROOT)
-    check("lib_roots: the repository's VerifiedCC library, and a Tests library from tests/lean holding DriverTests",
+    check("lib_roots: the repository's VerifiedCC library, and a library from tests/lean holding DriverTests",
           (".", [["VerifiedCC"]]) in rlibs and any(d == "tests/lean" and ["DriverTests"] in r for d, r in rlibs))
     check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))

@@ -34,18 +34,19 @@ def parse (src : String) : Except String Ast.Program :=
 /-- Every accepted first-slice program that is `Typed` is `Scoped`. -/
 def checkAccept : IO PUnit := do
   let dir : System.FilePath := "tests/intake/accept"
-  let files ← dir.readDir
-  let cs := files.filter (·.path.extension == some "c")
+  -- The C files under `dir`, at any depth: the files lakefile.toml's
+  -- `input_dir` of `dir` hashes (issue #1109), as `LowerTests.cFilesUnder`.
+  let cs ← (← dir.walkDir).filterM fun p => return p.extension == some "c" && !(← p.isDir)
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut n := 0
   for f in cs do
-    let src ← IO.FS.readFile f.path
+    let src ← IO.FS.readFile f
     match parse src with
     | .error _ => pure ()
     | .ok p =>
       if Slice.InSlice p && Typed p then
         n := n + 1
-        unless Scoped p do throw (IO.userError s!"{f.path}: Typed but not Scoped")
+        unless Scoped p do throw (IO.userError s!"{f}: Typed but not Scoped")
   if n == 0 then throw (IO.userError "no Typed program in tests/intake/accept")
 
 #eval checkAccept

@@ -53,47 +53,47 @@ def readyError {α : Type} : Except CompileError α → Bool
 
 def checkPipeline : IO PUnit := do
   let dir : System.FilePath := "tests/intake/accept"
-  let cs := (← dir.readDir).filter (·.path.extension == some "c")
+  let cs ← Lc.LowerTests.cFilesUnder dir
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut negatives := 0
   for f in cs do
-    let src ← IO.FS.readFile f.path
+    let src ← IO.FS.readFile f
     -- Read without a preprocessor: a program with a preprocessing
     -- directive is the driver's test (`tests/run.sh`).
     if Lc.LowerTests.hasDirective src then continue
     match Lc.LowerTests.parse src with
-    | .error e => throw (IO.userError s!"{f.path}: {e}")
+    | .error e => throw (IO.userError s!"{f}: {e}")
     | .ok p₀ =>
       -- Pruned as the driver prunes (`Driver.Frontend`), with an empty
       -- system-header set: a literal the frontend records but folds away
       -- (`sizeof "abc"`) is removed.
       let p := Frontend.Slice.prune (fun _ => false) p₀
       match lower p with
-      | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+      | .error e => throw (IO.userError s!"{f}: not lowered: {reprStr e}")
       | .ok lc =>
         let g := middle lc
-        unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
-        unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
+        unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f}: not ShapeExtra")
+        unless progExtra g do throw (IO.userError s!"{f}: fails progExtra")
         let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-        unless (compileUnit o p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        unless (compileUnit o p).isOk do throw (IO.userError s!"{f}: compileUnit fails")
         unless readyError (checkLinearised refuseAll g) do
-          throw (IO.userError s!"{f.path}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
+          throw (IO.userError s!"{f}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless readyError (compileWith refuseAll o p) do
-          throw (IO.userError s!"{f.path}: compileWith does not refuse with the premise's error for a back end whose premise refuses the unit")
+          throw (IO.userError s!"{f}: compileWith does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless (checkLinearised (onlyFor g) g).isOk do
-          throw (IO.userError s!"{f.path}: checkLinearised refuses a unit its back end's premise accepts")
+          throw (IO.userError s!"{f}: checkLinearised refuses a unit its back end's premise accepts")
         unless (compileWith (onlyFor g) o p).isOk do
-          throw (IO.userError s!"{f.path}: compileWith does not pass the middle end's output to the back end's premise")
+          throw (IO.userError s!"{f}: compileWith does not pass the middle end's output to the back end's premise")
         if (checkLinearised (onlyFor g) { g with target := g.target ++ "-other" }).isOk then
-          throw (IO.userError s!"{f.path}: checkLinearised passes a unit its back end's premise refuses")
+          throw (IO.userError s!"{f}: checkLinearised passes a unit its back end's premise refuses")
         if g.funcs.any (!·.slots.isEmpty) then
           negatives := negatives + 1
           if (checkLinearised Backend.x64 (zeroSlots g)).isOk then
-            throw (IO.userError s!"{f.path}: a slot of size 0 passes checkLinearised")
+            throw (IO.userError s!"{f}: a slot of size 0 passes checkLinearised")
           if (checkLinearised Backend.x64 (overAligned g)).isOk then
-            throw (IO.userError s!"{f.path}: a slot aligned to 32 passes checkLinearised")
+            throw (IO.userError s!"{f}: a slot aligned to 32 passes checkLinearised")
           unless readyError (checkLinearised refuseAll (overAligned g)) do
-            throw (IO.userError s!"{f.path}: checkLinearised does not check the back end's premise before progExtra")
+            throw (IO.userError s!"{f}: checkLinearised does not check the back end's premise before progExtra")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
 
 #eval checkPipeline
