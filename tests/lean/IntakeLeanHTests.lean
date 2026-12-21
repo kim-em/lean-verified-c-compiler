@@ -24,8 +24,10 @@ loops together: the unit has no file-scope `asm` statement, no other name
 of a symbol, two pragmas, one global, four strings, and a kept definition
 that refers to no global symbol, so the loops over those, or the lookup
 in the references, alone going back to the arrays would not show here:
-`OneArray` below checks the pragmas', the globals' and the other names'
-loops one at a time.
+`OneArray` below checks the loops over the pragmas, the globals, the
+other names and the strings one at a time (not the lookup in the
+references, whose cost is that of the kept definitions' references,
+which a unit built for the case would have to supply).
 -/
 
 namespace IntakeLeanHTests
@@ -171,13 +173,17 @@ these cases check the loops over each alone, on the post-intake unit
 with no functions, globals, strings or pragmas and 3000 of one kind of
 element: a pragma (`fenvPragmas`), a global (the definitions' part of
 `checkAt` and `checkComps`), and another name of a function's symbol
-(the `_Noreturn` part of `checkAt`, and `prune`). Over the arrays
-(`Arr`), each exceeds the heartbeat limit, measured when the cases were
-written; over the lists each is within it. The
-loops over file-scope `asm` statements and over the strings show no such
-difference at sizes the kernel reduces (each `asm` statement is a
-rejection, whose appending dominates; `prune`'s filter of the strings is
-linear either way here). -/
+(the `_Noreturn` part of `checkAt`, and `prune`); and `prune`'s loops
+over many globals, over the other names of one kept function's symbol,
+over many kept functions for one other name, over the other names of a
+global's symbol, and over many string literals of which one is
+designated. Over the arrays (`Arr`), each exceeds the heartbeat limit,
+measured when the cases were written (the `prune` ones also at sixteen
+times it); over the lists each is within it. The loop over file-scope
+`asm` statements shows no such difference at sizes the kernel reduces
+(each `asm` statement is a rejection, whose appending dominates), nor
+does `checkAt` over the other names of a global's symbol (it has no loop
+over them). -/
 
 namespace OneArray
 
@@ -204,6 +210,63 @@ defines: no rejection, and `prune` keeps none. -/
 theorem shared_ok :
     let p := { base with sharedFunctions := Array.replicate 3000 program.functions[0]! }
     (checkAt true p).size = 0 ∧ (prune (systemFiles.contains ·) p).sharedFunctions.size = 0 := by
+  decide +kernel
+
+
+/-- A function of the unit, without its body, under the symbol `f`: kept
+by `prune` (only a definition is a candidate), and short to compare. -/
+def declF : FunctionDecl :=
+  { (unit.functions.filter (·.body.isSome))[0]! with symbol := "f", name := "f", body := none }
+
+/-- The unit's global (`signgam`, of no system header: kept), defined,
+with an initialiser holding the address of the literal `lit`. -/
+def litGlobal : GlobalVar :=
+  { unit.globals[0]! with status := .definition, init := some { typed := default, flat := #[.addr "lit" 0] } }
+
+/-- A one-byte string literal. -/
+def lit : StringData := { symbol := "lit", elem := .char, units := #[0] }
+
+set_option maxHeartbeats 5000 in
+/-- 3000 copies of the unit's global: `prune` keeps them all. -/
+theorem prune_globals :
+    (prune (systemFiles.contains ·) { base with globals := Array.replicate 3000 program.globals[0]! }).globals.size =
+      3000 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- 3000 other names of the symbol of one kept function: `prune` keeps
+them all. -/
+theorem prune_shared_one_kept :
+    (prune (systemFiles.contains ·)
+      { base with functions := #[declF], sharedFunctions := Array.replicate 3000 declF }).sharedFunctions.size =
+      3000 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- One other name of a symbol among 3000 kept functions of it: `prune`
+keeps it. -/
+theorem prune_shared_many_kept :
+    (prune (systemFiles.contains ·)
+      { base with functions := Array.replicate 3000 declF, sharedFunctions := #[declF] }).sharedFunctions.size =
+      1 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- 3000 other names of the kept global's symbol: `prune` keeps them
+all. -/
+theorem prune_shared_globals :
+    (prune (systemFiles.contains ·)
+      { base with globals := #[unit.globals[0]!],
+                  sharedGlobals := Array.replicate 3000 unit.globals[0]! }).sharedGlobals.size = 3000 := by
+  decide +kernel
+
+set_option maxHeartbeats 5000 in
+/-- 3000 literals no definition designates, and one the kept global's
+initialiser does: `prune` keeps that one only. -/
+theorem prune_strings :
+    (prune (systemFiles.contains ·)
+      { base with globals := #[litGlobal],
+                  strings := (Array.replicate 3000 { lit with symbol := "unref" }).push lit }).strings.size = 1 := by
   decide +kernel
 
 end OneArray
