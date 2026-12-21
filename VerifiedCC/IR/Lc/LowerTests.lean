@@ -87,6 +87,12 @@ def Instr.tag : Instr → String
   | .fconv .. => "fconv"
   | .vload (t := t) .. => s!"vload {reprStr t}"
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
+  | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
+  | .ptrDiffDyn .. => "ptrDiffDyn"
+  | .aload (t := t) .. => s!"aload {reprStr t}"
+  | .astore (t := t) .. => s!"astore {reprStr t}"
+  | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
+  | .afence o => s!"afence {reprStr o}"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -105,6 +111,10 @@ def tags : Lc.Stmt → List String
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
   | .trap => ["trap"]
+  | .dynAlloc s _ => [s!"dynAlloc {s}"]
+  | .dynFree ss => [s!"dynFree {ss}"]
+  | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
+  | .alloca .. => ["alloca"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -1317,10 +1327,12 @@ theorem align3_rejected_not_internal :
 -- The frontend's units have power-of-two alignments.
 #guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
 
-/-! Integration J: a used declaration, and a call's type, are prototyped
-(`Typed.check`, `Typed.funTypeOk`), for `Proof.Lower.decls_proto` and
-`Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
-prototyped; dropping the prototype by hand makes them not `Typed`. -/
+/-! Integration J: a used foreign declaration, and a call's type of a
+foreign function, are prototyped (`Typed.check`, `Typed.funTypeOk`), for
+`Proof.Lower.decls_proto` and `Proof.Common.extSigOK_of_extCallOK`. The
+frontend's units are prototyped there; dropping the prototype by hand
+makes them not `Typed`. (A direct call without a prototype of a static
+K&R definition of the unit is `Typed`, through `Slice.unprotoCallOk`.) -/
 
 def unproto : Ast.FunType → Ast.FunType
   | .mk r ps v _ => .mk r ps v false
@@ -1359,7 +1371,10 @@ theorem typed_decl_variadic :
 
 /-- `Typed.callArity`: a call through `int g(int, ...)` passes at least
 its named argument and at most `Slice.maxCallArgs` in all; a call
-through a non-variadic type passes exactly its parameters. -/
+through a non-variadic prototyped type passes exactly its parameters
+(without a prototype, the call type `Slice.callType` has the arguments'
+types as its parameters, and agreement with the definition is
+`Slice.defType`'s). -/
 theorem typed_callArity :
     let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
     let va : Ast.FunType := .mk intTy [intTy] true true
@@ -1393,7 +1408,8 @@ theorem typed_funType_proto :
 #guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
 #guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
 #guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
--- A call through a type without a prototype is not `Typed`.
+-- A call through a type without a prototype of a foreign function is not
+-- `Typed`.
 #guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
 
 /-! StartBlocksPiece: a used declaration has a function type of the slice
@@ -1416,7 +1432,10 @@ theorem typed_usedDecl_slice :
 declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
 signature, or, for a variadic declaration, extends its parameters with
-the same result (`Emit.callDeclared`). -/
+the same result (`Emit.callDeclared`); a direct call without a
+prototype of a static K&R definition lowers at its call type
+(`Slice.callType`), compatible with the definition's entry type
+(`Slice.defType`). -/
 
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=
@@ -1705,8 +1724,8 @@ def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
   | .instr (.call _ _ sig vs) => [(sig, vs.map fun v => (v.1, eNum v.2))]
   | .seq a b | .ite _ a b => callArgs a ++ callArgs b
   | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
-  | .label _ b | .case _ _ _ b | .dflt _ b => callArgs b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+  | .label _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => callArgs b
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
 
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/

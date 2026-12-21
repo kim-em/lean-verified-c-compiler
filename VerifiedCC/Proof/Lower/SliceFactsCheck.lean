@@ -114,7 +114,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
         QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
       ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩⟩ := h
   refine ⟨?_, ?_, ?_⟩
   · cases hvar : f.type.variadic with
     | false => rfl
@@ -127,17 +127,33 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
     refine ⟨this.1, ?_⟩
     have h2 := this.2
     split at h2
-    · rename_i hc; exact beq_iff_eq.1 hc
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact beq_iff_eq.1 hc.1
     · simp [reject_ne] at h2
   · rw [← Array.foldl_toList] at hls
     exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
+
+/-- **No incomplete entry with members** in a unit the intake accepts
+(`Slice.checkIncomplete`): an incomplete structure or union of its table
+lists no members. -/
+theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
+    ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[] := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hi := h.2
+  intro e he hc
+  simp only [checkIncomplete] at hi
+  split at hi
+  · simp at hi
+  · rename_i hn
+    have := List.find?_eq_none.1 hn e he
+    simp only [hc, Bool.not_false, Bool.true_and, Bool.not_eq_true'] at this
+    simpa using this
 
 /-- `check_function'` at the flag `fl` of the floats slice. -/
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
     (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
   simpa only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] using h₁
@@ -186,7 +202,7 @@ theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} 
         QualType.slice? p.incoming = QualType.slice? p.var.type ∧
         (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
   refine ⟨?_, ?_⟩
   · cases hvar : f.type.variadic with
     | false => rfl
@@ -201,7 +217,7 @@ theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} 
     | false =>
       simp only at h2
       split at h2
-      · rename_i hc; exact ⟨beq_iff_eq.1 hc, fun h => by cases h⟩
+      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
       · simp [reject_ne] at h2
     | true =>
       simp only at h2
@@ -210,7 +226,7 @@ theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} 
         simp only [Bool.and_eq_true] at hc
         have hfk : ∀ a b : Option FloatKind, (a == b) = true → a = b := by
           intro a b; rcases a with _ | ⟨_ | _ | _⟩ <;> rcases b with _ | ⟨_ | _ | _⟩ <;> decide
-        exact ⟨beq_iff_eq.1 hc.1, fun _ => hfk _ _ hc.2⟩
+        exact ⟨beq_iff_eq.1 hc.1.1, fun _ => hfk _ _ hc.1.2⟩
       · simp [reject_ne] at h2
 
 /-- The alignment `checkLocal` admits for an object of the slice, at

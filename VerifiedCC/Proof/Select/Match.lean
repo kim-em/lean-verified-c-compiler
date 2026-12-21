@@ -287,7 +287,7 @@ theorem matchI_of_covers {p : Pat} {s : TSig} (hc : p.covers s = true) {i : IR.I
     intro d c g as; cases c <;> simp [sigOf]
   cases i
   case call => exact absurd hs (hcall _ _ _ _)
-  case vload | vstore => simp [sigOf] at hs
+  case vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [sigOf] at hs
   all_goals simp only [sigOf, OpSig.table.injEq] at hs
   all_goals subst hs
   all_goals cases p

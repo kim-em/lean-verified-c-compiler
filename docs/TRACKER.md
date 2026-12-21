@@ -775,8 +775,12 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`; and `bounds`, when the intake took
-`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
+arguments, going to `bounds`; `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3); and `void-ptr`, when the intake
+took identity pointer casts of object pointers (#808), every one of its
+collected refusals and `revcast.c`'s (its demo, which compiles), its
+two rules, a `void` type and a pointer conversion that no other rule
+claims, going to `unclassified`. A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took
@@ -845,7 +849,9 @@ no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
 39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
 discs take 134217727 moves", for rgb, "Alpha 0 blend gives pure
-#0040ff", and for ptrdiff, "9 first occurs at index 5". The Theorem row of the program's own page
+#0040ff", for ptrdiff, "9 first occurs at index 5", for cells, "First chain
+sums to 63042", for words, "Word checksum is 45442d69", and for records,
+"Record checksum is a0ac0164". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads (or, for a classic that
@@ -896,7 +902,7 @@ program has:
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
   `-DFIB_MAX=38`), or none, for a classic of one source of this
-  repository that is no workload (rgb, ptrdiff); the module records the SHA-256 of the source and of
+  repository that is no workload (rgb, ptrdiff, cells, words, records); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -918,7 +924,17 @@ program has:
   occurrence in the table: `find`'s pointer scan returns a pointer to
   that element (or one past the table, for a value not there), and
   `main` subtracts the table's start from that pointer to get the
-  index, reporting -1 when it is 12, past the table), or, where the
+  index, reporting -1 when it is 12, past the table; for cells,
+  `Common.Piece '\n' 0 "63042"`: line 0 is `63042`, the sum of the chain
+  from the pool's first cell, 63 links each counted 1000 and the 42 in its last
+  cell, `sum_chain` following the pointer member of a union in each
+  link cell;
+  for words, `Common.Piece '\n' 0 "45442d69"`: line 0 is the checksum's
+  8 hexadecimal digits, `checksum` reading each word through its
+  character view converted back to a pointer to the word; for records,
+  `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
+  structures, `checksum` reading each record's `key` and `val` members
+  through the pointer converted back to a pointer to the structure), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

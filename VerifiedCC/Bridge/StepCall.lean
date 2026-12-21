@@ -100,7 +100,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
-    (hbp : BindParams fn (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
+    (hbp : BindParams fn u (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
     (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
       (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
@@ -186,6 +186,17 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hta
       exact hfi.readOnly b blk a i hm hal ho hw hta hi
+  have hvol : VolAt ta' m' FL.volB := by
+    intro b blk a i hb hal ho hta hi hv
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hta
+      exact hfi.vol b blk a i hm hal ho hta hi hv
   have hcov : Covered ta' m' (OwnedStk gs FL) := by
     intro b blk a hb hal hadd hta i hi
     cases hm : m.blocks b with
@@ -210,14 +221,14 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
-        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩) hheap' hfits' hnest' hroom), hro, hcov⟩⟩
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
       code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
       mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2
       heap := hheap'
-      calls := by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls
+      calls := by show activeCalls _ = _; simp only [List.append_nil]; exact hcalls
       room := hroom }
 
 /-- **An external call**: the source passes the flat machine's ABI
@@ -270,7 +281,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest'
           (fun _ hy => envReserved_free hnest' ⟨hroom', hroom⟩ hy),
-        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg⟩⟩
+        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg, VolAt.keeps hfi.vol hk' fun _ _ => rfl⟩⟩
       geo := ⟨Nat.le_refl _, hnest'⟩
       own := hown'
       fn := funInv_grow hfun hg

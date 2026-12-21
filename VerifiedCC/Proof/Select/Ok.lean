@@ -39,6 +39,7 @@ open VerifiedCC.IR
 def instSlots : Cfg.Inst → List SlotId
   | .op i => instrSlots i
   | .alloc _ | .free _ => []
+  | .dynAlloc _ n | .alloca _ n => exprSlots n
 
 def termSlots : Cfg.Term → List SlotId
   | .jump e => argsSlots e.args
@@ -190,7 +191,7 @@ theorem selBody_slots : ∀ (is : List Cfg.Inst) (k : Nat), SlotsIn (selBody opt
     refine SlotsIn.append ?_ ((selBody_slots is _).mono sub_r)
     cases i with
     | op i => exact (selInstr_slots i k).mono sub_l
-    | alloc _ | free _ => exact .nil
+    | alloc _ | free _ | dynAlloc _ _ | alloca _ _ => exact .nil
 
 theorem selBlock_slots (b : Cfg.Block) (k : Nat) : ∀ s ∈ (selBlock opt b k).1.slots, s ∈ blockSlots b := by
   intro s hs
@@ -357,19 +358,31 @@ def isTempArg : AExpr → Bool
   | _ => false
 
 /-- The scale of a `ptrDiff` is positive and below `2 ^ 63` (element
-sizes). -/
+sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
+`ptrDiffDyn`), whose stride is a run-time value, is refused here until
+milestone 9's PR 5 selects it (interim); so are the atomic operations,
+until docs/design/ATOMICS.md's PR A4 selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
   | _ => true
+
+theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
+  cases i <;> simp_all [scaleOkB, IR.Instr.isDyn]
+
+theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
+  cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
 scale is in range, and a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
 type). A volatile access is selected by its fixed rule since volatile
-part (c)'s c-1b-ii. -/
+part (c)'s c-1b-ii. Milestone 9's dynamic allocations (`dynAlloc`,
+`alloca`) are refused until milestone 9's PR 5 selects them (interim). -/
 def instExtra : Cfg.Inst → Bool
   | .op i => scaleOkB i && i.sigOk
   | .alloc _ | .free _ => true
+  | .dynAlloc .. | .alloca .. => false
 
 /-- A branch passes only temporaries to its blocks' parameters: both
 edges' arguments are computed before the branch, so they must be defined
@@ -391,6 +404,8 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
+  /-- No dynamic slot is declared (milestone 9, interim until PR 5). -/
+  dyns : f.dyns = []
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
 parameters, declared slot references, distinct function names), and for
@@ -404,15 +419,16 @@ structure ShapeExtra (g : Cfg.Unit) : Prop where
 
 /-- Decide `FuncExtra`. -/
 def FuncExtra.check (f : Cfg.Func) : Bool :=
-  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f)
+  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f) &&
+    f.dyns.isEmpty
 
 theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
-  simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true]
+  simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff]
   constructor
-  · rintro ⟨h1, h2⟩
-    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2⟩
-  · rintro ⟨h1, h2, h3⟩
-    exact ⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩
+  · rintro ⟨⟨h1, h2⟩, h4⟩
+    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2, h4⟩
+  · rintro ⟨h1, h2, h3, h4⟩
+    exact ⟨⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩, h4⟩
 
 /-- Decide `ShapeExtra`. -/
 def ShapeExtra.check (g : Cfg.Unit) : Bool :=

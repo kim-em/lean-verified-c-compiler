@@ -312,7 +312,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length,
       instrAt_of hv]
     simp [ectxOf]; omega
-  refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet hP.quietVol h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
   obtain ⟨s', hs', hm⟩ := hQ t.data hq
   refine ⟨s', hs', ?_⟩
   have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
@@ -673,9 +673,11 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  rcases exec_ord E.P E.FL a stk m i with hwr | heq
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
     (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
-  refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
+  refine ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec)) (Star.refl _), ?_⟩
   exact match_after_dst hP.valid hhp hdf hmem hb hdrop hterm hbody hin hdst' he
 
 /-! ## The straight-line instructions -/
@@ -1172,7 +1174,7 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     fun hs hc => hov ⟨hs, hc⟩
   have hexec : Mx.exec E.P E.FL (Mx.accReserved E.FL a stk) a m (.div sg w q r x y) =
       .ok (divRegs a.regs sg w q r x y, m) := by
-    simp only [Mx.exec, h0, hov, if_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
+    simp only [Mx.exec, h0, hov, ite_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
     cases q <;> cases r <;> rfl
   have hib : Mx.Instr.div sg w q r x y ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
@@ -1194,9 +1196,11 @@ theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
     obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  rcases exec_ord E.P E.FL a stk m (.div sg w q r x y) with hwr | heq
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl hne'
     (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
-  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec)) (Star.refl _), he.toMatch (hhp.regs _) hb hdrop hterm⟩
 
 /-! ## The `instr` field at body positions -/
 

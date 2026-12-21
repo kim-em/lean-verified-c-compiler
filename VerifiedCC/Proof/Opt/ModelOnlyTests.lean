@@ -297,6 +297,12 @@ example (dst : Option ATemp) (sig : Sig) :
 example : Genuine gs (.run [] (.jump bad) a stk m) := ⟨_, List.mem_singleton_self _, div_zero _ _⟩
 example : Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩)) a stk m) := div_zero _ _
 
+/-- A returned value's failure is genuine whatever the return frees first
+(milestone 9's `first`): `ret (1 / 0) []` and `ret (1 / 0) [3]` alike
+(C17 6.5.5p5; `retUB` is before any instance dies). -/
+example : Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩) []) a stk m) ∧
+    Genuine gs (.run [] (.ret (some ⟨_, .bin .div (i32 1) (i32 0)⟩) [3]) a stk m) := ⟨div_zero _ _, div_zero _ _⟩
+
 /-- An `alloc`, a `free` and the environment's states are never genuine. -/
 example (ss : List SlotId) (log : List C.Event) : ModelOnly gs (.run [.alloc ss] .trap a stk m, log) := id
 example (ss : List SlotId) (log : List C.Event) : ModelOnly gs (.run [.free ss] .trap a stk m, log) := id

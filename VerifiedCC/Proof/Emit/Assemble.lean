@@ -208,11 +208,11 @@ theorem emitCorrect_of_hyps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → Open.volRangesOf L st F = [] →
       ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ EmitHyps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
-    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv =>
+    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## The units' foreign functions -/
@@ -382,11 +382,11 @@ theorem emitCorrect_of_gaps
       Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms al objs L st F pl) → EmitGaps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif =>
+  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hqv =>
     let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
-        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
+        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv hqv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)

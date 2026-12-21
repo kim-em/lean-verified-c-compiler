@@ -72,8 +72,8 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
 /-- `Slice.checkComps` over the arrays. -/
 def checkCompsArr (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
   p.globals.foldl (fun acc g =>
-    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites g else acc) ok ++
-  p.functions.foldl (fun acc f => acc ++ compFunction p.composites f floats) ok ++
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
   checkLinkReach p used
 
 /-- `Slice.fenvPragmas` over the array. -/
@@ -101,7 +101,8 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
     p.functions.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
   let asms : Result := p.fileAsms.foldl (fun acc a =>
-    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
+    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
+    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections)

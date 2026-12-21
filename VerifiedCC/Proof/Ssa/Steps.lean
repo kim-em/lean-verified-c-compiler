@@ -107,6 +107,35 @@ theorem op_next (hG : Good) {i : Instr} {rest : List Inst} {ρ' ρs' : Temps}
     rw [get_updEnv_ne hnd]
     exact h.temps x (mem_liveBefore_cons.mpr (.inr ⟨hx, hnd⟩))
 
+/-- **After an `alloca`**, the relation holds one instruction further,
+given equal values written to the two destinations and equal live
+lists. -/
+theorem alloca_next (hG : Good) {x : Temp .ptr} {n : Expr .size} {rest : List Inst} {v : C.Val}
+    {L' L : List C.BlockId} (h : RunAt a' body' term' a (.alloca x n :: rest) term l b done) (hL : L' = L) :
+    RunAt { a' with temps := a'.temps.set ⟨.ptr, renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x⟩ v, live := L' }
+      (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.alloca x n])) ((cf a.fn).baseOf l + (done ++ [Inst.alloca x n]).length)
+        rest) term'
+      { a with temps := a.temps.set ⟨.ptr, x⟩ v, live := L } rest term l b (done ++ [Inst.alloca x n]) := by
+  refine ⟨⟨h.same.unit, h.same.slots, hL, h.same.fn, h.same.ok⟩, h.blk,
+    by rw [h.ebody, List.append_assoc]; rfl, h.eterm, rfl, h.cterm, ?_⟩
+  intro y hy
+  simp only
+  rw [σAt_snoc]
+  have hby : y.2.idx < (cf a.fn).N :=
+    (hG a.fn h.same.ok).bound y (live_vars (done := done ++ [Inst.alloca x n]) h.blk (by rw [h.ebody]; simp) h.eterm y hy)
+  have hbx : (⟨.ptr, x⟩ : ATemp).2.idx < (cf a.fn).N :=
+    (hG a.fn h.same.ok).bound _ (def_vars h.blk h.ebody _ List.mem_cons_self _ (by simp [Inst.defs]))
+  have hd : (⟨.ptr, renT (dRen (cf a.fn).N ((cf a.fn).baseOf l + done.length)) x⟩ : ATemp) =
+      verT (cf a.fn).N ⟨.ptr, x⟩
+        ((updEnv (σAt a.fn l done) ((cf a.fn).baseOf l + done.length) (.alloca x n)).get ⟨.ptr, x⟩) := by
+    simp only [renT, dRen, verT, updEnv, get_insert_self]
+  rw [hd]
+  by_cases hxy : y = ⟨.ptr, x⟩
+  · subst hxy; simp only [set_eq]
+  · have hnd : y ∉ (Inst.alloca x n).defs := by simp [Inst.defs, hxy]
+    rw [get_updEnv_ne hnd, set_ne hxy, set_ne (verT_ne hby hbx hxy)]
+    exact h.temps y (mem_liveBefore_cons.mpr (.inr ⟨hy, hnd⟩))
+
 /-- **A call suspends related activations.** -/
 theorem susp {dst : Option ATemp} {g : Callee} {sig : Sig} {args : List AExpr} {rest : List Inst}
     (h : RunAt a' body' term' a (.op (.call dst g sig args) :: rest) term l b done) :
@@ -197,6 +226,15 @@ theorem Same.ctx {gs : List Cfg.Unit} {a' a : Act} (h : Same a' a) : a'.ctx (gs.
 
 namespace RunAt
 
+/-- An operand of the next instruction, renamed, has the original's value. -/
+theorem eval_inst {gs : List Cfg.Unit} {a' a : Act} {body' : List Inst} {term' : Term}
+    {term : Term} {l : Label} {b : Block} {done : List Inst} {i : Inst} {rest : List Inst}
+    (h : RunAt a' body' term' a (i :: rest) term l b done) {t : Sty} {e : Expr t}
+    (he : ∀ y ∈ exprVars e, y ∈ i.uses) :
+    instrSem.eval (a'.ctx (gs.map ssa)) a'.temps (renE (uRen (cf a.fn).N (σAt a.fn l done)) e) =
+      instrSem.eval (a.ctx gs) a.temps e := by
+  rw [h.same.ctx]; exact eval_ren fun y hy => h.uses y (he y hy)
+
 variable {gs : List Cfg.Unit} {a' a : Act} {term' term : Term} {l : Label} {b : Block} {done : List Inst}
 
 theorem done_eq (h : RunAt a' [] term' a [] term l b done) : done = b.body := by
@@ -207,7 +245,7 @@ theorem term_uses (h : RunAt a' [] term' a [] term l b done) :
   have := h.temps x (by rw [liveBefore_nil]; exact mem_liveOut.mpr (.inl hx))
   rw [h.done_eq] at this; exact this
 
-theorem retVal_eq {r : Option AExpr} (h : RunAt a' [] term' a [] (.ret r []) l b done) :
+theorem retVal_eq {r : Option AExpr} {f : List SlotId} (h : RunAt a' [] term' a [] (.ret r f) l b done) :
     retVal instrSem (gs.map ssa) a' (r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
       retVal instrSem gs a r := by
   cases r with

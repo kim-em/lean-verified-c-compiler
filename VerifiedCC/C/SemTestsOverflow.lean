@@ -173,7 +173,7 @@ theorem ovf_null_ub (m : Mem) :
 
 /-- A read-only object (here an unrevealed `int` defined `const`, written
 through a pointer converted from `const int *`). -/
-def roObj : Mem := mem1 (blk0 8 4 (.object false) .unit none false)
+def roObj : Mem := mem1 (blk0 (fixTy (fxArr (fxQ .int { const := true }) 2)) 8 4 (.object false) .unit none false)
 
 /-- Storing the result into a read-only object is undefined (C11 6.7.3p6). -/
 theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj r m' := by
@@ -229,7 +229,7 @@ def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0)]
 /-- The memory after `__builtin_add_overflow(1, 2, &i)` stores 3 into `i`. -/
 def mI3 : Mem :=
   (intObj.commit (.blk 0 0) true).update 0
-    (Mem.setBytes (blk0 8 4 (.object true) .unit none false) 0 ((bytesOfInt 4 3).map .int))
+    (Mem.setBytes (blk0 (fxInts 2) 8 4 (.object true) .unit none false) 0 ((bytesOfInt 4 3).map .int))
 
 /-- **Both orders**: in `i + __builtin_add_overflow(1, 2, &i)` (with `i`
 at 0), the read of `i` may come before the builtin's store, giving 0, or

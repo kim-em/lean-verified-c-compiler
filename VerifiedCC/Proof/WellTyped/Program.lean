@@ -65,7 +65,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf true p).refs.toList.contains s) true).rejections.isEmpty = true := by
   unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.2
+  exact h.1.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -73,7 +73,7 @@ declarations' part, which the definitions' references reach,
 `used_refs`) and `compGlobal`. -/
 theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g true).rejections.isEmpty = true ∧ (compGlobal p.composites g).rejections.isEmpty = true := by
+    (checkGlobal g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts (fl := true) h
   have hused : (g.status == .declaration) = true → (defsOf true p).refs.toList.contains g.symbol = true := by
     intro hdecl
@@ -104,7 +104,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol
-      then (compGlobal p.composites g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
@@ -175,8 +175,8 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
   · exact absurd rfl hk'
 
 /-- **An object the slice checks has a type of positive size.** -/
-theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
-    (h2 : (compGlobal cs g).rejections.isEmpty = true) :
+theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
+    (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
     (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
@@ -220,7 +220,7 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
-  obtain ⟨⟨-, hr⟩, hps⟩ := h
+  obtain ⟨hr, hps⟩ := h
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
   constructor
   · rw [← List.foldl_toArray] at hps
@@ -282,7 +282,7 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
       simp only [Bool.or_eq_true, Bool.not_eq_true']
       by_cases hu : (C.usedSyms p).contains f.symbol = true
       · have hu' := List.contains_iff_mem.1 hu
-        exact Or.inr (by simp [used_decl_prototyped (fl := true) hs hmem hu'])
+        exact Or.inr (by simp [used_decl_prototyped (fl := true) hs hmem hu' hb])
       · exact Or.inl (by simpa using hu)
 
 end VerifiedCC.Proof.WellTyped

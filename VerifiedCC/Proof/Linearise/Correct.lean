@@ -157,7 +157,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
           · exact ⟨none, _, .callUB h⟩
         | _ => simp [Cfg.isCall] at hc
     | alloc ss =>
-      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).slots m ss σ m' bs
+      by_cases h : ∃ σ m' bs, Cfg.AllocSlots (cact a live).fn (cact a live).unit (cact a live).slots m ss σ m' bs
       · obtain ⟨σ, m', bs, h⟩ := h; exact ⟨none, _, .alloc h⟩
       · refine ⟨none, _, .allocUB (fun x hx => ?_) h⟩
         have hx' := hF.slots lb blk (lookup_mem hb) (.alloc ss) (by rw [hbody]; simp) x hx
@@ -166,6 +166,14 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         simp only [cact, Cfg.Func.slotDecl, Option.isSome_iff_exists]
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
+    | dynAlloc s n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.dynAlloc s n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
+    | alloca x n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.alloca x n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
   | nil =>
     cases term with
     | jump e =>
