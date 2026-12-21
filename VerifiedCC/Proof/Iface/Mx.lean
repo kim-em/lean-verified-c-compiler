@@ -494,6 +494,33 @@ theorem commonAgree_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   have := hini'.1 hi'
   revert this; cases g'.status <;> decide
 
+/-- **The C semantics keeps the first unit's common definition**
+(`C.Linked.objDefs_first`): a definition, in any unit, of the name of a
+kept common definition of unit `u` is in a unit no earlier than `u`. -/
+theorem first_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) {s : C.Sym} (hs : s ∈ (srcL ps).syms)
+    {u : Nat} {g : GlobalVar} (hdm : (u, g) ∈ (srcL ps).objDefs s) {T : Target} {cs : Array Composite}
+    {y : Lc.Global} (hgy : Lower.global T cs g = .ok y) (hc : y.common = true) (hint : y.name.internal = false) :
+    ∀ (j : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[j]? = some un' →
+      y' ∈ un'.globals → y'.init.isSome → y'.name = y.name → u ≤ j := by
+  intro j un' y' hu' hy' hi' hn
+  obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
+  rcases global_of_mem (lower_ok hlow').2.2 (mem_globals_ms hy') with ⟨g', hg', -, hgy'⟩ | ⟨d', hd', rfl⟩
+  · obtain ⟨hn', -, -, hini'⟩ := global_ok hgy'
+    obtain ⟨hn0, -, -, -⟩ := global_ok hgy
+    have hst' := hini'.1 hi'
+    obtain ⟨hdd, hst⟩ := C.Linked.mem_objDefs hdm
+    obtain ⟨-, -, -, hsu⟩ := objDecls_inv hdd
+    have h2 := mem_objDecls hP' hg'
+    have hsym : C.symOf j g'.symbol g'.linkage = s := by
+      rw [← hsu, ← cfg_symOfRef_refOf, ← cfg_symOfRef_refOf, ← hn', ← hn0, hn]
+      simp [Cfg.symOfRef, hint]
+    rw [hsym] at h2
+    rw [global_common hgy, Bool.and_eq_true] at hc
+    exact C.Linked.objDefs_first hdm hc.1 h2 hst' (C.Linked.common_of_common hwf hs hdd hst hc.1 h2 hst')
+  · exfalso
+    have := congrArg SymRef.internal hn
+    simp [Lower.strGlobal, hint] at this
+
 theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals →

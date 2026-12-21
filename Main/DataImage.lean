@@ -649,12 +649,7 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
       (Lower.strGlobal Target.x86_64_linux x.2).name) &&
       Target.Link.preempted (Proof.Emit.compsOf objs bases foreign) x.1
         (symLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (Lower.strGlobal Target.x86_64_linux x.2).name)) = false := by
-    cases hany : (obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) x.1)
-        (Lower.strGlobal Target.x86_64_linux x.2).name)
-    · rfl
-    · obtain ⟨d, hd, hdn⟩ := List.any_eq_true.1 hany
-      have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
-      rw [beq_iff_eq.1 hdn] at this; simp [this]
+    exact Proof.Emit.keep_of_win hlink heo hc (globals_ms_mem hy) hyi (fun h _ => absurd h (by simp [Lower.strGlobal]))
   obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
     (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
   have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr ⟨some x.1, x.2.symbol⟩ = some A := by
@@ -735,7 +730,7 @@ open DataImageProof in
 image. -/
 theorem dataImagePiece : DataImagePiece := by
   intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok
-  obtain ⟨hp, hblen, hbs, -, -, hlink, hwf, hld⟩ := hP
+  obtain ⟨hp, hblen, hbs, -, hf, hlink, hwf, hld⟩ := hP
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hsyms : IR.Cfg.syms (middles (units.map (·.1)) lcs) = (srcOf .x86_64_linux units).statics := by
@@ -782,11 +777,10 @@ theorem dataImagePiece : DataImagePiece := by
     have hkeep : ((obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name) &&
         Target.Link.preempted (Proof.Emit.compsOf objs bases foreign) u
           (symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name)) = false := by
-      cases hany : (obj.component bc).defs.any (·.name == symLabel (Proof.Emit.optsOf (units.map (·.1)) u) y.name)
-      · rfl
-      · obtain ⟨d, hd, hdn⟩ := List.any_eq_true.1 hany
-        have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
-        rw [beq_iff_eq.1 hdn] at this; simp [this]
+      have hI := Proof.Iface.ifaceMx hlow he hlen hwf
+      exact Proof.Emit.keep_of_win hlink heo hc (globals_ms_mem hy) hyi
+        (Proof.Emit.first_common_wins he hlen hblen hf hlink hI hu (globals_ms_mem hy) hyi
+          (fun hcm hint => Proof.Iface.first_of hlow hwf hsm hdm hgy hcm hint))
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
       (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
     have hsa : (Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some A := by

@@ -299,7 +299,8 @@ theorem common_winner (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok ob
     {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hc : y.common = true)
     (hint : y.name.internal = false) :
     ∃ u' un' y' items', ms[u']? = some un' ∧ y' ∈ un'.globals ∧ y'.init = some items' ∧ y'.name = y.name ∧
-      y'.common = true ∧ Link.preempted (compsOf objs bases foreign) u' (symLabel (optsOf os u') y'.name) = false := by
+      y'.common = true ∧ Link.preempted (compsOf objs bases foreign) u' (symLabel (optsOf os u') y'.name) = false ∧
+      ∃ w, Link.winner (compsOf objs bases foreign) (symLabel (optsOf os u) y.name) = some (u', w) ∧ w.weak = true := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨b, -, hcu⟩ := comps_get (foreign := foreign) hb ho
   obtain ⟨d, hd, hw, hdc, hn⟩ := def_of_external heo hy hi hint
@@ -325,10 +326,33 @@ theorem common_winner (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok ob
   · have hname : g.name = y.name := hext _ _ (by rw [← hgn, hwn, hdn]) (by rw [hgint, hint])
     have hgc : g.common = true := hI.commonAgree u j un un' y g hu hu' hy hg
       (by rw [hname]; simp [Cfg.symOfRef, hint]) (by simp [hi]) (by simp [hgi]) hc
-    refine ⟨j, un', g, its, hu', hg, hgi, hname, hgc, ?_⟩
+    refine ⟨j, un', g, its, hu', hg, hgi, hname, hgc, ?_, w, by rw [← hn]; exact hwin, hgw.trans hgc⟩
     have : symLabel (optsOf os j) g.name = d.name := by
       rw [hdn, hname]; simp [symLabel, hint]
     rw [this]; unfold Link.preempted; rw [hwin]; simp
+
+/-- **The first of our units with a common definition of a name keeps
+it**: the link's winner is a weak definition of ours (`common_winner`),
+so the first in link order (`winner_le`). -/
+theorem first_common_wins (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hI : IfaceMx os ms F)
+    {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
+    {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items)
+    (hfirst : y.common = true → y.name.internal = false →
+      ∀ j un' y', ms[j]? = some un' → y' ∈ un'.globals → y'.init.isSome → y'.name = y.name → u ≤ j) :
+    y.common = true → y.name.internal = false →
+      Link.preempted (compsOf objs bases foreign) u (symLabel (optsOf os u) y.name) = false := by
+  intro hc hint
+  obtain ⟨u', un', y', items', hu', hy', hi', hn, -, -, w, hwin, hww⟩ := common_winner he hl hb hf hL hI hu hy hi hc hint
+  obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
+  obtain ⟨b, -, hcu⟩ := comps_get (foreign := foreign) hb ho
+  obtain ⟨d, hd, -, -, hdn⟩ := def_of_external heo hy hi hint
+  have hle := winner_le hwin hww (defsOf_mem_iff.mpr ⟨_, hcu, hd, hdn⟩)
+  have hge := hfirst hc hint u' un' y' hu' hy' (by simp [hi']) hn
+  have : u' = u := by omega
+  subst this
+  unfold Link.preempted; rw [hwin]; simp
 
 theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
@@ -361,7 +385,7 @@ theorem ourObj_win (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
   · exact ourObj_class he hl hb hbs hL hwf hu hy hi hw hs
   · have hc : y.common = true := Classical.byContradiction fun h => hw fun h' => absurd h' h
     have hint : y.name.internal = false := Classical.byContradiction fun h => hw fun _ h' => absurd h' h
-    obtain ⟨u', un', y', items', hu', hy', hi', hn, -, hwin⟩ := common_winner he hl hb hf hL hI hu hy hi hc hint
+    obtain ⟨u', un', y', items', hu', hy', hi', hn, -, hwin, -⟩ := common_winner he hl hb hf hL hI hu hy hi hc hint
     have hsym : Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name := by
       simp [Cfg.symOfRef, hn, hint]
     rw [hI.sameSize u u' un un' y y' hu hu' hy hy' hsym]

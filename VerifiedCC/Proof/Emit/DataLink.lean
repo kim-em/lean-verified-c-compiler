@@ -1087,6 +1087,52 @@ theorem winner_exists {cs : List Link.Component} {l : Kraken.Label} {x : Nat × 
 
 /-- **A common definition of ours wins resolution only to one of ours**
 (`LinkError.commonForeign`). -/
+theorem zipIdx_sorted {α : Type} : ∀ (l : List α) (k : Nat), (l.zipIdx k).Pairwise (fun a b => a.2 ≤ b.2)
+  | [], _ => List.Pairwise.nil
+  | a :: l, k => by
+    rw [List.zipIdx_cons]
+    refine List.Pairwise.cons (fun b hb => ?_) (zipIdx_sorted l (k + 1))
+    have := List.le_snd_of_mem_zipIdx hb
+    dsimp only
+    omega
+
+/-- `Link.defsOf` lists the components in order. -/
+theorem defsOf_sorted (cs : List Link.Component) (l : Kraken.Label) :
+    (Link.defsOf cs l).Pairwise (fun a b => a.1 ≤ b.1) := by
+  unfold Link.defsOf
+  rw [List.pairwise_flatMap]
+  refine ⟨fun x _ => List.pairwise_map.mpr (List.pairwise_of_forall fun _ _ => Nat.le_refl _), ?_⟩
+  refine (zipIdx_sorted cs 0).imp ?_
+  intro a b h x hx y hy
+  simp only [List.mem_map] at hx hy
+  obtain ⟨_, -, rfl⟩ := hx
+  obtain ⟨_, -, rfl⟩ := hy
+  exact h
+
+/-- A weak winner is the first definition in link order. -/
+theorem winner_le {cs : List Link.Component} {l : Kraken.Label} {j : Nat} {w : Link.SymDef}
+    (hw : Link.winner cs l = some (j, w)) (hww : w.weak = true) {i : Nat} {d : Link.SymDef}
+    (hd : (i, d) ∈ Link.defsOf cs l) : j ≤ i := by
+  simp only [Link.winner] at hw
+  split at hw
+  · rename_i x hx
+    cases hw
+    have := List.find?_some hx
+    simp [hww] at this
+  · have hp := defsOf_sorted cs l
+    revert hw hd hp
+    generalize Link.defsOf cs l = ds
+    intro hd hw hp
+    cases ds with
+    | nil => cases hd
+    | cons e es =>
+      have hw' : e = (j, w) := by simpa using hw
+      subst hw'
+      rw [List.pairwise_cons] at hp
+      rcases List.mem_cons.1 hd with h | h
+      · cases h; exact Nat.le_refl _
+      · exact hp.1 _ h
+
 theorem link_commonForeign {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     (hcf : c.foreign = false) {d : Link.SymDef} (hd : d ∈ c.defs) (hdc : d.common = true) {j : Nat} {w : Link.SymDef}

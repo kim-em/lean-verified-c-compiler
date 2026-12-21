@@ -106,7 +106,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
     · exact viaKept u' un' y items hu' hy hi hw hsym
     · have hc : y.common = true := Classical.byContradiction fun h => hw fun h' => absurd h' h
       have hint : y.name.internal = false := Classical.byContradiction fun h => hw fun _ h' => absurd h' h
-      obtain ⟨u'', un'', y', items', hu'', hy', hi', hn, -, hwin⟩ := common_winner he hl hb hf hL hI hu' hy hi hc hint
+      obtain ⟨u'', un'', y', items', hu'', hy', hi', hn, -, hwin, -⟩ := common_winner he hl hb hf hL hI hu' hy hi hc hint
       exact viaKept u'' un'' y' items' hu'' hy' hi' (fun _ _ => hwin) (hsym.trans (by simp [Cfg.symOfRef, hn, hint]))
   cases hi : x.init with
   | some items => exact viaDef u _ x items hu hx' hi rfl

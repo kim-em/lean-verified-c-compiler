@@ -175,4 +175,66 @@ theorem Linked.common_of_common {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ 
     · simp at hle
   · rfl
 
+theorem pairwise_zipIdx_le {α : Type} : ∀ (l : List α) (k : Nat), (l.zipIdx k).Pairwise (fun a b => a.2 ≤ b.2)
+  | [], _ => List.Pairwise.nil
+  | a :: l, k => by
+    rw [List.zipIdx_cons]
+    refine List.Pairwise.cons (fun b hb => ?_) (pairwise_zipIdx_le l (k + 1))
+    have := List.le_snd_of_mem_zipIdx hb
+    dsimp only
+    omega
+
+/-- `objDecls` lists the units in order. -/
+theorem Linked.objDecls_sorted (L : Linked) (s : Sym) : (L.objDecls s).Pairwise (fun a b => a.1 ≤ b.1) := by
+  unfold Linked.objDecls
+  rw [List.pairwise_flatMap]
+  refine ⟨fun x _ => List.pairwise_map.mpr (List.pairwise_of_forall fun _ _ => Nat.le_refl _), ?_⟩
+  unfold Linked.unitsOf
+  split
+  · split
+    · exact List.pairwise_singleton _ _
+    · exact List.Pairwise.nil
+  · rw [List.pairwise_map]
+    refine (pairwise_zipIdx_le L.units 0).imp ?_
+    intro a b h x hx y hy
+    simp only [List.mem_map] at hx hy
+    obtain ⟨_, -, rfl⟩ := hx
+    obtain ⟨_, -, rfl⟩ := hy
+    exact h
+
+/-- The common definition `keepFirstCommon` keeps is of the first unit
+with one. -/
+theorem keepFirstCommon_first : ∀ {l : List (Nat × GlobalVar)}, l.Pairwise (fun a b => a.1 ≤ b.1) →
+    ∀ {x : Nat × GlobalVar}, x ∈ keepFirstCommon l → x.2.common = true →
+    ∀ {y : Nat × GlobalVar}, y ∈ l → y.2.common = true → x.1 ≤ y.1
+  | [], _, _, _, _, _, hy, _ => nomatch hy
+  | d :: ds, hp, x, hx, hxc, y, hy, hyc => by
+    rw [List.pairwise_cons] at hp
+    unfold keepFirstCommon at hx
+    by_cases hd : d.2.common = true
+    · simp only [hd, ite_true] at hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · rcases List.mem_cons.1 hy with rfl | hy
+        · exact Nat.le_refl _
+        · exact hp.1 y hy
+      · have := (List.mem_filter.1 hx).2
+        simp [hxc] at this
+    · simp only [hd, Bool.false_eq_true, ite_false] at hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact absurd hxc hd
+      · rcases List.mem_cons.1 hy with rfl | hy
+        · exact absurd hyc hd
+        · exact keepFirstCommon_first hp.2 hx hxc hy hyc
+
+/-- **The kept common definition is of the first unit with one** (link
+order). -/
+theorem Linked.objDefs_first {L : Linked} {s : Sym} {x : Nat × GlobalVar} (hx : x ∈ L.objDefs s)
+    (hc : x.2.common = true) {y : Nat × GlobalVar} (hy : y ∈ L.objDecls s) (hst : y.2.status ≠ .declaration)
+    (hyc : y.2.common = true) : x.1 ≤ y.1 :=
+  keepFirstCommon_first ((L.objDecls_sorted s).sublist List.filter_sublist) hx hc
+    (List.mem_filter.2 ⟨hy, by
+      obtain ⟨u, g⟩ := y
+      dsimp only at hst ⊢
+      revert hst; cases g.status <;> decide⟩) hyc
+
 end VerifiedCC.C
