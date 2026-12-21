@@ -71,7 +71,7 @@ def facts : Top.Facts program outputS where
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     main_spec (link_main o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2
       (fun p hp => hP p (outputS_toList ▸ hp))
-      fun evs m k a hw ha hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hok₂
+      fun evs m k a hw ha hd hok₂ => hk evs m k a (outputS_toList ▸ hw) ha hd hok₂
 
 /-- The callee of a call in with no arguments is `main` (`Top.callIn_main`). -/
 theorem callIn_main {o : Compile.Opts} {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : FunctionBody} {m₂ : Mem}

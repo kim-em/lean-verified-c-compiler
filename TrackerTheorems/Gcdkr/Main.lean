@@ -49,7 +49,7 @@ which the continuation goes on. -/
 theorem main_spec (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c) (log₀ : List Event) (m₀ : Mem)
     (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀) (hpb₀ : PBlocks u bp bc m₀) (hgb₀ : GBlocks u bg bl m₀)
     (hN₀ : N ≤ m₀.next) (hP : ∀ p, WritesPre output p → P (log₀ ++ p))
-    (hk : ∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → MemOK (m.freeAll k.scopes) →
+    (hk : ∀ evs m k (a : Act), Writes output evs → a.fn = mainDecl → a.resDest = none → MemOK (m.freeAll k.scopes) →
       Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k a [] m, log₀ ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀) := by
@@ -199,7 +199,7 @@ theorem main_spec (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c) 
       · exact halive 2 (by decide)
       · exact halive 3 (by decide)
   have hfin := hk _ _ (.seq [.ret (some (cI 0 l[24]![0]!))]
-    (.endBlock [m₀.next, m₀.next + 1, m₀.next + 2, m₀.next + 3] (.endBlock [] .stop))) (mA u m₀.next) hw rfl
+    (.endBlock [m₀.next, m₀.next + 1, m₀.next + 2, m₀.next + 3] (.endBlock [] .stop))) (mA u m₀.next) hw rfl rfl
     (by simpa [Cont.scopes] using hfree)
   simp only [List.append_assoc] at hPg hfin ⊢
   exact reach_of_rule (fun h => exec_nullSeq (exec_ret rfl h)) hPg hfin

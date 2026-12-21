@@ -51,7 +51,7 @@ def facts : Top.Facts program outputS where
   main o A _ log₀ _ _ _ hpre hok hW hP hk :=
     main_spec (link_main o A) hW log₀ _ hok hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
       (Nat.le_trans (by decide) hpre.2.2.2.2.2) (fun p hp => hP p (outputS_toList ▸ hp))
-      fun evs m k hw hok₂ => hk evs m k _ (outputS_toList ▸ hw) rfl hok₂
+      fun evs m k hw hok₂ => hk evs m k _ (outputS_toList ▸ hw) rfl rfl hok₂
 
 /-! ### The theorem -/
 
