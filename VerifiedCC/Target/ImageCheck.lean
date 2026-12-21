@@ -622,7 +622,7 @@ instance : ToString Problem where
     | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
     | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
     | .commonProvider n w => s!"common {n}: its regular provider: {w}"
-    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so GNU ld's output size depends on the input order"
+    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so its input extent is unknown, and GNU ld can give the output row a size that depends on the input order"
     | .commonProviderKind n => s!"common {n}: a function wins over our object common"
     | .commonRow n w => s!"common {n}: the image's symbol row: {w}"
     | .commonContribution n => s!"common {n}: the model's contributions are not the link's (the input witness's)"
